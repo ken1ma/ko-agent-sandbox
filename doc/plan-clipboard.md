@@ -63,17 +63,23 @@ The copy paths below hold for a launch that forwards no SSH or tmux variable wit
 Code, Codex and Copilot choose other paths when such a variable is set. Copilot also chooses other
 paths on `CODESPACES` and `REMOTE_CONTAINERS`.
 
-Claude Code 2.1.283:
+Claude Code 2.1.332:
 
-- Image paste (Ctrl+V) runs `xclip -selection clipboard -t TARGETS -o`, then `wl-paste -l`, to find
-  an image. Image paste then runs `xclip … -t image/png -o`, `wl-paste --type image/png`, and the
-  same for `image/bmp`.
-  - The shim serves the PNG forms, so image paste works under `paste` and `bidirectional`.
+- Image paste (Ctrl+V) lists the clipboard's types with `xclip -selection clipboard -o -t TARGETS`,
+  then with `wl-paste --list-types`; `wl-paste` goes first when `WAYLAND_DISPLAY` is set.
+  - Image paste reads the first of `image/png`, `jpeg`, `jpg`, `webp`, `gif` and `bmp` that the
+    list holds, with `xclip -selection clipboard -o -t <type>` or `wl-paste --type <type>`.
+  - The shim serves those forms and the relay lists `image/png` alone, so image paste works under
+    `paste` and `bidirectional`.
+  - A list command that the shim refuses reads as "no image in clipboard".
+  - `AgentClipboardCommandsTest` reads these commands and the `wl-copy` forms from the image's
+    Claude Code and runs each through the image's shim.
 - Copy writes OSC 52 and also runs a native copy. The native copy is `wl-copy` when
   `WAYLAND_DISPLAY` is set, `xclip` or `xsel` on both selections when `DISPLAY` is set, and
   otherwise the `clipboard-napi` addon when either variable is set.
   - Under `off` and `paste`: OSC 52 alone.
   - Under `bidirectional`: OSC 52 and `wl-copy`, which reaches the host through the shim.
+    - In a VTE-based terminal, Claude Code writes no OSC 52 once it has started a native copy.
 
 Codex 0.157.1 (`codex-rs/tui/src/clipboard_paste.rs`, `clipboard_copy.rs`):
 

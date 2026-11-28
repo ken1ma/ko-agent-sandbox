@@ -22,14 +22,14 @@ import Podman.{ExecWithInput, quoteFreeSh, serveWhileRunning}
 object MicRelay:
 
   /**
-   * The channel's directory under the sandbox's /tmp. The directory holds:
+   * The channel's directory in the sandbox. The directory holds:
    *
    * - the daemon's FIFO `mic`, whose name the image's mic.pa spells;
    * - the request FIFO `req`, which the relay's first exec makes;
    * - the writer's pid file;
    * - the daemon's three configuration directories, with the daemon's socket in `pulse-runtime`.
    */
-  val SandboxDir = "/tmp/ko-agent-sandbox/mic"
+  val SandboxDir = s"${SandboxWorkspace.SessionStateDir}/mic"
 
   /** The devices `--audio` granted, as the option spells them: `mic`. */
   val AudioVariable = "KO_AGENT_SANDBOX_AUDIO"

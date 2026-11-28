@@ -90,8 +90,9 @@ here once:
     and the networks the run created.
   - A launch that stays resident, on Windows or after a failed spawn, removes those objects itself.
 - **clipboard relay, microphone relay, runner** — host processes that answer requests the sandbox
-  makes through a FIFO under its `/tmp`, never through a listener. "Broker" is reserved for the
-  credential sense ("No general capability broker", "Credential brokering at the egress proxy").
+  makes through a FIFO under `~/.local/state/ko-agent-sandbox`, never through a listener. "Broker"
+  is reserved for the credential sense ("No general capability broker", "Credential brokering at the
+  egress proxy").
   - The clipboard relay copies between the host clipboard and the sandbox (SECURITY.md,
     "Clipboard").
   - The microphone relay, under `--audio=mic`, forwards the host microphone into the sandbox's audio
@@ -274,6 +275,12 @@ A session receives two sets of agent instructions besides the workspace's own:
 
 - the image's `AGENTS-SANDBOX.md`, which says what a workspace cannot know about itself;
 - the launcher's "What this session may do", which a workspace must not be trusted to declare.
+
+The image's entrypoint writes both into one file under `~/.local/state/ko-agent-sandbox` at each
+start, and every installed agent's own instruction file links to that file
+(`ko-sandbox-entrypoint`). A session can write the file, as it can repoint an agent's own link,
+such as `~/.codex/AGENTS.md`. The instructions enforce nothing: the container refuses what they say
+it refuses.
 
 How an agent writes, codes, reviews and uses git is each workspace's choice. That choice goes in
 the workspace's own instruction files, which each installed agent reads without the launcher's
@@ -989,6 +996,16 @@ Every launch prints each grant and each option the file supplies.
 - The launcher sets `KO_AGENT_SANDBOX_*` variables only inside the sandbox, for the agent and the
   image's scripts to read. No variable with the prefix configures the launcher, and `--env` refuses
   the prefix (`CommandLine.RefusedForwardPrefix`).
+  - Four of them state facts that the "What this session may do" section gives in words, for a
+    script, which cannot read a fact out of that text:
+    - `KO_AGENT_SANDBOX_WORKSPACE` holds the `--workspace` settings in force, such as `live,bpf`.
+    - `KO_AGENT_SANDBOX_GIT` is `read-only` where the launch mounts the main worktree's gitdir
+      read-only, and `unavailable` where the repository's gitdir is outside what the sandbox has.
+      `available` states neither limit: git writes what the workspace mode lets it write, and a
+      workspace without a repository reads `available` too.
+    - `KO_AGENT_SANDBOX_HOST_OS` is `linux`, `macos` or `windows`.
+    - `KO_AGENT_SANDBOX_EGRESS_CRED` holds the `--egress-cred` bindings, one per line, without
+      their values. A launch with no binding leaves it unset.
 - Every option the file can hold has a value that returns it to its default for one launch.
   - A closed choice names its default, and keeps refusing an empty value.
   - A script's unset variable produces an empty value: `--workspace=$MODE` would otherwise launch

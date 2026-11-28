@@ -4,7 +4,6 @@
 package agentsandbox.launcher
 
 import agentsandbox.egress.{CredentialBinding, RulesetHelper}
-import agentsandbox.egress.LogHelper.sha256Hex
 
 import HostCommands.*
 
@@ -119,8 +118,7 @@ object LaunchMessages:
     resolved: String,
     runOnHost: Vector[String] = Vector.empty,
     // Whether this host could serve --run-on-host at all (macOS). The value decides the discovery line
-    // (doc/run-on-host-internals.md, "The channel and the command"). The value is constant per machine, so the
-    // agents.md stamp needs no part of the value.
+    // (doc/run-on-host-internals.md, "The channel and the command").
     hostCommandsAvailable: Boolean = false,
     // What git cannot do in this session, in the container's words (SandboxWorkspace.noGitInstruction
     // and readOnlyGitInstruction). The agent reads the limits before its first command.
@@ -206,6 +204,24 @@ object LaunchMessages:
           case Vector(one)       => s"\n${one.capitalize} $verb warm across invocations."
           case Vector(one, more) => s"\n${one.capitalize} and $more stay warm across invocations."
           case _                 => ""
+        // The user builds in the same directories between replies. A terminal's `sbt` or `./mill` there runs on this
+        // session's live server or daemon (doc/run-on-host.md, "Under sbt", "Under `mill`").
+        // Each program has its own sentence part: the two keep separate servers in one build directory, and only
+        // mill's runs without a daemon. The condition names the shim, so a build in the container asks for nothing.
+        val shutdownPrograms = selected("sbt", "mill")
+        val shutdownBeforeReplyEnds =
+          if shutdownPrograms.isEmpty then ""
+          else
+            val shutdowns = shutdownPrograms.map: program =>
+              val unlessDaemonless =
+                if program == "mill" then ", unless mill's stderr said that it runs the build without a daemon" else ""
+              s"`ko-sandbox-run-on-host $program shutdown` if the reply ran\n" +
+                s"`ko-sandbox-run-on-host $program` there$unlessDaemonless"
+            val userRuns = shutdownPrograms.map(program => s"`$program`").mkString(" and ")
+            s"""
+               |Before you end a reply, and once its commands in a build directory have ended, run there
+               |${shutdowns.mkString(",\nand ")}.
+               |Between replies the user runs their own $userRuns in those directories.""".stripMargin
         val sbtUsage =
           if runOnHost.contains("sbt") then
             """ To run several
@@ -226,13 +242,14 @@ object LaunchMessages:
         val listenerGranted =
           if withListener.isEmpty then ""
           else s" Under ${listed(withListener)} a build's processes can bind listeners."
+        val usage = daemons + sbtUsage + listenerDenied + listenerGranted + shutdownBeforeReplyEnds
         s"""
            |## Run on host
            |
            |Run $names for this workspace as $commands: they run on the
            |host, sandboxed to the workspace, per-workspace run-on-host caches and configured artifact repositories,
            |and they may write the workspace except `.git`, `.ko-agent-sandbox` and what
-           |`$$KO_AGENT_SANDBOX_FILE_RULES` makes read-only.$daemons$sbtUsage$listenerDenied$listenerGranted
+           |`$$KO_AGENT_SANDBOX_FILE_RULES` makes read-only.$usage
            |Any other host command that fails or is refused is reported to the user,
            |never rerun in the container.
            |The environment variable `${RunOnHostChannel.RunOnHostVariable}` holds this program list.
@@ -290,16 +307,3 @@ object LaunchMessages:
          |the proxy replaces with the real value only in the bound header or parameter on the bound host;
          |a 401 from any other host or place means the placeholder was sent, not that the token is wrong.
          |""".stripMargin
-
-  def agentDocumentStamp(
-    imageId: String,
-    workspaceMode: String,
-    rulesetText: String,
-    runOnHost: Vector[String] = Vector.empty,
-    git: Option[String] = None,
-    brokered: Vector[CredentialBinding] = Vector.empty,
-  ): String =
-    s"$imageId $workspaceMode ${sha256Hex(rulesetText)}"
-      + (if runOnHost.isEmpty then "" else s" ${runOnHost.mkString(",")}")
-      + git.fold("")(paragraph => s" git:${sha256Hex(paragraph)}")
-      + (if brokered.isEmpty then "" else s" brokered:${brokered.map(_.spelled).mkString(",")}")

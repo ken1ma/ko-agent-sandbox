@@ -21,7 +21,7 @@ import sys
 import time
 from typing import NamedTuple
 
-DIRECTORY = "/tmp/ko-agent-sandbox/mic"
+DIRECTORY = "/home/nonroot/.local/state/ko-agent-sandbox/mic"
 # The pipe source's name in /etc/ko-agent-sandbox/mic.pa, which is module-pipe-source's default.
 SOURCE = "fifo_input"
 # The driver of a client's stream. The loopback's output has module-loopback.c as its driver.

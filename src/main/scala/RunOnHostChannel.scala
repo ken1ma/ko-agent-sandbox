@@ -56,7 +56,7 @@ object RunOnHostChannel:
    * A second writer scribbling on `req` or on a transaction's FIFOs is the agent breaking its own channel. The
    * runner drops what it cannot frame, and the authority it enforces is unaffected.
    */
-  val SandboxDir = "/tmp/ko-agent-sandbox/run-on-host"
+  val SandboxDir = s"${SandboxWorkspace.SessionStateDir}/run-on-host"
 
   /**
    * Set in the sandbox to the programs that `--run-on-host` names.

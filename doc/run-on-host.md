@@ -272,7 +272,8 @@ A host command's recurring cost is the program's start. Each program starts anew
 - sbt and `mill`: the runner keeps one server or daemon warm across its commands from one build
   directory ("Where a host command deviates from the stock program"). Either program starts:
   - at the first command from a directory;
-  - after `ko-sandbox-run-on-host <program> shutdown`;
+  - after `ko-sandbox-run-on-host <program> shutdown`, which the agent runs before a reply ends
+    ("Under sbt");
   - after the program's own idle exit: seven days for sbt (`TODO-run-on-host.md`, "an idle bound for
     the sbt server"), thirty minutes for Mill.
 - An sbt server keeps the `sbt.version` and options it started with until `shutdown`, as in a
@@ -396,6 +397,13 @@ operability, since the caller is not interactive. A quoted section name in this 
     refuses it first ("Telling a host command apart in a build").
   - `sbt shutdownall` kills what `jps -v` lists as `sbt-launch`, which does not include a launch's
     server (sbt 2.0.9, macOS 26.4.1, 2026-09-28). The server ends with the launch anyway.
+  - The launcher's "What this session may do" section tells the agent to run
+    `ko-sandbox-run-on-host sbt shutdown` before a reply ends, in each build directory where the
+    reply ran `ko-sandbox-run-on-host sbt`, and `ko-sandbox-run-on-host mill shutdown` likewise.
+    - Nothing enforces the instruction: a reply that you interrupt leaves the server running, and
+      your `sbt` during a reply still attaches. So `sbt shutdown` stays your own step before you
+      build anything you run outside the sandbox.
+    - "Under `mill`" has what a terminal's `./mill` does on the launch's daemon.
 
 ### Under `mill`
 
@@ -428,6 +436,17 @@ operability, since the caller is not interactive. A quoted section name in this 
 - **Clients use the runner's temporary directory, not their own — confinement.** A JVM that the
   daemon forks inherits the daemon's profile and gets the client's environment ("The command's
   lifetime and environment").
+- **While the launch's daemon lives, your terminal's `./mill` in the build directory runs on it —
+  ownership.** The agent's `ko-sandbox-run-on-host mill shutdown` before a reply ends is what
+  ends the daemon ("Under sbt").
+  - Stock Mill attaches to whatever daemon holds `out/mill-daemon`, so your command runs under the
+    profile, with your terminal's environment.
+  - A terminal's `./mill hello` there failed in the build's own compilation, with
+    `FileAlreadyExistsException` on `~/Library/Caches/Coursier/v1` (Mill 1.1.10, macOS,
+    2026-11-28). That is your Coursier cache, and a host command gets the run-on-host cache in its
+    place (`SECURITY.md`, "Cache poisoning stops at the workspace").
+  - After the agent's shutdown, the same `./mill hello` succeeded on a daemon of its own.
+  - From Mill 1.2 on, no daemon runs for a terminal's `./mill` to attach to.
 
 ### Under Gradle
 

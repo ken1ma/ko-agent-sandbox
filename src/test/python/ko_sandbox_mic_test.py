@@ -474,7 +474,8 @@ class DaemonTest(ReapingTest):
         for name in ("pulse-config", "pulse-state", "pulse-runtime"):
             (self.root / name).mkdir(mode=0o700)
         script = self.root / "mic.pa"
-        script.write_text(CONFIG.read_text().replace("/tmp/ko-agent-sandbox/mic/mic", str(self.fifo)))
+        session_fifo = "/home/nonroot/.local/state/ko-agent-sandbox/mic/mic"
+        script.write_text(CONFIG.read_text().replace(session_fifo, str(self.fifo)))
         # The entrypoint's command line, with its script swapped for the copy above.
         line = re.search(r"^\s*(pulseaudio -n .*?)>>", ENTRYPOINT.read_text().replace("\\\n", " "), re.M)
         command = [

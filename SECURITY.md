@@ -1562,8 +1562,8 @@ The enabled channel has these properties:
 - **The sandbox asks; the host answers.** The sandbox opens no connection to the host.
   - The relay is a job of the reaper on POSIX, and a thread of the resident launcher on Windows.
     The relay reads requests through a `podman exec` on the FIFO
-    `/tmp/ko-agent-sandbox/clipboard/req` in the sandbox. The relay answers each request through
-    another exec, on `rsp` beside `req`.
+    `~/.local/state/ko-agent-sandbox/clipboard/req` in the sandbox. The relay answers each request
+    through another exec, on `rsp` beside `req`.
   - The channel has no host listener, no port, no proxy rule and no file in the workspace. Nothing
     moves until a clipboard call from inside (`ClipboardRelay`, the image's `ko-sandbox-clipboard`
     shim).
@@ -1589,7 +1589,9 @@ The enabled channel has these properties:
   including text the user may later paste into a terminal. The user must explicitly select this
   mode.
 - **The channel lasts for the session.**
-  - The FIFOs are on the container's tmpfs, and the relay ends with the sandbox.
+  - The FIFOs are in the container's own home, which is removed with the container, and the relay
+    ends with the sandbox. The shim holds a copy's text in a file under the container's `/tmp`, a
+    tmpfs, for the one call.
   - If the relay dies, the shim fails within its timeout rather than blocking the TUI
     indefinitely.
   - Clipboard contents written by the session can remain after exit.
@@ -1627,8 +1629,8 @@ has these properties:
 
 - **The sandbox asks; the host answers.** The sandbox opens no connection to the host.
   - A PulseAudio daemon inside the sandbox serves the agents. The daemon's microphone is a FIFO
-    under `/tmp/ko-agent-sandbox/mic`, and the daemon's socket reaches nothing outside the
-    container.
+    under `~/.local/state/ko-agent-sandbox/mic`, and the daemon's socket reaches nothing outside
+    the container.
   - The relay is a job of the reaper on POSIX, and threads of the resident launcher on Windows. The
     relay reads a `start` request through a `podman exec` on the FIFO `req` in that directory. The
     relay forwards the recording through another exec into the daemon's FIFO.
@@ -1869,11 +1871,14 @@ commands execute outside the container, so the profile provides their confinemen
     launcher prints the refusal and runs nothing.
 - **One sbt server, and one mill daemon, per build directory, owned by the launch's runner.** A
   thin sbt client attaches to whatever server the build directory's portfile names. Mill's launcher
-  attaches to whatever daemon holds `out/mill-daemon`. Either client then runs with *that
-  process's* environment: its cache, and its confinement or lack of it. That holds for your
-  terminal's `sbt` too ("Cache poisoning stops at the workspace", below). So the runner starts the
-  server or daemon itself, inside its own profile, before the first sbt or `mill` command of a build
-  directory. Every command from that directory attaches to that server or daemon:
+  attaches to whatever daemon holds `out/mill-daemon`. Either client's command then runs in *that
+  process*, under its confinement or lack of it. An sbt command also runs with that process's
+  environment, its cache included. A Mill command brings its client's environment to the build
+  (`doc/run-on-host-internals.md`, "The command's lifetime and environment"). That holds for your
+  terminal's `sbt` and `./mill` too ("Cache poisoning stops at the workspace", below;
+  `doc/run-on-host.md`, "Under `mill`"). So the runner starts the server or daemon itself, inside
+  its own profile, before the first sbt or `mill` command of a build directory. Every command from
+  that directory attaches to that server or daemon:
   - the sbt client through the sockets under the runner's own directory;
   - the `mill` client through the one port that the runner observed the daemon listening on. The
     runner reads the port from `out/mill-daemon/socketPort` as a candidate, which the file never

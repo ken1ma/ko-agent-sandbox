@@ -285,7 +285,7 @@ Under `--audio=mic`, `ko-sandbox-entrypoint` starts PulseAudio before the agent,
 - `-n` skips the default script, and `--disallow-module-loading` applies once the script's
   modules are loaded. The script loads no D-Bus and no TCP module.
 - `PULSE_CONFIG_PATH`, `PULSE_STATE_PATH` and `PULSE_RUNTIME_PATH` point the daemon and every
-  client at three directories under the session's `/tmp`: `pulse-config`, `pulse-state` and
+  client at three directories under the relay's directory: `pulse-config`, `pulse-state` and
   `pulse-runtime`. So no `daemon.conf`, `client.conf` or state is read from or written to
   `~/.config/pulse`.
   - Three and not one, because `pa_get_state_dir` (`core-util.c`, read at `master` on
@@ -293,7 +293,7 @@ Under `--audio=mic`, `ko-sandbox-entrypoint` starts PulseAudio before the agent,
 
 The script's modules:
 
-- `module-pipe-source` on `/tmp/ko-agent-sandbox/mic/mic`, the default source.
+- `module-pipe-source` on `~/.local/state/ko-agent-sandbox/mic/mic`, the default source.
 - `module-null-sink`, the default sink, for Codex's speaker.
 - `module-loopback` from the pipe source to the null sink, with `adjust_time=0`: a permanent
   output that keeps the source running. A running pipe source reads its FIFO as bytes arrive.
@@ -328,7 +328,7 @@ The script's modules:
   - A client makes a cookie file where it finds none: `~/.config/pulse/cookie` by default,
     whatever `PULSE_CONFIG_PATH` says (measured with Debian 13's PulseAudio 17.0). So the launcher
     also sets `PULSE_COOKIE` to a path in `pulse-config`. The file that the clients make then lands
-    in the session's `/tmp`, and nothing checks its contents.
+    in the relay's directory, and nothing checks its contents.
 - No `module-suspend-on-idle`: a suspended source or sink would stop the loopback, and resuming
   either is a delay that the first syllables pay.
 
@@ -436,8 +436,8 @@ bound. The clipboard's `timeout 10 sh -c "cat > rsp"` fits a reply read whole, n
 
 ## The relay
 
-The channel is `/tmp/ko-agent-sandbox/mic/req`, which the relay's first exec makes, with
-the daemon's FIFO `mic` beside it. The clipboard relay reads its request and its reply each
+The channel is `~/.local/state/ko-agent-sandbox/mic/req`, which the relay's first exec makes,
+with the daemon's FIFO `mic` beside it. The clipboard relay reads its request and its reply each
 whole. A recording is a stream that runs until a stop, so this relay's forwarding is an exec that
 lasts the recording.
 

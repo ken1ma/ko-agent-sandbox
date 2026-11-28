@@ -112,7 +112,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths, StandardCopyOption}
 import java.time.{Instant, ZoneId, ZoneOffset}
 import java.time.format.DateTimeFormatter
-import agentsandbox.egress.{AgentEgressProxy, BrokeredCredential, CredentialGrammar, X509Helper}
+import agentsandbox.egress.{AgentEgressProxy, BrokeredCredential, CredentialBinding, CredentialGrammar, X509Helper}
 import agentsandbox.egress.LogHelper.sha256Hex
 
 import CommandLine.*
@@ -1374,10 +1374,11 @@ object AgentSandboxLauncher:
       s"--env=${AgentEgressProxy.LogFileVariable}=$containerLogFile",
     )
 
-  val AgentDocPath = "/etc/ko-agent-sandbox/AGENTS.md"
+  /** Where the image's entrypoint reads the session's section of the agent instructions (ko-sandbox-entrypoint). */
+  val SessionDocPath = "/etc/ko-agent-sandbox/AGENTS-SESSION.md"
 
   /**
-   * The files that the launcher mounts over the sandbox image's own.
+   * The files that the launcher mounts into the sandbox, over the image's own or beside them.
    * - The bundle replaces the image's bundle.
    * - The variables cover programs with a trust store of their own (certifi, Node's roots).
    * - The JDK files cover the JVM, which reads neither.
@@ -1390,7 +1391,7 @@ object AgentSandboxLauncher:
     caBundle: Path,
     caCertificate: Path,
     jdkFiles: Vector[(Path, String)],
-    agentDoc: Path,
+    sessionDoc: Path,
     selinuxEnforcing: Boolean,
   ): Vector[String] =
     val sandboxCaBundle = "/etc/ssl/certs/ca-certificates.crt"
@@ -1399,7 +1400,7 @@ object AgentSandboxLauncher:
       fileBind(caCertificate, SandboxEgressProxyCaPath, "ro", selinuxEnforcing),
     ) ++ CaBundleVariables.map(name => s"--env=$name=$sandboxCaBundle")
       ++ jdkFiles.map((file, at) => fileBind(file, at, "ro", selinuxEnforcing))
-      :+ fileBind(agentDoc, AgentDocPath, "ro", selinuxEnforcing)
+      :+ fileBind(sessionDoc, SessionDocPath, "ro", selinuxEnforcing)
 
   /**
    * The workspace's `--volume` value, which is never relabeled.
@@ -1771,8 +1772,8 @@ object AgentSandboxLauncher:
         finally timings.since("found the workspace's sbt builds", started)
     val sandboxFiles = timings.timed("prepared the run's files"):
       prepareRunFiles(
-        parsed, settings, workspace, images, rules, names, git, tlsDir, runFiles, logDir, runLogs, hostLogFile,
-        awaitNetworks, os,
+        parsed, settings, effectiveSettings, workspace, images, rules, names, git, tlsDir, runFiles, logDir, runLogs,
+        hostLogFile, awaitNetworks, os,
       )
 
     // The proxy starts beside the start prompt, and the launch joins it just before the sandbox's create, the first
@@ -1905,6 +1906,41 @@ object AgentSandboxLauncher:
       Option.when(parsed.claudePlugins.nonEmpty)(ClaudePlugins.OptionName),
       Option.when(parsed.cacheOverlays.nonEmpty)(CacheOverlay.OptionName),
     ).flatten
+
+  /** The `--workspace` settings in force, spelled as the option's value: `live,bpf`, `read-only,fuse`. */
+  final val WorkspaceVariable = "KO_AGENT_SANDBOX_WORKSPACE"
+
+  /** What the launch does to git in the session: `read-only`, where the main worktree's gitdir is mounted read-only;
+    * `unavailable`, where the sandbox does not have the gitdir; `available`, where neither limit applies. `available`
+    * says nothing more: git writes what the workspace mode lets it write, and the workspace may hold no repository. */
+  final val GitVariable = "KO_AGENT_SANDBOX_GIT"
+
+  /** The `--egress-cred` bindings, one per line as the option spells them, without their values. The launcher sets
+    * the variable only when the launch has a binding. */
+  final val EgressCredVariable = "KO_AGENT_SANDBOX_EGRESS_CRED"
+
+  /** The host's platform: `linux`, `macos` or `windows`. */
+  final val HostOsVariable = "KO_AGENT_SANDBOX_HOST_OS"
+
+  /** The facts that the "What this session may do" section states in words (LaunchMessages.appendedSection), as
+    * variables: a script cannot read a fact out of the section's text. */
+  def sessionFactArguments(
+    workspace: WorkspaceSettings,
+    gitReadOnly: Boolean,
+    gitUnavailable: Boolean,
+    brokered: Vector[CredentialBinding],
+    os: Os,
+  ): Vector[String] =
+    val git = if gitReadOnly then "read-only" else if gitUnavailable then "unavailable" else "available"
+    val hostOs = os match
+      case Os.Linux   => "linux"
+      case Os.Mac     => "macos"
+      case Os.Windows => "windows"
+    Vector(
+      s"--env=$WorkspaceVariable=${workspace.spelled}",
+      s"--env=$GitVariable=$git",
+      s"--env=$HostOsVariable=$hostOs",
+    ) ++ Option.when(brokered.nonEmpty)(s"--env=$EgressCredVariable=${brokered.map(_.spelled).mkString("\n")}")
 
   /** The `podman create` arguments of a nesting mode: the profile for `none`, and the loosenings for `same-uid`.
     * NestingVariable says what each mode allows, and why the variable is set for `none` too. */
@@ -2374,8 +2410,6 @@ object AgentSandboxLauncher:
     // unreachable preset, not only the launch that missed the cache.
     // - stampedEntry gives back exactly what was cached, with the trailing newline removed, so a hit and a miss yield
     //   one string.
-    // - The hosts text is hashed into the agent instructions' stamp. Two spellings of the same ruleset would make every
-    //   launch after a re-resolve rewrite the shared agents.md for nothing (FileHelper.writeWithMode).
     val cachedRuleset =
       (stampedEntry(resolvedHostsFile, rulesetStamp).filter(_.nonEmpty),
         stampedEntry(resolvedWarningsFile, rulesetStamp))
@@ -2464,6 +2498,9 @@ object AgentSandboxLauncher:
   private def prepareRunFiles(
     parsed: ParsedCommandLine,
     settings: LaunchSettings,
+    // The workspace settings in force, which differ from the parsed ones where the probe left a read-only session
+    // without a policy (effectiveSettings).
+    workspaceSettings: WorkspaceSettings,
     workspace: LaunchWorkspace,
     images: LaunchImages,
     rules: LaunchRules,
@@ -2481,7 +2518,7 @@ object AgentSandboxLauncher:
     import settings.{image, runOnHost}
     import workspace.{claudePlugins, mountPath, workspaceId, workspaceSlug, selinuxEnforcing}
     import images.{imageEnv, imageId, proxyImageId}
-    import rules.{inspectedHosts, presets, ruleFiles, rulesetCacheDir, rulesetText, sessionCredentials}
+    import rules.{inspectedHosts, presets, ruleFiles, rulesetText, sessionCredentials}
     import names.{egressNetwork, proxyContainer, sandboxNetwork}
     import git.gitInstruction
     // -----------------------------------------------------------------------
@@ -2501,17 +2538,6 @@ object AgentSandboxLauncher:
     //   (FileHelper.rewriteStampedCache).
     val imageBundleFile = tlsDir.resolve("image-ca-bundle.crt")
     val imageBundleStampFile = tlsDir.resolve("image-ca-bundle.stamp")
-
-    // The session-specific instructions point to the ruleset environment variable rather than embed the host list in
-    // every prompt. The launch reads the image's file, appends the session's instructions, and mounts the result over
-    // the image's file. All installed agents' instruction files link to this path, so one mount reaches all of them.
-    // LaunchMessages.agentDocumentStamp keys the cached assembly.
-    val agentDocFile = rulesetCacheDir.resolve("agents.md")
-    val agentDocStampFile = rulesetCacheDir.resolve("agents.stamp")
-    // The profile and preset need no stamp input of their own, because the resolved text's first line names both.
-    val agentDocStamp = agentDocumentStamp(
-      imageId, parsed.workspaceSettings.spelled, rulesetText, runOnHost, gitInstruction, parsed.credentialBindings,
-    )
 
     withFileLock(tlsDir.resolve(".lock")):
       // Which of this workspace's runs a container still names, for every pruning decision that this launch makes.
@@ -2563,17 +2589,11 @@ object AgentSandboxLauncher:
         // set entirely. The launch re-reads the image's bundle when the image changes, and the stamp records the image
         // (imageId comes from the sandbox image's inspect).
         //
-        // The image's files from which both caches below are made. The launch reads both files in one run of the image
-        // when both caches are stale, as after a rebuild.
         val bundleStale =
           readIfPresent(imageBundleFile).forall(_.isEmpty) || firstLine(imageBundleStampFile) != imageId
-        val agentDocStale =
-          readIfPresent(agentDocFile).forall(_.isEmpty) || firstLine(agentDocStampFile) != agentDocStamp
         val imageBundlePath = "/etc/ssl/certs/ca-certificates.crt"
-        val (imageFiles, imageFilesMissing) = readImageFiles(
-          podman, imageId,
-          Vector(imageBundlePath).filter(_ => bundleStale) ++ Vector(AgentDocPath).filter(_ => agentDocStale),
-        )
+        val (imageFiles, imageFilesMissing) =
+          readImageFiles(podman, imageId, Vector(imageBundlePath).filter(_ => bundleStale))
 
         if bundleStale then
           val imageBundle = imageFiles.get(imageBundlePath).filter(_.nonEmpty)
@@ -2589,21 +2609,21 @@ object AgentSandboxLauncher:
         val jdkFileMounts =
           jdkMounts(podman, imageId, imageEnv, tlsDir, runFiles, ca.certificate, EgressProxyHost, EgressProxyPort)
 
-        if agentDocStale then
-          val imageDoc = imageFiles.get(AgentDocPath).filter(_.nonEmpty)
-            .getOrElse(fail(s"error: could not read the agent instructions out of $image\n$imageFilesMissing"))
-          rewriteStampedCache(agentDocStampFile, agentDocStamp):
-            writeReadable(
-              agentDocFile,
-              String(imageDoc, StandardCharsets.UTF_8).stripLineEnd
-                + appendedSection(
-                  mountPath, workspaceMode, rulesetText, runOnHost, os == Os.Mac, gitInstruction,
-                  parsed.credentialBindings,
-                  backend = parsed.workspaceSettings.backend,
-                  unixSocket = parsed.workspaceSettings.unixSocket,
-                  windowsShare = os == Os.Windows,
-                ),
-            )
+        // The session's instructions point to the ruleset environment variable rather than embed the host list in
+        // every prompt. The image's entrypoint writes the file that every installed agent's instruction file links to:
+        // the image's own text, then this section (ko-sandbox-entrypoint).
+        // - The section begins with one empty line, which separates it from the image's text.
+        val sessionDocFile = runFiles.resolve("agents-session.md")
+        writeReadable(
+          sessionDocFile,
+          appendedSection(
+            mountPath, workspaceMode, rulesetText, runOnHost, os == Os.Mac, gitInstruction,
+            parsed.credentialBindings,
+            backend = workspaceSettings.backend,
+            unixSocket = workspaceSettings.unixSocket,
+            windowsShare = os == Os.Windows,
+          ).stripPrefix("\n"),
+        )
 
         // This run's copies, made while the lock still holds, so no concurrent launch's rewrite can happen between a
         // staleness check above and a copy below.
@@ -2644,7 +2664,7 @@ object AgentSandboxLauncher:
 
         val preparedSandboxFiles = sandboxFileArgs(
           carried(bundleFile), carried(caCertFile),
-          jdkFileMounts.map((file, at) => (carried(file), at)), carried(agentDocFile),
+          jdkFileMounts.map((file, at) => (carried(file), at)), carried(sessionDocFile),
           selinuxEnforcing,
         )
           ++ ClaudePlugins.mountArgs(marketplaceRoot, pluginDropIn, claudePlugins, selinuxEnforcing)
@@ -2889,6 +2909,10 @@ object AgentSandboxLauncher:
       s"--env=KO_AGENT_SANDBOX_FILE_RULES=${sessionRuleLines.map(_.text).mkString("\n")}",
     ).toVector
 
+    // The settings are the mount's, which the container's label also carries, never the parsed ones.
+    val sessionFacts =
+      sessionFactArguments(mount.settings, mountedGitdir.nonEmpty, git.noGit.nonEmpty, parsed.credentialBindings, os)
+
     // The launch prints the nesting line in every session to which a nesting loosening applies, because the weaker
     // boundary must never be the silent one.
     if nesting != "none" then System.err.println(nestingLine(nesting, settings.options.from("--nesting", os)))
@@ -2981,7 +3005,8 @@ object AgentSandboxLauncher:
 
       // Do not inherit the host's proxy variables, because egressArgs passes the sandbox's own explicitly.
       "--http-proxy=false",
-    ) ++ nestedArgs ++ clipboardArgs ++ micArgs ++ runOnHostArgs ++ egressArgs ++ fileRuleArgs ++ Vector(
+    ) ++ nestedArgs ++ clipboardArgs ++ micArgs ++ runOnHostArgs ++ egressArgs ++ fileRuleArgs ++ sessionFacts
+      ++ Vector(
 
       // The host's zone, because the JVM resolves the zone on every platform that the launcher runs on. The image
       // ships tzdata, and nothing else sets a zone. Without this variable, a commit made in the sandbox carries +0000,

@@ -18,7 +18,7 @@ import Podman.{ExecWithInput, quoteFreeSh, serveWhileRunning}
 object ClipboardRelay:
 
   /**
-   * The directory of two FIFOs under the sandbox's /tmp. The relay's first exec makes both FIFOs, so a
+   * The directory of the channel's two FIFOs in the sandbox. The relay's first exec makes both FIFOs, so a
    * session without a relay has neither and the shim fails at once.
    *
    * - The shim opens `req` once per request and writes one line: `types`, `get image/png`, or
@@ -35,7 +35,7 @@ object ClipboardRelay:
    * - The response writer is bounded from inside the sandbox, because the host may have no `timeout`.
    *   A shim that gave up waiting therefore cannot hold the relay on a FIFO that nobody reads.
    */
-  val SandboxDir = "/tmp/ko-agent-sandbox/clipboard"
+  val SandboxDir = s"${SandboxWorkspace.SessionStateDir}/clipboard"
 
   /**
    * The most that the host reads of one exec's stream, lines and bodies together.

@@ -867,14 +867,16 @@ RUN --mount=type=bind,target=/mnt/context \
     #
     # Environment documentation for the agents
     #
-    # AGENTS-SANDBOX.md tells the running agent what this container is. The image ships the file as AGENTS.md, the
-    # target of every link below. The launcher mounts a copy over AGENTS.md, with the session's permissions and the
-    # ruleset lookup instructions appended.
+    # AGENTS-SANDBOX.md tells the running agent what this container is. Every link below names AGENTS.md, which
+    # links on to the file that ko-sandbox-entrypoint writes at each start: AGENTS-SANDBOX.md, then AGENTS-SESSION.md,
+    # which the launcher mounts with the session's permissions and the ruleset lookup instructions.
+    # - AGENTS.md stays the name that the agents' links hold, because a volume keeps the links it was seeded with.
+    # - The entrypoint writes under nonroot's home, the place it can write on a read-only root.
     # Without the file, an agent reads `Read-only file system` as breakage, or writes deliverables somewhere that
     # is discarded on exit.
     #
     #   claude    /etc/claude-code/CLAUDE.md, the managed-policy location: it loads first, a project cannot
-    #             exclude it, and it is read-only like the managed settings
+    #             exclude it. The link is read-only like the managed settings; the file it reaches is not
     #   codex     ~/.codex/AGENTS.md
     #   agy       ~/.gemini/GEMINI.md
     #   kiro-cli  ~/.kiro/steering/AGENTS.md
@@ -886,7 +888,8 @@ RUN --mount=type=bind,target=/mnt/context \
     #
     # The links are symlinks, not copies: the entrypoint never touches a seeded directory again, and this text must
     # change with the image. The links are absolute, because a relative link would have to climb out of the volume.
-    install -m 0644 AGENTS-SANDBOX.md /etc/ko-agent-sandbox/AGENTS.md; \
+    install -m 0644 AGENTS-SANDBOX.md /etc/ko-agent-sandbox/AGENTS-SANDBOX.md; \
+    ln -s /home/nonroot/.local/state/ko-agent-sandbox/AGENTS.md /etc/ko-agent-sandbox/AGENTS.md; \
     ln -s /etc/ko-agent-sandbox/AGENTS.md /etc/claude-code/CLAUDE.md; \
     ln -s /etc/ko-agent-sandbox/AGENTS.md $KO_SANDBOX_VOLUME_SEED/codex/AGENTS.md; \
     ln -s /etc/ko-agent-sandbox/AGENTS.md $KO_SANDBOX_VOLUME_SEED/antigravity/GEMINI.md; \

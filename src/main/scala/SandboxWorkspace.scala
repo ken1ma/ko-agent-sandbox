@@ -111,6 +111,13 @@ object SandboxWorkspace:
     * there. */
   val ContainerHome = "/home/nonroot"
 
+  /** Where a session keeps what lasts as long as its container: the agents' instruction file, which the entrypoint
+    * writes, and the directories of the run-on-host, clipboard and microphone relays.
+    * - The home is the container's own, so concurrent launches do not share the directory.
+    * - The directory is not under `/tmp`, which an agent clears as scratch space. A relay's reader blocks for good
+    *   on a request FIFO that was removed (ClipboardRelayTest's header). */
+  val SessionStateDir = s"$ContainerHome/.local/state/ko-agent-sandbox"
+
   private def normalizedAndCanonical(path: Path): Seq[Path] =
     val normalized = path.normalize()
     try Seq(normalized, normalized.toRealPath()).distinct

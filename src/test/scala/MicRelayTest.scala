@@ -11,7 +11,7 @@
 
 package agentsandbox.launcher
 
-import java.nio.file.{Files, Path, Paths}
+import java.nio.file.{Files, NoSuchFileException, Path, Paths}
 import java.nio.file.attribute.PosixFilePermissions
 
 import scala.jdk.CollectionConverters.*
@@ -275,10 +275,16 @@ class MicRelayTest extends munit.FunSuite:
       )
     assert(!lines.contains("silent"))
     // The probe keeps a count, never the audio: no file of the job's holds a period.
-    val kept = Using.resource(Files.list(harness.status.resolveSibling("job")))(
-      _.iterator().asScala.filter(Files.isRegularFile(_)).toVector,
+    // The relay is still running and removes its own files, such as `listening`, between the listing and the
+    // read: a file that is gone holds no audio.
+    val kept = Using.resource(Files.list(harness.status.resolveSibling("job"))): files =>
+      files.iterator().asScala.toVector.flatMap: file =>
+        try Option.when(Files.isRegularFile(file))(file -> Files.size(file))
+        catch case _: NoSuchFileException => None
+    assert(
+      kept.forall((_, size) => size < PeriodBytes),
+      kept.map((file, size) => s"$file $size").mkString("\n"),
     )
-    assert(kept.forall(Files.size(_) < PeriodBytes), kept.map(file => s"$file ${Files.size(file)}").mkString("\n"))
 
   bothRelays(
     "a probe whose first moment is exact silence warns and keeps the recorder",

@@ -532,8 +532,8 @@ object LauncherState:
 
   /**
    * Per workspace, stamped copies of --print-ruleset dry runs. The copies are a cache and never an authority, because
-   * the proxy re-resolves the ruleset at every startup. The assembled agent instructions and the image's `absent`
-   * answers about mount paths lie beside the copies (AgentSandboxLauncher.mountPathProbeStamp).
+   * the proxy re-resolves the ruleset at every startup. The image's `absent` answers about mount paths lie beside the
+   * copies (AgentSandboxLauncher.mountPathProbeStamp).
    */
   def rulesetStateRoot(os: Os): Path = stateRoot(os).resolve("ruleset")
 

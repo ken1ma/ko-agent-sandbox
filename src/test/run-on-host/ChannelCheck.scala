@@ -108,15 +108,16 @@ class ChannelGroups(run: CheckRun, emitted: Map[String, Emitted]):
     run.cleanup.add("end what the rows started")(run.endUnclaimed(
       run.leftovers(sbtDirectories, millWorkspaces).flatMap(_._2)))
     // Each group's runner has a channel of its own, with a rewritten shim and stub, since the shim and the runner
-    // spell the channel's directory as one constant. The sbt group's runner keeps the constant and the real shim.
+    // spell the channel's directory as one constant. The constant is under the container user's home, which this
+    // host does not have, so no group keeps it.
     val groups = Vector("sbt" -> ((rows: GroupRows) => { rows.sbtRows(); rows.twoLaunches() })) ++
       millTargets.map(target => target.target.id -> ((rows: GroupRows) => rows.millRows(target))) ++
       gradleTargets.map(target => target.target.id -> ((rows: GroupRows) => rows.gradleRows(target)))
     run.inParallel(
       groups.map: (name, rows) =>
         name -> ((part: CheckRun) =>
-          val channel = Channel(part, name, if name == "sbt" then Channel.Directory else Channel.privateDirectory(),
-            if name == "sbt" then sbtDirectories else Seq.empty)
+          val channel =
+            Channel(part, name, Channel.privateDirectory(), if name == "sbt" then sbtDirectories else Seq.empty)
           try
             if !channel.start() then part.fail(s"channel: the $name group's runner starts",
               s"the runner made no FIFOs: ${channel.lastLogLine}")
@@ -125,11 +126,12 @@ class ChannelGroups(run: CheckRun, emitted: Map[String, Emitted]):
       groups.size,
     )
     // The channel's ends check that everything is gone, so they run alone, with a runner of their own.
-    val ends = Channel(run, "ends", Channel.Directory, sbtDirectories)
+    val ends = Channel(run, "ends", Channel.privateDirectory(), sbtDirectories)
     if !ends.start() then run.fail("channel: the ends' runner starts", s"the runner made no FIFOs: ${ends.lastLogLine}")
     else GroupRows(run, emitted, ends).endRows()
     ends.close()
-    GroupRows(run, emitted, Channel(run, "planted", Channel.Directory, sbtDirectories)).plantedRows()
+    GroupRows(run, emitted, Channel(run, "planted", Channel.privateDirectory(), sbtDirectories))
+      .plantedRows()
     run.transcript.step("after every row")
     run.checkNothingSurvives(sbtDirectories, millWorkspaces)
     if run.transcript.failed == 0 then 0 else 1
@@ -159,12 +161,10 @@ class Channel(run: CheckRun, val name: String, val directory: Path, sbtDirectori
   val tag: String = s"run-on-host-${ProcessHandle.current.pid}-$name"
   val fixtureSleep: String = s"fixture[.]Main sleep $tag([[:space:]]|$$)"
   val shim: Path =
-    if directory == Channel.Directory then Channel.shimFile(run.worktree.root)
-    else
-      val rewritten = stubs / "shim"
-      Channel.executable(rewritten, Files.readString(Channel.shimFile(run.worktree.root))
-        .replace(s"\ndir=${Channel.Directory}\n", s"\ndir=$directory\n"))
-      rewritten
+    val rewritten = stubs / "shim"
+    Channel.executable(rewritten, Files.readString(Channel.shimFile(run.worktree.root))
+      .replace(s"\ndir=${Channel.Directory}\n", s"\ndir=$directory\n"))
+    rewritten
   private var runner: Option[Process] = None
   var session: Option[Path] = None
 
@@ -179,14 +179,12 @@ class Channel(run: CheckRun, val name: String, val directory: Path, sbtDirectori
   Channel.executable(podman, podmanScript)
   run.cleanup.add(s"end the $name runner and its execs")(close())
 
-  /** The stub podman. Off the constant directory, it rewrites the directory in each script that it execs. Each exec's
-    * start is the C locale's, as the check reads it. */
+  /** The stub podman. It rewrites the constant directory in each script that it execs. Each exec's start is the C
+    * locale's, as the check reads it. */
   private def podmanScript: String =
     val exec =
-      if directory == Channel.Directory then s"""shift 4; PATH="$sandboxBin:$$PATH" exec "$$@" ;;"""
-      else
-        s"""script=$$(printf '%s' "$$7" | sed 's|${Channel.Directory}|$directory|g')
-           |        PATH="$sandboxBin:$$PATH" exec sh -c "$$script" ;;""".stripMargin
+      s"""script=$$(printf '%s' "$$7" | sed 's|${Channel.Directory}|$directory|g')
+         |        PATH="$sandboxBin:$$PATH" exec sh -c "$$script" ;;""".stripMargin
     s"""#!/bin/sh
        |case "$$1 $$2" in
        |    "exec -i")
@@ -337,7 +335,7 @@ class Channel(run: CheckRun, val name: String, val directory: Path, sbtDirectori
 
 object Channel:
   /** The channel's directory that the shim and the runner both spell. */
-  val Directory: Path = Path.of("/tmp/ko-agent-sandbox/run-on-host")
+  val Directory: Path = Path.of("/home/nonroot/.local/state/ko-agent-sandbox/run-on-host")
 
   def shimFile(root: Path): Path = root / "container" / "ko-agent-sandbox" / "ko-sandbox-run-on-host"
 

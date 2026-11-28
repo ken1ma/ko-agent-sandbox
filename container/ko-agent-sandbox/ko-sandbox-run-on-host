@@ -18,7 +18,7 @@ shift
 case "$program" in sbt|mill|gradle|mvn) ;; *) usage ;; esac
 
 # The launcher's runner creates "$dir/req".
-dir=/tmp/ko-agent-sandbox/run-on-host
+dir=/home/nonroot/.local/state/ko-agent-sandbox/run-on-host
 # Seconds for startup through opening both streams, and separately for the exit-status read.
 bound=30
 if [ -n "${KO_AGENT_SANDBOX_RUN_ON_HOST:-}" ]; then

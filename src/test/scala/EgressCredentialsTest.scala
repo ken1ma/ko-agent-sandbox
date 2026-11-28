@@ -225,7 +225,6 @@ class EgressCredentialsTest extends munit.FunSuite:
     val said = proxyCredentialArgs(credentials) ++ placeholderArgs(credentials)
       ++ EgressCredentials.bannerLines(credentials)
       :+ brokeredParagraph(credentials.map(_.binding))
-      :+ agentDocumentStamp("image", "live", "ruleset", brokered = credentials.map(_.binding))
     for line <- said do assert(!line.contains(ghValue), line)
     assertEquals(proxyCredentialArgs(credentials), Vector("--interactive", "--env=EGRESS_CREDS=stdin"))
     assertEquals(proxyCredentialArgs(Vector.empty), Vector.empty)
@@ -254,17 +253,6 @@ class EgressCredentialsTest extends munit.FunSuite:
         s"brokered credential: ${on}GH_TOKEN$off -> ${on}api.github.com$off (Authorization), " +
           s"placeholder ghp_${"P" * 36}",
       ),
-    )
-    // The placeholder changes at each launch. The instructions are cached by their stamp, so they name the
-    // binding alone.
-    val other = credentials.map(_.copy(placeholder = "ghp_" + "Q" * 36))
-    assertEquals(
-      agentDocumentStamp("image", "live", "ruleset", brokered = other.map(_.binding)),
-      agentDocumentStamp("image", "live", "ruleset", brokered = credentials.map(_.binding)),
-    )
-    assertNotEquals(
-      agentDocumentStamp("image", "live", "ruleset", brokered = credentials.map(_.binding)),
-      agentDocumentStamp("image", "live", "ruleset"),
     )
     assert(brokeredParagraph(credentials.map(_.binding)).contains("`GH_TOKEN` (api.github.com, Authorization)"))
     assertEquals(brokeredParagraph(Vector.empty), "")

@@ -3,6 +3,7 @@
 // - the confinement without which a session does not start;
 // - what the entrypoint seeds into a persistent volume that is fresh, that predates an agent, or that
 //   two sessions open at once;
+// - the agents' instruction file that the entrypoint writes from the image's text and the session's section;
 // - the trust entry that the entrypoint records for the workspace, which is the working directory, in
 //   each agent's own file.
 
@@ -27,11 +28,19 @@ class SandboxEntrypointTest extends munit.FunSuite:
     try ProcessBuilder("jq", "--version").redirectErrorStream(true).start().waitFor() == 0
     catch case _: java.io.IOException => false
 
+  /** Every directory that the suite makes lies under this one, which the suite deletes when it ends: in a session,
+    * the suite's temporary directory is `/tmp`, which is RAM. */
+  private lazy val suiteRoot: Path = Files.createTempDirectory("ko-sandbox-entrypoint")
+
+  private def temporaryDirectory(name: String): Path = Files.createTempDirectory(suiteRoot, name)
+
+  override def afterAll(): Unit = FileHelper.deleteRecursively(suiteRoot)
+
   private def fixture(): (Path, Path) =
     // `mv -T` is GNU coreutils' and `jq` is the image's: the script runs only in the Debian image,
     // and this suite runs only there too.
     assume(Files.isExecutable(sh) && gnuMv && jq, "runs the entrypoint under /bin/sh with GNU mv and jq")
-    val root = Files.createTempDirectory("ko-sandbox-entrypoint")
+    val root = temporaryDirectory("fixture")
     val seed = Files.createDirectories(root.resolve("seed"))
     Vector("claude", "codex", "antigravity", "kiro", "copilot", "opencode").foreach: agent =>
       Files.createDirectory(seed.resolve(agent))
@@ -71,6 +80,7 @@ class SandboxEntrypointTest extends munit.FunSuite:
     builder.environment.put("KO_SANDBOX_VOLUME_SEED", seed.toString)
     builder.environment.put("HOME", home.toString)
     builder.environment.put("KO_SANDBOX_PROC", proc.toString)
+    builder.environment.put("KO_SANDBOX_AGENT_DOCS", agentDocs(home, session = None).toString)
     nesting.fold(builder.environment.remove("KO_AGENT_SANDBOX_NESTING"))(
       builder.environment.put("KO_AGENT_SANDBOX_NESTING", _),
     )
@@ -96,7 +106,7 @@ class SandboxEntrypointTest extends munit.FunSuite:
     pressure: Option[String] = None,
     status: Map[String, String] = ConfinedStatus,
   ): Path =
-    val root = Files.createTempDirectory("ko-sandbox-entrypoint-proc")
+    val root = temporaryDirectory("proc")
     Files.createDirectory(root.resolve("self"))
     Files.writeString(
       root.resolve("self").resolve("status"),
@@ -125,7 +135,7 @@ class SandboxEntrypointTest extends munit.FunSuite:
 
   /** A `df` that answers with the given free kB, on a PATH entry to put before the real one. */
   private def fakeDf(availableKb: Long): Path =
-    val dir = Files.createTempDirectory("ko-sandbox-entrypoint-bin")
+    val dir = temporaryDirectory("bin")
     val df = dir.resolve("df")
     Files.writeString(
       df,
@@ -139,7 +149,7 @@ class SandboxEntrypointTest extends munit.FunSuite:
     * podman's default (a user namespace created), on a PATH entry before the real one. The real
     * `unshare` answers for the machine that this suite runs on, not for the fixture's session. */
   private def fakeUnshare(refused: Boolean): Path =
-    val dir = Files.createTempDirectory("ko-sandbox-entrypoint-unshare")
+    val dir = temporaryDirectory("unshare")
     val unshare = dir.resolve("unshare")
     Files.writeString(
       unshare,
@@ -156,10 +166,21 @@ class SandboxEntrypointTest extends munit.FunSuite:
   private def run(seed: Path, home: Path, workspace: Path = Workspace): (Int, String) =
     finish(start(seed, home, workspace = workspace))
 
+  /** The image's directory of agent instructions: its text, its link to the file under `linkedHome` that the
+    * entrypoint writes, and the session's section where a launch mounts one. A container run by hand has none. */
+  private def agentDocs(linkedHome: Path, session: Option[String]): Path =
+    val dir = temporaryDirectory("docs")
+    Files.writeString(dir.resolve("AGENTS-SANDBOX.md"), "# Sandbox environment\n\nThe image's text.\n")
+    Files.createSymbolicLink(dir.resolve("AGENTS.md"), instructions(linkedHome))
+    session.foreach(Files.writeString(dir.resolve("AGENTS-SESSION.md"), _))
+    dir
+
+  private def instructions(home: Path): Path = home.resolve(".local/state/ko-agent-sandbox/AGENTS.md")
+
   /** A workspace root with a name that every agent's file must quote: a space, and for Codex a
     * double quote and a backslash, the two characters that a TOML basic string escapes. */
   private lazy val Workspace: Path =
-    Files.createDirectories(Files.createTempDirectory("ko-sandbox-entrypoint-workspace").resolve("my \"app\" \\ src"))
+    Files.createDirectories(temporaryDirectory("workspace").resolve("my \"app\" \\ src"))
 
   /** Canonicalizes every JSON file that the suite reads with jq, after `filter`: keys sorted, no
     * whitespace. */
@@ -204,6 +225,36 @@ class SandboxEntrypointTest extends munit.FunSuite:
     assert(Files.isSymbolicLink(volume.resolve("copilot").resolve("copilot-instructions.md")))
     assert(Files.isSymbolicLink(volume.resolve("opencode").resolve("config").resolve("AGENTS.md")))
 
+  test("the agents' instruction file is the image's text, then the session's section where the launcher mounts one"):
+    val (seed, home) = fixture()
+    assertEquals(run(seed, home), (0, "a b c "))
+    assertEquals(Files.readString(instructions(home)), "# Sandbox environment\n\nThe image's text.\n")
+    // The launcher's section begins with one empty line (AgentSandboxLauncher, sessionDocFile). A second start in
+    // the same home replaces the file.
+    val docs = agentDocs(home, session = Some("\n# What this session may do\n\nThe launch's text.\n"))
+    val started = start(seed, home, environment = Map("KO_SANDBOX_AGENT_DOCS" -> docs.toString))
+    assertEquals(finish(started), (0, "a b c "))
+    val assembled = "# Sandbox environment\n\nThe image's text.\n\n# What this session may do\n\nThe launch's text.\n"
+    assertEquals(Files.readString(instructions(home)), assembled)
+    // The file is the one that the image's link names: a launch that forwards another HOME (--env=HOME=...) still
+    // writes where every agent's instruction file leads.
+    val imageHome = temporaryDirectory("image-home")
+    val linked = agentDocs(imageHome, session = Some("\n# What this session may do\n\nThe launch's text.\n"))
+    val forwarded = start(seed, home, environment = Map("KO_SANDBOX_AGENT_DOCS" -> linked.toString))
+    assertEquals(finish(forwarded), (0, "a b c "))
+    assertEquals(Files.readString(linked.resolve("AGENTS.md")), assembled)
+
+  test("an image without its instructions costs a warning, not the launch"):
+    val (seed, home) = fixture()
+    val empty = temporaryDirectory("no-docs")
+    val (status, output) = finish(start(seed, home, environment = Map("KO_SANDBOX_AGENT_DOCS" -> empty.toString)))
+    assertEquals(status, 0, output)
+    assertEquals(
+      output,
+      s"warning: could not write the file that $empty/AGENTS.md links to; " +
+        "the agents start without the sandbox's instructions\na b c ",
+    )
+
   test("a volume from an older image gets only the directories it lacks; the rest is untouched"):
     val (seed, home) = fixture()
     val volume = home.resolve("persistent-volume")
@@ -232,7 +283,7 @@ class SandboxEntrypointTest extends munit.FunSuite:
     val (seed, home) = fixture()
     val volume = home.resolve("persistent-volume")
     // Two workspaces, so the launches also race on a shared volume's files, not only on the seed.
-    val other = Files.createTempDirectory("ko-sandbox-entrypoint-other")
+    val other = temporaryDirectory("other")
     val results =
       (1 to 20).toVector.map(i => start(seed, home, workspace = if i % 2 == 0 then other else Workspace)).map(finish)
     results.foreach((status, output) => assertEquals(status, 0, output))
@@ -394,7 +445,7 @@ class SandboxEntrypointTest extends munit.FunSuite:
     Files.writeString(antigravity, """{"toolPermission":"always-proceed","trustedWorkspaces":["/Users/me/other"]}""")
     Files.createDirectories(copilot.getParent)
     Files.writeString(copilot, """{"trustedFolders":["/Users/me/zzz","/Users/me/other"]}""")
-    val simple = Files.createTempDirectory("ko-sandbox-entrypoint-simple")
+    val simple = temporaryDirectory("simple")
     val (status, output) = run(seed, home, simple)
     assertEquals(status, 0, output)
     val first = Vector(parsed(claude), Files.readString(codex), parsed(antigravity), parsed(copilot))
@@ -431,7 +482,7 @@ class SandboxEntrypointTest extends munit.FunSuite:
     val (seed, home) = fixture()
     val (_, codex, _, _) = trustFiles(home)
     Files.createDirectories(codex.getParent)
-    val simple = Files.createTempDirectory("ko-sandbox-entrypoint-simple")
+    val simple = temporaryDirectory("simple")
     // A literal-string key: a text search for the basic-string spelling would miss the key, and the
     // entrypoint would then define the key twice.
     Files.writeString(codex, s"[projects.'$simple']\ntrust_level = \"trusted\"\n")
@@ -493,7 +544,7 @@ class SandboxEntrypointTest extends munit.FunSuite:
         """{"trustedFolders":["/Users/me/other"],"firstLaunchAt":"2026-03-11T00:00:00.000Z",""" +
         """"appTipShown":true}""" + "\n",
     )
-    val simple = Files.createTempDirectory("ko-sandbox-entrypoint-simple")
+    val simple = temporaryDirectory("simple")
     val (status, output) = run(seed, home, simple)
     assertEquals(status, 0, output)
     assert(!output.contains("warning"), output)
@@ -535,8 +586,8 @@ class SandboxEntrypointTest extends munit.FunSuite:
   test("under --audio=mic the daemon starts from the image's script, the controller restarts only while it runs, " +
     "and the directories are private"):
     val (seed, home) = fixture()
-    val bin = Files.createTempDirectory("ko-sandbox-entrypoint-mic-bin")
-    val records = Files.createTempDirectory("ko-sandbox-entrypoint-mic-records")
+    val bin = temporaryDirectory("mic-bin")
+    val records = temporaryDirectory("mic-records")
     // The daemon runs for three seconds. The controller exits at once and records each run as a line.
     Files.writeString(
       bin.resolve("pulseaudio"),
@@ -547,7 +598,7 @@ class SandboxEntrypointTest extends munit.FunSuite:
       s"#!/bin/sh\necho \"$$*\" >> '${records.resolve("ko-sandbox-mic")}'\n",
     )
     for name <- Vector("pulseaudio", "ko-sandbox-mic") do bin.resolve(name).toFile.setExecutable(true)
-    val mic = Files.createTempDirectory("ko-sandbox-entrypoint-mic").resolve("mic")
+    val mic = temporaryDirectory("mic").resolve("mic")
     val environment = MicRelay.sandboxEnvironment(mic.toString).toMap
     val (status, output) = finish(start(seed, home, path = Some(bin), environment = environment))
     assertEquals(status, 0, output)
@@ -581,7 +632,7 @@ class SandboxEntrypointTest extends munit.FunSuite:
 
   test("without --audio=mic no audio program starts"):
     val (seed, home) = fixture()
-    val bin = Files.createTempDirectory("ko-sandbox-entrypoint-nomic-bin")
+    val bin = temporaryDirectory("nomic-bin")
     val started = bin.resolve("started")
     for name <- Vector("pulseaudio", "ko-sandbox-mic") do
       Files.writeString(bin.resolve(name), s"#!/bin/sh\necho $$0 >> '$started'\n")

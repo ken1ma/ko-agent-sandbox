@@ -5,7 +5,13 @@
 # 1. The script refuses a session whose container lacks its seccomp filter, no-new-privileges or exact capabilities. The
 #    script also refuses a --nesting=none session that can create a user namespace.
 #
-# 2. The script seeds ~/persistent-volume one agent directory at a time, only where the directory is absent.
+# 2. The script writes the agents' instruction file: the image's AGENTS-SANDBOX.md, then the session's section, which
+#    the launcher mounts as AGENTS-SESSION.md. Every agent's own instruction file links to the result (Containerfile,
+#    "Environment documentation for the agents").
+#    - A container run by hand has no section, and its agents read the image's text alone.
+#    - A failure costs the instructions, never the session, and the script says so.
+#
+# 3. The script seeds ~/persistent-volume one agent directory at a time, only where the directory is absent.
 #    - A fresh volume receives every seed. A volume that an older image created receives only the directories it
 #      lacks. A directory that exists is agent state, and the script never touches it.
 #    - Podman's own copy-up into an empty volume would cover only the first case.
@@ -13,7 +19,7 @@
 #      the whole seed. The loser's rename fails on the winner's directory, which is the outcome wanted, and the
 #      loser removes its staging directory.
 #
-# 3. The script writes each agent's trust entry for the workspace, keyed by the path the workspace is mounted at. That
+# 4. The script writes each agent's trust entry for the workspace, keyed by the path the workspace is mounted at. That
 #    path is the working directory, which the launcher sets to the workspace root's own path.
 #    - The script writes the entry per launch rather than seeding it: the entry is per workspace, a seeded directory
 #      is never touched again, and the volume may be shared (the launcher's --persistent-volume).
@@ -25,9 +31,9 @@
 #      the dialog returns once per session, on the first file edited in a language that Claude Code has a plugin
 #      for, since Claude Code records "No, not now" nowhere. A user who set the key to false keeps the dialog.
 #
-# 4. Under --audio=mic, the script starts the microphone's daemon and controller (described below).
+# 5. Under --audio=mic, the script starts the microphone's daemon and controller (described below).
 #
-# 5. The script reads the machine's health here rather than in the launcher: /proc/meminfo and /proc/pressure are the
+# 6. The script reads the machine's health here rather than in the launcher: /proc/meminfo and /proc/pressure are the
 #    VM's own, not the container's, and the same read serves a podman machine and a native Linux host.
 #    - A problem shows as a warning at the last moment the terminal still belongs to this script. The script holds
 #      the warning on screen, because the agent's TUI clears the screen.
@@ -71,6 +77,17 @@ if [ "${KO_AGENT_SANDBOX_NESTING-}" = none ] && unshare -U true 2>/dev/null; the
     } >&2
     exit 1
 fi
+
+# The tests substitute a fixture for the image's directory; nothing else sets it.
+docs=${KO_SANDBOX_AGENT_DOCS:-/etc/ko-agent-sandbox}
+# The file is the one that the image's link names, not a path under $HOME, which --env can forward.
+{
+    instructions=$(readlink "$docs/AGENTS.md") \
+        && mkdir -p "${instructions%/*}" \
+        && cat "$docs/AGENTS-SANDBOX.md" > "$instructions" \
+        && { [ ! -e "$docs/AGENTS-SESSION.md" ] || cat "$docs/AGENTS-SESSION.md" >> "$instructions"; }
+} 2>/dev/null || echo "warning: could not write the file that $docs/AGENTS.md links to;" \
+    "the agents start without the sandbox's instructions" >&2
 
 # Without $volume, the script seeds nothing. A session always has the directory: the image ships nonroot's, and the
 # launcher mounts the named volume over it. A missing directory therefore means a container run by hand, likely as

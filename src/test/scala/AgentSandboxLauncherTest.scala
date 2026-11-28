@@ -51,7 +51,7 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
         runFiles.resolve("sandbox-ca-bundle.crt"),
         runFiles.resolve("ca.crt"),
         Vector(runFiles.resolve("cacerts") -> "/opt/java/lib/security/cacerts"),
-        runFiles.resolve("agents.md"),
+        runFiles.resolve("agents-session.md"),
         selinuxEnforcing,
       ),
       JdkTrust.jdkPreparationCreateCommand("podman", "image", "egress-proxy", 3128, Vector("sh")),
@@ -2087,6 +2087,28 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     assert(millOnly.contains("Under mill a build's processes can bind listeners"), millOnly)
     Vector("sbt", "gradle", "mvn", "Operation not permitted").foreach: other =>
       assert(!millOnly.contains(other), millOnly)
+    // The section tells the agent to end the sbt server and the mill daemon before a reply ends, and names no
+    // shutdown for gradle, whose daemons are in a registry of the launch's own, or for mvn, which keeps none.
+    // - Each program has its own condition, since one build directory can hold both a server and a daemon.
+    // - The exception for a mill without a daemon covers mill's shutdown alone.
+    def flat(section: String): String = section.replace('\n', ' ')
+    def shutdown(program: String): String =
+      s"`ko-sandbox-run-on-host $program shutdown` if the reply ran `ko-sandbox-run-on-host $program` there"
+    val unlessDaemonless = ", unless mill's stderr said that it runs the build without a daemon."
+    assert(
+      flat(runOnHostSection).contains(
+        "Before you end a reply, and once its commands in a build directory have ended, run there " +
+          s"${shutdown("sbt")}, and ${shutdown("mill")}$unlessDaemonless " +
+          "Between replies the user runs their own `sbt` and `mill` in those directories.",
+      ),
+      runOnHostSection,
+    )
+    assert(flat(sbtOnly).contains(s"run there ${shutdown("sbt")}. Between replies the user runs their own `sbt` in"))
+    assert(!sbtOnly.contains("without a daemon"), sbtOnly)
+    assert(flat(millOnly).contains(s"run there ${shutdown("mill")}$unlessDaemonless Between replies"), millOnly)
+    Vector(Vector("gradle"), Vector("mvn"), Vector("gradle", "mvn")).foreach: programs =>
+      val section = appendedSection(Mount, "live", resolution, programs, backend = "fuse")
+      assert(!section.contains("shutdown"), section)
     // The example of several commands is quoted: the JVM client hands its arguments to sbt as one
     // command line, so `compile test` is a parse error and `'compile; test'` is two commands
     // (measured on sbt 2.0.7). The instruction also names the one build that the host profile cannot
@@ -2288,27 +2310,6 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
         assert(!Files.exists(asked), "a cached answer asked podman")
     finally FileHelper.deleteRecursively(dir)
 
-  test("the generated agent document cache varies with every input"):
-    def stamp(
-      imageId: String = "image-a",
-      workspaceMode: String = "live",
-      ruleset: String = "ruleset-a",
-      runOnHost: Vector[String] = Vector.empty,
-      git: Option[String] = None,
-    ) = agentDocumentStamp(imageId, workspaceMode, ruleset, runOnHost, git)
-
-    val variants = Vector(
-      stamp(),
-      stamp(imageId = "image-b"),
-      stamp(workspaceMode = "read-only"),
-      stamp(ruleset = "ruleset-b"),
-      stamp(runOnHost = Vector("sbt")),
-      stamp(runOnHost = Vector("sbt", "mill")),
-      stamp(git = Some("no git in this session")),
-      stamp(git = Some("read-only git in this session")),
-    )
-    assertEquals(variants.distinct.size, variants.size)
-
   test("option parsing: the first non-option ends launcher parsing, -- is an optional escape"):
     assertEquals(
       parseCommandLine(List("--workspace=read-only", "--egress=deny-all", "claude", "--workspace=live")),
@@ -2501,15 +2502,54 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     val interpolated = sources.flatMap("\"--env=\\$([A-Za-z]+)".r.findAllMatchIn(_).map(_.group(1))).toSet
     // `name` is upstreamProxyArgs's HTTPS_PROXY pass-through to the proxy container: a name with
     // no value, which no sandbox receives.
-    assertEquals(interpolated, Set("SessionStartVariable", "NestingVariable", "ClipboardVariable", "variable", "name"))
+    assertEquals(
+      interpolated,
+      Set(
+        "SessionStartVariable", "NestingVariable", "ClipboardVariable", "WorkspaceVariable", "GitVariable",
+        "HostOsVariable", "EgressCredVariable", "variable", "name",
+      ),
+    )
     Vector(
       SessionStartVariable, NestingVariable, ClipboardVariable, MicRelay.AudioVariable,
+      WorkspaceVariable, GitVariable, HostOsVariable, EgressCredVariable,
       "KO_AGENT_SANDBOX_EGRESS_RULESET", "KO_AGENT_SANDBOX_FILE_RULES",
     ).foreach: name =>
       assert(name.startsWith(RefusedForwardPrefix), name)
     // The variable holds the ruleset lines alone. The dry run's metadata after them describes the
     // workspace's rule file and stays with the terminal (EgressRules.rulesetLinesOf).
     assert(sources.exists(_.contains("\"--env=KO_AGENT_SANDBOX_EGRESS_RULESET=${rulesetLinesOf(")))
+    // The workspace variable holds the settings in force, which the container's label carries too
+    // (LaunchMount.settings), not the parsed ones: a read-only session that the BPF probe left without a policy
+    // runs under the FUSE backend.
+    assert(sources.exists(_.contains("sessionFactArguments(mount.settings, ")))
+
+  test("the session's facts reach the sandbox as variables, each as the section's text states it"):
+    val bpf = WorkspaceSettings("live", "bpf", unixSocket = true)
+    assertEquals(
+      sessionFactArguments(bpf, gitReadOnly = false, gitUnavailable = false, Vector.empty, Os.Mac),
+      Vector(
+        "--env=KO_AGENT_SANDBOX_WORKSPACE=live,bpf,unix-socket",
+        "--env=KO_AGENT_SANDBOX_GIT=available",
+        "--env=KO_AGENT_SANDBOX_HOST_OS=macos",
+      ),
+    )
+    val readOnly = WorkspaceSettings("read-only", "fuse", unixSocket = false)
+    val bindings = Vector("GH_TOKEN@api.github.com", "KEY@h.example/owner/?key").map: spelled =>
+      agentsandbox.egress.CredentialGrammar.parseBinding(spelled).fold(reason => fail(reason), identity)
+    // A linked worktree's gitdir is outside the workspace, and the read-only mount is what the session then has.
+    assertEquals(
+      sessionFactArguments(readOnly, gitReadOnly = true, gitUnavailable = true, bindings, Os.Windows),
+      Vector(
+        "--env=KO_AGENT_SANDBOX_WORKSPACE=read-only,fuse",
+        "--env=KO_AGENT_SANDBOX_GIT=read-only",
+        "--env=KO_AGENT_SANDBOX_HOST_OS=windows",
+        "--env=KO_AGENT_SANDBOX_EGRESS_CRED=GH_TOKEN@api.github.com:Authorization\nKEY@h.example/owner/?key",
+      ),
+    )
+    assertEquals(
+      sessionFactArguments(readOnly, gitReadOnly = false, gitUnavailable = true, Vector.empty, Os.Linux).slice(1, 3),
+      Vector("--env=KO_AGENT_SANDBOX_GIT=unavailable", "--env=KO_AGENT_SANDBOX_HOST_OS=linux"),
+    )
 
   test("--build and --self-test take --no-bpf once, anywhere among their operands, on the platforms with the backend"):
     assertEquals(noBpfOperand("--build", Nil, Os.Mac), Right(false))
