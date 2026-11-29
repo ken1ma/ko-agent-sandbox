@@ -4,15 +4,10 @@ FROM debian-coursier:${IMG_TAG_VER}
 # The environment that compiles native images: GraalVM, and the C compiler and zlib headers that native-image needs.
 # JAVA_HOME names debian-temurin's Temurin, so sbt runs on the same JDK as in every other image. Only native-image
 # runs on GraalVM, on the JDK that the GraalVM release bundles, so that JDK's version need not match Temurin's.
-# GRAALVM_ARCHIVE_VERSION is the version part of the release's archive names: the GraalVM release (25i5, 25
-# Innovation 5) and its JDK version.
-ARG GRAALVM_RELEASE=graal-25.5.5.0.3
-ARG GRAALVM_ARCHIVE_VERSION=25i5-25.0.5.0.3
-
-# Coursier cannot install this GraalVM release. Even its latest unpublished index stops at GraalVM Community 25.0.2,
-# so this command fails:
-#   cs java --jvm graalvm-community:25.0.5.0.3 --jvm-index \
-#     https://raw.githubusercontent.com/coursier/jvm-index/refs/heads/create-pull-request/patch/index.json
+# GRAALVM_ARCHIVE_VERSION is the version part of the release's archive names: the GraalVM release (25i6, 25
+# Innovation 6) and its JDK version.
+ARG GRAALVM_RELEASE=graal-25.6.5.1
+ARG GRAALVM_ARCHIVE_VERSION=25i6-25.0.5.1
 
 RUN set -euxo pipefail; \
     apt-get update; \
@@ -23,11 +18,11 @@ RUN set -euxo pipefail; \
     case "$(uname -m)" in \
         aarch64) \
             GRAALVM_ARCH=aarch64; \
-            GRAALVM_SHA256=41741c0650ae7564a78335f9e4fc353a902e6ff1d4140f2e4fabd1c55d5cce66 \
+            GRAALVM_SHA256=d8e6edf0009bb5d70c6a670eb030d36aa804795427306434c0f7f63c01435307 \
             ;; \
         x86_64) \
             GRAALVM_ARCH=x64; \
-            GRAALVM_SHA256=c6438dee6c3ade2220d40b7ccdcad24b512d30e233e61bb4fc70519522de34ef \
+            GRAALVM_SHA256=d792848db26f1602f0a5cf2cd9279d9a652d32ab450d891ce616c9ca67e359d0 \
             ;; \
         *) \
             echo "Unsupported architecture: $(uname -m)" >&2; \

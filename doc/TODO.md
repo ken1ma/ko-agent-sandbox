@@ -542,6 +542,27 @@ on Windows, podman 6.2.0).
   run, which the sweep removes like the run's networks, and check that podman still copies the
   image's home into it.
 
+## Rust 1.100 for ko-agent-fs: Cargo's build directory layout
+
+`ko-agent-fs/Containerfile` pins Rust 1.99.1, because Cargo 1.100 moves test executables from
+`target/<profile>/deps/` to `target/<profile>/build/<package>/<hash>/out/` (cargo #17354), and
+offers no setting that keeps the earlier layout. Bins and examples stay at their final paths.
+
+- [ ] Stop relying on where Cargo puts test executables, then move the pin to Rust 1.100.
+  - Both `tests/binary.rs` files find the binary at the test executable's `../../`. Under Cargo
+    1.100.1, all 11 of their tests that run by default fail with `NotFound`. One candidate: use
+    `env!("CARGO_BIN_EXE_<name>")` when that path exists, else the self-test's
+    `<dir>/deps/<test>` layout.
+  - `container/ko-agent-self-test/Containerfile` sorts the executables into `/suite/deps` by
+    matching `*/deps/*` in their paths. Under Cargo 1.100 no path matches, so `/suite/deps`
+    stays empty and the RUN's `test -n` check fails. Cargo's JSON `profile.test` field would
+    select the test executables instead.
+
+## Image sets
+
+- [ ] Implement `plan-image-sets.md`, so that a branch's jar builds, tests and launches its
+  own images beside the main worktree's.
+
 ## Deferred — executable agent configuration in the persistent volume
 
 - [ ] Carry out `plan-executable-agent-configuration.md` in its two phases:
@@ -584,6 +605,29 @@ SECURITY.md, "The supply chain", has npm's seven-day window and why uv gets none
     (SECURITY.md, "The audit line grammar").
   - `x-claude-code-prev-tool-durations` stays out: it is up to 4 KB of timing data.
   - The proxy would hold a list of a client's header names, which each release can change.
+
+## Deferred — Claude Code's Artifact tool
+
+- [ ] Reevaluate whether the image sets `CLAUDE_CODE_DISABLE_ARTIFACT=1` (`ENV` in
+  `container/ko-agent-sandbox/Containerfile`), so that the model cannot publish workspace content
+  to the account's claude.ai pages.
+  - The tool's instructions in claude 2.1.332 say "Claude may publish its own work without being
+    asked, because artifacts start private".
+  - claude 2.1.332 sent each artifact request to `api.anthropic.com` under `/api/frame/`: `POST`
+    `deploy/prepare` and `deploy/direct` to publish, `GET /api/frame/<id>` to read, `POST track`,
+    and `DELETE /api/frame/<id>` from `/artifacts`. The defaults grant every write there.
+  - The 2.1.332 binary reads the variable and an `enableArtifact` setting. Check that Claude Code's
+    documentation names the variable before setting it.
+  - The variable stops the model's tool, not a process in the session: such a process can still
+    write under `/api/frame/`.
+- [ ] Refuse writes under `/api/frame/` from any process only if the variable proves insufficient.
+  - A `deny` by path is ruled out (SECURITY.md, "Adding hosts, not patterns"). So the preset would
+    grant `read` at the root of `api.anthropic.com` and writes under the paths that
+    `ko-agent-egress-proxy/doc/preset/anthropic-evidence.md` records, as `preset/github` grants.
+  - Each Claude Code release can add a write path, which the list then refuses until a line names
+    it.
+  - The change revises `plan-login-brokering.md`'s "`api.anthropic.com` keeps its writes at the
+    root" and SECURITY.md's statements that model hosts grant every method at their root.
 
 ## Deferred — GREASE ECH on inspected hosts
 
@@ -959,8 +1003,8 @@ The build:
   exports and the resource includes that the command carries.
 - [ ] Build the binary with the GraalVM release that `container/debian-graalvm/Containerfile`
   pins: in that image on Linux, and from the release its `ARG` lines name on macOS and Windows.
-  - The command above installs GraalVM with `cs java`, but Coursier's JVM index stops at GraalVM
-    Community 25.0.2.
+  - The command above takes the newest GraalVM 25 in Coursier's JVM index. The index also lists
+    each release by its version, such as `graalvm-community:25.6.5.1` for `graal-25.6.5.1`.
 - [ ] Compute the bundle digests (`LauncherImages.bundledSourceId`) while `native-image` builds the
   binary, with build-time initialization. The binary then hashes nothing at launch, and
   `bundleSourceId` stays the one implementation. Check first that the bundled resources are

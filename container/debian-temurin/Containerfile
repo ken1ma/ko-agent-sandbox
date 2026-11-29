@@ -1,12 +1,12 @@
 # Debian 13 (trixie), which matches the distroless java25-debian13 runtime base.
-ARG DEBIAN_VERSION=13.7
+ARG DEBIAN_VERSION=13.8
 FROM docker.io/library/debian:${DEBIAN_VERSION}-slim
 
 # An exact Temurin build rather than a release prefix such as 25.0.5. The build cache keeps the install's layer while
 # this value is unchanged, and --update does not rebuild this image. So a prefix would take an extra release of the same
 # update, such as 25.0.4.1, only when the cache happened to miss, and machines with the same value could hold different
 # builds.
-ARG TEMURIN_VERSION=25.0.5.0.0+8
+ARG TEMURIN_VERSION=25.0.5.1.0+2
 
 # Podman 5.2.0+ (Buildah 1.37.0+) populates TARGETARCH.
 ARG TARGETARCH

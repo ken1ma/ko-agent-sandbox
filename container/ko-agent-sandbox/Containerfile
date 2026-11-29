@@ -106,7 +106,7 @@ RUN set -euxo pipefail; \
 
 FROM tools AS node
 
-ARG NODE_VERSION=26.13.0
+ARG NODE_VERSION=26.13.1
 
 RUN set -euxo pipefail; \
     case "$(uname -m)" in \
@@ -330,7 +330,7 @@ RUN set -euxo pipefail; \
 
 FROM tools AS uv
 
-ARG UV_VERSION=0.13.7
+ARG UV_VERSION=0.13.10
 
 RUN set -euxo pipefail; \
     UV_ASSET="uv-$(uname -m)-unknown-linux-gnu.tar.gz"; \
@@ -364,7 +364,7 @@ ARG IMG_TAG_VER
 LABEL org.opencontainers.image.base.name="debian-coursier:${IMG_TAG_VER}"
 
 ARG PYTHON_VERSION=3.15
-ARG WCWIDTH_VERSION=0.9.4
+ARG WCWIDTH_VERSION=0.9.5
 ARG GIT_FILTER_REPO_VERSION=2.47.0
 
 
