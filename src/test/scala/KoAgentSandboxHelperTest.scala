@@ -61,7 +61,9 @@ class KoAgentSandboxHelperTest extends munit.FunSuite:
         val (started, startOutput) = runSbt(build, marked, "--client", "show name")
         assertEquals(started, 0, startOutput)
         val (refused, output) = runSbt(build, Map.empty, "--client", "all dist slow")
-        assertEquals(refused, 1, output)
+        // Any failure, not exit 1 alone: the server ends while `slow` runs, and sbtn 2.1.0 leaves SIGPIPE at its
+        // default action, so a client write that reaches the closed connection ends the client with 141 (128 + 13).
+        assert(refused != 0, s"exit $refused\n$output")
         val refusal = "dist: your sbt command reached an sbt server that ko-agent-sandbox's run-on-host started"
         assert(output.contains(refusal), output)
         assert(output.contains("Stopping that server: run your sbt command again in a host terminal."), output)
