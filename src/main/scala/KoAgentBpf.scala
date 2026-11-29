@@ -1034,10 +1034,12 @@ object KoAgentBpf:
   def fixtureRoot(stateRoot: Path, workspaceId: String): Path =
     stateRoot.resolve("bpf").resolve("proof").resolve(workspaceId)
 
-  /** The note after a `podman create` that failed under the backend on Windows: the placement below
-    * the attach cgroup needs a WSL setting ("Environment evidence"). */
+  /** The note after a `podman create` that failed under the backend on Windows: on a machine that
+    * podman older than 6.2.0 created, the placement below the attach cgroup needs a WSL setting
+    * ("Environment evidence"). */
   def createFailureNote(os: Os, error: String): Option[String] =
     Option.when(os == Os.Windows && (error.contains("controller pids") || error.contains("cgroup")))(
-      "The podman machine places a container below the attach cgroup only with this WSL setting.\n" +
+      "A podman machine that podman older than 6.2.0 created places a container below the attach cgroup only " +
+        "with this WSL setting.\n" +
         AgentSandboxLauncher.WslCgroupSetting,
     )

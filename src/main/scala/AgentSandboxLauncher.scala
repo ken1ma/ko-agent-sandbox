@@ -802,9 +802,10 @@ object AgentSandboxLauncher:
     val kernel = podmanInfoField(info, 2)
     announcePodman(machineKernel(os, kernel))
     // The WSL provider's kernel release ends in `-microsoft-standard-WSL2`; the Hyper-V provider runs no WSL.
-    if kernel.text.contains("WSL") then awaitWslVersion.flatMap(await => wslUpgradeWarning(await())).foreach(warn)
+    val wsl = kernel.text.contains("WSL")
+    if wsl then awaitWslVersion.flatMap(await => wslUpgradeWarning(await())).foreach(warn)
     if refuseRootful then rootfulRefusal(os, podmanInfoField(info, 0)).foreach(fail(_))
-    if requireLimits then limitControllerRefusal(os, podmanInfoField(info, 3)).foreach(fail(_))
+    if requireLimits then limitControllerRefusal(os, wsl, podmanInfoField(info, 3)).foreach(fail(_))
     val total = memoryTotal(podmanInfoField(info, 1))
     machineMemoryLine(os, total, available, scale = memoryScale).foreach(System.err.println)
     total
@@ -883,24 +884,37 @@ object AgentSandboxLauncher:
 
   /**
    * A launch's refusal of a podman machine on Windows whose answer lists no `memory` or `pids` controller, which the
-   * proxy's and the sandbox's `--memory` and `--pids-limit` need.
-   * - WSL 3's default `isolateDistroCgroup=true` gives rootless podman no controllers, and podman then fails the
-   *   proxy's start with `crun: open memory.max for writing` (podman issue 29966). That error names no fix.
-   * - Only Windows refuses: no other OS has shown the empty list.
+   * proxy's and the sandbox's `--memory` and `--pids-limit` need. `wsl` says that the machine runs WSL's kernel.
+   * - Under WSL 3's default `isolateDistroCgroup=true`, a machine that podman older than 6.2.0 created gives rootless
+   *   podman no controllers, and podman then fails the proxy's start with `crun: open memory.max for writing` (podman
+   *   issue 29966). That error names no fix. A machine that podman 6.2.0 creates runs WSL's own systemd and lists the
+   *   controllers.
+   * - Only Windows refuses: no other OS has shown the empty list. Native Linux inside a WSL distribution runs
+   *   podman without a machine, so its WSL kernel does not make it refuse.
+   * - Only the WSL provider's refusal names the remedies, which are WSL's; no Hyper-V machine has shown the list.
    * - An answer that is not a `[...]` list refuses nothing; the container's own error then shows.
    */
-  def limitControllerRefusal(os: Os, answer: HostCommands.Run): Option[String] =
+  def limitControllerRefusal(os: Os, wsl: Boolean, answer: HostCommands.Run): Option[String] =
     val listed = Option.when(answer.ok)(answer.text.trim).filter(text => text.startsWith("[") && text.endsWith("]"))
     val controllers = listed.map(_.drop(1).dropRight(1).split("\\s+").filter(_.nonEmpty).toSet)
     val missing = controllers.toVector.flatMap(present => Vector("memory", "pids").filterNot(present))
     Option.when(os == Os.Windows && missing.nonEmpty):
       s"error: the podman machine has no ${missing.mkString(" or ")} cgroup controller, so podman cannot apply the " +
-        s"session's limits.\n$WslCgroupSetting"
+        s"session's memory and PID limits." + (if wsl then s"\n$OldWslMachineRemedy" else "")
 
-  /** The WSL setting that gives rootless podman in the machine its cgroup controllers (README.md, "Prerequisites"). */
+  /** The WSL setting that gives rootless podman in the machine its cgroup controllers ("Environment evidence"). */
   val WslCgroupSetting: String =
     """Add `isolateDistroCgroup=false` under `[wsl2]` in %UserProfile%\.wslconfig, then run `wsl --shutdown`.
       |The setting applies to every WSL 2 distribution of the Windows user.""".stripMargin
+
+  /** The two ways to give a machine that podman older than 6.2.0 created its controllers ("Environment evidence"). */
+  val OldWslMachineRemedy: String =
+    """A WSL machine that podman older than 6.2.0 created lacks them. If yours is one, fix it in one of two ways:
+      |1. Recreate the machine with podman 6.2.0 or later: `podman machine stop`, `podman machine rm`, then
+      |   `podman machine init`. This deletes the machine's images and volumes, the sandboxes' persistent
+      |   volumes included.
+      |   `podman machine reset` can replace `stop` and `rm`, but it removes every podman machine.
+      |""".stripMargin + WslCgroupSetting.linesIterator.mkString("2. ", "\n   ", "")
 
   def probedMachineAvailable(os: Os, podman: String): Option[Long] =
     machineMemoryAvailable(

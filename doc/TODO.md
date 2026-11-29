@@ -391,8 +391,8 @@ Decided 2026-10-26: the rule stays for every session, and the routes become valu
 The BPF backend proves its attachment at every launch, restart and recreate, in two parts
 (`../ko-agent-fs/bpf/doc/architecture.md`, "Lifecycle", 3):
 
-- the read-back, 25 to 48ms on WSL;
-- the fixture's proof, 68 operations the kernel judges: 354 to 388ms on WSL and 35 to 46ms on
+- the read-back, 35 to 51ms on WSL;
+- the fixture's proof, 68 operations the kernel judges: 344 to 438ms on WSL and 35 to 46ms on
   macOS ("Lifecycle on WSL", "Lifecycle on macOS", in `../ko-agent-fs/bpf/doc/evidence.md`).
 
 The user, 2026-10-26: 0.4s on Windows matters. Every launch pays the proof until this item is

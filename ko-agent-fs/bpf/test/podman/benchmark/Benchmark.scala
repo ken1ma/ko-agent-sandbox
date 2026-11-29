@@ -76,10 +76,10 @@
 //   /mnt/<drive>/... on Windows);
 // - the output directory's name.
 //
-// On Windows, %UserProfile%\.wslconfig must hold `[wsl2]` and `isolateDistroCgroup=false`
-// ("Environment evidence"), or the containers get no cgroup of their own. Every command in the machine
-// is one line without double quotes, since double quotes inside an argument do not reach the machine
-// from Windows.
+// On Windows, a machine that podman older than 6.2.0 created needs `[wsl2]` and
+// `isolateDistroCgroup=false` in %UserProfile%\.wslconfig ("Environment evidence"), or the
+// containers get no cgroup of their own. Every command in the machine is one line without double
+// quotes, since double quotes inside an argument do not reach the machine from Windows.
 //
 // It creates the following, and removes all of it on exit:
 //

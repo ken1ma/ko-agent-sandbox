@@ -24,8 +24,9 @@ The code:
 
 The source read is Linux 7.2.5 (`linux-7.2.tar.xz` with `patch-7.2.5.xz` from
 https://cdn.kernel.org/pub/linux/kernel/v7.x/). The podman machine on macOS runs it as Fedora's
-`7.2.5-200.fc44.aarch64`. The WSL kernel is Microsoft's `6.18.54.1`. Its source was read only for
-the item on sleepable programs below, the one difference found; the suites measure the rest on it.
+`7.2.5-200.fc44.aarch64`. The WSL kernel is Microsoft's `6.18.58.1`, on which the one-hook,
+lifecycle and launcher suites ran. The every-hook, policy and benchmark suites ran on Microsoft's
+`6.18.54.1`. Of both, only the source of the item on sleepable programs below was read.
 
 - The kernel has 10 slots for cgroup LSM hooks (`include/linux/bpf-cgroup-defs.h`,
   `CGROUP_LSM_NUM`).
@@ -58,18 +59,18 @@ the item on sleepable programs below, the one difference found; the suites measu
   `untrusted_lsm_hooks` (`kernel/bpf/btf.c`, `prog_args_trusted`). That list holds none of the
   hooks below. So a program can use a `struct dentry` or `struct file` argument as such, and walks
   up `dentry->d_parent` are CO-RE reads.
-- Sleepable programs are where the two kernels differ:
-  - 7.2.5 refuses a sleepable `BPF_LSM_CGROUP` program at load (`verifier.c`,
-    `can_be_sleepable`). The check is the fix of CVE-2026-74338, commit `5b038319be44` in
-    7.2-rc1; the CVE record lists 7.1.5, 6.18.57, 6.12.114, 6.6.160 and 6.1.191 as the stable
-    releases carrying it.
+- Linux 7.2.5 and Microsoft's 6.18.58.1 refuse a sleepable `BPF_LSM_CGROUP` program at load
+  (`verifier.c`, `can_be_sleepable`).
+  - The check is the fix of CVE-2026-74338, commit `5b038319be44` in 7.2-rc1; the CVE record lists
+    7.1.5, 6.18.57, 6.12.114, 6.6.160 and 6.1.191 as the stable releases carrying it.
   - Microsoft's 6.18.54.1, from before 6.18.57, lacks that check: it admits every sleepable LSM
-    program by its hook alone, and runs it under the shim's `rcu_read_lock` (`trampoline.c`).
+    program by its hook alone, and runs it under the shim's `rcu_read_lock` (`trampoline.c`). WSL
+    3.0.3.0 runs that kernel ("One hook on WSL").
   - The design needs no sleepable program, and the controller never sets `BPF_F_SLEEPABLE`.
     `fs/bpf_fs_kfuncs.c` tags `bpf_path_d_path` without `KF_SLEEPABLE`, and the policy below does
     not call it.
 - The hooks below are outside every `#ifdef` of `include/linux/lsm_hook_defs.h`, so they need no
-  `CONFIG_SECURITY_PATH`. Both kernels' BTF lists them ("Inventory").
+  `CONFIG_SECURITY_PATH`. The BTF of 7.2.5 and of WSL's 6.18.54.1 lists them ("Inventory").
 
 ### The hooks
 
@@ -728,15 +729,17 @@ session:
 1. Create the attach cgroup before any container process exists, and keep it alive.
    - Under the systemd manager it is a transient slice held by a VM-side unit, under which
      `podman create --cgroup-parent=<slice>` places the container.
-   - Under the cgroupfs manager, the WSL machine's ("Environment evidence"), it is a directory the
-     launcher makes under the user's delegated subtree. Podman takes it as an absolute
-     `--cgroup-parent`, and it stays until removed ("One hook on WSL").
+   - Under the cgroupfs manager, which podman reports on a WSL machine that podman older than 6.2.0
+     created ("Environment evidence"), it is a directory the launcher makes under the user's
+     delegated subtree. Podman takes it as an absolute `--cgroup-parent`, and it stays until
+     removed ("One hook on WSL").
    - A link whose cgroup is removed is detached without an error (`cgroup.c`,
      `bpf_cgroup_link_release`, "auto-detached by dying cgroup"). So what removes the slice decides
      whether the hold unit is needed:
      - systemd left the empty slice and the link in place for the 60s the one-hook suite watched,
        after the hold unit and a container below had stopped;
-     - a stop of the slice unit removed it within 1ms and detached the link ("One hook on macOS");
+     - after a stop of the slice unit had returned, the slice was gone at the first check and the
+       link detached ("One hook on macOS", "One hook on WSL");
      - whether systemd ever removes the empty slice by itself is unmeasured beyond those 60s. So
        the hold unit stays until a longer watch says otherwise, and teardown stops the slice unit.
    - Rejected: the container's own cgroup, a scope under systemd and a directory under cgroupfs,
@@ -750,10 +753,10 @@ session:
        `config.md`, "CreateContainer Hooks").
    - The spec leaves open in which cgroup a `createContainer` hook runs: a hook may expect the
      mounts and nothing about cgroups (the same section, and
-     https://github.com/opencontainers/runtime-spec/issues/1039). crun, 1.30 on macOS and 1.28 on
-     WSL, runs the hook inside the container's own cgroup below the attach cgroup, where the policy
-     refused its write ("One hook on macOS", "One hook on WSL"). A crun that ran a hook outside
-     would reopen this step.
+     https://github.com/opencontainers/runtime-spec/issues/1039). crun, 1.30 on macOS and 1.28 and
+     1.31 on WSL, runs the hook inside the container's own cgroup below the attach cgroup, where
+     the policy refused its write ("One hook on macOS", "One hook on WSL"). A crun that ran a hook
+     outside would reopen this step.
 2. Take the preloaded set, or load the sandbox's programs and maps when none is ready. Fill the
    records and freeze their maps ("The policy"). Attach every program by link, pin the links and
    the programs where the session cannot reach them, and read them back.
@@ -818,8 +821,9 @@ session:
      that, and `--self-test` runs it on the user's kernel (`BpfSelfTest.scala`).
    - The proof runs at every launch, by the user's decision of 2026-10-26. The controller keeps the
      two parts separable for the skip rule `../../../doc/TODO.md` plans ("The proof fixture skipped
-     on an unchanged launch"), since every launch pays the proof's 354 to 388ms on WSL
-     ("Lifecycle on WSL").
+     on an unchanged launch"), since every launch pays the proof: on WSL, 344 to 438ms in the
+     lifecycle suite's fixture and 258 to 367ms in the launcher suite's ("Lifecycle on WSL",
+     "Launcher on WSL").
 4. Create and start the container. Its scope, or its directory under cgroupfs, lands below the
    proven cgroup.
    - `podman init` makes the container first, and the start waits for the machine to confirm the
@@ -837,9 +841,10 @@ session:
      create (`libpod/oci_conmon_common.go`, `createOCIContainer`), as the OCI runtime spec requires
      a pid in the `created` state (`runtime.md`, "State").
    - Measured on 2026-10-27: after `init` the status reads `initialized`, and `State.Pid` names
-     `crun`, whose `/proc/<pid>/cgroup` names `<parent>/libpod-<id>.scope/container` on macOS and
-     `<parent>/libpod-<id>` on WSL. Read over `podman machine ssh` it took 0.25s and 1.0s, and a
-     launch makes no other machine round trip between create and start. Through the watcher, with
+     `crun`, whose `/proc/<pid>/cgroup` names `<parent>/libpod-<id>.scope/container` on macOS and,
+     on 2026-11-29, on WSL under the systemd manager, and `<parent>/libpod-<id>` on WSL under the
+     cgroupfs manager. Read over `podman machine ssh` it took 0.25s on macOS and 1.0s on WSL, and
+     a launch makes no other machine round trip between create and start. Through the watcher, with
      `init` run right after the create, the start waited 57ms on macOS and 55ms on WSL.
    - A pid reused after the container's process ended reads another process's cgroup. That cgroup
      is below the attach cgroup only if that process were there, where nothing but the container
@@ -1082,15 +1087,16 @@ The rows, where the table does not say it all:
 
 The source read is Linux 7.2.5. Upstream v6.18 makes the same calls for rows 1, 11 and 17, has row
 20's check of an upper layer, and its `bpf_lsm_disabled_hooks` lacks only `file_alloc_security`. Of
-Microsoft's `6.18.54.1`, only `verifier.c` was read, for the sleepable check ("The mechanism").
+Microsoft's `6.18.54.1` and `6.18.58.1`, only `verifier.c` was read, for the sleepable check ("The
+mechanism").
 
-Both kernels' BTF lists every hook named in the table:
+The BTF of 7.2.5 and of WSL's 6.18.54.1 lists every hook named in the table:
 
 - the macOS kernel's was read from a session on 2026-10-19, with
   `grep -aoE 'bpf_lsm_[a-z0-9_]+' /sys/kernel/btf/vmlinux`, for the table's names with
   `file_receive` and `file_permission`;
-- the WSL kernel's through `podman machine ssh` on 2026-10-16, with a `grep -aoE` for the table's
-  24 names.
+- the WSL kernel's, 6.18.54.1, through `podman machine ssh` on 2026-10-16, with a `grep -aoE` for
+  the table's 24 names.
 
 
 ## Sources
@@ -1106,8 +1112,8 @@ Both kernels' BTF lists every hook named in the table:
   `fs/ext4/ioctl.c`, `fs/crypto/policy.c`, `fs/verity/enable.c`, `fs/9p/vfs_inode.c`,
   `mm/mmap.c`, and `tools/testing/selftests/bpf/{progs,prog_tests}/lsm_cgroup.c` for a working
   attach.
-- Microsoft's 6.18.54.1 (https://github.com/microsoft/WSL2-Linux-Kernel): `kernel/bpf/verifier.c`
-  for the sleepable check.
+- Microsoft's 6.18.54.1 and 6.18.58.1 (https://github.com/microsoft/WSL2-Linux-Kernel):
+  `kernel/bpf/verifier.c` for the sleepable check.
 - LLVM's BPF backend at `main` on 2026-10-20 (https://github.com/llvm/llvm-project),
   `llvm/lib/Target/BPF/BPFISelLowering.cpp`, for `LowerATOMIC_FENCE`.
 - Loaders: libbpf 1.6.3, the machine's (https://github.com/libbpf/libbpf), or Aya 0.14.0, whose

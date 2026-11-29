@@ -87,6 +87,9 @@ object Launcher:
   val VolumeLabel = "ko-agent-sandbox.volume"
   /** A run suffix: eight hex digits after the workspace id (AgentSandboxLauncher.newRunSuffix). */
   val RunSuffix: Regex = raw"run-\S*?-([0-9a-f]{8})(?:[/\\\s']|$$)".r
+  /** What `sha256sum` prints before the file name. */
+  val Sha256Digest: Regex = "[0-9a-f]{64}".r
+
   /** The steps log's line (KoAgentBpf.stepsLogLine): the preloaded set was taken, or the programs were
     * loaded. */
   val TakenPhrase = "the program set verified ahead"
@@ -318,8 +321,20 @@ object Launcher:
       registry.manager = facts.manager
       registry.uid = facts.uid
       val dir = s"${registry.home}/$InstallDir"
-      transcript.refuse(vm(s"test -x $dir/controller && test -r $dir/source-id").ok,
-        s"no BPF backend installed in the machine; run java -jar $jar --build")
+      // The evidence document's sections name the installed object by its hash.
+      for
+        _ <- transcript.refuse(vm(s"test -x $dir/controller && test -r $dir/source-id").ok,
+          s"no BPF backend installed in the machine; run java -jar $jar --build")
+        sha = machineSha(s"$dir/policy.bpf.o")
+        _ <- transcript.refuse(sha.nonEmpty,
+          s"the machine gave no SHA-256 of $dir/policy.bpf.o; run java -jar $jar --build")
+      yield sha.foreach(digest => info(s"installed policy.bpf.o sha256=$digest"))
+
+    /** The SHA-256 of a file in the machine, or None when `sha256sum` failed. The machine's answer merges stderr into
+      * stdout, so an unchecked answer could carry an error message as the digest. */
+    def machineSha(file: String): Option[String] =
+      val summed = vm(s"sha256sum $file")
+      Option.when(summed.ok)(summed.text.trim.takeWhile(!_.isWhitespace)).filter(Sha256Digest.matches)
 
     /** What the machine holds that this run did not make: sandbox containers, session pins and session
       * records, each named. Left when a listing failed, since a failed listing tells nothing. A record
@@ -600,12 +615,11 @@ object Launcher:
           info(s"skipped: no $OtherBuild in the machine; run the lifecycle suite first, whose build leaves it")
         else
           ensurePreloaded()
-          def sha(file: String): String = vm.line(s"sha256sum $file | cut -d' ' -f1")
-          val installedSha = sha(s"$dir/policy.bpf.o")
+          val installedSha = machineSha(s"$dir/policy.bpf.o")
           // Make and compare the copy that the restore puts back before anything is replaced: a failed
           // or stale copy must never overwrite the installed object.
           val kept = vm(s"rm -f $dir/$SavedObject && cp $dir/policy.bpf.o $dir/$SavedObject").ok &&
-            installedSha.nonEmpty && sha(s"$dir/$SavedObject") == installedSha
+            installedSha.nonEmpty && machineSha(s"$dir/$SavedObject") == installedSha
           if check("the installed object is kept aside, the copy's SHA-256 its own", kept) then
             registry.swapped = true
             val swapped = vm(s"cp $OtherBuild $dir/policy.bpf.o && sudo -n $readback tags policy.bpf.o $dir/tags.txt")
@@ -623,7 +637,8 @@ object Launcher:
             val restoredRun = vm(restoreScript(dir))
             val restored = preloadedCheck()
             val back =
-              restoredRun.ok && sha(s"$dir/policy.bpf.o") == installedSha && restored.contains("check-preloaded ok=1")
+              restoredRun.ok && machineSha(s"$dir/policy.bpf.o") == installedSha &&
+                restored.contains("check-preloaded ok=1")
             if back then registry.swapped = false
             check(s"the installed build is restored, its tags recorded and its set passing: $restored", back)
 

@@ -244,9 +244,9 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     assertEquals(memoryTotal(podmanInfoField(info, 1)), Some(8589934592L))
     assertEquals(podmanInfoField(info, 2).text, "7.2.5-200.fc44.aarch64")
     assertEquals(podmanInfoField(info, 3).text, "[cpu io memory pids]")
-    assertEquals(limitControllerRefusal(Os.Windows, podmanInfoField(info, 3)), None)
+    assertEquals(limitControllerRefusal(Os.Windows, wsl = true, podmanInfoField(info, 3)), None)
     val wslDefault = HostCommands.Run(0, "true\n2063597568\n6.18.54.1-microsoft-standard-WSL2\n[]\n".getBytes, "")
-    assert(limitControllerRefusal(Os.Windows, podmanInfoField(wslDefault, 3)).nonEmpty)
+    assert(limitControllerRefusal(Os.Windows, wsl = true, podmanInfoField(wslDefault, 3)).nonEmpty)
     val unanswered = HostCommands.Run(125, "".getBytes, "not running")
     assertEquals(memoryTotal(podmanInfoField(unanswered, 1)), None)
     assertEquals(machineKernel(Os.Mac, podmanInfoField(unanswered, 2), color = false), None)
@@ -309,21 +309,32 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     val unknown = rootfulRefusal(Os.Linux, HostCommands.Run(0, "<no value>".getBytes, ""))
     assert(unknown.exists(_.contains("did not say")), unknown)
 
-  test("a launch on Windows refuses a machine without the memory or pids controller, naming the WSL setting"):
+  test("a launch on Windows refuses a machine without the memory or pids controller, naming WSL's remedies on WSL"):
     def answer(controllers: String) = HostCommands.Run(0, s"$controllers\n".getBytes, "")
     // The lists that `podman info --format '{{.Host.CgroupControllers}}'` printed on WSL 3.0.3 without and with
     // isolateDistroCgroup=false.
-    val empty = limitControllerRefusal(Os.Windows, answer("[]"))
+    val empty = limitControllerRefusal(Os.Windows, wsl = true, answer("[]"))
     assert(empty.exists(_.startsWith("error: the podman machine has no memory or pids cgroup controller")), empty)
+    val recreate = "`podman machine stop`, `podman machine rm`, then\n   `podman machine init`"
+    assert(empty.exists(_.contains(recreate)), empty)
+    val resetWarning = "`podman machine reset` can replace `stop` and `rm`, but it removes every podman machine"
+    assert(empty.exists(_.contains(resetWarning)), empty)
     assert(empty.exists(_.contains("isolateDistroCgroup=false")), empty)
     assert(empty.exists(_.contains("%UserProfile%\\.wslconfig, then run `wsl --shutdown`")), empty)
-    assertEquals(limitControllerRefusal(Os.Windows, answer("[cpu io memory pids]")), None)
-    val noPids = limitControllerRefusal(Os.Windows, answer("[cpu io memory]"))
+    assertEquals(limitControllerRefusal(Os.Windows, wsl = true, answer("[cpu io memory pids]")), None)
+    val noPids = limitControllerRefusal(Os.Windows, wsl = true, answer("[cpu io memory]"))
     assert(noPids.exists(_.startsWith("error: the podman machine has no pids cgroup controller")), noPids)
-    assertEquals(limitControllerRefusal(Os.Mac, answer("[]")), None)
-    assertEquals(limitControllerRefusal(Os.Linux, answer("[]")), None)
-    assertEquals(limitControllerRefusal(Os.Windows, answer("<no value>")), None)
-    assertEquals(limitControllerRefusal(Os.Windows, HostCommands.Run(125, "".getBytes, "template: bad")), None)
+    assert(empty.exists(_.contains("If yours is one, fix it in one of two ways")), empty)
+    // The Hyper-V provider runs no WSL kernel: the refusal stands, without WSL's remedies.
+    val hyperV = limitControllerRefusal(Os.Windows, wsl = false, answer("[]"))
+    assert(hyperV.exists(_.startsWith("error: the podman machine has no memory or pids cgroup controller")), hyperV)
+    assert(hyperV.forall(refusal => !refusal.contains("podman machine rm") && !refusal.contains("wslconfig")), hyperV)
+    assertEquals(limitControllerRefusal(Os.Mac, wsl = false, answer("[]")), None)
+    // Native Linux inside a WSL distribution runs WSL's kernel and podman without a machine.
+    assertEquals(limitControllerRefusal(Os.Linux, wsl = true, answer("[]")), None)
+    assertEquals(limitControllerRefusal(Os.Windows, wsl = true, answer("<no value>")), None)
+    val unanswered = HostCommands.Run(125, "".getBytes, "template: bad")
+    assertEquals(limitControllerRefusal(Os.Windows, wsl = true, unanswered), None)
 
   test("build actions ask first only below what a default machine idles at, read from the machine's own meminfo"):
     assertEquals(buildMemoryWarning(None), None)
