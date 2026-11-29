@@ -1,4 +1,4 @@
-// Speaks sbt's local-socket shutdown: the tokenless `initialize` that the pinned client sends, then
+// Speaks sbt's local-socket shutdown: the tokenless `initialize` that sbt's own client sends, then
 // `sbt/exec shutdown`.
 //
 // - sbt v2.0.4's NetworkClient and Serialization implement this sequence, and src/probe/session-recovery.sh M4

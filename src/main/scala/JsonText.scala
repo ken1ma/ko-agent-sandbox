@@ -86,8 +86,13 @@ object JsonText:
 
   private val NumberText = raw"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?".r
 
+  /** How deep objects and arrays may nest. The parser recurses once per level, so deeper text, which a hostile file
+    * can hold within any size bound, is refused as not JSON rather than exhausting the stack. */
+  val MaxDepth = 256
+
   private class Parser(text: String):
     var at = 0
+    private var depth = 0
 
     def error(what: String): String = s"not JSON at offset $at: $what"
     private def fail(what: String): Nothing = throw Malformed(error(what))
@@ -101,13 +106,19 @@ object JsonText:
       if peek != char then fail(s"expected '$char'") else at += 1
 
     def value(): Json = peek match
-      case '{' => obj()
-      case '[' => arr()
+      case '{' => nested(obj())
+      case '[' => nested(arr())
       case '"' => Json.Str(string())
       case 't' => literal("true", Json.Bool(true))
       case 'f' => literal("false", Json.Bool(false))
       case 'n' => literal("null", Json.Null)
       case _   => number()
+
+    private def nested(parse: => Json): Json =
+      if depth >= MaxDepth then fail(s"nested deeper than $MaxDepth levels")
+      depth += 1
+      try parse
+      finally depth -= 1
 
     private def literal(word: String, json: Json): Json =
       if text.startsWith(word, at) then

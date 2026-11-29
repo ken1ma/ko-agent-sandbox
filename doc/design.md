@@ -1086,6 +1086,48 @@ prompt only on these conditions, with the moves measured on Windows (2026-11-21)
     reverses that order. A decline would also wait for `podman rm`, and AWS credentials that
     expired at the prompt would refuse after Enter.
 
+### The image's programs: shell while simple, Rust otherwise
+
+A program that the image provides is a POSIX shell script while it runs commands in sequence, with
+redirections, `case` parsing, a `flock` around a block, or a loop that restarts a child. A new
+program that traps signals, bounds its own waits, needs a non-blocking open, or parses framed or
+binary data is Rust, and so is the port of a shell program that grows past that line.
+
+- The Python programs stay Python until one needs a substantial change, which then ports it:
+  `ko-sandbox-mic`, `ko-sandbox-egress-check`, `ko-sandbox-markdown-link-check`,
+  `ko-sandbox-text-width` and `statusLine.py`. Their start-up shows nowhere, and porting them with
+  their suites would rewrite about 1,800 lines.
+  - Each runs under `/usr/local/bin/python3 -I`, which keeps out the agent's `PYTHON*` variables,
+    site-packages and `PATH`. `ko-sandbox-text-width` also runs outside the image, so it starts as
+    `#!/usr/bin/env python3`.
+- Shells disagree on signals: `ko-sandbox-run-on-host` records how dash and bash differ on an
+  interrupted `open` and the EXIT trap.
+- Rust's standard library has the non-blocking open (`custom_flags`) and `flock` (`File::lock`).
+  `mkfifo` and signal handlers need the `libc` crate, which costs no start-up time.
+- Rust costs a compile step in the image's build and in each test run, as `ko-agent-fs` already
+  pays.
+- A Rust program's tests are Scala suites that run its binary, and a port moves a Python suite to
+  Scala. The launcher's side of each channel is Scala, and a suite that runs both sides holds the
+  contract between them, as `ClipboardRelayTest` does.
+
+In the sandbox container on aarch64 (2026-11-29), opening a FIFO that nobody reads with
+`O_NONBLOCK` took, as the median of 10 runs:
+
+| Program | Median |
+| --- | --- |
+| Rust 1.100, a release build calling `open` through the `libc` crate | 0.4 ms, 1/20 of Python |
+| Python 3.15, `python3 -I` | 9 ms |
+| Node 26 | 38 ms, about 4 times Python |
+| Java 25, a precompiled class calling `open` through FFM | 75 ms, 8 to 9 times Python |
+
+- Node: its standard library has no `fcntl` and no `flock`, and Node reads `NODE_OPTIONS`, which
+  can `--require` a script, from the agent's environment.
+  - No agent runs the image's Node: `claude` is a Bun-compiled binary, `codex` is Rust, and
+    `copilot` embeds its own Node.
+- Java and Scala: FFM (`java.lang.foreign`) reaches libc's `open`, `mkfifo`, `flock` and `poll`.
+  The launch needs `--enable-native-access`, and the program needs a compile step and a jar in the
+  image.
+
 ## The properties verification has to separate
 
 Conflating these properties makes verification look larger than it is.

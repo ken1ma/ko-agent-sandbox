@@ -219,6 +219,23 @@ Five probes in `src/probe/` are shell scripts. Four run on the macOS host, and
   that cite its path: `jvm-proxy-rule.sh`, `loopback-rule.sh`, `podman-attach-stdin.sh`,
   `seatbelt-semantics.sh` and `session-recovery.sh`.
 
+## The image's two shims as Rust programs
+
+`design.md`, "The image's programs: shell while simple, Rust otherwise", puts both shims past
+shell: `ko-sandbox-run-on-host` traps four signals and runs a startup watchdog, and
+`ko-sandbox-clipboard` bounds its waits and sends a byte-counted body.
+
+- [ ] Port `ko-sandbox-run-on-host` and `ko-sandbox-clipboard` to Rust, keeping their FIFO
+  protocols, and point `RunOnHostChannelTest` and `ClipboardRelayTest` at the ports. The ports'
+  tests stay in these Scala suites (`design.md`).
+  - The suites rewrite each shim's `dir=` line. A binary needs another way to take the suites'
+    FIFO directory, and the suites need a build of the binary.
+  - A `req` replaced by another FIFO fails every call until a relaunch (`Podman.fifoRequestReader`).
+    The port should recover from it without killing a reader that is about to open the current
+    `req`. ENXIO on an `O_NONBLOCK` open only says that no reader holds `req` open at that
+    instant, so the port needs another way to tell a reader stuck on the old FIFO from one not yet
+    in its open.
+
 ## BPF suite reruns
 
 The suites whose sources changed since their evidence was measured. One rerun of a suite clears
@@ -498,7 +515,8 @@ it undefined:
   - `plan-executable-agent-configuration.md`, "pinned (`allowManagedHooksOnly`)" and "No
     requirement pins `notify`": fixes through a managed setting.
 
-  Version pins stay, by the decision recorded in commit 1c1639b.
+  Version pins stay for container images, toolchains and lock files; run-on-host says what a build
+  file names instead.
 - [ ] Consider an AGENTS.md rule that an identifier and the documents and comments that name it
   always change together, so that an agent renames both without asking. Record the rule's reason in
   `../agents-prompt-rationale.md`.

@@ -1,12 +1,14 @@
 # The PulseAudio daemon's script under --audio=mic. ko-sandbox-entrypoint loads it with `pulseaudio -n --file=`
-# and nothing else (doc/mic.md, "The daemon"). The FIFO's path is under MicRelay.SandboxDir.
+# and nothing else (doc/mic.md, "The daemon").
 .fail
 
 # The microphone is a FIFO that the host relay's writer fills.
 # - The module makes the FIFO and holds it open read-write. The writer therefore opens the FIFO without waiting,
 #   and the writer's close is not an EOF.
 # - The module's source keeps the default name, fifo_input, which ko-sandbox-mic looks for.
-load-module module-pipe-source file=/home/nonroot/.local/state/ko-agent-sandbox/mic/mic format=s16le rate=16000 channels=1
+# - The module reads a relative file name under PULSE_RUNTIME_PATH, so ../mic is `mic` in MicRelay.SandboxDir, beside
+#   the launcher's pulse-runtime. The absolute path would pass 120 columns, and the script syntax continues no line.
+load-module module-pipe-source file=../mic format=s16le rate=16000 channels=1
 
 # Codex's speaker uses the source's sample spec, so the loopback converts nothing.
 load-module module-null-sink sink_name=speaker format=s16le rate=16000 channels=1

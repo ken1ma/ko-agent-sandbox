@@ -395,8 +395,8 @@ Two more settings concern how sbt starts:
 The executable is the build directory's own bootstrap script ([run-on-host.md](run-on-host.md),
 "`mill`").
 
-- The supervisor runs the bootstrap with `MILL_VERSION` naming the JVM launcher of the pinned
-  version, `<v>-jvm` (`RunOnHostPrereqs.millLauncherVersion`).
+- The supervisor runs the bootstrap with `MILL_VERSION` naming the JVM launcher of the version
+  that the build directory names, `<v>-jvm` (`RunOnHostPrereqs.millLauncherVersion`).
 - That launcher must already be provisioned by a host run, because a command may not fetch it:
   - `mill` 1.x fetches its launchers as executables. A fetch from a command would put an
     executable that a confined command chose into a directory that the user's own `./mill` runs
@@ -414,7 +414,7 @@ suffix, because the image takes no `_JAVA_OPTIONS`:
 - the property on the image's command line changes nothing (measured,
   `src/probe/RunOnHostRunnerSession.scala` M2).
 
-A `<v>-native` pin asks for that image by name, and is refused with the reason.
+A Mill version `<v>-native` asks for that image by name, and is refused with the reason.
 
 The supervisor resolves the version the way the bootstrap does, from the build directory
 (`RunOnHostPrereqs.millVersion`): `.mill-version`, `.config/mill-version`, `build.mill.yaml`, the
@@ -429,7 +429,8 @@ bootstrap of its own is another build.
 - `mill-jvm-version` in the build directory is `system`, one JVM id such as `temurin:25`, or unset
   (`RunOnHostPrereqs.millJvm`).
   - `system` makes the daemon's JVM the granted JDK, the first `java` on the command's `PATH`.
-  - An id runs the daemon on the JDK that a host run provisioned ("A pinned JVM" below).
+  - An id runs the daemon on the JDK that a host run provisioned ("A JVM id in `mill-jvm-version`"
+    below).
   - From Mill 1.1.0 on, unset runs the daemon as an id does. Before Mill 1.1.0, unset is refused
     ("An unset `mill-jvm-version`" below).
   - Mill's launcher, the client, runs on the granted JDK in all three cases.
@@ -491,7 +492,8 @@ then.
   - the launcher version and the resolved JVM;
   - `mill-jvm-opts` and `mill-repositories`, each from the source Mill reads it from;
   - the build file's header, taken whole;
-  - under a pinned or unset `mill-jvm-version`, the text of Mill's `java-home` file.
+  - under a `mill-jvm-version` that names a JVM id or is unset, the text of Mill's `java-home`
+    file.
 - The daemon has exited on its own:
   - Mill's idle exit, thirty minutes after its last client;
   - `ko-sandbox-run-on-host mill shutdown`;
@@ -499,9 +501,9 @@ then.
     sbt server survives the same disconnect.
 
 Before each command, the runner compares those settings, with the launcher assembled afresh, since
-a changed pin grants another launcher. A stock client that met the mismatch would end the daemon
-and start a replacement from its own profile. That replacement
-cannot bind, and the command would fail.
+another Mill version grants another launcher. A stock client that met the mismatch would end the
+daemon and start a replacement from its own profile. That replacement cannot bind, and the command
+would fail.
 
 Mill's idle exit counts from the last client's disconnect, and a daemon that no client has
 connected to yet never expires (`Server.ConnectionTracker`). So a starter's daemon whose first
@@ -530,10 +532,12 @@ below, and reads only the port candidate and that file.
     or yours. The one-port rule keeps the client from attaching to it.
 - The supervisor never forwards `MILL_OUTPUT_DIR` or `MILL_BSP_OUTPUT_DIR`, since every check looks
   under `out/`.
-- Mill's launcher writes the daemon's classpath to `out/mill-daemon/cache/mill-daemon-classpath`,
-  and reuses that file while every path it names exists. The runner deletes the file before a
-  start when it names a path outside the cache that the profile grants
-  (`RunOnHostMillDaemons.discardForeignClasspath`).
+- Mill's launcher writes the daemon's classpath to a file, and reuses that file while every path
+  it names exists. The runner deletes the file before a start when it names a path outside the
+  cache that the profile grants (`RunOnHostMillDaemons.discardForeignClasspath`).
+  - From Mill 1.1.0 the file is `out/mill-daemon/cache/mill-daemon-classpath`; from 1.0.0-RC3
+    through 1.1.0-RC4 it is `out/mill-launcher/resolve-runner`, and in 1.0.0-M1, RC1 and RC2
+    `out/mill-resolve-runner` (`RunOnHostPrereqs.MillLauncherCache`).
   - Seatbelt answers an existence test for a path it denies reading ([seatbelt.md](seatbelt.md),
     "Paths"). A file from an unconfined run, or from this directory served as another
     workspace's build directory, would start a daemon on jars it cannot open, and the daemon dies
@@ -588,7 +592,7 @@ daemon. The build directory's only runtime is its proxy (`RunOnHostPrereqs.millR
   (`SeatbeltProfile.Network.MillDaemon`), so the build binds what it would bind under a daemon.
   The command gets no daemon port and no `kern.procargs2` exception.
 - Mill reads `out/mill-daemon/cache/java-home` in this mode too (`CoursierClient.cacheDir`, 1.3.0),
-  so "A pinned JVM" and "An unset `mill-jvm-version`" apply unchanged.
+  so "A JVM id in `mill-jvm-version`" and "An unset `mill-jvm-version`" apply unchanged.
 - Mill reads `out/mill-daemon/cache/mill-daemon-classpath` in this mode too, and a host run can
   rewrite the file between commands. So before each command the supervisor deletes a file naming
   paths outside the granted cache, as a daemon's start does
@@ -609,7 +613,7 @@ daemon. The build directory's only runtime is its proxy (`RunOnHostPrereqs.millR
 - Each command starts its own JVM, and the supervisor says so on the command's stderr.
   [run-on-host-evidence.md](run-on-host-evidence.md), "Mill without a daemon", has the times.
 
-#### A pinned JVM
+#### A JVM id in `mill-jvm-version`
 
 The host run that provisions the launcher also provisions the JDK ([run-on-host.md](run-on-host.md),
 "`mill`"). A command refused for the JDK names that run.
@@ -618,6 +622,10 @@ The host run that provisions the launcher also provisions the JDK ([run-on-host.
   Coursier archive cache, and writes the JDK's home to `out/mill-daemon/cache/java-home` with a
   key naming the id (`CoursierClient.resolveJavaHome`, Mill 1.1.10). A command may neither fetch a
   JDK nor write that cache, so the host run does both.
+  - From Mill 1.0.0-RC3 through 1.1.0-RC4 the file is `out/mill-launcher/java-home`, and in
+    1.0.0-M1, RC1 and RC2 `out/mill-java-home`. Its key is the id alone, followed in the 1.1.0
+    release candidates by `:<index version>` when the build sets one
+    (`MillProcessLauncher.javaHome`, 1.0.0-M1, 1.0.6 and 1.1.0-RC4).
 - The supervisor grants the home that the file records, read-only, when the home passes the checks
   `JAVA_HOME` passes ("The JVM"). The supervisor refuses the command when the file is absent or
   records another id (`RunOnHostPrereqs.millRecordedJdk`).
@@ -633,7 +641,7 @@ The host run that provisions the launcher also provisions the JDK ([run-on-host.
     abandoned at once; past that, the file reads as absent until one read returns;
   - the text is never printed.
 
-Measured under the command profile with no proxy running (`src/probe/MillPinnedJvm.scala`,
+Measured under the command profile with no proxy running (`src/probe/MillJvmId.scala`,
 `temurin:21`; macOS 26.4.1 with Mill 1.1.10, 2026-10-02; macOS 27.2 with Mill 1.3.1, 2026-11-17):
 
 - With the file present and its home granted, Mill runs that JDK, fetches nothing and leaves the
@@ -657,7 +665,8 @@ What the supervisor's check leaves open:
 
 #### An unset `mill-jvm-version`
 
-From Mill 1.1.0 on, "A pinned JVM" applies to a build directory that sets no `mill-jvm-version`.
+From Mill 1.1.0 on, "A JVM id in `mill-jvm-version`" applies to a build directory that sets no
+`mill-jvm-version`.
 The same host run provisions the JDK, and the supervisor grants the home that the `java-home` file
 records, under the same checks.
 
@@ -666,11 +675,11 @@ records, under the same checks.
   - Mill 1.0.0 and 1.0.6 run `java` from `PATH` when `which java` finds one, and resolve their
     built-in id otherwise (read in their source). No file records which of the two a run took.
 - Mill's launcher resolves an unset version to the id built into it, through the call that
-  resolves a pin (`MillProcessLauncher.javaHome`, `BuildInfo.defaultJvmVersion`).
+  resolves a named id (`MillProcessLauncher.javaHome`, `BuildInfo.defaultJvmVersion`).
   - The id is `zulu:21` in Mill 1.1.0, 1.1.5 and 1.1.10, and `zulu:25` in 1.3.0, read in their
     source and the 1.1.0 changelog. An unset version is not measured under the profile.
 - The supervisor does not read that id, so it accepts the `java-home` file under any key.
-  - A file that an earlier pin or another Mill version wrote passes the check. Mill then resolves
+  - A file that an earlier id or another Mill version wrote passes the check. Mill then resolves
     its built-in id again, and the command fails at Mill's fetch. The host run rewrites the file.
 
 ### Gradle
@@ -870,7 +879,9 @@ What the supervisor supplies:
 | `NO_PROXY` and its lowercase | `localhost,127.0.0.1` |
 | `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `REQUESTS_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`, `GIT_SSL_CAINFO` | the proxy's CA certificate, PEM (below) |
 | `MILL_FINAL_DOWNLOAD_FOLDER` | the launcher's, else `<cache home>/mill/download` |
-| `MILL_VERSION` | under `mill`, the JVM launcher of the pinned version, `<v>-jvm` |
+| `MILL_VERSION` | under `mill`, the JVM launcher of the build directory's Mill version, `<v>-jvm` |
+| `JAVA_OPTS` | under `mill` with a daemon (before Mill 1.2), a forwarded value followed by the daemon marker (`run-on-host.md`, "Under `mill`") |
+| `XDG_CACHE_HOME` | under Mill 1.0.0-M1 through 1.1.0-RC4, the launcher's when it is absolute, else absent, so that Mill opens the JLine directory the profile grants |
 | a name `--env` gave | the value `--env` gave, unless a row above sets that name |
 | `HOME`, `LANG`, `LC_ALL` | the launcher's, when set and `--env` gave none |
 
@@ -981,13 +992,15 @@ The reasons for the rows:
   - `_JAVA_OPTIONS` and `HTTPS_PROXY` keep the supervisor's values. The launcher's own
     `HTTPS_PROXY` is replaced as above.
 - `MILL_VERSION` and `DEFAULT_MILL_VERSION` never take the forwarded values. The supervisor granted
-  the launcher of the version that the build directory pins, and `MILL_VERSION` names that
+  the launcher of the version that the build directory names, and `MILL_VERSION` names that
   launcher.
 - `MILL_OUTPUT_DIR` and `MILL_BSP_OUTPUT_DIR` are not forwarded either, because the supervisor looks
   for the daemon's files under `out/mill-daemon` ("`mill`").
-- Without explicit forwarding, these are absent: `TERM`, `SBT_OPTS`, `JAVA_OPTS`,
-  `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, the other `COURSIER_*` variables, `SBT_CREDENTIALS`,
-  `ALL_PROXY`, `FTP_PROXY` and exported secrets.
+- Without explicit forwarding, these are absent: `TERM`, `SBT_OPTS`, `JAVA_OPTS` outside the row
+  above, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, the other `COURSIER_*` variables,
+  `SBT_CREDENTIALS`, `ALL_PROXY`, `FTP_PROXY` and exported secrets.
+- The sbt server alone also gets `SBT_SERVER_SYS_PROPS` and `SBT_SERVER_SYS_PROPS_PORTFILE`, which
+  make it record the marker in its portfile (`run-on-host.md`, "Under sbt").
 - A command's own processes see this set, plus what the programs' shell scripts create on the way:
   `PWD`, `SHLVL` and `_`. A variable does not come back merely because the launching shell
   exported it.
@@ -1369,7 +1382,7 @@ How each program reaches its cache:
 
 - Mill 1.1.10's daemon and launcher — the port-0 bind, `socketPort` and `processId`, the shutdown
   on a client's disconnect mid-command, the idle timeout, the fingerprint the launcher restarts
-  on, its ten-second connect retry, and the `java-home` file of a pinned JVM:
+  on, its ten-second connect retry, and the `java-home` file of a JVM id:
   - https://github.com/com-lihaoyi/mill/blob/1.1.10/libs/daemon/server/src/mill/server/Server.scala
   - https://github.com/com-lihaoyi/mill/blob/1.1.10/libs/daemon/client/src/mill/client/ServerLauncher.scala
   - https://github.com/com-lihaoyi/mill/blob/1.1.10/runner/launcher/src/mill/launcher/MillProcessLauncher.scala

@@ -2942,6 +2942,8 @@ object AgentSandboxLauncher:
       if runOnHost.isEmpty then Vector.empty
       else
         runOnHostLines(runOnHost, workspaceMode, settings.options.from("--run-on-host", os)).foreach(System.err.println)
+        runOnHostTerminalClientLines(RunOnHostSandbox.rootTerminalClients(runOnHost, workspaceRoot))
+          .foreach(System.err.println)
         runOnHostWideningLines(programRules.map((program, hosts) => program.name -> hosts)).foreach(System.err.println)
         Vector(s"--env=${RunOnHostChannel.RunOnHostVariable}=${runOnHost.mkString(",")}")
 

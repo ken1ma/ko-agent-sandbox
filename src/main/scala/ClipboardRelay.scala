@@ -9,7 +9,7 @@
 package agentsandbox.launcher
 
 import java.io.IOException
-import java.nio.charset.StandardCharsets.UTF_8
+import java.nio.charset.StandardCharsets.{UTF_16LE, UTF_8}
 import java.nio.file.Path
 
 import HostCommands.{Os, findOnPath, hostProcess, relayRequest, run}
@@ -22,7 +22,7 @@ object ClipboardRelay:
    * session without a relay has neither and the shim fails at once.
    *
    * - The shim opens `req` once per request and writes one line: `types`, `get image/png`, or
-   *   `set <bytes>` followed by that many bytes.
+   *   `set <bytes>` or `set image/png <bytes>` followed by that many bytes of text or PNG.
    * - The shim then reads `rsp` to EOF. For `types`, the response is the MIME type or nothing. For
    *   `get`, the response is the PNG or nothing.
    * - For `set`, the response is the word `ok` once the host clipboard is set or paste mode has dropped
@@ -43,8 +43,8 @@ object ClipboardRelay:
    * - Anything in the sandbox can write the FIFO. This limit, not the writer, bounds what the host
    *   holds: the resident launcher's heap on Windows, and the clipboard program's memory on POSIX.
    * - The stream is cut here, whatever a request declares.
-   * - The relay refuses a `set` whose count passes this limit. The largest copy a TUI makes is a
-   *   transcript, well under a megabyte.
+   * - The relay refuses a `set` whose count passes this limit. The largest text copy a TUI makes is a
+   *   transcript, well under a megabyte. A PNG copy past this limit fails the shim's copy as text does.
    * - The relay copies a body only whole, so neither the cut nor a writer that stopped short puts part
    *   of a body on the clipboard.
    * - A request that the grammar refuses ends the reading of the stream, and the rest of the stream
@@ -52,11 +52,20 @@ object ClipboardRelay:
    */
   val MaxRequestBytes = 16 * 1024 * 1024
 
+  /**
+   * The most that the Windows relay reads of one host command's output, and of the registered `PNG` format's handle.
+   *
+   * - Any host program can put a format of any size on the clipboard, and the resident launcher holds the response
+   *   whole before writing it to `rsp`. This limit bounds that heap.
+   * - A paste is bounded as a copy is ([[MaxRequestBytes]]): a response past it reads as no image.
+   * - The POSIX relay streams the clipboard program's output into the response exec and holds none of it.
+   */
+  val MaxPasteBytes = MaxRequestBytes
+
   // Both functions take the directory rather than read the constant, so a test can serve a channel of
   // its own. A suite on the live channel would delete the FIFOs that this session's relay holds.
   def sandboxRequestReader(sandboxDir: String = SandboxDir): String =
-    s"trap \"\" INT HUP TERM; d=$sandboxDir; mkdir -p -m 700 $$d; " +
-      s"for f in req rsp; do [ -p $$d/$$f ] || mkfifo -m 600 $$d/$$f; done; cat $$d/req"
+    Podman.fifoRequestReader(sandboxDir, Seq("req", "rsp"), "cat")
 
   def sandboxResponseWriter(sandboxDir: String = SandboxDir): String =
     s"timeout 10 sh -c \"cat > $sandboxDir/rsp\""
@@ -81,8 +90,9 @@ object ClipboardRelay:
    *   costs one exec a second rather than a spin.
    */
   def hostShellFunctions(sandboxDir: String = SandboxDir): String =
-    """# The host clipboard as three commands: is there an image, print it as PNG, set the clipboard
-      |# from stdin. macOS prints the PNG as AppleScript hex («data PNGf...»).
+    """# The host clipboard as four commands: is there an image, print it as PNG, set the clipboard
+      |# from stdin as text or as PNG. macOS prints the PNG as AppleScript hex («data PNGf...»).
+      |# Each PNG copy stores the bytes as the host's PNG type and decodes nothing on the host.
       |clipboard_relay() {
       |  clipboard_xclip=$4
       |  clipboard_wl_paste=$5
@@ -94,6 +104,13 @@ object ClipboardRelay:
       |        osascript -e 'the clipboard as «class PNGf»' | LC_ALL=C sed 's/^«data PNGf//; s/»$//' | xxd -r -p
       |      }
       |      copy() { pbcopy; }
+      |      # JXA rather than AppleScript, whose `read` needs a named file; the body has no name.
+      |      copy_png() {
+      |        osascript -l JavaScript -e 'ObjC.import("AppKit")' \
+      |          -e 'var png = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile' \
+      |          -e 'var board = $.NSPasteboard.generalPasteboard' -e 'board.clearContents' \
+      |          -e 'if (!board.setDataForType(png, "public.png")) throw new Error("the pasteboard refused the PNG")'
+      |      }
       |      ;;
       |    *)
       |      has_image() {
@@ -107,6 +124,10 @@ object ClipboardRelay:
       |      copy() {
       |        { [ -n "$clipboard_xclip" ] && "$clipboard_xclip" -selection clipboard -i 2>/dev/null; } ||
       |          { [ -n "$clipboard_wl_copy" ] && "$clipboard_wl_copy"; }
+      |      }
+      |      copy_png() {
+      |        { [ -n "$clipboard_xclip" ] && "$clipboard_xclip" -selection clipboard -t image/png -i 2>/dev/null; } ||
+      |          { [ -n "$clipboard_wl_copy" ] && "$clipboard_wl_copy" --type image/png; }
       |      }
       |      ;;
       |  esac
@@ -123,6 +144,8 @@ object ClipboardRelay:
       |          case "$$line" in *" "*) action=$${line%% *}; arg=$${line#* } ;; *) action=$$line; arg= ;; esac
       |          case "$$action" in
       |            set)
+      |              copier=copy
+      |              case "$$arg" in "image/png "*) copier=copy_png; arg=$${arg#image/png } ;; esac
       |              # Digits, no leading zero (octal to the shell, decimal to head), within the cap's
       |              # width before `[` compares: a longer number is undefined there.
       |              case "$$arg" in ''|*[!0-9]*|0?*) exit $$status ;; esac
@@ -144,7 +167,7 @@ object ClipboardRelay:
       |                # the pipe it would hold the shim's read past `ok` until the response
       |                # writer's timeout (wl-copy's child has stdout on /dev/null already).
       |                [ "$$(wc -c <&4 | tr -d ' ')" -eq "$$arg" ] &&
-      |                  { copy <&5 >/dev/null && echo ok; } | reply "$$1" "$$2"
+      |                  { "$$copier" <&5 >/dev/null && echo ok; } | reply "$$1" "$$2"
       |                exec 3<&- 4<&- 5<&-
       |              else head -c "$$arg" >/dev/null; echo ok | reply "$$1" "$$2"; fi ;;
       |            types) [ "$$line" = types ] || exit $$status; { has_image && echo image/png; } | reply "$$1" "$$2" ;;
@@ -169,7 +192,9 @@ object ClipboardRelay:
   // PowerShell rather than pwsh: Windows PowerShell is always present, and the clipboard API demands
   // its default STA apartment.
 
-  private val PowerShellArgs = Vector("-NoProfile", "-NonInteractive", "-Sta", "-Command")
+  // Each command goes as -EncodedCommand, as MicRelay's diagnostics go: Java's Windows argument quoting does not
+  // escape a double quote inside an argument, and Png's declarations hold double quotes.
+  private val PowerShellArgs = Vector("-NoProfile", "-NonInteractive", "-Sta", "-EncodedCommand")
 
   /**
    * What the host runs for the mode: PowerShell for the Windows relay, or the programs that the POSIX
@@ -242,15 +267,58 @@ object ClipboardRelay:
         if own then Right(ps)
         else Left(s"error: $option needs a ps answering `ps -A -o pid=,ppid=`, which $ps did not")
 
+  // The registered "PNG" format comes first, as stored, and a bitmap is encoded as PNG otherwise. Windows synthesizes
+  // no bitmap from "PNG", so a copy through CopyPng, or from a browser, would otherwise read as no image.
   private val HasImage =
     "Add-Type -AssemblyName System.Windows.Forms; " +
-      "if ([System.Windows.Forms.Clipboard]::ContainsImage()) { 'image/png' }"
+      "if ([System.Windows.Forms.Clipboard]::ContainsData('PNG') -or " +
+      "[System.Windows.Forms.Clipboard]::ContainsImage()) { 'image/png' }"
+
+  //
+  // The "PNG" format is read as the raw bytes of its clipboard handle, never through WinForms' GetData: GetData
+  // deserializes a custom format whose bytes start with its serialized-object header, whichever program put them
+  // there (Microsoft's BinaryFormatter migration guidance for WinForms). The bytes go out only when they start with the
+  // PNG signature, and a bitmap is the fallback.
+  //
+  // A handle past MaxPasteBytes is not copied, and the bitmap is encoded into a stream that cannot grow past it, whose
+  // bytes go out only once the encoding succeeds. OpenClipboard fails while another window holds the clipboard
+  // (Microsoft's OpenClipboard remarks), and the bitmap fallback cannot recover a PNG that CopyPng wrote, which has no
+  // bitmap format, so the open gets ten attempts 100 ms apart.
+  private val ClipboardDeclarations =
+    Seq(
+      """[DllImport("user32.dll")] public static extern bool OpenClipboard(IntPtr owner);""",
+      """[DllImport("user32.dll")] public static extern bool CloseClipboard();""",
+      """[DllImport("user32.dll", CharSet = CharSet.Unicode)] """ +
+        """public static extern uint RegisterClipboardFormat(string name);""",
+      """[DllImport("user32.dll")] public static extern bool IsClipboardFormatAvailable(uint format);""",
+      """[DllImport("user32.dll")] public static extern IntPtr GetClipboardData(uint format);""",
+      """[DllImport("kernel32.dll")] public static extern IntPtr GlobalLock(IntPtr handle);""",
+      """[DllImport("kernel32.dll")] public static extern bool GlobalUnlock(IntPtr handle);""",
+      """[DllImport("kernel32.dll")] public static extern UIntPtr GlobalSize(IntPtr handle);""",
+    ).mkString(" ")
 
   private val Png =
     "Add-Type -AssemblyName System.Windows.Forms; " +
+      s"Add-Type -Namespace KoSandbox -Name Clip -MemberDefinition '$ClipboardDeclarations'; " +
+      "$o = [System.Console]::OpenStandardOutput(); $b = $null; " +
+      "$f = [KoSandbox.Clip]::RegisterClipboardFormat('PNG'); " +
+      "$open = $false; if ($f -ne 0 -and [KoSandbox.Clip]::IsClipboardFormatAvailable($f)) { " +
+      "for ($t = 0; -not $open -and $t -lt 10; $t++) { if ($t -gt 0) { Start-Sleep -Milliseconds 100 }; " +
+      "$open = [KoSandbox.Clip]::OpenClipboard([IntPtr]::Zero) } }; " +
+      "if ($open) { try { " +
+      "$h = [KoSandbox.Clip]::GetClipboardData($f); $p = [KoSandbox.Clip]::GlobalLock($h); " +
+      "if ($p -ne [IntPtr]::Zero) { try { $n = [KoSandbox.Clip]::GlobalSize($h).ToUInt64(); " +
+      s"if ($$n -le $MaxPasteBytes) { $$b = New-Object byte[] ([int]$$n); " +
+      "[System.Runtime.InteropServices.Marshal]::Copy($p, $b, 0, $b.Length) } } " +
+      "finally { [void][KoSandbox.Clip]::GlobalUnlock($h) } } } " +
+      "finally { [void][KoSandbox.Clip]::CloseClipboard() } }; " +
+      "if ($b -and $b.Length -ge 8 -and $b[0] -eq 0x89 -and $b[1] -eq 0x50 -and $b[2] -eq 0x4E -and " +
+      "$b[3] -eq 0x47 -and $b[4] -eq 0x0D -and $b[5] -eq 0x0A -and $b[6] -eq 0x1A -and $b[7] -eq 0x0A) { " +
+      "$o.Write($b, 0, $b.Length) } else { " +
       "$i = [System.Windows.Forms.Clipboard]::GetImage(); if ($i) { " +
-      "$m = New-Object System.IO.MemoryStream; $i.Save($m, [System.Drawing.Imaging.ImageFormat]::Png); " +
-      "$o = [System.Console]::OpenStandardOutput(); $m.WriteTo($o); $o.Flush() }"
+      s"$$e = New-Object byte[] $MaxPasteBytes; $$m = [System.IO.MemoryStream]::new($$e); $$m.SetLength(0); " +
+      "try { $i.Save($m, [System.Drawing.Imaging.ImageFormat]::Png); $o.Write($e, 0, [int]$m.Length) } " +
+      "catch { } } }; $o.Flush()"
 
   // `Stop` turns a Set-Clipboard failure into a nonzero exit, which the caller reads as a copy that did
   // not reach the host. Without `Stop`, the cmdlet's error is non-terminating, and PowerShell still exits 0.
@@ -259,7 +327,22 @@ object ClipboardRelay:
       "[System.Console]::InputEncoding = [System.Text.Encoding]::UTF8; " +
       "try { Set-Clipboard -Value ([System.Console]::In.ReadToEnd()) } catch { exit 1 }"
 
+  // The PNG goes on the clipboard as the registered "PNG" format, the format that browsers and Office read, and is
+  // not decoded here: Clipboard.SetImage would decode sandbox-supplied bytes in a host process. Programs that read
+  // only a bitmap format, such as Paint, therefore paste nothing.
+  private val CopyPng =
+    "$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.Windows.Forms; " +
+      "try { $m = New-Object System.IO.MemoryStream; [System.Console]::OpenStandardInput().CopyTo($m); " +
+      "$m.Position = 0; $d = New-Object System.Windows.Forms.DataObject; $d.SetData('PNG', $m); " +
+      "[System.Windows.Forms.Clipboard]::SetDataObject($d, $true) } catch { exit 1 }"
+
   private val Ok = "ok".getBytes(UTF_8)
+
+  private val PngSignature = Array[Byte](0x89.toByte, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n')
+
+  /** Whether a copied body starts with the PNG signature. CopyPng stores only such a body, so the "PNG" format that
+    * the relay writes holds a PNG for every program that reads it, WinForms' GetData among them (Png). */
+  private[launcher] def startsAsPng(body: Array[Byte]): Boolean = body.startsWith(PngSignature)
 
   def startResident(powershell: Path, podman: String, sandboxContainer: String, mode: String): Unit =
     if mode != "off" then
@@ -275,6 +358,7 @@ object ClipboardRelay:
     case Types
     case Get(mime: String)
     case Set(body: Array[Byte])
+    case SetPng(body: Array[Byte])
 
   /**
    * The requests that one stream carries, in order. A stream is one exec's output, at most
@@ -283,7 +367,8 @@ object ClipboardRelay:
    *
    * - a line without its newline;
    * - a line outside the grammar;
-   * - a `set` whose count is not digits without a leading zero, within the cap's width;
+   * - a `set` whose count is not digits without a leading zero, within the cap's width, or whose type
+   *   is other than `image/png`;
    * - a `set` whose body the stream does not hold whole, whether the writer stopped short or the cut
    *   did.
    *
@@ -297,12 +382,21 @@ object ClipboardRelay:
       val newline = stream.indexOf('\n'.toByte, offset)
       if newline < 0 then reading = false
       else
+        def body(count: String): Option[Array[Byte]] =
+          Option.when(
+            agentsandbox.egress.HTTPHelper.isDecimal(count) && count.length <= MaxRequestBytes.toString.length
+              && (count == "0" || !count.startsWith("0")) && newline + 1 + count.toInt <= stream.length,
+          )(stream.slice(newline + 1, newline + 1 + count.toInt))
+        def take(request: Array[Byte] => Request)(read: Option[Array[Byte]]): Unit =
+          read match
+            case Some(bytes) =>
+              found += request(bytes)
+              offset = newline + 1 + bytes.length
+            case None => reading = false
         String(stream, offset, newline - offset, UTF_8).split(" ", 2) match
-          case Array("set", count)
-              if agentsandbox.egress.HTTPHelper.isDecimal(count) && count.length <= MaxRequestBytes.toString.length
-                && (count == "0" || !count.startsWith("0")) && newline + 1 + count.toInt <= stream.length =>
-            found += Request.Set(stream.slice(newline + 1, newline + 1 + count.toInt))
-            offset = newline + 1 + count.toInt
+          case Array("set", typed) if typed.startsWith("image/png ") =>
+            take(Request.SetPng(_))(body(typed.stripPrefix("image/png ")))
+          case Array("set", count) => take(Request.Set(_))(body(count))
           case Array("types") =>
             found += Request.Types
             offset = newline + 1
@@ -321,15 +415,20 @@ object ClipboardRelay:
       case Request.Set(body) =>
         val copied = mode != "bidirectional" || host(powershell, Copy, body)._2 == 0
         respond(podman, sandboxContainer, if copied then Ok else Array.empty[Byte])
+      case Request.SetPng(body) =>
+        val copied = mode != "bidirectional" || startsAsPng(body) && host(powershell, CopyPng, body)._2 == 0
+        respond(podman, sandboxContainer, if copied then Ok else Array.empty[Byte])
       case Request.Types => respond(podman, sandboxContainer, host(powershell, HasImage, Array.empty)._1)
       case Request.Get(mime) =>
         val png = if mime == "image/png" then host(powershell, Png, Array.empty)._1 else Array.empty[Byte]
         respond(podman, sandboxContainer, png)
     found.nonEmpty
 
-  /** The command's stdout and its exit status: Types and Get read the bytes, Set the status. */
-  private def host(powershell: Path, command: String, stdin: Array[Byte]): (Array[Byte], Int) =
-    val process = hostProcess(powershell.toString +: PowerShellArgs :+ command)
+  /** The command's stdout and its exit status: Types and Get read the bytes, Set and SetPng the status. Output past
+    * [[MaxPasteBytes]] ends the command, and the result is no bytes and status -1. */
+  private[launcher] def host(powershell: Path, command: String, stdin: Array[Byte]): (Array[Byte], Int) =
+    val encoded = java.util.Base64.getEncoder.encodeToString(command.getBytes(UTF_16LE))
+    val process = hostProcess(powershell.toString +: PowerShellArgs :+ encoded)
       .redirectError(ProcessBuilder.Redirect.DISCARD)
       .start()
     val feeder = Thread(() =>
@@ -339,8 +438,12 @@ object ClipboardRelay:
       catch case _: IOException => (),
     )
     feeder.start()
-    val out = process.getInputStream.readAllBytes()
-    (out, process.waitFor())
+    val out = process.getInputStream.readNBytes(MaxPasteBytes + 1)
+    if out.length > MaxPasteBytes then
+      process.destroyForcibly()
+      process.waitFor()
+      (Array.empty[Byte], -1)
+    else (out, process.waitFor())
 
   private def respond(podman: String, sandboxContainer: String, body: Array[Byte]): Unit =
     val command = (podman +: ExecWithInput :+ sandboxContainer) ++ quoteFreeSh(sandboxResponseWriter())

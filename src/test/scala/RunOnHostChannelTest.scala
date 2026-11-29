@@ -17,8 +17,8 @@ package agentsandbox.launcher
 
 import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets.UTF_8
-import java.nio.file.{Files, Path, Paths}
-import java.nio.file.attribute.PosixFilePermissions
+import java.nio.file.{Files, LinkOption, Path, Paths}
+import java.nio.file.attribute.{BasicFileAttributes, PosixFilePermissions}
 import java.util.concurrent.atomic.AtomicBoolean
 
 import scala.jdk.CollectionConverters.*
@@ -28,7 +28,7 @@ import RunOnHostChannel.*
 
 class RunOnHostChannelTest extends munit.FunSuite:
 
-  private val programs = Vector("sh", "flock", "mkfifo", "timeout")
+  private val programs = Vector("sh", "flock", "mkfifo", "timeout", "pkill")
   private def onPath(program: String): Boolean =
     sys.env.getOrElse("PATH", "").split(":").exists(dir => Files.isExecutable(Paths.get(dir, program)))
 
@@ -246,8 +246,13 @@ class RunOnHostChannelTest extends munit.FunSuite:
 
   /** Runs the shim as the agent runs it, from `cwd`, and returns (exit, stdout, stderr). */
   private def shimCall(cwd: Path, command: String*): (Int, String, String) =
+    shimCallWith(Map.empty, cwd, command*)
+
+  /** `environment` adds to the variables that the suite inherits. */
+  private def shimCallWith(environment: Map[String, String], cwd: Path, command: String*): (Int, String, String) =
     val builder = ProcessBuilder((Shim.toString +: command)*)
     builder.directory(cwd.toFile)
+    builder.environment.putAll(environment.asJava)
     val process = builder.start()
     process.getOutputStream.close()
     val out = process.getInputStream.readAllBytes()
@@ -328,6 +333,22 @@ class RunOnHostChannelTest extends munit.FunSuite:
       val (again, out, _) = shimCall(workspace, "sbt")
       assertEquals(again, 0)
       assertEquals(out, s"built in $workspace\n")
+
+  test("the call after the request FIFO was removed, or became a regular file or a link, is served and makes it again"):
+    channel((_, cwd, _) => Seq("sh", "-c", s"echo built in $cwd")): (workspace, _, _) =>
+      // The shim waits for the FIFO only in a session launched with --run-on-host.
+      val session = Map("KO_AGENT_SANDBOX_RUN_ON_HOST" -> "sbt")
+      val req = FifoDir.resolve("req")
+      val elsewhere = Files.createTempDirectory("elsewhere").resolve("fifo")
+      assume(ProcessBuilder("mkfifo", elsewhere.toString).start().waitFor() == 0)
+      for replacement <- Seq("nothing", "regular file", "link to a FIFO") do
+        Files.delete(req)
+        // `exec 7>` in the shim leaves a regular file where it found the FIFO removed while it waited for the lock.
+        if replacement == "regular file" then Files.writeString(req, "1\n")
+        if replacement == "link to a FIFO" then Files.createSymbolicLink(req, elsewhere)
+        assertEquals(shimCallWith(session, workspace, "sbt"), (0, s"built in $workspace\n", ""), replacement)
+        // A FIFO is neither a regular file, a directory nor a link.
+        assert(Files.readAttributes(req, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS).isOther, req)
 
   test("an end asked for during preparation waits for the word, so the build lock is held throughout"):
     // The runtime's preparation is slow enough to be interrupted. The preparation records whether the build lock is

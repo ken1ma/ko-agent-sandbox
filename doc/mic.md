@@ -383,6 +383,9 @@ controller acts on every stream event, and when its timer is due, five seconds a
     - The relay reads `req` through one exec per request, so between two execs nobody reads the
       FIFO.
     - A retry at the next five-second tick would cost the dictation's first seconds.
+    - A `req` that is missing, or is no FIFO, also leaves the relay's reader waiting on a removed
+      FIFO. The controller kills that reader at most every five seconds, and the relay's next exec
+      makes the FIFO again (`Controller.recover_reader`, `Podman.fifoRequestReader`).
   - A delivered `start` begins a wait of up to three seconds for a writer before the next `start`.
     So a slow exec gets one request, and a recorder that died while a stream is open gets a new
     `start`. A `start` that is not delivered begins no wait.

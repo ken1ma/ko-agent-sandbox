@@ -409,7 +409,7 @@ sbt 2.0.8 compiling 35 main and 41 test sources from nothing, then running one s
 - The 604s run also downloaded its dependencies. The same run with the output outside the FUSE
   mount took 43s with those downloads, and 28s without them.
 - The image sets the third row's directory
-  (`container/ko-agent-sandbox/config/sbt/2/ko-sandbox-output.sbt`).
+  (`container/ko-agent-sandbox/config/sbt/2/ko-sandbox-container.sbt`).
 - The host rows compile and do not test: that host has no `wcwidth`, so the suite skips its 10
   tests.
 

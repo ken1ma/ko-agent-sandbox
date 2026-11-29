@@ -43,14 +43,14 @@ object RunOnHostPrereqs:
     case PrereqJvmNotCoursier(found: String)
     case PrereqSbtNotCoursier(found: Path)
     case PrereqMillBootstrapMissing
-    case PrereqMillVersionUnpinned
+    case PrereqMillVersionUnset
     case PrereqMillExecutableMissing(launcherVersion: String, downloadDir: Path)
-    case PrereqMillNativeLauncher(pinned: String)
+    case PrereqMillNativeLauncher(millVersion: String)
     case PrereqMillJvmUnreadable(found: String)
     case PrereqMillJvmUnset(launcherVersion: String)
-    /** `pin` is None under an unset `mill-jvm-version`, here and in [[PrereqMillJdkNotCoursier]]. */
-    case PrereqMillJdkMissing(pin: Option[String], launcherVersion: String)
-    case PrereqMillJdkNotCoursier(pin: Option[String], launcherVersion: String, unpacked: CoursierUnpacked)
+    /** `jvmId` is None under an unset `mill-jvm-version`, here and in [[PrereqMillJdkNotCoursier]]. */
+    case PrereqMillJdkMissing(jvmId: Option[String], launcherVersion: String)
+    case PrereqMillJdkNotCoursier(jvmId: Option[String], launcherVersion: String, unpacked: CoursierUnpacked)
     case PrereqGradleWrapperMissing
     case PrereqGradleWrapperUnreadable(reason: String)
     case PrereqGradleDistributionMissing(distributionUrl: String, directory: Path)
@@ -85,16 +85,17 @@ object RunOnHostPrereqs:
       s"sbt must be the one `cs install sbt` produced; found ${shown(found)}"
     case Refusal.PrereqMillBootstrapMissing =>
       "the build directory has no executable `mill` bootstrap script; a global mill is not used"
-    case Refusal.PrereqMillVersionUnpinned =>
-      "no mill version is pinned in the build directory: .mill-version, .config/mill-version, build.mill.yaml " +
-        "or the build script's header"
+    case Refusal.PrereqMillVersionUnset =>
+      "no file in the build directory names a mill version: .mill-version, .config/mill-version, " +
+        "build.mill.yaml or the build script's header"
     case Refusal.PrereqMillExecutableMissing(launcherVersion, downloadDir) =>
       s"mill's JVM launcher $launcherVersion is not provisioned under ${shown(downloadDir)}; run " +
         s"`MILL_VERSION=$launcherVersion ./mill version` once on the host"
-    case Refusal.PrereqMillNativeLauncher(pinned) =>
-      s"the pinned mill version $pinned names the native launcher, which cannot reach the launch's daemon: it " +
-        "takes no _JAVA_OPTIONS, so its connect is the dual-stack one the profile denies; pin " +
-        s"`${pinned.stripSuffix("-native")}` or `${pinned.stripSuffix("-native")}-jvm`"
+    case Refusal.PrereqMillNativeLauncher(millVersion) =>
+      s"the build directory's mill version $millVersion names the native launcher, which cannot reach the " +
+        "launch's daemon: it takes no _JAVA_OPTIONS, so its connect is the dual-stack one the profile denies; " +
+        s"set the mill version to `${millVersion.stripSuffix("-native")}` or " +
+        s"`${millVersion.stripSuffix("-native")}-jvm`"
     case Refusal.PrereqMillJvmUnreadable(found) =>
       s"mill-jvm-version must be `system`, one JVM id such as `temurin:25`, or unset; found " +
         (if found.isEmpty then "an empty value" else found)
@@ -102,14 +103,21 @@ object RunOnHostPrereqs:
       val (major, minor) = MillResolvesUnsetJvmSince
       s"mill-jvm-version is unset and the launcher is $launcherVersion: before mill $major.$minor.0, set it to " +
         "`system` or one JVM id such as `temurin:25`"
-    case Refusal.PrereqMillJdkMissing(pin, launcherVersion) =>
-      val jdk = pin.fold("the JDK that mill runs on while mill-jvm-version is unset")(id =>
-        s"the JDK that mill-jvm-version pins, $id,")
-      s"$jdk is not provisioned: $MillJavaHomeFile does not record it; run " +
-        s"`MILL_VERSION=$launcherVersion ./mill version` once on the host"
-    case Refusal.PrereqMillJdkNotCoursier(pin, launcherVersion, unpacked) =>
-      val version = pin.fold("an unset mill-jvm-version")(id => s"mill-jvm-version $id")
-      s"$MillJavaHomeFile records no JDK inside the Coursier archive cache ${shown(unpacked.archive)} or JVM cache " +
+    case Refusal.PrereqMillJdkMissing(jvmId, launcherVersion) =>
+      val jdk = jvmId.fold("the JDK that mill runs on while mill-jvm-version is unset")(id =>
+        s"the JDK for mill-jvm-version $id")
+      millLauncherCache(launcherVersion) match
+        case Some(cache) =>
+          s"$jdk is not provisioned: ${cache.javaHomeFile} does not record it; run " +
+            s"`MILL_VERSION=$launcherVersion ./mill version` once on the host"
+        case None =>
+          s"$jdk cannot be granted: mill $launcherVersion records no JDK that it resolves, and resolves one at every " +
+            "start, which a command may not fetch; set mill-jvm-version to `system`"
+    case Refusal.PrereqMillJdkNotCoursier(jvmId, launcherVersion, unpacked) =>
+      val version = jvmId.fold("an unset mill-jvm-version")(id => s"mill-jvm-version $id")
+      s"${millLauncherCache(launcherVersion).fold("mill's java-home file")(_.javaHomeFile)} records no JDK inside " +
+        s"the Coursier archive cache " +
+        s"${shown(unpacked.archive)} or JVM cache " +
         s"${shown(unpacked.jvm)} for $version; delete that file, then run " +
         s"`MILL_VERSION=$launcherVersion ./mill version` once on the host"
     case Refusal.PrereqGradleWrapperMissing =>
@@ -527,6 +535,124 @@ object RunOnHostPrereqs:
       base.map(_.resolve("mill").resolve("download"))
 
   /**
+   * The directory where the launcher `<v>-jvm` keeps JLine's native library on macOS, as its `JLineNativeLoader`
+   * computes it. The launcher loads the library from a subdirectory named after the JLine version, and writes the
+   * library there first when it is absent, which a command may not do. The host run that provisions the launcher
+   * therefore provisions the library too.
+   *
+   *   - Mill 0 uses `$HOME/.cache/mill/jline`, whatever `XDG_CACHE_HOME` says (`user.home`, read at 0.12.17 and
+   *     0.13.0-M2).
+   *   - From 1.0.0-M1 the launcher uses `${XDG_CACHE_HOME:-$HOME/.cache}/mill/jline` (read at 1.0.0-M1, 1.0.6 and
+   *     1.1.0-RC1). The command's environment then carries an absolute `XDG_CACHE_HOME` (millJLineXdgCacheHome), so
+   *     the command's launcher opens the directory that the host run wrote.
+   */
+  def millJLineNativeDir(launcherVersion: String, env: String => Option[String]): Option[Path] =
+    val home = env("HOME").filter(_.nonEmpty).flatMap(parsePath).map(_.normalize().resolve(".cache"))
+    millJLineXdgCacheHome(launcherVersion, env).map(Paths.get(_).normalize()).orElse(home)
+      .map(_.resolve("mill").resolve("jline"))
+
+  /**
+   * The canonical JLine directory that a command is granted to read, or None when the workspace reaches it.
+   *
+   *   - The workspace reaches the directory when the canonical directory overlaps the workspace, or when the canonical
+   *     path of any ancestor lies inside it. A command could put a link at the next name below such an ancestor
+   *     between commands, and the next command's canonical directory would then be wherever the links lead.
+   *   - An ancestor that holds the workspace passes: the names below it on the way to the directory are outside the
+   *     workspace.
+   *   - A cache root gets the same refusal (cacheRootOutsideWorkspace). Without the grant, the launcher fails on
+   *     JLine's library.
+   */
+  def millJLineGrant(dir: Path, workspaceRoot: Path, os: Os, canonicalize: Path => Option[Path]): Option[Path] =
+    val workspaceSpellings = SandboxWorkspace.dataVolumeSpellings(os, Seq(workspaceRoot))
+    def inside(path: Path) =
+      SandboxWorkspace.dataVolumeSpellings(os, Seq(path)).exists(one => workspaceSpellings.exists(one.startsWith))
+    val ancestors = Iterator.iterate(dir.getParent)(_.getParent).takeWhile(_ != null)
+    if ancestors.flatMap(canonicalize).exists(inside) then None
+    else canonicalize(dir).filterNot(SandboxWorkspace.overlapsInAnySpelling(os, _, workspaceRoot))
+
+  /** The `XDG_CACHE_HOME` that a launcher which honors it for JLine's library gets in the command's environment:
+    * the host's, when absolute (millJLineNativeDir). */
+  def millJLineXdgCacheHome(launcherVersion: String, env: String => Option[String]): Option[String] =
+    Option.when(millJLineHonorsXdgCacheHome(launcherVersion))(env("XDG_CACHE_HOME")).flatten
+      .filter(value => parsePath(value).exists(_.isAbsolute))
+
+  /** Whether the launcher loads JLine's library at start from under `XDG_CACHE_HOME` (millJLineNativeDir). */
+  def millJLineHonorsXdgCacheHome(launcherVersion: String): Boolean =
+    launcherVersion match
+      case MajorMinor("0", _) => false
+      case _                  => millLoadsJLineAtStart(launcherVersion)
+
+  /**
+   * Whether a launcher loads JLine's native library at every start, from `MillProcessLauncher`'s static initializer
+   * (read at 0.12.15, 1.0.6 and 1.1.0-RC4).
+   *
+   *   - These launchers are 0.12.15 to 0.12.17, 1.0.0 to 1.0.6, and the milestones and release candidates of 1.0.0 and
+   *     1.1.0. Such a launcher needs millJLineNativeDir.
+   *   - Before 0.12.15 the launcher has no loader. From 1.1.0 the launcher loads the library only with a console
+   *     (`getNativeTerminalSize`), which a host command lacks.
+   *   - A version that does not start with three numbers is not known to load it.
+   */
+  def millLoadsJLineAtStart(launcherVersion: String): Boolean =
+    releasedBefore(launcherVersion, (0, 12, 15)).contains(false) &&
+      releasedBefore(launcherVersion, (1, 1, 0)).contains(true) &&
+      !MillWithoutJLineLoader.contains(launcherVersion.stripSuffix("-jvm"))
+
+  /** Milestones inside millLoadsJLineAtStart's range whose launcher has no `JLineNativeLoader` (their tagged trees);
+    * 0.13.0-M2 has one. */
+  private val MillWithoutJLineLoader = Set("0.13.0-M0", "0.13.0-M1")
+
+  /** Whether `version` comes before `release`. A milestone or release candidate (`1.1.0-RC4`) comes before its
+    * release, and a `-jvm` suffix is ignored. None for a version that does not start with three numbers. */
+  def releasedBefore(version: String, release: (Int, Int, Int)): Option[Boolean] =
+    version.stripSuffix("-jvm") match
+      case ReleaseAndQualifier(major, minor, patch, qualifier) =>
+        (major.toIntOption, minor.toIntOption, patch.toIntOption) match
+          case (Some(major), Some(minor), Some(patch)) =>
+            val prerelease = Option(qualifier).exists(q => q.startsWith("M") || q.startsWith("RC"))
+            Some(Ordering[(Int, Int, Int)].lt((major, minor, patch), release) ||
+              (major, minor, patch) == release && prerelease)
+          case _ => None
+      case _ => None
+
+  private val ReleaseAndQualifier = raw"""(\d+)\.(\d+)\.(\d+)(?:-(.*))?""".r
+
+  /** The first sbt whose server records the options that it was started with, and whose thin client ends a server
+    * that recorded an option the client lacks (run-on-host.md, "Under sbt"). */
+  val SbtClientRestartsServerSince = (2, 1, 0)
+
+  /** The first mill whose client ends a daemon that was started with other JVM options (run-on-host.md,
+    * "Under `mill`"). */
+  val MillClientEndsDaemonSince = (1, 1, 0)
+
+  /** The `sbt.version` of a `project/build.properties` text, read as the sbt launcher reads the file. */
+  def sbtBuildVersion(buildProperties: String): Option[String] =
+    val properties = Properties()
+    // A malformed \uXXXX escape anywhere leaves the version unknown.
+    try
+      properties.load(StringReader(buildProperties))
+      Option(properties.getProperty("sbt.version")).map(_.trim).filter(_.nonEmpty)
+    catch case _: IllegalArgumentException => None
+
+  /** Whether a terminal's sbt in a build directory can run on the runner's server there: the build's sbt comes before
+    * SbtClientRestartsServerSince and is none of its pre-releases that record the marker, or its version cannot be
+    * read. A JVM client and an IDE's BSP connection attach
+    * under every version (run-on-host.md, "Under sbt"). */
+  def sbtServerAdmitsTerminalClient(buildVersion: Option[String]): Boolean =
+    !buildVersion.flatMap(releasedBefore(_, SbtClientRestartsServerSince)).contains(false) &&
+      !buildVersion.exists(SbtPrereleasesThatRecordMarker)
+
+  /** sbt 2.1.0's milestones and release candidates, whose server records the marker and whose thin client checks it
+    * as 2.1.0's do, with the same variables and encoding (`Server.scala`, `NetworkClient.scala`, read at each tag). */
+  private val SbtPrereleasesThatRecordMarker =
+    Set("2.1.0-M1", "2.1.0-M2", "2.1.0-M3", "2.1.0-RC1", "2.1.0-RC2", "2.1.0-RC3")
+
+  /** Whether a terminal's `./mill` in a build directory can run on the runner's daemon there: the launcher runs a
+    * daemon, and comes before MillClientEndsDaemonSince or has a version that cannot be read. */
+  def millDaemonAdmitsTerminalClient(launcherVersion: String): Boolean =
+    !millRunsWithoutDaemon(launcherVersion) &&
+      !releasedBefore(launcherVersion, MillClientEndsDaemonSince).contains(false)
+
+  /**
    * The mill version, read the way the bootstrap reads it, and only *read*.
    *
    *   - The script's own dry-run mode would report the executable's path exactly. Running the workspace's script,
@@ -553,7 +679,8 @@ object RunOnHostPrereqs:
     def versionFile(name: String): Option[Option[String]] = lines(name).map(_.headOption)
     def markerFile(name: String, marker: String => Boolean): Option[Option[String]] =
       lines(name).map(all => Some(all.filter(marker).map(trimValue).mkString("\n")))
-    val buildScript = Seq("build.mill", "build.mill.scala", "build.sc").find(name => lines(name).isDefined)
+    // Read only when the files before it in the chain are absent, as the script reads it.
+    lazy val buildScript = Seq("build.mill", "build.mill.scala", "build.sc").find(name => lines(name).isDefined)
 
     def scriptDefault: Option[String] =
       lines("mill").flatMap(_.collectFirst { case DefaultAssignment(version) => version })
@@ -568,30 +695,30 @@ object RunOnHostPrereqs:
         .orElse(scriptDefault)
     found.filter(plausibleVersion) match
       case Some(version) => Right(version)
-      case None          => Left(Refusal.PrereqMillVersionUnpinned)
+      case None          => Left(Refusal.PrereqMillVersionUnset)
 
   /**
-   * The launcher that the supervisor runs for a pinned version: the JVM launcher, `<v>-jvm` as the bootstrap spells
-   * it. A `<v>` pin with no suffix and a `<v>-jvm` pin give the same launcher.
+   * The launcher that the supervisor runs for the version that the build directory names: the JVM launcher, `<v>-jvm`
+   * as the bootstrap spells it. A version `<v>` with no suffix and a version `<v>-jvm` give the same launcher.
    *
    *   - The bootstrap would run the native image for `<v>`, and that image cannot be the launch's client.
    *   - The native image takes no `_JAVA_OPTIONS`, so the environment's `preferIPv4Stack` never reaches it. The image's
    *     connect is the dual-stack one that the "localhost" class denies (run-on-host-internals.md, "Network").
    *   - `-Djava.net.preferIPv4Stack=true` on the native image's command line changes nothing (measured,
    *     src/probe/RunOnHostRunnerSession.scala M2).
-   *   - A `<v>-native` pin asks for that one launcher by name, and is refused.
+   *   - A version `<v>-native` asks for that one launcher by name, and is refused.
    */
-  def millLauncherVersion(pinned: String): Either[Refusal, String] =
-    if pinned.endsWith("-native") then Left(Refusal.PrereqMillNativeLauncher(pinned))
-    else if pinned.endsWith("-jvm") then Right(pinned)
-    else Right(pinned + "-jvm")
+  def millLauncherVersion(version: String): Either[Refusal, String] =
+    if version.endsWith("-native") then Left(Refusal.PrereqMillNativeLauncher(version))
+    else if version.endsWith("-jvm") then Right(version)
+    else Right(version + "-jvm")
 
   /** The JVM a build directory's `mill-jvm-version` selects. */
   enum MillJvm:
     /** `system`: `java` from the PATH that the supervisor sets, which is the JDK that `JAVA_HOME` names. */
     case System
     /** A Coursier JVM id, such as `temurin:25`: the JDK that a host run provisioned (millRecordedJdk). */
-    case Pinned(id: String)
+    case Id(id: String)
     /** Unset: the id built into mill's launcher, which the supervisor does not read. The JDK is the one a host run
       * provisioned for that id (millRecordedJdk), under the launchers that millUnsetJvmAccepted admits. */
     case Unset
@@ -615,10 +742,10 @@ object RunOnHostPrereqs:
    * A key in a spelling that this method does not recognize, such as `"mill-jvm-version": system`, reads as unset
    * here while mill reads its value.
    *
-   *   - Nothing more is granted for such a key than for a pin, since the grant under either is the JDK that the
+   *   - Nothing more is granted for such a key than for an id, since the grant under either is the JDK that the
    *     java-home file records.
    *   - A `system` so spelled is refused, because no host run records a JDK for it.
-   *   - An id so spelled runs as a pin whose id is not compared.
+   *   - An id so spelled runs as an unset version does: the id is not compared with the java-home file's key.
    */
   def millJvm(
     buildDirectory: Path,
@@ -667,27 +794,27 @@ object RunOnHostPrereqs:
     found match
       case None                           => Right(MillJvm.Unset)
       case Some("system")                 => Right(MillJvm.System)
-      case Some(id) if JvmId.matches(id) => Right(MillJvm.Pinned(id))
+      case Some(id) if JvmId.matches(id) => Right(MillJvm.Id(id))
       case Some(other)                    => Left(Refusal.PrereqMillJvmUnreadable(other))
 
   /** The major and minor version of the first mill whose launcher resolves an unset `mill-jvm-version` as it resolves
-    * a pin (millUnsetJvmAccepted). */
+    * an id (millUnsetJvmAccepted). */
   private val MillResolvesUnsetJvmSince = (1, 1)
 
   private val MajorMinor = raw"""(\d+)\.(\d+)(?:\D.*)?""".r
 
   /**
-   * Accepts an unset `mill-jvm-version` under a launcher that resolves it as it resolves a pin, to the id built into
+   * Accepts an unset `mill-jvm-version` under a launcher that resolves it as it resolves an id, to the id built into
    * the launcher. The grant is then millRecordedJdk's. An earlier launcher, and a launcher whose version does not
    * start with two numbers, is refused. run-on-host-internals.md, "An unset `mill-jvm-version`", has what each launcher
    * does.
    */
   def millUnsetJvmAccepted(jvm: MillJvm, launcherVersion: String): Either[Refusal, Unit] =
-    def resolvesUnsetAsAPin = launcherVersion match
+    def resolvesUnsetAsAnId = launcherVersion match
       case MajorMinor(major, minor) =>
         major.toIntOption.zip(minor.toIntOption).exists(Ordering[(Int, Int)].gteq(_, MillResolvesUnsetJvmSince))
       case _ => false
-    if jvm == MillJvm.Unset && !resolvesUnsetAsAPin then Left(Refusal.PrereqMillJvmUnset(launcherVersion))
+    if jvm == MillJvm.Unset && !resolvesUnsetAsAnId then Left(Refusal.PrereqMillJvmUnset(launcherVersion))
     else Right(())
 
   /** The major and minor version of the first mill whose daemon reads each launcher's start time
@@ -727,34 +854,67 @@ object RunOnHostPrereqs:
     * its parser's business. */
   private val JvmId = raw"""[A-Za-z][A-Za-z0-9.+_-]*(?::[A-Za-z0-9.+_-]+)?""".r
 
-  /** Where mill's launcher writes the JDK home that it resolved for a `mill-jvm-version` other than `system`, under
-    * the build directory (`CoursierClient.resolveJavaHome`, 1.1.10). */
-  val MillJavaHomeFile = "out/mill-daemon/cache/java-home"
+  /**
+   * Where mill's launcher caches, under the build directory, the daemon's classpath and the JDK home that it resolved
+   * for a `mill-jvm-version` other than `system`. The launcher reuses either file while its key matches and every path
+   * it names exists.
+   */
+  enum MillLauncherCache(val classpathFile: String, val javaHomeFile: String):
+    /** 1.0.0-M1 through 1.1.0-RC4: one quoted string per line, the key first, each string escaped as JSON escapes it
+      * (`MillProcessLauncher.cachedComputedValue0`, `Escaping`, 1.0.6). The JDK home's key is the `mill-jvm-version`
+      * id, followed from 1.1.0-RC1 by `:<index version>` when the build sets one. Each file is `<prefix>resolve-runner`
+      * and `<prefix>java-home`: the prefix is `out/mill-` through 1.0.0-RC2 and `out/mill-launcher/` from 1.0.0-RC3
+      * (read at 1.0.0-M1, RC1, RC2 and RC3). */
+    case Lines(prefix: String) extends MillLauncherCache(s"${prefix}resolve-runner", s"${prefix}java-home")
+    /** From 1.1.0: a JSON pair, the key then the value (`CoursierClient.cached`, 1.1.10). The JDK home's key is
+      * `<id>:<index version>:<repositories>`. */
+    case Json
+        extends MillLauncherCache("out/mill-daemon/cache/mill-daemon-classpath", "out/mill-daemon/cache/java-home")
+
+  /** The cache layout of the launcher `<v>-jvm`, or None for a launcher that caches neither: Mill 0 (read at 0.12.17
+    * and 0.13.0-M0). A version that cannot be read gets the 1.1.0 layout. */
+  def millLauncherCache(launcherVersion: String): Option[MillLauncherCache] =
+    launcherVersion match
+      case MajorMinor("0", _) => None
+      case _ if MillCacheInOut(launcherVersion.stripSuffix("-jvm")) => Some(MillLauncherCache.Lines("out/mill-"))
+      case _ if releasedBefore(launcherVersion, (1, 1, 0)).contains(true) =>
+        Some(MillLauncherCache.Lines("out/mill-launcher/"))
+      case _ => Some(MillLauncherCache.Json)
+
+  /** The Mill 1 releases that keep their launcher cache directly in `out/` (MillLauncherCache.Lines). */
+  private val MillCacheInOut = Set("1.0.0-M1", "1.0.0-RC1", "1.0.0-RC2")
+
+  /** One quoted line of the `Lines` layout, decoded: Mill's `Escaping` writes a JSON string literal, non-ASCII as
+    * `\uXXXX`. None for any other text. */
+  def millQuotedString(line: String): Option[String] =
+    JsonText.parse(line).toOption.collect { case JsonText.Json.Str(value) if line.startsWith("\"") => value }
 
   /** The lock that each Mill command takes on the build directory's `out/` for its build. The lock is a file lock,
     * whoever runs the build, daemon or not (`SharedOutLockManager`, `MillNoDaemonMain`, 1.3.0). */
   val MillOutLockFile = "out/mill-out-lock"
 
-  /** The file's whole text: a JSON pair of strings, the key then the home, neither holding an escape. mill writes no
-    * escape for the paths this pattern accepts, and a refused escape fails closed. */
+  /** The file's whole text under `MillLauncherCache.Json`: a JSON pair of strings, the key then the home, neither
+    * holding an escape. mill writes no escape for the paths this pattern accepts, and a refused escape fails closed. */
   private val RecordedJavaHome = raw"""\["([^"\\]*)","([^"\\]*)"\]""".r
+  /** The file's whole text under `MillLauncherCache.Lines`: two quoted lines, the key then the home. */
+  private val RecordedJavaHomeLines = raw"""("[^\n]*")\n("[^\n]*")""".r
 
   /**
-   * The JDK that a pinned or unset `mill-jvm-version` runs on: the home that mill's launcher recorded in
-   * `MillJavaHomeFile` when a host run resolved the id. The home is accepted when it passes the checks that
-   * `JAVA_HOME` passes (resolveJdkHome).
+   * The JDK that the daemon runs on under a `mill-jvm-version` that names an id or is unset: the home that mill's
+   * launcher recorded in its `MillLauncherCache.javaHomeFile` when a host run resolved the id. The home is accepted
+   * when it passes the checks that `JAVA_HOME` passes (resolveJdkHome).
    *
-   *   - `id` is the pin, or None when unset.
+   *   - `id` is the JVM id that `mill-jvm-version` names, or None when unset.
    *   - `recorded` is that file's text, or None when absent.
    *
-   * Mill uses the recorded home while the file's key equals `<id>:<index version>:<repositories>` and the home is a
-   * directory. Otherwise mill resolves the id again, fetching the index and the JDK (measured,
-   * src/probe/MillPinnedJvm.scala).
+   * Mill uses the recorded home while the file's key matches and the home is a directory. Otherwise mill resolves the
+   * id again, fetching the index and the JDK (measured, src/probe/MillJvmId.scala). From 1.1.0 the key is
+   * `<id>:<index version>:<repositories>`; before 1.1.0, the id, then `:<index version>` from 1.1.0-RC1 when set.
    *
-   *   - A file recording another id than the pin is therefore refused here as not provisioned.
-   *   - None of the other three parts is compared. The index version is mill's own default unless the build sets one,
-   *     the repositories are a YAML list, and the id of an unset version is built into the launcher. A file that mill
-   *     itself rejects on those parts fails the command at mill's fetch.
+   *   - A file recording another id than `id` is therefore refused here as not provisioned.
+   *   - None of the other parts of a 1.1.0 key is compared. The index version is mill's own default unless the build
+   *     sets one, the repositories are a YAML list, and the id of an unset version is built into the launcher. A file
+   *     that mill itself rejects on those parts fails the command at mill's fetch.
    *
    * Mill runs whatever directory the file names (the same probe), and a command can write the file. The checks here
    * are therefore what keep the grant a JDK the user provisioned.
@@ -767,11 +927,24 @@ object RunOnHostPrereqs:
     canonicalize: Path => Option[Path],
     isExecutableFile: Path => Boolean,
   ): Either[Refusal, Path] =
-    recorded match
-      case Some(RecordedJavaHome(key, home)) if id.forall(pin => key.startsWith(s"$pin:")) =>
+    // The 1.1.0 milestones and release candidates append `:<index version>` when the build sets one (read at
+    // 1.1.0-RC1 and RC4). A release before them compares the whole key with the id, and resolves again otherwise.
+    val indexed = launcherVersion.stripSuffix("-jvm").startsWith("1.1.0-")
+    val recordedHome = millLauncherCache(launcherVersion) match
+      case Some(MillLauncherCache.Lines(_)) =>
+        recorded
+          .collect { case RecordedJavaHomeLines(key, home) => millQuotedString(key).zip(millQuotedString(home)) }
+          .flatten
+          .collect:
+            case (key, home) if id.forall(jvmId => key == jvmId || indexed && key.startsWith(s"$jvmId:")) => home
+      case Some(MillLauncherCache.Json) =>
+        recorded.collect { case RecordedJavaHome(key, home) if id.forall(jvmId => key.startsWith(s"$jvmId:")) => home }
+      case None => None
+    recordedHome match
+      case Some(home) =>
         Some(home).filter(_.startsWith("/")).flatMap(jdkHomeInside(_, unpacked, canonicalize, isExecutableFile))
           .toRight(Refusal.PrereqMillJdkNotCoursier(id, launcherVersion, unpacked))
-      case _ => Left(Refusal.PrereqMillJdkMissing(id, launcherVersion))
+      case None => Left(Refusal.PrereqMillJdkMissing(id, launcherVersion))
 
   /** The JVM launcher's file, provisioned, present and executable, or a refusal naming the host command that
     * provisions it.
@@ -794,8 +967,9 @@ object RunOnHostPrereqs:
    *   - Each of the last three comes from the source that `MillProcessLauncher.loadMillConfig` selects: `.<key>`, else
    *     `.config/<key>`, else the header of the first root build file. That file is `build.mill.yaml`, whose whole
    *     text counts, then `build.mill`, whose `//|` lines count.
-   *   - The launcher's other inputs, `JAVA_OPTS` and `JDK_JAVA_OPTIONS`, require explicit forwarding and stay fixed
-   *     for the launch.
+   *   - The launcher's other inputs, `JAVA_OPTS` and `JDK_JAVA_OPTIONS`, stay fixed for the launch: `JAVA_OPTS` is a
+   *     forwarded value, if any, and the runner's marker (RunOnHostSandbox.millJavaOpts), and `JDK_JAVA_OPTIONS`
+   *     requires explicit forwarding.
    *   - The runner compares this value before each command, and replaces the daemon when it differs, so that the
    *     client never meets the mismatch itself. Mill's launcher would end the daemon and start a replacement from the
    *     client's own profile, which cannot bind, and the command would fail.
@@ -808,9 +982,9 @@ object RunOnHostPrereqs:
    *   - Each source is named with its text. An empty file, which Mill selects like any other, then differs from an
    *     absent one, and one file's lines never read as another's.
    *   - The version is read as the bootstrap reads it (millVersion), and the JVM version as Mill reads it.
-   *   - `javaHome` is the text of `MillJavaHomeFile`, taken under a pinned or unset `mill-jvm-version` and not under
-   *     `system`. The text names the JDK that the daemon runs on and that its profile grants, so a daemon started
-   *     from another text is replaced.
+   *   - `javaHome` is the text of the launcher's `MillLauncherCache.javaHomeFile`, taken under a `mill-jvm-version`
+   *     that names an id or is unset, and not under `system`. The text names the JDK that the daemon runs on and
+   *     that its profile grants, so a daemon started from another text is replaced.
    */
   def millDaemonConfig(
     buildDirectory: Path, readLines: Path => Option[Seq[String]], javaHome: Option[String] = None,
@@ -826,7 +1000,7 @@ object RunOnHostPrereqs:
         .getOrElse(Seq(s"$key from the header"))
     val version = millVersion(buildDirectory, readLines).fold(_ => "", identity)
     val recordedHome = millJvm(buildDirectory, readLines) match
-      case Right(MillJvm.Pinned(_) | MillJvm.Unset) => Seq(s"$MillJavaHomeFile:", javaHome.getOrElse("absent"))
+      case Right(MillJvm.Id(_) | MillJvm.Unset)     => Seq("recorded java-home:", javaHome.getOrElse("absent"))
       case _                                        => Seq.empty
     (version +: (Seq("mill-jvm-version", "mill-jvm-opts", "mill-repositories").flatMap(selected) ++ header
       ++ recordedHome)).mkString("\n")

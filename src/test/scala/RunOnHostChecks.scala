@@ -39,11 +39,11 @@ object RunOnHostChecks:
     def named(name: String): Option[Program] = values.find(_.name == name)
 
   /** The last Mill with a daemon (RunOnHostPrereqs.MillDaemonReadsLauncherSince). The mill rows run on the fixture's
-    * Mill and again on a copy pinned to this release. */
+    * Mill and again on a copy whose .mill-version names this release. */
   val DaemonMill = "1.1.10"
 
   /** The last Gradle 8 release (run-on-host-evidence.md, "Gradle releases"). The gradle rows run on the fixture's
-    * Gradle and again on a copy pinned to this release. */
+    * Gradle and again on a copy whose wrapper names this release. */
   val OlderGradle = "8.14.6"
 
   /** A check's options: the programs whose rows a run selects, `--program sbt|mill|gradle|mvn|all`, all by default;
@@ -78,8 +78,8 @@ object RunOnHostChecks:
     val ivyFixture: Path = fixtures / "ivy"
     val millCopy: Path = root / "target" / s"run-on-host-mill-$DaemonMill"
     val gradleCopy: Path = root / "target" / s"run-on-host-gradle-$OlderGradle"
-    /** The pinned-JVM rows' build for a mill target, a copy of that target's workspace. */
-    def pinnedMill(id: String): Path = root / "target" / s"run-on-host-pinned-$id"
+    /** The recorded-JDK rows' build for a mill target, a copy of that target's workspace. */
+    def recordedJdkMill(id: String): Path = root / "target" / s"run-on-host-recorded-jdk-$id"
     val systemPaths: Path = root / SystemPathsFile
 
   /** One build whose profile a check emits. The id names the profile's files and the rows' sections. */
@@ -180,9 +180,9 @@ object RunOnHostChecks:
   /** The Mill version as the supervisor reads it (RunOnHostPrereqs.millVersion): the copy's .mill-version, or else
     * the bootstrap's default, without the launcher suffix. */
   def millVersionOf(workspace: Path): Option[String] =
-    val pinned = workspace / ".mill-version"
+    val versionFile = workspace / ".mill-version"
     val version =
-      if Files.isRegularFile(pinned) then Files.readAllLines(pinned).asScala.headOption.map(_.trim)
+      if Files.isRegularFile(versionFile) then Files.readAllLines(versionFile).asScala.headOption.map(_.trim)
       else """DEFAULT_MILL_VERSION="([^"]+)"""".r.findFirstMatchIn(Files.readString(workspace / "mill")).map(_.group(1))
     version.map(_.stripSuffix("-jvm"))
 

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/local/bin/python3 -I
 """
 Check that the local links in Markdown files resolve, so an agent that renamed a heading or moved
 a file runs one command instead of opening every link's target.

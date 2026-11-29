@@ -175,8 +175,9 @@ replaces the failing one no longer needs it.
 
 ## Top priorities: "no wider than it" and "each claim against what you read or measured"
 
-> State as fact only what you read or measured, no wider than it: "only", "no", "every" or
-> "cannot" needs a reading of every place a counterexample could be.
+> State as fact only what you read or measured, no wider than it: a claim about every case, in
+> words such as "only", "no", "every" or "cannot", or as a range or a list, needs a reading of every
+> place a counterexample could be.
 
 > … re-read the whole passage and check each sentence against Writing style and each claim against
 > what you read or measured.
@@ -198,6 +199,20 @@ replaces the failing one no longer needs it.
        not evidence, so no step brought the claims back before the user saw them.
     1. The first sentence restores "`only` or `every` must match behavior", removed earlier for
        lack of a recorded failure.
+1. Incident: `ko-agent-sandbox`, `claude-opus-5-5`. While granting Mill's JLine cache and reading
+   Mill's cache files by launcher version, the model read Mill 1.0.6 and 1.1.0-RC4 and wrote
+   "0.12.15 through 1.1.0-RC4" and "1.0.0 through 1.1.0-RC4" into code and documents. A Codex
+   review found four counterexamples inside those ranges.
+    1. Mill 0.12 reads JLine's library from `user.home`, while 1.0.0-M1 and later honor
+       `XDG_CACHE_HOME`.
+    1. Mill 0.13.0-M0 and M1 have no JLine loader.
+    1. The 1.1.0 release candidates append the JVM index version to the `java-home` key.
+    1. Mill 0 writes neither cache file.
+    1. Replay: at `ko-agent-sandbox` commit 87d23fc, ask to grant `~/.cache/mill/jline` read-only
+       to the Mill launchers that load JLine at every start.
+    1. Failure: a range or a list of versions names more versions than the model read.
+    1. What was missing: the sentence named the words of a universal claim. A range or a list holds
+       none of them, so a check for the words passed it. The revision names both forms.
 
 ## Writing style: "a term that leaves the reader to guess"
 

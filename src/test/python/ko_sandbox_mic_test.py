@@ -231,6 +231,65 @@ class MicTest(ReapingTest):
         self.assertFalse(controller.undelivered)
         self.assertEqual(self.requests(fd), "start\n")
 
+    def test_a_removed_request_fifo_kills_the_relays_reader_waiting_on_it(self):
+        # The command line that Podman.fifoRequestReader gives MicRelay's reader.
+        os.mkfifo(self.directory / "req")
+        reader = self.reaped(subprocess.Popen(["head", "-n", "1", str(self.directory / "req")]))
+        # Popen returns once `head` runs, and the FIFO's open is where `head` first sleeps.
+        deadline = time.monotonic() + 5
+        while Path(f"/proc/{reader.pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "S":
+            self.assertLess(time.monotonic(), deadline, "head never waited in the FIFO's open")
+            time.sleep(0.01)
+        os.remove(self.directory / "req")
+        self.outputs(LOOPBACK + CLIENT)
+        controller = mic.Controller(str(self.directory), "0", Clock())
+        controller.reconcile()
+        self.assertTrue(controller.undelivered)
+        self.assertEqual(reader.wait(timeout=5), -signal.SIGKILL)
+
+    def test_the_reader_is_killed_at_most_every_few_seconds_while_the_request_fifo_stays_missing(self):
+        # The stand-in logs each call and runs the real pkill.
+        log = self.root / "pkill.log"
+        pkill = self.bin / "pkill"
+        pkill.write_text(f'#!/bin/sh\necho "$*" >> "{log}"\nexec {shutil.which("pkill")} "$@"\n')
+        pkill.chmod(0o755)
+        def kills():
+            return len(log.read_text().splitlines()) if log.exists() else 0
+        self.outputs(LOOPBACK + CLIENT)
+        clock = Clock()
+        controller = mic.Controller(str(self.directory), "0", clock)
+        for _ in range(3):
+            controller.reconcile()
+        self.assertEqual(kills(), 1)
+        # A reader that started after the kill and lost its FIFO too is killed by the next attempt.
+        clock.now += mic.READER_KILL_RETRY_SECONDS
+        controller.reconcile()
+        self.assertEqual(kills(), 2)
+        # Finding `req` again, here unread, lets the next removal kill at once.
+        os.mkfifo(self.directory / "req")
+        controller.reconcile()
+        os.remove(self.directory / "req")
+        controller.reconcile()
+        controller.reconcile()
+        self.assertEqual(kills(), 3)
+
+    def test_a_regular_file_in_the_request_fifos_place_takes_no_start_and_kills_the_reader(self):
+        os.mkfifo(self.directory / "req")
+        reader = self.reaped(subprocess.Popen(["head", "-n", "1", str(self.directory / "req")]))
+        deadline = time.monotonic() + 5
+        while Path(f"/proc/{reader.pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "S":
+            self.assertLess(time.monotonic(), deadline, "head never waited in the FIFO's open")
+            time.sleep(0.01)
+        # A writer's shell `>` after the removal leaves a regular file.
+        os.remove(self.directory / "req")
+        (self.directory / "req").write_text("")
+        self.outputs(LOOPBACK + CLIENT)
+        controller = mic.Controller(str(self.directory), "0", Clock())
+        controller.reconcile()
+        self.assertTrue(controller.undelivered)
+        self.assertEqual((self.directory / "req").read_text(), "")
+        self.assertEqual(reader.wait(timeout=5), -signal.SIGKILL)
+
     def test_the_controller_reacts_to_stream_events_and_exits_with_the_subscription(self):
         fd = self.request_reader()
         process = self.reaped(subprocess.Popen(
@@ -461,6 +520,7 @@ class DaemonTest(ReapingTest):
         self.root = Path(self.temporary.name)
         self.home = self.root / "home"
         self.home.mkdir()
+        # The script names the FIFO as ../mic under PULSE_RUNTIME_PATH, as in the image.
         self.fifo = self.root / "mic"
         self.env = {
             "PATH": os.environ["PATH"],
@@ -473,13 +533,10 @@ class DaemonTest(ReapingTest):
         }
         for name in ("pulse-config", "pulse-state", "pulse-runtime"):
             (self.root / name).mkdir(mode=0o700)
-        script = self.root / "mic.pa"
-        session_fifo = "/home/nonroot/.local/state/ko-agent-sandbox/mic/mic"
-        script.write_text(CONFIG.read_text().replace(session_fifo, str(self.fifo)))
-        # The entrypoint's command line, with its script swapped for the copy above.
+        # The entrypoint's command line, with its script swapped for the repository's.
         line = re.search(r"^\s*(pulseaudio -n .*?)>>", ENTRYPOINT.read_text().replace("\\\n", " "), re.M)
         command = [
-            f"--file={script}" if word.startswith("--file=") else word for word in shlex.split(line.group(1))
+            f"--file={CONFIG}" if word.startswith("--file=") else word for word in shlex.split(line.group(1))
         ]
         self.daemon = self.reaped(subprocess.Popen(
             command, env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

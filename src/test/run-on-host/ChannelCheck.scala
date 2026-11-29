@@ -549,19 +549,19 @@ class GroupRows(run: CheckRun, emitted: Map[String, Emitted], ch: Channel):
         denyReused)
 
   /** After `shutdown`, the next command's server is assembled from the build directory afresh. The row edits
-    * fixtures/ivy's pin under a live server, and the cleanup restores the pin. */
+    * fixtures/ivy's `sbt.version` under a live server, and the cleanup restores it. */
   private def editedSbtVersion(): Unit =
-    val pinFile = worktree.ivyFixture / "project" / "build.properties"
-    val saved = Files.readString(pinFile)
-    run.cleanup.add("restore fixtures/ivy's sbt.version")(Files.writeString(pinFile, saved))
-    val before = ch.run("pin1", worktree.ivyFixture, Seq("sbt", "about"), 900)
+    val buildProperties = worktree.ivyFixture / "project" / "build.properties"
+    val saved = Files.readString(buildProperties)
+    run.cleanup.add("restore fixtures/ivy's sbt.version")(Files.writeString(buildProperties, saved))
+    val before = ch.run("sbt-version1", worktree.ivyFixture, Seq("sbt", "about"), 900)
     ch.settled()
-    Files.writeString(pinFile, "sbt.version=1.12.13\n")
-    ch.run("pin3", worktree.ivyFixture, Seq("sbt", "shutdown"), 300)
+    Files.writeString(buildProperties, "sbt.version=1.12.13\n")
+    ch.run("sbt-version3", worktree.ivyFixture, Seq("sbt", "shutdown"), 300)
     ch.settled()
-    val after = ch.run("pin4", worktree.ivyFixture, Seq("sbt", "about"), 900)
+    val after = ch.run("sbt-version4", worktree.ivyFixture, Seq("sbt", "about"), 900)
     ch.settled()
-    Files.writeString(pinFile, saved)
+    Files.writeString(buildProperties, saved)
     val (beforeEdit, afterShutdown) = (thisIsSbt(before), thisIsSbt(after))
     run.check("channel: an edited sbt.version takes effect after shutdown",
       beforeEdit.nonEmpty && !beforeEdit.contains("This is sbt 1.12.13") &&
@@ -754,8 +754,9 @@ class GroupRows(run: CheckRun, emitted: Map[String, Emitted], ch: Channel):
     run.cleanup.add(s"end $name")(if run.psField(started.pid, "lstart") == start then started.process.destroy())
     started
 
-  /** An unconfined build of yours: the JDK that the profile grants first on PATH, and none of the JVM option
-    * variables that would make its fingerprint the runner's or another's. */
+  /** An unconfined build of yours: the JDK that the profile grants first on PATH. Its caller removes the JVM option
+    * variables, so under Mill 1.1.10 its fingerprint lacks the runner's daemon marker and differs from the runner's,
+    * unless a row sets JAVA_OPTS to that marker. */
   private def foreignEnvironment: Map[String, String] =
     Map("PATH" -> s"${run.host.javaHome}/bin:${sys.env.getOrElse("PATH", "/usr/bin:/bin")}")
 
@@ -937,8 +938,9 @@ class GroupRows(run: CheckRun, emitted: Map[String, Emitted], ch: Channel):
     // before the runner's daemon starts, and the channel log says so.
     // - The row first shuts the runner's own daemon down through Mill's own command, because only a start meets a
     //   foreign daemon.
-    // - Then an unconfined ./mill leaves a daemon, twice: once with a JAVA_OPTS that the closed environment lacks, so
-    //   that its fingerprint differs from the runner's, and once with none, so that it matches. Each time, the next
+    // - Then an unconfined ./mill leaves a daemon, twice: once with a JAVA_OPTS other than the runner's, so that its
+    //   fingerprint differs from the runner's, and once with the runner's own, its daemon marker alone
+    //   (RunOnHostSandbox.MillDaemonMarker, which the script cannot import), so that it matches. Each time, the next
     //   channel command ends that daemon and starts the runner's.
     def foreignRow(label: String, environment: Map[String, String]): Unit =
       mill("shutdown", 300, "shutdown")
@@ -953,7 +955,8 @@ class GroupRows(run: CheckRun, emitted: Map[String, Emitted], ch: Channel):
           s"ours ${ours.mkString(" ")}")
     foreignRow("a mill daemon of yours, mismatched, is ended once idle before the runner's starts",
       Map("JAVA_OPTS" -> "-Dko.run-on-host.foreign=1"))
-    foreignRow("a mill daemon of yours, matching, is ended once idle before the runner's starts", Map.empty)
+    foreignRow("a mill daemon of yours, matching, is ended once idle before the runner's starts",
+      Map("JAVA_OPTS" -> "-Dko.agent.sandbox.daemon=run-on-host"))
 
     // A daemon of yours that runs a command, seen as an established connection on its port, is left until its client
     // disconnects. The channel command waits, and completes once the daemon is idle or gone; a client's disconnect

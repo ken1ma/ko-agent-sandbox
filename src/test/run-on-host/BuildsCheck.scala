@@ -30,8 +30,8 @@
     which CA variables curl and git read.
   - sbt-fixtures: a test run in fixtures/sbt, since this repository's own tests bind TCP listeners, which the profile
     refuses; packageBin across a dependsOn edge in fixtures/ivy, on sbt 1; and an unlisted host in fixtures/deny.
-  - mill, and mill on the last Mill with a daemon: compile and test; the JDK that a pinned or unset mill-jvm-version
-    runs on; and the launcher itself under the emitted profile.
+  - mill, and mill on the last Mill with a daemon: compile and test; the JDK that the daemon runs on under a
+    mill-jvm-version that names an id or is unset; and the launcher itself under the emitted profile.
   - gradle, on the fixture's Gradle and then on the last Gradle 8 release, in one group: a gradle daemon's records are
     the launch's, so two groups at once could not tell whose daemon survived.
   - mvn: --version and test.
@@ -98,8 +98,8 @@ class BuildsRows(run: CheckRun, emitted: Map[String, Emitted]):
     if run.transcript.failed == 0 then 0 else 1
 
   private val sbtDirectories = Seq(root, worktree.sbtFixture, worktree.denyFixture, worktree.ivyFixture)
-  private val millWorkspaces = Seq(worktree.millFixture, worktree.millCopy, worktree.pinnedMill("mill"),
-    worktree.pinnedMill(s"mill-$DaemonMill"))
+  private val millWorkspaces = Seq(worktree.millFixture, worktree.millCopy, worktree.recordedJdkMill("mill"),
+    worktree.recordedJdkMill(s"mill-$DaemonMill"))
 
   /** The first line that matches, or else the output's last line, cut for the row. */
   private def excerpt(output: Output, pattern: String): String =
@@ -286,7 +286,7 @@ class BuildsRows(run: CheckRun, emitted: Map[String, Emitted]):
         excerpt(built, if built.ok then "(?i)compiling|passed|mill" else "^refused|Exception|error"))
     run.check("no mill daemon survives its command", run.millDaemons(workspace).isEmpty,
       run.millDaemons(workspace).mkString(" "))
-    pinnedRows(run, id, workspace, version, runner)
+    recordedJdkRows(run, id, workspace, version, runner)
     // The one provisioned file, the JVM launcher, is executable. The row runs the launcher directly and without the
     // daemon, because it measures the grant, not the runtime; the builds above filled the run-on-host cache from which
     // the launcher resolves Mill's daemon.
@@ -296,12 +296,12 @@ class BuildsRows(run: CheckRun, emitted: Map[String, Emitted]):
       else "Exception|error"))
 
   /**
-   * A pinned and an unset mill-jvm-version (doc/run-on-host-internals.md, "A pinned JVM" and "An unset
-   * `mill-jvm-version`"), in a copy of the target's workspace at a fixed path.
+   * A mill-jvm-version that names an id, and an unset one (doc/run-on-host-internals.md, "A JVM id in
+   * `mill-jvm-version`" and "An unset `mill-jvm-version`"), in a copy of the target's workspace at a fixed path.
    *
    *   - `mill-jvm-index-version` makes the key of Mill's java-home file one that these rows can write; Mill's own
    *     default key is its release's. Mill runs whatever home that file names under the id's key
-   *     (src/probe/MillPinnedJvm.scala). So the rows name a JDK that is already in the Coursier cache, and nothing is
+   *     (src/probe/MillJvmId.scala). So the rows name a JDK that is already in the Coursier cache, and nothing is
    *     fetched.
    *   - The rows name a JDK other than JAVA_HOME's when the cache holds one that Mill runs on, so that the grant is a
    *     second JDK's. That JDK must be Java 23 or later: for an id that names such a version, as `temurin:99` and
@@ -310,43 +310,43 @@ class BuildsRows(run: CheckRun, emitted: Map[String, Emitted]):
    *   - The unset rows' key names the id built into the target's Mill, its `default-mill-jvm-version`. Under another
    *     id, Mill fetches, and the second unset row fails.
    */
-  private def pinnedRows(run: CheckRun, id: String, workspace: Path, version: String, runner: String): Unit =
-    run.transcript.step(s"mill $version's pinned and unset mill-jvm-version")
-    val pinned = worktree.pinnedMill(id)
-    run.cleanup.add(s"remove $pinned")(removeTree(pinned))
-    removeTree(pinned)
-    Files.createDirectories(pinned)
+  private def recordedJdkRows(run: CheckRun, id: String, workspace: Path, version: String, runner: String): Unit =
+    run.transcript.step(s"mill $version's mill-jvm-version as an id and unset")
+    val build = worktree.recordedJdkMill(id)
+    run.cleanup.add(s"remove $build")(removeTree(build))
+    removeTree(build)
+    Files.createDirectories(build)
     Seq("mill", ".mill-version", "src", "test").map(workspace / _).filter(Files.exists(_))
-      .foreach(entry => run.copyTree(entry, pinned / entry.getFileName.toString))
-    Files.writeString(pinned / "build.mill.yaml", Files.readString(workspace / "build.mill.yaml")
+      .foreach(entry => run.copyTree(entry, build / entry.getFileName.toString))
+    Files.writeString(build / "build.mill.yaml", Files.readString(workspace / "build.mill.yaml")
       .replace("mill-jvm-version: system\n", "mill-jvm-version: temurin:99\nmill-jvm-index-version: acceptance\n"))
-    val javaHomeFile = pinned / "out" / "mill-daemon" / "cache" / "java-home"
+    val javaHomeFile = build / "out" / "mill-daemon" / "cache" / "java-home"
     def recordHome(home: Path, jvm: String = "temurin:99"): Unit =
       Files.createDirectories(javaHomeFile.getParent)
       Files.writeString(javaHomeFile, s"""["$jvm:acceptance:","$home"]""")
     def refused(label: String, log: String, wording: String): Unit =
-      val result = run.supervisor(log, Program.Mill, pinned, Seq("version"))
+      val result = run.supervisor(log, Program.Mill, build, Seq("version"))
       if result.ok then run.fail(label, "ran")
       else run.check(label, result.has(wording), excerpt(result, "$^"))
     def runsOn(label: String, log: String, home: Path, which: String): Unit =
-      val result = run.supervisor(log, Program.Mill, pinned, Seq("--version"))
+      val result = run.supervisor(log, Program.Mill, build, Seq("--version"))
       run.check(label, result.ok && result.text.linesIterator.contains(s"java.home: $home"),
         if result.ok then which else s"$which; ${excerpt(result, "$^")}")
     val hostRun = s"MILL_VERSION=$version-jvm ./mill version"
 
-    refused("a pinned JVM with no java-home file is refused, naming the host run", s"$id-pinned-absent", hostRun)
-    val planted = pinned / "jdk" / "bin" / "java"
+    refused("a JVM id with no java-home file is refused, naming the host run", s"$id-jvm-id-absent", hostRun)
+    val planted = build / "jdk" / "bin" / "java"
     Files.createDirectories(planted.getParent)
     Files.writeString(planted, "#!/bin/sh\nexit 0\n")
     planted.toFile.setExecutable(true)
-    recordHome(pinned / "jdk")
-    refused("a java-home file naming a directory outside the Coursier archive cache is refused", s"$id-pinned-planted",
+    recordHome(build / "jdk")
+    refused("a java-home file naming a directory outside the Coursier archive cache is refused", s"$id-jvm-id-planted",
       "no JDK inside the Coursier archive cache")
     val (home, which) = secondJdk()
     recordHome(home)
-    runsOn(s"a pinned JVM's $runner runs on the JDK the java-home file records", s"$id-pinned", home, which)
+    runsOn(s"a JVM id's $runner runs on the JDK the java-home file records", s"$id-jvm-id", home, which)
 
-    Files.writeString(pinned / "build.mill.yaml", Files.readString(pinned / "build.mill.yaml").linesIterator
+    Files.writeString(build / "build.mill.yaml", Files.readString(build / "build.mill.yaml").linesIterator
       .filterNot(_.startsWith("mill-jvm-version: ")).mkString("", "\n", "\n"))
     Files.deleteIfExists(javaHomeFile)
     refused("an unset JVM with no java-home file is refused, naming the host run", s"$id-unset-absent", hostRun)
@@ -360,8 +360,8 @@ class BuildsRows(run: CheckRun, emitted: Map[String, Emitted]):
       case Some(jvm) =>
         recordHome(home, jvm)
         runsOn(unsetLabel, s"$id-unset", home, which)
-    run.check("no mill daemon of the pinned or unset build survives its command", run.millDaemons(pinned).isEmpty,
-      run.millDaemons(pinned).mkString(" "))
+    run.check("no mill daemon of the recorded-JDK build survives its command", run.millDaemons(build).isEmpty,
+      run.millDaemons(build).mkString(" "))
 
   /** A JDK of Java 23 or later in the Coursier cache other than JAVA_HOME's, or else JAVA_HOME's, with how the rows
     * describe it. */

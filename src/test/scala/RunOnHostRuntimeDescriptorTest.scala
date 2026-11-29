@@ -38,11 +38,12 @@ class RunOnHostRuntimeDescriptorTest extends munit.FunSuite:
       jdk: String = "/jdk", tmp: String = "/t", port: Int = 7001, forwards: Vector[(String, String)] = Vector.empty,
       reads: Seq[Path] = systemPaths.reads, network: SeatbeltProfile.Network = SeatbeltProfile.Network.ProxyOnly,
       home: String = "/home/u", trust: String = "/b/proxy.trust",
-      fileRules: FileRules.Resolved = FileRules.Resolved.Empty,
+      fileRules: FileRules.Resolved = FileRules.Resolved.Empty, jline: Option[String] = None,
     ) =
       RunOnHostSandbox.runtimeInputs(
-        assembled(jdk), Path.of(tmp), port, Path.of(trust), systemPaths.copy(reads = reads), forwards, network,
-        fileRules, host = name => Option.when(name == "HOME")(home), userName = "u",
+        assembled(jdk).copy(millJLineNative = jline.map(Path.of(_))), Path.of(tmp), port, Path.of(trust),
+        systemPaths.copy(reads = reads), forwards, network, fileRules,
+        host = name => Option.when(name == "HOME")(home), userName = "u",
       )
     def fingerprint(in: RunOnHostSandbox.RuntimeInputs, rules: String = "deny defaults") =
       RunOnHostRuntimeDescriptor.fingerprint(in, rules)
@@ -62,6 +63,7 @@ class RunOnHostRuntimeDescriptorTest extends munit.FunSuite:
       "forwarded value" -> fingerprint(inputs(forwards = Vector("TOKEN" -> "u"))),
       "systemPaths" -> fingerprint(inputs(reads = Seq.empty)),
       "network" -> fingerprint(inputs(network = SeatbeltProfile.Network.MillDaemon)),
+      "mill JLine library" -> fingerprint(inputs(jline = Some("/home/u/.cache/mill/jline"))),
       "passed-through HOME" -> fingerprint(inputs(home = "/home/v")),
       "rules" -> fingerprint(inputs(), rules = "deny defaults\nallow https://example.org/ read"),
       "file rules" -> fingerprint(

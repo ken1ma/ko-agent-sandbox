@@ -55,6 +55,26 @@ object Podman:
         catch case _: IOException => false
       if !served then Thread.sleep(1000)
 
+  /**
+   * A relay's request reader, run in the sandbox by one exec: makes `dir` and its `fifos` where they are not FIFOs,
+   * then runs `read` on `dir/req`. The exec's stream is what `read` prints, and ends with the FIFO's writers.
+   *
+   * - `read` waits in the FIFO's open until a writer comes. A FIFO removed meanwhile leaves that open on an inode that
+   *   no writer can reach again, and the relay would wait for it forever.
+   * - So a writer that finds one of `fifos` missing, or not a FIFO, KILLs the process whose command line is exactly
+   *   `read dir/req`. The stream comes back empty, the relay pauses a second, and the next exec makes the FIFOs again
+   *   while the writer waits for them. KILL, because the trap leaves TERM ignored in every child.
+   * - A writer's shell `>` turns a FIFO removed in mid-call into a regular file, so this script replaces a non-FIFO,
+   *   and a symlink, which `ko-sandbox-mic` refuses to open (`O_NOFOLLOW`) even when it names a FIFO.
+   * - A `req` replaced by another FIFO stays unread, and the writers' timeouts fail every call until a relaunch.
+   * - The script holds no single quote: the POSIX relays embed it in `sh -c '...'`.
+   */
+  def fifoRequestReader(dir: String, fifos: Seq[String], read: String): String =
+    s"trap \"\" INT HUP TERM; d=$dir; mkdir -p -m 700 $$d; " +
+      s"for f in ${fifos.mkString(" ")}; do { [ -p $$d/$$f ] && [ ! -L $$d/$$f ]; } || " +
+      s"{ rm -f $$d/$$f; mkfifo -m 600 $$d/$$f; }; done; " +
+      s"$read $$d/req"
+
   private lazy val podmanResolution: (String, Option[Run]) =
     val found = findOnPath("podman", currentOs)
       .map(_.toString)

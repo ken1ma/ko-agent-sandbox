@@ -44,7 +44,7 @@ class SeatbeltProfileTest extends UnixHostSuite:
     tmp: Path = Paths.get("/private/tmp/ko-agent-command/abc/tmp"),
     fileRules: FileRules.Resolved = FileRules.Resolved.Empty,
   ) = ProfileInputs(
-    prereqs, tmp, Some(distribution), Some(sbtGlobal), Some(ivyHome), None, None, port, trust, systemPaths,
+    prereqs, tmp, Some(distribution), Some(sbtGlobal), Some(ivyHome), None, None, None, port, trust, systemPaths,
     Network.ProxyOnly, fileRules,
   )
 
@@ -77,6 +77,7 @@ class SeatbeltProfileTest extends UnixHostSuite:
       "Ivy home" -> (path => inputs().copy(ivyHome = Some(path))),
       "Gradle user home" -> (path => gradleInputs.copy(gradleUserHome = Some(path))),
       "Maven repository" -> (path => mvnInputs.copy(m2Repository = Some(path))),
+      "mill JLine library" -> (path => millInputs.copy(millJLineNative = Some(path))),
       "system-path read" -> (path => inputs(systemPaths = SystemPaths(Seq(path), Seq.empty))),
       "system-path executable" -> (path => inputs(systemPaths = SystemPaths(Seq.empty, Seq(path)))),
       "server tmp" -> (path => inputs().copy(network = Network.SbtClient(path))),
@@ -423,6 +424,17 @@ class SeatbeltProfileTest extends UnixHostSuite:
   private def millInputs = inputs().copy(prereqs = millPrereqs, distribution = None, sbtGlobal = None, ivyHome = None)
 
   private def millText: String = render(millInputs).fold(reason => fail(reason), identity)
+
+  test("a mill launcher's JLine library is granted to read alone, its directory's ancestors found, and only to mill"):
+    val jline = Paths.get(s"$home/.cache/mill/jline")
+    val text = render(millInputs.copy(millJLineNative = Some(jline))).fold(fail(_), identity)
+    val grants = text.linesIterator.filter(line => line.contains(s"\"$jline")).toSeq
+    assertEquals(grants, Seq(s"""(allow file-read* (subpath "$jline"))"""))
+    assert(text.contains(s"""(allow file-read-metadata file-test-existence (literal "$home/.cache/mill"))"""), text)
+    assert(!millText.contains("/mill/jline"), millText)
+    for other <- Seq(inputs(), gradleInputs, mvnInputs) do
+      val reason = render(other.copy(millJLineNative = Some(jline))).left.getOrElse(fail("granted beside mill"))
+      assert(reason.contains("has no mill JLine library to grant"), reason)
 
   test("a mill build's recorded JDK is granted to read and run, once when it is JAVA_HOME's, and never to write"):
     val recorded = cacheRoot.resolve(

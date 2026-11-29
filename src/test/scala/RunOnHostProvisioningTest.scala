@@ -16,7 +16,7 @@ class RunOnHostProvisioningTest extends UnixHostSuite:
     Files.setPosixFilePermissions(Files.createFile(path), permissions("rwxr-xr-x"))
     path
 
-  /** A build directory whose bootstrap pins Mill `version`, run by a system JVM or by the pinned JVM `jvm`. */
+  /** A build directory whose build.mill.yaml names Mill `version` and the JVM `jvm`, `system` by default. */
   private def millBuild(dir: Path, version: String = "1.1.9", jvm: String = "system"): Path =
     executable(dir.resolve("mill"))
     Files.writeString(dir.resolve("build.mill.yaml"), s"mill-version: $version\nmill-jvm-version: $jvm\n")
@@ -116,12 +116,12 @@ class RunOnHostProvisioningTest extends UnixHostSuite:
       finding(BuildDirectory(Program.Mill, native), env.get).map(_.wording).exists(_.contains("native launcher")),
       true,
     )
-    val unpinned = Files.createDirectories(root.resolve("unpinned"))
-    executable(unpinned.resolve("mill"))
-    val notice = finding(BuildDirectory(Program.Mill, unpinned), env.get)
+    val unnamed = Files.createDirectories(root.resolve("unnamed"))
+    executable(unnamed.resolve("mill"))
+    val notice = finding(BuildDirectory(Program.Mill, unnamed), env.get)
     assert(clue(notice).exists(_.isInstanceOf[Finding.Notice]))
 
-  test("a pinned JDK mill's java-home file does not record is provisionable by the same run"):
+  test("a JDK for a JVM id that mill's java-home file does not record is provisionable by the same run"):
     val root = Files.createTempDirectory("provisioning").toRealPath()
     val workspace = millBuild(Files.createDirectories(root.resolve("project")), jvm = "temurin:25")
     val env = Map("HOME" -> root.toString)
@@ -135,12 +135,12 @@ class RunOnHostProvisioningTest extends UnixHostSuite:
       Files.createDirectories(javaHome.getParent)
       Files.writeString(javaHome, s"""["temurin:25:0.0.4-162-4be9be:","$home"]""")
 
-    // The check asks for the launcher first, because the run that downloads the launcher also resolves the pin.
+    // The check asks for the launcher first, because the run that downloads the launcher also resolves the id.
     assert(clue(finding(build, env.get)).exists(_.wording.startsWith("mill executable: ")))
     executable(downloads.resolve("1.1.9"))
     val unprovisioned = Some(Finding.Provisionable(
       Program.Mill, workspace,
-      "mill jvm: the JDK that mill-jvm-version pins, temurin:25, is not provisioned: " +
+      "mill jvm: the JDK for mill-jvm-version temurin:25 is not provisioned: " +
         "out/mill-daemon/cache/java-home does not record it; run `MILL_VERSION=1.1.9-jvm ./mill version` once " +
         "on the host",
       Vector("./mill", "version"), Map("MILL_VERSION" -> "1.1.9-jvm"),
@@ -170,12 +170,20 @@ class RunOnHostProvisioningTest extends UnixHostSuite:
     Files.createSymbolicLink(javaHome, root.resolve("java-home-elsewhere"))
     assertEquals(finding(build, env.get), unprovisioned)
 
+  test("a JDK for a JVM id under Mill 0 is a notice: no host run records one"):
+    val root = Files.createTempDirectory("provisioning").toRealPath()
+    val workspace = millBuild(Files.createDirectories(root.resolve("project")), version = "0.12.17", jvm = "temurin:25")
+    executable(root.resolve(".cache/mill/download/0.12.17"))
+    val found = finding(BuildDirectory(Program.Mill, workspace), Map("HOME" -> root.toString).get)
+    assert(clue(found).exists(_.isInstanceOf[Finding.Notice]))
+    assert(found.exists(_.wording.contains("set mill-jvm-version to `system`")))
+
   test("an unset mill-jvm-version is provisionable by the same run from mill 1.1.0 on, and a notice before"):
     val root = Files.createTempDirectory("provisioning").toRealPath()
     val workspace = millBuild(Files.createDirectories(root.resolve("project")))
-    def pin(version: String): Unit =
+    def nameMillVersion(version: String): Unit =
       Files.writeString(workspace.resolve("build.mill.yaml"), s"mill-version: $version\n")
-    pin("1.1.9")
+    nameMillVersion("1.1.9")
     val env = Map("HOME" -> root.toString)
     val build = BuildDirectory(Program.Mill, workspace)
     val downloads = root.resolve(".cache/mill/download")
@@ -199,7 +207,7 @@ class RunOnHostProvisioningTest extends UnixHostSuite:
     assertEquals(finding(build, env.get), None)
 
     // No run provisions the JVM before Mill 1.1.0, and the notice comes before the check asks for the launcher.
-    pin("1.0.6")
+    nameMillVersion("1.0.6")
     val unset = finding(build, env.get)
     assert(clue(unset).exists(_.isInstanceOf[Finding.Notice]))
     assert(unset.exists(_.wording.startsWith("mill jvm: mill-jvm-version is unset")))

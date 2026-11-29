@@ -36,8 +36,8 @@ object RunOnHostSandbox:
       *
       *   - For sbt, the distribution in the Coursier archive cache.
       *   - For Gradle and Maven, the distribution under the wrapper's `dists`.
-      *   - For mill, whose executable is one file, the JDK on which a pinned or unset `mill-jvm-version` runs the
-      *     daemon (RunOnHostPrereqs.millRecordedJdk). Under `system`, none. */
+      *   - For mill, whose executable is one file, the JDK on which the daemon runs under a `mill-jvm-version`
+      *     that names an id or is unset (RunOnHostPrereqs.millRecordedJdk). Under `system`, none. */
     distribution: Option[Path],
     /** The per-workspace sbt global base and Ivy home, Gradle's user home and Maven's local repository.
       *
@@ -55,6 +55,9 @@ object RunOnHostSandbox:
     /** The launcher version that the bootstrap is told to run, `<v>-jvm`, for a mill command
       * (RunOnHostPrereqs.millLauncherVersion). None for the other programs. */
     millLauncherVersion: Option[String],
+    /** Where a mill launcher that loads JLine's native library at every start finds it, granted read-only once a host
+      * run made it (RunOnHostPrereqs.millJLineNativeDir, millLoadsJLineAtStart). None for every other command. */
+    millJLineNative: Option[Path] = None,
   ):
     def sbtGlobalGranted: Option[Path] = Option.when(prereqs.program == Program.Sbt)(sbtGlobal)
     def ivyHomeGranted: Option[Path] = Option.when(prereqs.program == Program.Sbt)(ivyHome)
@@ -83,6 +86,7 @@ object RunOnHostSandbox:
         ivyHome = ivyHomeGranted,
         gradleUserHome = gradleUserHomeGranted,
         m2Repository = m2RepositoryGranted,
+        millJLineNative = millJLineNative,
         proxyPort = proxyPort,
         trust = trust,
         systemPaths = systemPaths,
@@ -130,8 +134,8 @@ object RunOnHostSandbox:
   private val MillJavaHomeReaders = java.util.concurrent.Semaphore(4)
 
   /**
-   * The text of mill's `java-home` file in `buildDirectory` (RunOnHostPrereqs.MillJavaHomeFile), or None when the
-   * file is absent or cannot be read as the build's own file.
+   * The text of mill's `java-home` file `javaHomeFile` in `buildDirectory` (RunOnHostPrereqs.MillLauncherCache), or
+   * None when the file is absent or cannot be read as the build's own file.
    *
    * The launcher reads the file outside any profile, under the runner's monitor, while a command in the workspace
    * may be writing under `out/`. The read therefore works as follows:
@@ -151,17 +155,58 @@ object RunOnHostSandbox:
    */
   private[launcher] def millJavaHomeText(
     buildDirectory: Path,
+    javaHomeFile: String,
     millis: Long = MillJavaHomeReadMillis,
     raced: () => Unit = () => (),
     readers: java.util.concurrent.Semaphore = MillJavaHomeReaders,
   ): Option[String] =
-    buildFileOpened(buildDirectory, MillJavaHomeFile, "mill-java-home-read", millis, raced, readers): channel =>
-      val buffer = ByteBuffer.allocate(MillJavaHomeMaxBytes + 1)
-      var open = true
-      while open && buffer.hasRemaining do
-        if channel.read(buffer) < 0 then open = false
-      Option.when(buffer.position() <= MillJavaHomeMaxBytes):
-        UTF_8.newDecoder().decode(buffer.flip()).toString
+    buildFileOpened(buildDirectory, javaHomeFile, "mill-java-home-read", millis, raced, readers): channel =>
+      readUpTo(channel, MillJavaHomeMaxBytes).map(bytes => UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString)
+
+  /** The channel's bytes to its end, or None past `maxBytes`, whatever size the file reports. */
+  private def readUpTo(channel: java.nio.channels.SeekableByteChannel, maxBytes: Int): Option[Array[Byte]] =
+    val buffer = ByteBuffer.allocate(maxBytes + 1)
+    var open = true
+    while open && buffer.hasRemaining do
+      if channel.read(buffer) < 0 then open = false
+    Option.when(buffer.position() <= maxBytes)(java.util.Arrays.copyOf(buffer.array, buffer.position()))
+
+  /** A bound for a version file's read: far above any `build.properties`, version file or bootstrap script. */
+  private val BuildFileMaxBytes = 64 * 1024
+
+  /** How many reads of version files may be running or abandoned at once (buildFileText). */
+  private val BuildFileReaders = java.util.concurrent.Semaphore(4)
+
+  /**
+   * The text of a version file at `relative` under `buildDirectory`, decoded as `charset`, read as millJavaHomeText
+   * reads the java-home file: none of its directories through a link, at most BuildFileMaxBytes, within the same time.
+   *
+   *   - The launch reads the workspace root's files before its prompt, and each sbt command reads its build's
+   *     `build.properties` for the terminal-client note. Neither read may hold the launch or the command.
+   *   - Absent is None. A file that is not a regular file, passes the bound, is not read in time or does not decode
+   *     throws Unreadable.
+   */
+  private[launcher] def buildFileText(
+    buildDirectory: Path, relative: String, charset: java.nio.charset.Charset,
+  ): Option[String] =
+    val path = buildDirectory.resolve(relative)
+    if !Files.exists(path, LinkOption.NOFOLLOW_LINKS) then None
+    else
+      val text = buildFileOpened(
+        buildDirectory, relative, "build-file-read", MillJavaHomeReadMillis, () => (), BuildFileReaders,
+      ): channel =>
+        readUpTo(channel, BuildFileMaxBytes).map(bytes => charset.newDecoder().decode(ByteBuffer.wrap(bytes)))
+      text.map(_.toString).orElse:
+        throw Unreadable(Refusal.PrerequisiteFileUnreadable(
+          path, s"not a regular file of at most ${BuildFileMaxBytes / 1024} KiB in ${charset.name} that reads in time",
+        ))
+
+  /** readLines, through buildFileText: for the files under `buildDirectory` that the launch reads before its prompt. */
+  private def buildFileLines(buildDirectory: Path)(path: Path): Option[Seq[String]] =
+    if !path.normalize().startsWith(buildDirectory) then
+      throw Unreadable(Refusal.PrerequisiteFileUnreadable(path, "outside the build directory"))
+    else buildFileText(buildDirectory, buildDirectory.relativize(path.normalize()).toString, UTF_8)
+      .map(_.linesIterator.toSeq)
 
   /** How many probes of `out/mill-out-lock` may be running or abandoned at once (millOutLockHeld). */
   private val MillOutLockProbes = java.util.concurrent.Semaphore(4)
@@ -249,7 +294,7 @@ object RunOnHostSandbox:
   /** The assembly: everything the profile derives authority from, decided before anything runs.
     *
     *   - `buildDirectory` is where the command runs: the workspace root or a directory beneath it.
-    *   - mill's bootstrap, version pin and `mill-jvm-version` are that directory's, as the bootstrap reads them from
+    *   - mill's bootstrap, Mill version and `mill-jvm-version` are that directory's, as the bootstrap reads them from
     *     its working directory. A nested build is therefore another build.
     *   - The grants stay the workspace's. */
   def assemble(
@@ -287,8 +332,8 @@ object RunOnHostSandbox:
           Left(StepRefusal("sbt executable", "sbt's executable is the user's, not the workspace's"))
     catch case ex: Unreadable => Left(StepRefusal(program.name, ex.refusal))
 
-  /** Mill's provisioned JVM launcher, its version `<v>-jvm`, and the JDK on which a pinned or unset
-    * `mill-jvm-version` runs the daemon. */
+  /** Mill's provisioned JVM launcher, its version `<v>-jvm`, and the JDK on which the daemon runs under a
+    * `mill-jvm-version` that names an id or is unset. */
   private case class MillLauncher(executable: Path, version: String, recordedJdk: Option[Path])
 
   /** Resolves the launcher as the bootstrap and mill's launcher in `buildDirectory` resolve it. The executable is
@@ -299,21 +344,23 @@ object RunOnHostSandbox:
       for
         unpacked <- context("mill jvm")(coursierUnpacked(Os.Mac, env))
         home <- context("mill jvm"):
-          millRecordedJdk(id, launcher, millJavaHomeText(buildDirectory), unpacked, realPath, isExecutableFile)
+          val recorded =
+            millLauncherCache(launcher).flatMap(cache => millJavaHomeText(buildDirectory, cache.javaHomeFile))
+          millRecordedJdk(id, launcher, recorded, unpacked, realPath, isExecutableFile)
       yield Some(home)
     for
       _ <- context("mill bootstrap")(validateMillBootstrap(buildDirectory, isExecutableFile))
       jvm <- context("mill jvm")(millJvm(buildDirectory, readLines))
-      pinned <- context("mill version")(millVersion(buildDirectory, readLines))
-      launcher <- context("mill version")(millLauncherVersion(pinned))
+      version <- context("mill version")(millVersion(buildDirectory, readLines))
+      launcher <- context("mill version")(millLauncherVersion(version))
       _ <- context("mill jvm")(millUnsetJvmAccepted(jvm, launcher))
       downloads <- context("mill executable")(millDownloadDir(env).toRight("no mill download folder"))
       provisioned <- context("mill executable")(millExecutable(downloads, launcher, isExecutableFile))
       real <- context("mill executable")(realPath(provisioned).toRight(s"$provisioned vanished"))
       jdk <- jvm match
-        case MillJvm.System     => Right(None)
-        case MillJvm.Pinned(id) => recordedJdk(Some(id), launcher)
-        case MillJvm.Unset      => recordedJdk(None, launcher)
+        case MillJvm.System => Right(None)
+        case MillJvm.Id(id) => recordedJdk(Some(id), launcher)
+        case MillJvm.Unset  => recordedJdk(None, launcher)
     yield MillLauncher(real, launcher, jdk)
 
   /** Gradle's home as the wrapper in `buildDirectory` would run it. A nested build directory with a wrapper of its own
@@ -426,6 +473,8 @@ object RunOnHostSandbox:
       m2Repository,
       millDownloadDir(env),
       millLauncher,
+      millLauncher.filter(millLoadsJLineAtStart).flatMap(millJLineNativeDir(_, env))
+        .flatMap(millJLineGrant(_, workspaceRoot, os, realPath)),
     )
 
   /**
@@ -1037,6 +1086,20 @@ object RunOnHostSandbox:
       profile <- SeatbeltProfile.render(
         assembled.profileInputs(tmp, runtime.proxyPort, runtime.trust, systemPaths, network, fileRules),
       )
+      _ = if notesTerminalClient(commandArgs) then program match
+        case Program.Sbt =>
+          // The runtime's server is up, and its portfile shows whether a terminal's native client ends it. A file
+          // that cannot be read counts as no marker, and an unreadable sbt.version as an unknown version.
+          def read(relative: String, charset: java.nio.charset.Charset) =
+            try buildFileText(buildDirectory, relative, charset)
+            catch case _: Unreadable => None
+          val marked = read("project/target/active.json", UTF_8).exists(RunOnHostSbtServer.portfileRecordsMarker)
+          if !marked then
+            log(terminalClientNote(program, read("project/build.properties", ISO_8859_1).flatMap(sbtBuildVersion)))
+        case Program.Mill =>
+          assembled.millLauncherVersion.filter(millDaemonAdmitsTerminalClient).foreach: version =>
+            log(terminalClientNote(program, Some(version.stripSuffix("-jvm"))))
+        case _ => ()
       _ = assembled.millLauncherVersion.filter(_ => assembled.millWithoutDaemon).foreach: version =>
         log(
           s"mill $version runs the build without a daemon (--no-daemon): the JDK fails its daemon's " +
@@ -1188,7 +1251,9 @@ object RunOnHostSandbox:
     assembled: Assembled, buildDirectory: Path, confined: RunOnHostMillDaemons.Confined,
   ): Option[String] =
     if !assembled.millWithoutDaemon then None
-    else RunOnHostMillDaemons.discardForeignClasspath(buildDirectory, assembled.prereqs.coursierV1, confined)
+    else
+      assembled.millLauncherVersion.flatMap(millLauncherCache).flatMap: cache =>
+        RunOnHostMillDaemons.discardForeignClasspath(buildDirectory, cache, assembled.prereqs.coursierV1, confined)
 
   private def runCommand(
     session: Session,
@@ -1272,6 +1337,67 @@ object RunOnHostSandbox:
     )
 
   val PassedThrough = Vector("HOME", "LANG", "LC_ALL")
+
+  /** The option in a mill command's JAVA_OPTS that the runner's daemon records in its fingerprint. */
+  val MillDaemonMarker = "-Dko.agent.sandbox.daemon=run-on-host"
+
+  /**
+   * The programs whose terminal client in the workspace root's build would run on the runner's server or daemon there,
+   * each with the version that decides it (sbtServerAdmitsTerminalClient, millDaemonAdmitsTerminalClient).
+   *
+   *   - The launch reads the root's files once, before its prompt. A build below the root, and a version that changes
+   *     during the session, reach the agent through the command's note (terminalClientNote).
+   *   - The files are read through buildFileText, bounded in size and time.
+   *   - An sbt version that cannot be read is unknown, so its line is printed. A mill version that cannot be read
+   *     leaves mill out. A version file that the command cannot read either refuses every mill command, but a
+   *     build script past buildFileText's size bound is read by the command, so its build gets no line here and
+   *     only the command's note.
+   *   - The version is shown through HostCommands.shown, since the workspace wrote it (LaunchMessages).
+   */
+  def rootTerminalClients(runOnHost: Seq[String], workspaceRoot: Path): Vector[(Program, Option[String])] =
+    def readable[A](read: => Option[A]): Option[A] =
+      try read
+      catch case _: Unreadable | _: IOException => None
+    val project = workspaceRoot.resolve("project")
+    val sbt = Option.when(runOnHost.contains(Program.Sbt.name)):
+      readable:
+        val buildFiles = Seq(workspaceRoot.resolve("build.sbt"), project.resolve("build.properties"))
+        Option.when(buildFiles.exists(Files.isRegularFile(_))):
+          try buildFileText(workspaceRoot, "project/build.properties", ISO_8859_1).flatMap(sbtBuildVersion)
+          catch case _: Unreadable => None
+      .filter(sbtServerAdmitsTerminalClient).map(Program.Sbt -> _)
+    val mill = Option.when(runOnHost.contains(Program.Mill.name)):
+      readable(millVersion(workspaceRoot, buildFileLines(workspaceRoot)).flatMap(millLauncherVersion).toOption)
+        .filter(millDaemonAdmitsTerminalClient).map(version => Program.Mill -> Some(version.stripSuffix("-jvm")))
+    (sbt.flatten ++ mill.flatten).toVector
+
+  /** A mill command's JAVA_OPTS: the forwarded options, if any, then MillDaemonMarker. */
+  def millJavaOpts(forwarded: Option[String]): String =
+    (forwarded.filter(_.trim.nonEmpty).toSeq :+ MillDaemonMarker).mkString(" ")
+
+  /** Whether a command's output carries terminalClientNote: every command but the shutdown that the note asks for. */
+  def notesTerminalClient(commandArgs: Seq[String]): Boolean = commandArgs != Seq("shutdown")
+
+  /**
+   * The note that a command prints when the user's terminal client in its build directory can run on the runner's
+   * server or daemon there (sbtServerAdmitsTerminalClient, millDaemonAdmitsTerminalClient). The note asks the agent
+   * for the shutdown that the launcher's "What this session may do" section tells it to run when asked.
+   */
+  def terminalClientNote(program: Program, version: Option[String]): String =
+    val (client, runtime, since) = program match
+      case Program.Mill => ("`./mill`", "daemon", MillClientEndsDaemonSince)
+      case _            => ("`sbt`", "server", SbtClientRestartsServerSince)
+    val release = since.toList.mkString(".")
+    val because = version.filter(releasedBefore(_, since).contains(true)) match
+      case Some(v) => s"${program.name} ${HostCommands.shown(v)} comes before $release"
+      case None =>
+        program match
+          // The server's portfile records no marker, whatever `sbt.version` now says.
+          case Program.Sbt => "this launch's sbt server recorded no marker for the terminal's sbt to check"
+          case _           => "the Mill version of this build directory cannot be read"
+    s"the user's terminal $client here can run on this launch's ${program.name} $runtime while it lives, " +
+      s"since $because; before your reply ends, once its commands here have ended, run " +
+      s"`ko-sandbox-run-on-host ${program.name} shutdown` here"
 
   /** Set to `1` in every host command's environment, so that a build tells a host command from a terminal's
     * (run-on-host.md, "Telling a host command apart in a build"). */
@@ -1392,13 +1518,25 @@ object RunOnHostSandbox:
       // simpler than a conditional one. Mill's bootstrap otherwise derives the folder from HOME and XDG_CACHE_HOME.
       // This variable sets it to the folder that holds the executable the command is granted.
       millDownloads.map(dir => "MILL_FINAL_DOWNLOAD_FOLDER" -> dir.toString) ++
-      // The bootstrap's own override, set to the JVM launcher of the pinned version. For a bare pin, the bootstrap
-      // would run the native image (RunOnHostPrereqs.millLauncherVersion).
+      // The bootstrap's own override, set to the JVM launcher of the version that the build directory names. For a
+      // version with no suffix, the bootstrap would run the native image (RunOnHostPrereqs.millLauncherVersion).
       millLauncherVersion.map("MILL_VERSION" -> _) ++
+      // Mill's client ends a daemon whose recorded JVM options, JAVA_OPTS included, differ from its own
+      // (MillClientEndsDaemonSince). The marker sets the runner's daemon apart, so a terminal's ./mill ends it and
+      // starts its own instead of running on it. A forwarded JAVA_OPTS keeps its options ahead of the marker.
+      // - A launcher without a daemon gets no marker: it has no daemon to mark, and it passes JAVA_OPTS to the build
+      //   JVM as JDK_JAVA_OPTIONS, which every java launch in the build then reports on stderr (Mill 1.3.1).
+      millLauncherVersion.filterNot(millRunsWithoutDaemon)
+        .map(_ => "JAVA_OPTS" -> millJavaOpts(forwards.toMap.get("JAVA_OPTS"))) ++
+      // The launcher then opens the JLine directory that the profile grants (millJLineNativeDir).
+      millLauncherVersion.flatMap(millJLineXdgCacheHome(_, host)).map("XDG_CACHE_HOME" -> _) ++
       commandProxyVariables(proxyPort) ++
       // For the programs that HTTPS_PROXY serves, which read no JVM property.
       AgentSandboxLauncher.CaBundleVariables.map(_ -> RunOnHostInspection.caBundle(trust).toString)
-    passed ++ (forwards.toMap -- MillOverrides) ++ own
+    // A forwarded XDG_CACHE_HOME would send such a launcher to another JLine directory than the profile grants, so
+    // the host's decides for those launchers (millJLineXdgCacheHome).
+    val jlineXdg = millLauncherVersion.filter(millJLineHonorsXdgCacheHome).map(_ => "XDG_CACHE_HOME")
+    passed ++ (forwards.toMap -- MillOverrides -- jlineXdg) ++ own
 
   /**
    * The proxy variables that the command's environment gets (AgentSandboxLauncher.proxyVariables), for the programs
@@ -1427,7 +1565,7 @@ object RunOnHostSandbox:
    *     The removal took the build's analysis with it, and sbt 2.0.12 compiles without an analysis by writing through
    *     the links it restored, into the store's read-only files, which fails with AccessDeniedException
    *     (sbt/sbt#9968, fixed in 2.1.0-RC2).
-   *   - That removal ignores the build's sbt version on purpose. Each build directory pins its own sbt, so one launch
+   *   - That removal ignores the build's sbt version on purpose. Each build directory names its own sbt, so one launch
    *     can serve a build with the fix beside one without it, and no release date retires the removal. On a fixed
    *     sbt, the removal costs nothing: the tree recompiles anyway without its analysis, and sbt 2.1.0-RC3
    *     (2026-11) deletes the class directory's links itself before such a compile

@@ -1,76 +1,93 @@
 #!/bin/sh
 #
 # The host clipboard, through the launcher's relay (SECURITY.md, "Clipboard", describes the channel and its limits).
-# The image installs this script under the names that Claude Code, Copilot CLI and OpenCode shell out to on Linux:
-# xclip, xsel, wl-paste and wl-copy. The script answers only the argument patterns those agents use, and anything
-# else is a usage error.
+# The image installs this script under the names that Claude Code, agy, Copilot CLI and OpenCode shell out to on Linux:
+# xclip, xsel, wl-paste and wl-copy. The script answers only the argument patterns those agents use and wl-clipboard's
+# short options for them, and anything else is a usage error.
 #
 # Each call is one transaction: take the lock, write a request line (plus a body for `set`) to the request FIFO,
 # and read the whole response FIFO.
 # - A missing FIFO means the relay is absent. In a session launched without --clipboard, the call fails at once.
 # - In a session launched with --clipboard, the launcher sets KO_AGENT_SANDBOX_CLIPBOARD, and the call waits a short
-#   time for the FIFO, since the relay makes the FIFO only once the container runs.
-# - A relay that has died leaves the FIFO behind, and the timeouts further down bound the wait for it.
+#   time for the FIFOs, since the relay makes them only once the container runs.
+# - A FIFO removed during the session leaves the relay's reader waiting on it forever. The call then kills that reader,
+#   and the relay's next reader makes both FIFOs again (Podman.fifoRequestReader). The check and the kill run under
+#   the lock, so a call never kills a reader that an earlier call's recovery started and is now using.
+# - A relay that has died leaves the FIFOs behind, and the timeouts further down bound the wait for it.
 set -eu
 
 dir=/home/nonroot/.local/state/ko-agent-sandbox/clipboard
-if [ -n "${KO_AGENT_SANDBOX_CLIPBOARD:-}" ]; then
-  i=0
-  while [ ! -p "$dir/req" ] && [ "$i" -lt 100 ]; do i=$((i + 1)); sleep 0.1; done
-fi
-[ -p "$dir/req" ] || exit 1
+# A symlink counts as missing, since the relay's next reader replaces it (Podman.fifoRequestReader).
+fifos() { [ -p "$dir/req" ] && [ ! -L "$dir/req" ] && [ -p "$dir/rsp" ] && [ ! -L "$dir/rsp" ]; }
+[ -n "${KO_AGENT_SANDBOX_CLIPBOARD:-}" ] || fifos || exit 1
 
-# Claude Code 2.1.332 puts -o before -t in each xclip form and lists with `wl-paste --list-types`, and OpenCode
-# 1.19.6 reads with `xclip -selection clipboard -t image/png -o`. No agent that doc/plan-clipboard.md records calls
-# `xclip -selection clipboard -t TARGETS -o` or `wl-paste -l`. Those two stay because agy's arguments are not
-# measured.
+# Claude Code 2.1.332 puts -o before -t in each xclip form; agy 1.5.18 and OpenCode 1.19.6 put -t first. Claude Code
+# and agy list with `wl-paste --list-types`, and OpenCode first reads with `wl-paste -t image/png`.
+# doc/plan-clipboard.md records no caller of `wl-paste -l`, `wl-copy -p`, `wl-copy -t` or `wl-copy --type text/html`:
+# the shim answers them so that an agent switching between wl-clipboard's spellings of a served form keeps working.
 #
 # Each pattern begins with the argument count, so a form with more words is refused, not read as a shorter one:
 # `xclip -selection clipboard -t image/png -i FILE`, Claude Code's copy of a screenshot, is no image read.
+file=
 case "$# $(basename "$0")${*:+ $*}" in
   "5 xclip -selection clipboard -t TARGETS -o"|"5 xclip -selection clipboard -o -t TARGETS")
                                                     request=types ;;
   "1 wl-paste -l"|"1 wl-paste --list-types")        request=types ;;
   "5 xclip -selection clipboard -t image/"*" -o")   request="get $4" ;;
   "5 xclip -selection clipboard -o -t image/"*)     request="get $5" ;;
-  "2 wl-paste --type image/"*)                      request="get $2" ;;
+  "2 wl-paste --type image/"*|"2 wl-paste -t image/"*)
+                                                    request="get $2" ;;
   "2 xclip -selection clipboard"|"3 xclip -selection clipboard -i"|"2 xsel --clipboard --input")
                                                     request=set ;;
-  "0 wl-copy"|"1 wl-copy --primary")                request=set ;;
-  "2 wl-copy --type text/plain"|"2 wl-copy --type text/html")  # copilot's /copy
+  "0 wl-copy"|"1 wl-copy --primary"|"1 wl-copy -p") request=set ;;
+  "2 wl-copy --type text/plain"|"2 wl-copy --type text/html"|"2 wl-copy -t text/plain"|"2 wl-copy -t text/html")
                                                     request=set ;;
+  "6 xclip -selection clipboard -t image/png -i "*) request="set image/png"; file=$6 ;;
   *)
     # The forms each name answers, as the patterns above spell them.
     case "$(basename "$0")" in
       xclip)
         accepted="'xclip -selection clipboard -t TARGETS -o', 'xclip -selection clipboard -t image/<type> -o',"
-        accepted="$accepted either with -o before -t, and 'xclip -selection clipboard [-i]'"
+        accepted="$accepted either with -o before -t, 'xclip -selection clipboard [-i]' and"
+        accepted="$accepted 'xclip -selection clipboard -t image/png -i <file>'"
         accepted="$accepted; it reads no text, so paste text through the terminal" ;;
       wl-paste)
-        accepted="'wl-paste -l', 'wl-paste --list-types' and 'wl-paste --type image/<type>'"
+        accepted="'wl-paste -l', 'wl-paste --list-types' and 'wl-paste --type image/<type>' or '-t image/<type>'"
         accepted="$accepted; it reads no text, so paste text through the terminal" ;;
       xsel) accepted="'xsel --clipboard --input'" ;;
-      *) accepted="'wl-copy', 'wl-copy --primary' and 'wl-copy --type text/plain' or 'text/html'" ;;
+      *)
+        accepted="'wl-copy', 'wl-copy --primary' or '-p',"
+        accepted="$accepted and 'wl-copy --type' or '-t' with 'text/plain' or 'text/html'" ;;
     esac
     echo "$0: unsupported arguments: '$*'; this clipboard shim answers $accepted" >&2
     exit 64 ;;
 esac
 
+# The script makes "$dir" for the lock as the relay's reader makes it.
+[ -z "${KO_AGENT_SANDBOX_CLIPBOARD:-}" ] || mkdir -p -m 700 "$dir"
 exec 9> "$dir/lock"
 flock -w 5 9
 
-if [ "$request" = set ]; then
-  # The copy's text waits in a file under /tmp, which is RAM, never in the home volume, which is disk.
+if [ -n "${KO_AGENT_SANDBOX_CLIPBOARD:-}" ]; then
+  fifos || pkill -KILL -xf "cat $dir/req" || :
+  i=0
+  while ! fifos && [ "$i" -lt 100 ]; do i=$((i + 1)); sleep 0.1; done
+fi
+fifos || exit 1
+
+case "$request" in set*)
+  # The copy waits in a file under /tmp, which is RAM, never in the home volume, which is disk. A copy from a file
+  # is taken whole before the count is written, so a file that changes meanwhile cannot desynchronize the request.
   body=$(mktemp /tmp/ko-sandbox-clipboard.XXXXXX)
   trap 'rm -f "$body"' EXIT
-  cat > "$body"
-  { printf 'set %s\n' "$(wc -c < "$body")"; cat "$body"; } | timeout 5 sh -c "cat > $dir/req"
+  if [ -n "$file" ]; then cat < "$file"; else cat; fi > "$body"
+  { printf '%s %s\n' "$request" "$(wc -c < "$body")"; cat "$body"; } | timeout 5 sh -c "cat > $dir/req"
   # `ok` means the relay set the host clipboard, or paste mode dropped the copy. Any other answer fails the copy
   # here rather than pass a write that never reached the host as done. Such an answer comes from a copy that
   # failed, or from a relay that is gone, which the read's timeout bounds.
   [ "$(timeout 10 cat "$dir/rsp")" = ok ] || exit 1
-  exit 0
-fi
+  exit 0 ;;
+esac
 
 printf '%s\n' "$request" | timeout 5 sh -c "cat > $dir/req"
 timeout 10 cat "$dir/rsp"

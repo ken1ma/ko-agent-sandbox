@@ -95,7 +95,10 @@ object RunOnHostMillDaemons:
     for
       _ <- endForeign(start.buildDirectory, processes, log)
       profileFile <- RunOnHostSandbox.writeRuntimeProfile(session, daemonRecordName(start.hash), start.inputs)
-      _ = discardForeignClasspath(start.buildDirectory, start.assembled.prereqs.coursierV1, confined(profileFile))
+      _ = start.assembled.millLauncherVersion.flatMap(RunOnHostPrereqs.millLauncherCache)
+        .flatMap: cache =>
+          val granted = start.assembled.prereqs.coursierV1
+          discardForeignClasspath(start.buildDirectory, cache, granted, confined(profileFile))
         .foreach(log)
       daemon <- attempt(retriesLeft = 1, profileFile)
     yield daemon
@@ -295,11 +298,8 @@ object RunOnHostMillDaemons:
       else Some(!states.contains("ESTABLISHED"))
     catch case _: IOException => None
 
-  /** The file to which Mill's launcher writes the daemon's classpath (`CoursierClient.cached`). The file holds JSON:
-    * the key, then the paths. */
-  private def classpathFile(buildDirectory: Path): Path =
-    buildDirectory.resolve("out").resolve("mill-daemon").resolve("cache").resolve("mill-daemon-classpath")
-
+  /** A quoted absolute path, in either of `RunOnHostPrereqs.MillLauncherCache`'s formats, both of which escape as JSON
+    * does. The version key is not absolute, so it never matches. */
   private val ClasspathEntry = """"(/(?:[^"\\]|\\.)*)"""".r
 
   /** A file read and a file deletion under the profile: what a build could do to the file, and no more.
@@ -322,24 +322,32 @@ object RunOnHostMillDaemons:
     )
 
   /**
-   * Deletes Mill's `mill-daemon-classpath` file when the file names a path outside the cache that the profile grants,
-   * so that the launcher resolves afresh into that cache. Returns what was done, for the log.
+   * Deletes the file in which Mill's launcher caches the daemon's classpath (`cache.classpathFile`) when the file
+   * names a path outside the cache that the profile grants, so that the launcher resolves afresh into that cache.
+   * Returns what was done, for the log.
    *
-   *   - Mill reuses the file while every path it names exists (`CoursierClient.resolveMillDaemon`, `os.exists`).
+   *   - Mill reuses the file while every path it names exists (`CoursierClient.resolveMillDaemon`, `os.exists`, 1.1.10;
+   *     `MillLauncherMain`, `Files.exists`, 1.0.6).
    *   - Seatbelt answers an existence test for a path it denies reading. Measured: `Files.exists` gives true, and the
    *     open gives `EPERM`.
    *   - A file from an unconfined run, or from this directory served as another workspace's build directory, would
    *     therefore start a daemon on jars its JVM cannot open. That daemon dies before it listens.
    *   - This method reads and deletes the file through `confined`, and only when the file is a regular file.
    */
-  def discardForeignClasspath(buildDirectory: Path, coursierV1: Path, confined: Confined): Option[String] =
-    val file = classpathFile(buildDirectory)
+  def discardForeignClasspath(
+    buildDirectory: Path, cache: RunOnHostPrereqs.MillLauncherCache, coursierV1: Path, confined: Confined,
+  ): Option[String] =
+    val file = buildDirectory.resolve(cache.classpathFile)
     val named = buildDirectory.relativize(file)
     if !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) then None
     else
       confined.read(file).flatMap: text =>
-        val paths = ClasspathEntry.findAllMatchIn(text).map(_.group(1)).toVector
-        paths.find(path => !Path.of(path).startsWith(coursierV1)).map: foreign =>
+        // A path that does not decode, or names no path, counts as foreign: the launcher then resolves afresh.
+        def inside(quoted: String) = RunOnHostPrereqs.millQuotedString(quoted).exists: path =>
+          try Path.of(path).startsWith(coursierV1)
+          catch case _: java.nio.file.InvalidPathException => false
+        val entries = ClasspathEntry.findAllMatchIn(text).toVector
+        entries.find(entry => !inside(entry.matched)).map(_.group(1)).map: foreign =>
           if confined.delete(file) then s"discarded $named: it names $foreign, outside $coursierV1"
           else s"could not discard $named, which names $foreign, outside $coursierV1"
 

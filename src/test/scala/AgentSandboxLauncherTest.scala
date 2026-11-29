@@ -404,6 +404,29 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     // A read-only workspace writes no gitdir, so the version is not even read.
     assertEquals(oldGitBisectWarning("read-only", fail("git --version ran for a read-only workspace")), None)
 
+  test("a run-on-host line names each program whose terminal client in the root build runs on the agent's runtime"):
+    val lines = runOnHostTerminalClientLines(
+      Vector(RunOnHostPrereqs.Program.Sbt -> Some("2.0.9"), RunOnHostPrereqs.Program.Mill -> None),
+      color = false,
+    )
+    assertEquals(
+      lines,
+      Vector(
+        "  your terminal's sbt in the workspace root can run on the agent's sbt server while it lives: its sbt " +
+          "2.0.9 comes before 2.1.0",
+        "  your terminal's ./mill in the workspace root can run on the agent's mill daemon while it lives: its " +
+          "Mill version cannot be read",
+      ),
+    )
+    assertEquals(
+      runOnHostTerminalClientLines(Vector(RunOnHostPrereqs.Program.Sbt -> None), color = false),
+      Vector(
+        "  your terminal's sbt in the workspace root can run on the agent's sbt server while it lives: its " +
+          "`project/build.properties` holds no `sbt.version` that can be read",
+      ),
+    )
+    assertEquals(runOnHostTerminalClientLines(Vector.empty, color = false), Vector.empty)
+
   test("the run-on-host lines name the programs in orange, and under --workspace=read-only say a host command writes"):
     val live = runOnHostLines(Seq("sbt", "mill"), "live", color = false)
     assertEquals(live, Vector(
@@ -2087,25 +2110,30 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     assert(millOnly.contains("Under mill a build's processes can bind listeners"), millOnly)
     Vector("sbt", "gradle", "mvn", "Operation not permitted").foreach: other =>
       assert(!millOnly.contains(other), millOnly)
-    // The section tells the agent to end the sbt server and the mill daemon before a reply ends, and names no
-    // shutdown for gradle, whose daemons are in a registry of the launch's own, or for mvn, which keeps none.
-    // - Each program has its own condition, since one build directory can hold both a server and a daemon.
-    // - The exception for a mill without a daemon covers mill's shutdown alone.
+    // The section tells the agent to run the shutdown that a command's note asks for (RunOnHostSandbox.
+    // terminalClientNote), and names no shutdown for gradle, whose daemons are in a registry of the launch's own, or
+    // for mvn, which keeps none.
     def flat(section: String): String = section.replace('\n', ' ')
-    def shutdown(program: String): String =
-      s"`ko-sandbox-run-on-host $program shutdown` if the reply ran `ko-sandbox-run-on-host $program` there"
-    val unlessDaemonless = ", unless mill's stderr said that it runs the build without a daemon."
+    val whenAsked = "When a command's output asks for "
+    val afterwards =
+      " before your reply ends, run it as asked: the user's own %s in that build directory would otherwise run on " +
+        "this session's server or daemon."
     assert(
       flat(runOnHostSection).contains(
-        "Before you end a reply, and once its commands in a build directory have ended, run there " +
-          s"${shutdown("sbt")}, and ${shutdown("mill")}$unlessDaemonless " +
-          "Between replies the user runs their own `sbt` and `mill` in those directories.",
+        whenAsked + "`ko-sandbox-run-on-host sbt shutdown` or `ko-sandbox-run-on-host mill shutdown`" +
+          afterwards.format("`sbt` and `./mill`"),
       ),
       runOnHostSection,
     )
-    assert(flat(sbtOnly).contains(s"run there ${shutdown("sbt")}. Between replies the user runs their own `sbt` in"))
-    assert(!sbtOnly.contains("without a daemon"), sbtOnly)
-    assert(flat(millOnly).contains(s"run there ${shutdown("mill")}$unlessDaemonless Between replies"), millOnly)
+    assert(
+      flat(sbtOnly).contains(whenAsked + "`ko-sandbox-run-on-host sbt shutdown`" + afterwards.format("`sbt`")),
+      sbtOnly,
+    )
+    assert(
+      flat(millOnly).contains(whenAsked + "`ko-sandbox-run-on-host mill shutdown`" + afterwards.format("`./mill`")),
+      millOnly,
+    )
+    assert(!runOnHostSection.contains("Before you end a reply"), runOnHostSection)
     Vector(Vector("gradle"), Vector("mvn"), Vector("gradle", "mvn")).foreach: programs =>
       val section = appendedSection(Mount, "live", resolution, programs, backend = "fuse")
       assert(!section.contains("shutdown"), section)

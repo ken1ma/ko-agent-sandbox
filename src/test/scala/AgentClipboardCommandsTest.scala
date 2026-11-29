@@ -4,8 +4,12 @@
 // then reports "no image in clipboard", with nothing that names the shim. The suite reads the commands from the
 // installed bundle and runs each through the installed shim, so such an update fails here first.
 //
-// The suite does not read which program Claude Code chooses for a copy, nor its text reads, which the shim refuses
-// by design (doc/plan-clipboard.md, "Agents").
+// The suite reads the screenshot copy, whose one Linux program is xclip. The suite does not read which program
+// Claude Code chooses for a text copy, nor its text reads, which the shim refuses by design (doc/plan-clipboard.md,
+// "Agents").
+//
+// The suite reads no other agent. Copilot, the other agent whose commands could change unseen, runs only text copies
+// through the shim, from functions of its native module that the suite would have to load through node.
 //
 // The session test runs only under testWithPodman, like the other container-launching suites (WithPodman has the
 // condition):
@@ -16,7 +20,7 @@ package agentsandbox.launcher
 
 import WithPodman.*
 
-/** The clipboard commands that Claude Code's bundle declares, read from the two declarations that the patterns
+/** The clipboard commands that Claude Code's bundle declares, read from the three declarations that the patterns
   * find. A bundle whose declarations have another form reads as a `Left`: the commands must be measured again. */
 object ClaudeCodeClipboardCommands:
 
@@ -33,10 +37,12 @@ object ClaudeCodeClipboardCommands:
   /** `grep -E` patterns, which `scala.util.matching.Regex` reads alike. */
   val ImagePasteDeclaration = raw"""var $Name=\["xclip"[^;]{0,400}"""
   val CopyDeclaration = """\{"wl-copy":\[\[[^}]{0,300}\}"""
+  val ScreenshotCopyDeclaration = """\("xclip",\[[^;]{0,200}\]\)===0\)return\{success:!0,message:"Screenshot copied"""
 
   private val ImagePasteForm =
     raw"""^var ($Name)=\[([^\]]*)\],$Name=\[((?:$Reader,?)+)\],$Name=\[([^\]]*)\]""".r.unanchored
   private val CopyForm = """^\{"wl-copy":\[\[([^\]]*)\],\[([^\]]*)\]\]""".r.unanchored
+  private val ScreenshotCopyForm = raw"""^\("xclip",\[((?:"[^"]*",)+)$Name\]\)""".r.unanchored
 
   private def unreadable(what: String, declaration: String): String =
     s"Claude Code's bundle declares its $what in a form this suite does not read: measure the commands again " +
@@ -73,6 +79,13 @@ object ClaudeCodeClipboardCommands:
       case _ => None
     read.toRight(unreadable("copy commands", declaration))
 
+  /** The arguments that precede the file in the screenshot copy's `xclip` call. */
+  def screenshotCopyArguments(declaration: String): Either[String, Vector[String]] =
+    val read = declaration match
+      case ScreenshotCopyForm(literals) => words(literals.stripSuffix(","), Map.empty)
+      case _                            => None
+    read.toRight(unreadable("screenshot copy", declaration))
+
 class AgentClipboardCommandsTest extends munit.FunSuite:
 
   import ClaudeCodeClipboardCommands.*
@@ -85,7 +98,9 @@ class AgentClipboardCommandsTest extends munit.FunSuite:
       """[...I,"TARGETS"],read:I},{list:["wl-paste","--list-types"],read:["wl-paste","--type"]}],_=["png",""" +
       """"jpeg","jpg","webp","gif","bmp"];async function A(){let e=s.WAYLAND_DISPLAY?y.toReversed():y;}""" +
       """return!1}var Z={"wl-copy":[[],["--primary"]],xclip:[["-selection","clipboard"],["-selection",""" +
-      """"primary"]],xsel:[["--clipboard","--input"],["--primary","--input"]]};async function Q(e,r){}"""
+      """"primary"]],xsel:[["--clipboard","--input"],["--primary","--input"]]};async function Q(e,r){}""" +
+      """if(r==="linux"){if(await Two("xclip",["-selection","clipboard","-t","image/png","-i",u])===0)return{""" +
+      """success:!0,message:"Screenshot copied to clipboard"};return{success:!1}}"""
 
   private def declared(pattern: String): String =
     val found = pattern.r.findAllIn(Bundle).toVector
@@ -109,6 +124,10 @@ class AgentClipboardCommandsTest extends munit.FunSuite:
       ),
     )
     assertEquals(wlCopyArguments(declared(CopyDeclaration)), Right(Vector(Vector.empty, Vector("--primary"))))
+    assertEquals(
+      screenshotCopyArguments(declared(ScreenshotCopyDeclaration)),
+      Right(Vector("-selection", "clipboard", "-t", "image/png", "-i")),
+    )
 
   test("a declaration in another form asks for a new measurement"):
     def refused(read: Either[String, Any]): Unit =
@@ -117,6 +136,9 @@ class AgentClipboardCommandsTest extends munit.FunSuite:
     refused(imagePaste("""var I=["xclip","-o"],y=[{list:[...I,"TARGETS"],read:J}],_=["png"]"""))
     refused(imagePaste("""var I=["xclip","-o"]"""))
     refused(wlCopyArguments("""{"wl-copy":[[]]}"""))
+    // A screenshot copy whose file is a literal, or not the last word.
+    refused(screenshotCopyArguments("""("xclip",["-i","shot.png"])===0)"""))
+    refused(screenshotCopyArguments("""("xclip",["-i",u,"-t"])===0)"""))
 
   test("the image's shim serves each clipboard command that the image's Claude Code declares"):
     requireTestWithPodman()
@@ -134,6 +156,7 @@ class AgentClipboardCommandsTest extends munit.FunSuite:
           lines.head
         val paste = imagePaste(declaredInImage(ImagePasteDeclaration)).fold(fail(_), identity)
         val copies = wlCopyArguments(declaredInImage(CopyDeclaration)).fold(fail(_), identity)
+        val screenshotCopy = screenshotCopyArguments(declaredInImage(ScreenshotCopyDeclaration)).fold(fail(_), identity)
 
         // The stand-in answers as the relay does for a clipboard that holds a PNG, and keeps what a copy sent.
         val dir = ClipboardRelay.SandboxDir
@@ -148,6 +171,7 @@ class AgentClipboardCommandsTest extends munit.FunSuite:
              |    case $$line in
              |      types) echo image/png > $$0/rsp ;;
              |      'get image/png') echo 'the PNG' > $$0/rsp ;;
+             |      'set image/png '*) cat > $$0/copied.png; echo ok > $$0/rsp ;;
              |      'set '*) cat > $$0/copied; echo ok > $$0/rsp ;;
              |      *) : > $$0/rsp ;;
              |    esac
@@ -169,5 +193,11 @@ class AgentClipboardCommandsTest extends munit.FunSuite:
         for (arguments, index) <- copies.zipWithIndex do
           val copied = execSh(session, s"printf 'copy $index' | wl-copy \"$$@\" && cat $dir/copied", arguments*)
           assertEquals((copied.exit, copied.text), (0, s"copy $index"), s"wl-copy $arguments: ${copied.err}")
+        val screenshot = execSh(
+          session,
+          s"""printf 'a PNG' > /tmp/shot.png && xclip "$$@" /tmp/shot.png && cat $dir/copied.png""",
+          screenshotCopy*,
+        )
+        assertEquals((screenshot.exit, screenshot.text), (0, "a PNG"), s"xclip $screenshotCopy: ${screenshot.err}")
       finally stop(session)
     finally discard(workspaceRoot)

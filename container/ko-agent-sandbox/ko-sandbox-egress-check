@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/local/bin/python3 -I
 """
 Asks this session's egress proxy about one host, from inside the sandbox. The script is the in-session twin of
 the launcher's --egress-check=<host>, and it asks the running proxy instead of a one-shot proxy.

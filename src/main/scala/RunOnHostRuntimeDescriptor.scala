@@ -122,8 +122,8 @@ object RunOnHostRuntimeDescriptor:
     * added to `ProfileInputs` or `CommandPrereqs` fails to compile here until it is fingerprinted. */
   def fingerprint(inputs: RunOnHostSandbox.RuntimeInputs, rules: String): String =
     val SeatbeltProfile.ProfileInputs(
-      prereqs, sessionTmp, distribution, sbtGlobal, ivyHome, gradleUserHome, m2Repository, proxyPort, trust,
-      systemPaths, network, fileRules,
+      prereqs, sessionTmp, distribution, sbtGlobal, ivyHome, gradleUserHome, m2Repository, millJLineNative, proxyPort,
+      trust, systemPaths, network, fileRules,
     ) = inputs.profile
     val RunOnHostPrereqs.CommandPrereqs(workspaceRoot, jdkHome, coursierV1, program, executable) = prereqs
     val SeatbeltProfile.SystemPaths(reads, executes) = systemPaths
@@ -137,7 +137,8 @@ object RunOnHostRuntimeDescriptor:
       Seq(
         program.name, workspaceRoot.toString, jdkHome.toString, coursierV1.toString, executable.toString,
         distribution.fold("")(_.toString), sbtGlobal.fold("")(_.toString), ivyHome.fold("")(_.toString),
-        gradleUserHome.fold("")(_.toString), m2Repository.fold("")(_.toString), sessionTmp.toString,
+        gradleUserHome.fold("")(_.toString), m2Repository.fold("")(_.toString),
+        millJLineNative.fold("")(_.toString), sessionTmp.toString,
         proxyPort.toString, trust.toString, networkName,
       ) ++ reads.map(_.toString) ++ Seq("executes") ++ executes.map(_.toString)
         ++ Seq("environment") ++ inputs.environment.toSeq.sorted.flatMap((name, value) => Seq(name, value))

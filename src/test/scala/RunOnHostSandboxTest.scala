@@ -80,6 +80,8 @@ class RunOnHostSandboxTest extends UnixHostSuite:
     assertEquals(environment("MILL_FINAL_DOWNLOAD_FOLDER"), "/Users/u/.cache/mill/download")
     // MILL_VERSION is the supervisor's launcher version, never the forwarded one.
     assertEquals(environment("MILL_VERSION"), "1.1.9-jvm")
+    // The marker that sets the runner's mill daemon apart from a terminal's.
+    assertEquals(environment("JAVA_OPTS"), MillDaemonMarker)
     assertEquals(environment("COURSIER_CACHE"), "/cache/v1")
     assertEquals(environment("GRADLE_USER_HOME"), "/cache/gradle")
     assert(environment("_JAVA_OPTIONS").contains("-Dsbt.global.base=\"/cache/sbt\""))
@@ -113,7 +115,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
       Set(
         "HOME", "LANG", "TOKEN", "PATH", "JAVA_HOME", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "TMPDIR", "XDG_RUNTIME_DIR",
         "SBT_GLOBAL_SERVER_DIR", "COURSIER_CACHE", "SBT_LOCAL_CACHE", "GRADLE_USER_HOME", "USER", "LOGNAME",
-        "MILL_FINAL_DOWNLOAD_FOLDER", "MILL_VERSION", HostCommandVariable,
+        "MILL_FINAL_DOWNLOAD_FOLDER", "MILL_VERSION", "JAVA_OPTS", HostCommandVariable,
       ) ++ commandProxyVariables(4711).keySet ++ AgentSandboxLauncher.CaBundleVariables,
     )
     // Without a derivable download folder, the variable is absent. The launcher version is absent too for a program
@@ -143,6 +145,39 @@ class RunOnHostSandboxTest extends UnixHostSuite:
       optIn.foreach: (name, value) =>
         assert(!inherited.contains(name), s"$program: $name must require forwarding")
         assertEquals(explicit(name), value, clue = program)
+
+  test("a mill launcher with a daemon gets the daemon marker in JAVA_OPTS; one without passes a forwarded value alone"):
+    val prereqs = RunOnHostPrereqs.CommandPrereqs(
+      Path.of("/w"), Path.of("/jdk"), Path.of("/v1"), Program.Mill, Path.of("/mill"),
+    )
+    def javaOpts(launcher: String, forwards: Vector[(String, String)]) = commandEnvironment(
+      Map.empty.get, forwards, assembledFor(prereqs).copy(millLauncherVersion = Some(launcher)), Path.of("/t"),
+      Path.of("/t"), 1, Path.of("/trust"), "u",
+    ).get("JAVA_OPTS")
+    for launcher <- Seq("1.0.6-jvm", "1.1.10-jvm") do
+      assertEquals(javaOpts(launcher, Vector.empty), Some(MillDaemonMarker), launcher)
+      assertEquals(javaOpts(launcher, Vector("JAVA_OPTS" -> "-Xmx2g")), Some(s"-Xmx2g $MillDaemonMarker"), launcher)
+    // Mill 1.2 and later run the build without a daemon and hand JAVA_OPTS to it as JDK_JAVA_OPTIONS.
+    for launcher <- Seq("1.2.0-jvm", "1.3.1-jvm") do
+      assertEquals(javaOpts(launcher, Vector.empty), None, launcher)
+      assertEquals(javaOpts(launcher, Vector("JAVA_OPTS" -> "-Xmx2g")), Some("-Xmx2g"), launcher)
+
+  test("a mill launcher that loads JLine from XDG_CACHE_HOME gets the host's value, the one its grant derives from"):
+    val prereqs = RunOnHostPrereqs.CommandPrereqs(
+      Path.of("/w"), Path.of("/jdk"), Path.of("/v1"), Program.Mill, Path.of("/mill"),
+    )
+    def environment(launcher: String, host: Map[String, String]) = commandEnvironment(
+      host.get, Vector("XDG_CACHE_HOME" -> "/forwarded"),
+      assembledFor(prereqs).copy(millLauncherVersion = Some(launcher)), Path.of("/t"), Path.of("/t"), 1,
+      Path.of("/trust"), "u",
+    )
+    for launcher <- Seq("1.0.6-jvm", "1.1.0-RC4-jvm") do
+      assertEquals(environment(launcher, Map("XDG_CACHE_HOME" -> "/host")).get("XDG_CACHE_HOME"), Some("/host"))
+      // With the host's unset, the grant is under HOME, so the forwarded value is dropped.
+      assertEquals(environment(launcher, Map.empty).get("XDG_CACHE_HOME"), None, launcher)
+    // Other launchers take a forwarded value as any forwarded variable.
+    for launcher <- Seq("0.12.17-jvm", "1.1.10-jvm") do
+      assertEquals(environment(launcher, Map("XDG_CACHE_HOME" -> "/host")).get("XDG_CACHE_HOME"), Some("/forwarded"))
 
   test("each program's JVM paths survive sbt's parsing and inheritance by forked JVMs"):
     val jdk = Path.of(sys.props("java.home"))
@@ -450,41 +485,45 @@ class RunOnHostSandboxTest extends UnixHostSuite:
   test("mill's java-home file is read as the build's own: no link followed, the read bounded in size and time"):
     val root = Files.createTempDirectory("java-home").toRealPath()
     val build = Files.createDirectories(root.resolve("build"))
-    val cache = Files.createDirectories(build.resolve("out/mill-daemon/cache"))
-    val file = cache.resolve("java-home")
+    val javaHomeFile = RunOnHostPrereqs.MillLauncherCache.Json.javaHomeFile
+    val file = build.resolve(javaHomeFile)
+    val cache = Files.createDirectories(file.getParent)
     val outside = Files.writeString(root.resolve("outside"), "outside")
     val elsewhere = Files.createDirectories(root.resolve("elsewhere"))
     Files.writeString(elsewhere.resolve("java-home"), "elsewhere")
     def fifo(): Boolean = ProcessBuilder("mkfifo", file.toString).start().waitFor() == 0
 
-    assertEquals(millJavaHomeText(build), None)
+    assertEquals(millJavaHomeText(build, javaHomeFile), None)
     Files.writeString(file, "recorded")
-    assertEquals(millJavaHomeText(build), Some("recorded"))
+    assertEquals(millJavaHomeText(build, javaHomeFile), Some("recorded"))
     // The read enforces its own bound and consults no size that the file reports.
     Files.writeString(file, "x" * (256 * 1024))
-    assertEquals(millJavaHomeText(build).map(_.length), Some(256 * 1024))
+    assertEquals(millJavaHomeText(build, javaHomeFile).map(_.length), Some(256 * 1024))
     Files.writeString(file, "x" * (256 * 1024 + 1))
-    assertEquals(millJavaHomeText(build), None)
+    assertEquals(millJavaHomeText(build, javaHomeFile), None)
     Files.write(file, Array(0xff.toByte))
-    assertEquals(millJavaHomeText(build), None)
+    assertEquals(millJavaHomeText(build, javaHomeFile), None)
 
     // These are already in place when the read starts: a link for the file, a link for a directory, and a FIFO.
     Files.delete(file)
     Files.createSymbolicLink(file, outside)
-    assertEquals(millJavaHomeText(build), None)
+    assertEquals(millJavaHomeText(build, javaHomeFile), None)
     Files.delete(file)
     Files.delete(cache)
     Files.createSymbolicLink(cache, elsewhere)
-    assertEquals(millJavaHomeText(build), None)
+    assertEquals(millJavaHomeText(build, javaHomeFile), None)
     Files.delete(cache)
     Files.createDirectories(cache)
     assume(fifo(), "needs mkfifo")
-    assertEquals(millJavaHomeText(build), None)
+    assertEquals(millJavaHomeText(build, javaHomeFile), None)
     Files.delete(file)
 
     // A command puts a link there between the type check and the open. The open refuses the link.
     Files.writeString(file, "recorded")
-    val linked = millJavaHomeText(build, raced = () => { Files.delete(file); Files.createSymbolicLink(file, outside) })
+    def link(): Unit =
+      Files.delete(file)
+      Files.createSymbolicLink(file, outside)
+    val linked = millJavaHomeText(build, javaHomeFile, raced = () => link())
     assertEquals(linked, None)
     Files.delete(file)
     // A command renames the directory away and replaces it with a link. The read stays in the directory it opened.
@@ -493,7 +532,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
     def redirect(): Unit =
       Files.move(cache, moved)
       Files.createSymbolicLink(cache, elsewhere)
-    assertEquals(millJavaHomeText(build, raced = () => redirect()), Some("recorded"))
+    assertEquals(millJavaHomeText(build, javaHomeFile, raced = () => redirect()), Some("recorded"))
     Files.delete(cache)
     Files.move(moved, cache)
     // A FIFO's open does not return, so the read is abandoned, together with its thread and directories.
@@ -505,7 +544,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
       var replaced = false
       val started = System.nanoTime
       val text = millJavaHomeText(
-        build, millis = 300, raced = () => { Files.delete(file); replaced = fifo() }, readers = readers,
+        build, javaHomeFile, millis = 300, raced = () => { Files.delete(file); replaced = fifo() }, readers = readers,
       )
       assert(replaced)
       assertEquals(text, None)
@@ -517,7 +556,8 @@ class RunOnHostSandboxTest extends UnixHostSuite:
     assertEquals(readers.availablePermits, 0)
     for _ <- 1 to 3 do
       var ran = false
-      assertEquals(millJavaHomeText(build, millis = 300, raced = () => ran = true, readers = readers), None)
+      val text = millJavaHomeText(build, javaHomeFile, millis = 300, raced = () => ran = true, readers = readers)
+      assertEquals(text, None)
       assert(!ran)
     assertEquals(readers.availablePermits, 0)
     fifos.foreach: kept =>
@@ -527,34 +567,45 @@ class RunOnHostSandboxTest extends UnixHostSuite:
     val deadline = System.nanoTime + 10_000_000_000L
     while readers.availablePermits < 2 && System.nanoTime < deadline do Thread.sleep(20)
     assertEquals(readers.availablePermits, 2)
-    assertEquals(millJavaHomeText(build, readers = readers), Some("recorded"))
+    assertEquals(millJavaHomeText(build, javaHomeFile, readers = readers), Some("recorded"))
 
   test("Mill's classpath file naming a path outside the granted cache is deleted; one inside, a link or none is left"):
-    val build = Files.createTempDirectory("build")
-    val cache = Files.createTempDirectory("cache").toRealPath()
-    val classpathFile = build.resolve("out/mill-daemon/cache/mill-daemon-classpath")
-    Files.createDirectories(classpathFile.getParent)
-    def written(paths: String*): Unit =
-      Files.writeString(classpathFile, paths.map(path => s"\"$path\"").mkString("[\"1.1.9 |\",[", ",", "]]"))
-    // ChannelCheck measures the profile. Here the read and the delete are the plain ones.
-    val direct = RunOnHostMillDaemons.Confined(
-      read = file => Option.when(Files.isRegularFile(file))(Files.readString(file, UTF_8)),
-      delete = file => Files.deleteIfExists(file),
+    // Each launcher's own file and format (RunOnHostPrereqs.MillLauncherCache), the version key first.
+    def quoted(text: String) = s"\"$text\""
+    val layouts = Seq[(RunOnHostPrereqs.MillLauncherCache, Seq[String] => String)](
+      RunOnHostPrereqs.MillLauncherCache.Json -> (paths => paths.map(quoted).mkString("[\"1.1.9 |\",[", ",", "]]")),
+      RunOnHostPrereqs.MillLauncherCache.Lines("out/mill-launcher/") ->
+        (paths => ("1.0.6" +: paths).map(quoted).mkString("\n")),
+      RunOnHostPrereqs.MillLauncherCache.Lines("out/mill-") ->
+        (paths => ("1.0.0-RC2" +: paths).map(quoted).mkString("\n")),
     )
-    written(s"$cache/https/repo1.maven.org/a.jar", s"$cache/https/repo1.maven.org/b.jar")
-    assertEquals(RunOnHostMillDaemons.discardForeignClasspath(build, cache, direct), None)
-    assert(Files.exists(classpathFile))
-    written(s"$cache/https/repo1.maven.org/a.jar", "/Users/me/Library/Caches/Coursier/v1/https/repo1.maven.org/b.jar")
-    val said = RunOnHostMillDaemons.discardForeignClasspath(build, cache, direct)
-    assert(said.exists(_.contains("/Users/me/Library/Caches/Coursier/v1/https/repo1.maven.org/b.jar, outside")), said)
-    assert(!Files.exists(classpathFile))
-    // A file that is a link is not the build's own file. millDaemonDirIsOwn refuses the command first, and
-    // discardForeignClasspath deletes nothing through the link.
-    Files.createSymbolicLink(classpathFile, build.resolve("elsewhere"))
-    assertEquals(RunOnHostMillDaemons.discardForeignClasspath(build, cache, direct), None)
-    assert(Files.isSymbolicLink(classpathFile))
-    Files.delete(classpathFile)
-    assertEquals(RunOnHostMillDaemons.discardForeignClasspath(build, cache, direct), None)
+    for (layout, format) <- layouts do
+      val build = Files.createTempDirectory("build")
+      val cache = Files.createTempDirectory("cache").toRealPath()
+      val classpathFile = build.resolve(layout.classpathFile)
+      Files.createDirectories(classpathFile.getParent)
+      def written(paths: String*): Unit = Files.writeString(classpathFile, format(paths))
+      def discarded() = RunOnHostMillDaemons.discardForeignClasspath(build, layout, cache, direct)
+      written(s"$cache/https/repo1.maven.org/a.jar", s"$cache/https/repo1.maven.org/b.jar")
+      assertEquals(discarded(), None, layout)
+      assert(Files.exists(classpathFile), layout)
+      written(s"$cache/https/repo1.maven.org/a.jar", "/Users/me/Library/Caches/Coursier/v1/https/repo1.maven.org/b.jar")
+      val said = discarded()
+      assert(said.exists(_.contains("/Users/me/Library/Caches/Coursier/v1/https/repo1.maven.org/b.jar, outside")), said)
+      assert(!Files.exists(classpathFile), layout)
+      // A file that is a link is not the build's own file. millDaemonDirIsOwn refuses the command first, and
+      // discardForeignClasspath deletes nothing through the link.
+      Files.createSymbolicLink(classpathFile, build.resolve("elsewhere"))
+      assertEquals(discarded(), None, layout)
+      assert(Files.isSymbolicLink(classpathFile), layout)
+      Files.delete(classpathFile)
+      assertEquals(discarded(), None, layout)
+
+  /** The read and the delete without a profile; ChannelCheck measures them under the profile. */
+  private val direct = RunOnHostMillDaemons.Confined(
+    read = file => Option.when(Files.isRegularFile(file))(Files.readString(file, UTF_8)),
+    delete = file => Files.deleteIfExists(file),
+  )
 
   test("before each mill command without a daemon a foreign classpath file is discarded; with one, the start's"):
     val build = Files.createTempDirectory("build")
@@ -563,10 +614,6 @@ class RunOnHostSandboxTest extends UnixHostSuite:
     Files.createDirectories(classpathFile.getParent)
     def foreign(): Unit =
       Files.writeString(classpathFile, "[\"1.3.0 |\",[\"/Users/me/Library/Caches/Coursier/v1/a.jar\"]]")
-    val direct = RunOnHostMillDaemons.Confined(
-      read = file => Option.when(Files.isRegularFile(file))(Files.readString(file, UTF_8)),
-      delete = file => Files.deleteIfExists(file),
-    )
     def assembledFor(launcher: String) = Assembled(
       RunOnHostPrereqs.CommandPrereqs(build, Path.of("/jdk"), cache, Program.Mill, Path.of("/mill")),
       None, Path.of("/g"), Path.of("/i"), Path.of("/gradle"), Path.of("/m"), Some(Path.of("/d")), Some(launcher),
@@ -1763,13 +1810,13 @@ class RunOnHostSandboxTest extends UnixHostSuite:
     val dir = Files.createDirectory(workspace.resolve("app"))
     val session = RunOnHostSession.publish(root, workspace, RunOnHostSession.Kind.Runner).toOption.get
     try
-      // The assembly follows the build directory's pin, as the real assembly does.
-      def pinned = Files.readString(dir.resolve(".mill-version"), UTF_8).trim
+      // The assembly follows the build directory's Mill version, as the real assembly does.
+      def millVersion = Files.readString(dir.resolve(".mill-version"), UTF_8).trim
       val assemble = (_: Path, _: Program, _: Path) =>
         Right(Assembled(
           RunOnHostPrereqs.CommandPrereqs(workspace, Path.of("/jdk"), Path.of("/v1"), Program.Mill, Path.of("/mill")),
           None, Path.of("/g"), Path.of("/i"), Path.of("/gradle"), Path.of("/m"), Some(Path.of("/d")),
-          Some(s"$pinned-jvm"),
+          Some(s"$millVersion-jvm"),
         ))
       val proxy = (_: Program, _: Vector[String], record: Path, proxyLog: Path) =>
         register(record)
@@ -1795,7 +1842,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
       assertEquals(daemonStarts.toList, Nil)
       assert(!Files.exists(daemonRecord))
 
-      // A pin of a launcher that keeps the daemon starts a daemon under the same proxy.
+      // A Mill version whose launcher keeps the daemon starts a daemon under the same proxy.
       Files.writeString(dir.resolve(".mill-version"), "1.1.10\n", UTF_8)
       val withDaemon = runtimes.prepare(Program.Mill, dir, Seq("compile"))
       assertEquals(daemonStarts.toList, List(daemonRecord))
@@ -2391,6 +2438,106 @@ class RunOnHostSandboxTest extends UnixHostSuite:
       assert(!Files.exists(record), "a proxy's record")
       assert(!Files.exists(proxyLog, java.nio.file.LinkOption.NOFOLLOW_LINKS) && !Files.exists(kept))
 
+  test("a mill command's JAVA_OPTS keeps a forwarded value ahead of the daemon marker"):
+    assertEquals(millJavaOpts(None), MillDaemonMarker)
+    assertEquals(millJavaOpts(Some("  ")), MillDaemonMarker)
+    assertEquals(millJavaOpts(Some("-Xmx2g -Da=b")), s"-Xmx2g -Da=b $MillDaemonMarker")
+
+  test("the sbt server's marker variables spell the option as sbt records it, under a new salt"):
+    val build = Path.of("/Users/u/work/app")
+    val salt = Array[Byte](1, 2, 3, 4, 5, 6, 7, (-1).toByte)
+    val variables = serverMarkerEnvironment(build, salt)
+    assertEquals(variables.keySet, Set("SBT_SERVER_SYS_PROPS", "SBT_SERVER_SYS_PROPS_PORTFILE"))
+    assertEquals(variables("SBT_SERVER_SYS_PROPS_PORTFILE"), "/Users/u/work/app/project/target/active.json")
+    val recorded = String(java.util.Base64.getDecoder.decode(variables("SBT_SERVER_SYS_PROPS")), UTF_8)
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    digest.update("01020304050607ff".getBytes(UTF_8))
+    digest.update(ServerMarker.getBytes(UTF_8))
+    assertEquals(
+      recorded,
+      s"ko.agent.sandbox.server=01020304050607ff:${java.util.HexFormat.of().formatHex(digest.digest())}",
+    )
+    assertNotEquals(serverMarkerEnvironment(build, new Array[Byte](8)), variables)
+
+  test("a portfile records the marker only when sbt recorded the options and they name the marker"):
+    import RunOnHostSbtServer.portfileRecordsMarker
+    val marker = "ko.agent.sandbox.server=0a1b:ff00"
+    def portfile(props: String, recorded: String) =
+      s"""{"uri":"local:///tmp/sock","sysProps":[$props],"sysPropsRecorded":$recorded,"serverId":"x"}"""
+    assert(portfileRecordsMarker(portfile(s"\"$marker\"", "true")))
+    // sbt before 2.1.0 writes neither field; a server that no client started records nothing.
+    assert(!portfileRecordsMarker("""{"uri":"local:///tmp/sock"}"""))
+    assert(!portfileRecordsMarker(portfile(s"\"$marker\"", "false")))
+    assert(!portfileRecordsMarker(portfile("\"ko.agent.sandbox.serverx=1:2\"", "true")))
+    assert(!portfileRecordsMarker(portfile("", "true")))
+    assert(!portfileRecordsMarker("not json"))
+    // A portfile nested past what the parser follows reads as unmarked, so the command prints its note and runs.
+    val deep = "[" * (32 * 1024) + "]" * (32 * 1024)
+    assert(!portfileRecordsMarker(portfile(s"\"$marker\"", "true").stripSuffix("}") + s""","x":$deep}"""))
+
+  test("the terminal-client note names the version, the release that ends the attach, and the shutdown to run"):
+    val sbt = terminalClientNote(Program.Sbt, Some("2.0.9"))
+    assert(sbt.contains("terminal `sbt` here can run on this launch's sbt server"), sbt)
+    assert(sbt.contains("since sbt 2.0.9 comes before 2.1.0"), sbt)
+    assert(sbt.endsWith("run `ko-sandbox-run-on-host sbt shutdown` here"), sbt)
+    // An sbt server whose portfile records no marker, under an unknown or later sbt.version, says so.
+    for version <- Seq(None, Some("2.1.1")) do
+      val unmarked = terminalClientNote(Program.Sbt, version)
+      assert(unmarked.contains("since this launch's sbt server recorded no marker"), unmarked)
+    val mill = terminalClientNote(Program.Mill, Some("1.0.6"))
+    assert(mill.contains("terminal `./mill` here can run on this launch's mill daemon"), mill)
+    assert(mill.contains("since mill 1.0.6 comes before 1.1.0"), mill)
+    assert(mill.endsWith("run `ko-sandbox-run-on-host mill shutdown` here"), mill)
+
+  test("every command carries the terminal-client note but the shutdown that it asks for"):
+    assert(!notesTerminalClient(Seq("shutdown")))
+    for args <- Seq(Seq("about"), Seq("compile; shutdown"), Seq("shutdown", "now"), Seq()) do
+      assert(notesTerminalClient(args), args)
+
+  test("the launch reads the root build's versions for the terminal-client lines, and skips what it cannot read"):
+    val root = Files.createTempDirectory("terminal-clients")
+    try
+      def clients(programs: String*) = rootTerminalClients(programs, root)
+      assertEquals(clients("sbt", "mill"), Vector.empty)
+      Files.writeString(root.resolve("build.sbt"), "")
+      assertEquals(clients("sbt"), Vector(Program.Sbt -> None))
+      Files.createDirectories(root.resolve("project"))
+      Files.writeString(root.resolve("project/build.properties"), "sbt.version = 2.0.9\n")
+      assertEquals(clients("sbt"), Vector(Program.Sbt -> Some("2.0.9")))
+      assertEquals(clients("mill"), Vector.empty)
+      Files.writeString(root.resolve("project/build.properties"), "sbt.version=2.1.1\n")
+      assertEquals(clients("sbt"), Vector.empty)
+      Files.writeString(root.resolve(".mill-version"), "1.0.6\n")
+      assertEquals(clients("sbt", "mill"), Vector(Program.Mill -> Some("1.0.6")))
+      Files.writeString(root.resolve(".mill-version"), "1.1.10\n")
+      assertEquals(clients("mill"), Vector.empty)
+      // An sbt version that cannot be read is unknown, so its line is printed: a malformed escape, a FIFO, a file
+      // past the bound. None of them holds the launch.
+      Files.writeString(root.resolve("project/build.properties"), "x=\\u00zz\nsbt.version=2.1.1\n")
+      assertEquals(clients("sbt"), Vector(Program.Sbt -> None))
+      Files.delete(root.resolve("project/build.properties"))
+      assume(ProcessBuilder("mkfifo", root.resolve("project/build.properties").toString).start().waitFor() == 0)
+      val started = System.nanoTime
+      assertEquals(clients("sbt"), Vector(Program.Sbt -> None))
+      assert((System.nanoTime - started) / 1_000_000 < 10_000)
+      Files.delete(root.resolve("project/build.properties"))
+      Files.writeString(root.resolve("project/build.properties"), "#" * (64 * 1024) + "\nsbt.version=2.1.1\n")
+      assertEquals(clients("sbt"), Vector(Program.Sbt -> None))
+    finally FileHelper.deleteRecursively(root)
+
+  test("a version the workspace wrote reaches the terminal only through shown, and an unreadable one not at all"):
+    val note = terminalClientNote(Program.Sbt, Some("2.0.9-\u001b[2J"))
+    assert(!note.contains("\u001b"), note)
+    assert(note.contains("2.0.9-\\x1b[2J"), note)
+    val unparsed = terminalClientNote(Program.Mill, Some("\u001b[2J"))
+    assert(unparsed.contains("the Mill version of this build directory cannot be read"), unparsed)
+    assert(!unparsed.contains("\u001b"), unparsed)
+    val lines = LaunchMessages.runOnHostTerminalClientLines(
+      Vector(Program.Sbt -> Some("2.0.9-\u001b[2J"), Program.Mill -> Some("\u001b[2J")), color = false,
+    )
+    assert(lines.forall(!_.contains("\u001b")), lines)
+    assert(lines(0).contains("2.0.9-\\x1b[2J") && lines(1).contains("its Mill version cannot be read"), lines)
+
 object ForkJvmSettings:
   def main(args: Array[String]): Unit =
     val command = ProcessBuilder(
@@ -2398,3 +2545,4 @@ object ForkJvmSettings:
       "-Djava.io.tmpdir=/build-option", "-XshowSettings:properties", "-version",
     )
     sys.exit(command.inheritIO().start().waitFor())
+

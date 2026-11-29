@@ -341,7 +341,100 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
       Some(Paths.get("/opt/xdg/mill/download")),
     )
 
-  test("the pinned version is read from each place the bootstrap reads, in its order"):
+  test("mill's JLine directory is granted canonical, and not when the workspace reaches it or an ancestor"):
+    PosixPaths.assume()
+    val workspace = Paths.get("/Users/u/ws")
+    val jline = Paths.get("/Users/u/.cache/mill/jline")
+    def grant(dir: Path, links: Map[Path, Path]) =
+      millJLineGrant(dir, workspace, Os.Mac, path => Some(links.getOrElse(path, path)))
+    assertEquals(grant(jline, Map.empty), Some(jline))
+    // A link the user made outside the workspace is followed.
+    assertEquals(grant(jline, Map(jline -> Paths.get("/opt/jline"))), Some(Paths.get("/opt/jline")))
+    // Inside the workspace, or below a parent that resolves into it, a command could swap the directory for a link.
+    assertEquals(grant(workspace.resolve("cache/mill/jline"), Map.empty), None)
+    val inWorkspace = Map(jline.getParent -> workspace.resolve("cache/mill"), jline -> Paths.get("/Users/u/.ssh"))
+    assertEquals(grant(jline, inWorkspace), None)
+    assertEquals(grant(jline, Map(jline -> workspace.resolve("jline"))), None)
+    // A workspace that holds ~/.cache: a command links ~/.cache/mill into a cache it writes, and jline there anywhere.
+    val cacheWorkspace = Paths.get("/Users/u/.cache")
+    val chain = Map(jline.getParent -> Paths.get("/Users/u/rohc/mill"), jline -> Paths.get("/Users/u/.ssh"))
+    assertEquals(millJLineGrant(jline, cacheWorkspace, Os.Mac, path => Some(chain.getOrElse(path, path))), None)
+    // A directory that does not resolve is not granted.
+    assertEquals(millJLineGrant(jline, workspace, Os.Mac, _ => None), None)
+
+  test("mill's JLine library directory is the one each launcher's JLineNativeLoader opens in the command"):
+    val xdg = env("HOME" -> home, "XDG_CACHE_HOME" -> "/opt/xdg")
+    for version <- Seq("1.0.0-M1-jvm", "1.0.6-jvm", "1.1.0-RC4-jvm") do
+      assertEquals(millJLineNativeDir(version, env("HOME" -> home)), Some(Paths.get(s"$home/.cache/mill/jline")))
+      assertEquals(millJLineXdgCacheHome(version, env("HOME" -> home)), None)
+      // The command gets the same XDG_CACHE_HOME, so its launcher opens the granted directory.
+      assertEquals(millJLineNativeDir(version, xdg), Some(Paths.get("/opt/xdg/mill/jline")), version)
+      assertEquals(millJLineXdgCacheHome(version, xdg), Some("/opt/xdg"), version)
+      // A relative XDG_CACHE_HOME would resolve against the launcher's working directory: neither is passed.
+      val relative = env("HOME" -> home, "XDG_CACHE_HOME" -> "xdg")
+      assertEquals(millJLineNativeDir(version, relative), Some(Paths.get(s"$home/.cache/mill/jline")))
+      assertEquals(millJLineXdgCacheHome(version, relative), None)
+    // Mill 0 takes user.home whatever XDG_CACHE_HOME says, and a launcher that loads no JLine at start gets nothing.
+    for version <- Seq("0.12.15-jvm", "0.12.17-jvm", "1.1.10-jvm") do
+      assertEquals(millJLineNativeDir(version, xdg), Some(Paths.get(s"$home/.cache/mill/jline")), version)
+      assertEquals(millJLineXdgCacheHome(version, xdg), None, version)
+    // The bootstrap's download folder is not an input.
+    assertEquals(
+      millJLineNativeDir("1.0.6-jvm", env("HOME" -> home, "MILL_FINAL_DOWNLOAD_FOLDER" -> "/opt/mill/dl")),
+      Some(Paths.get(s"$home/.cache/mill/jline")),
+    )
+
+  test("a version file decides the mill version without the build script being read"):
+    val read = scala.collection.mutable.ListBuffer.empty[String]
+    val lines: Path => Option[Seq[String]] = path =>
+      read += workspace.relativize(path).toString
+      path.getFileName.toString match
+        case ".mill-version" => Some(Seq("1.0.6"))
+        case "build.mill"    => throw RunOnHostSandbox.Unreadable(Refusal.PrerequisiteFileUnreadable(path, "too large"))
+        case _               => None
+    assertEquals(millVersion(workspace, lines), Right("1.0.6"))
+    assertEquals(read.toList, List(".mill-version"))
+
+  test("a mill launcher from 0.12.15 through 1.1.0-RC4 loads JLine at every start; no other does"):
+    val loading = Seq(
+      "0.12.15-jvm", "0.12.17-jvm", "0.13.0-M2-jvm", "1.0.0-M1-jvm", "1.0.0-RC3-jvm", "1.0.0-jvm", "1.0.6-jvm",
+      "1.1.0-RC1-jvm", "1.1.0-RC4-jvm", "1.0.6",
+    )
+    for version <- loading do assert(millLoadsJLineAtStart(version), version)
+    // A version that does not start with three numbers is not known to load it.
+    val notLoading = Seq(
+      "0.12.14-jvm", "0.11.13-jvm", "0.13.0-M0-jvm", "0.13.0-M1-jvm", "1.1.0-jvm", "1.1.10-jvm", "1.3.0-M0-jvm",
+      "2.0.0-jvm", "main-jvm", "1.0-jvm", "",
+    )
+    for version <- notLoading do assert(!millLoadsJLineAtStart(version), version)
+
+  test("a version comes before a release when its numbers do, or it is that release's milestone or candidate"):
+    val release = (2, 1, 0)
+    for before <- Seq("2.0.9", "1.10.11", "2.1.0-M1", "2.1.0-RC2", "2.0.11-jvm") do
+      assertEquals(releasedBefore(before, release), Some(true), before)
+    for after <- Seq("2.1.0", "2.1.1", "2.1.0-jvm", "3.0.0-M1", "2.1.0-12-abcdef") do
+      assertEquals(releasedBefore(after, release), Some(false), after)
+    for unreadable <- Seq("2.1", "main", "", "x.y.z") do assertEquals(releasedBefore(unreadable, release), None)
+
+  test("a terminal's client attaches to the runner's server before sbt 2.1.0 and its daemon before mill 1.1.0"):
+    assertEquals(sbtBuildVersion("sbt.version = 2.0.9\n# comment\n"), Some("2.0.9"))
+    assertEquals(sbtBuildVersion("other=1\n"), None)
+    assert(sbtServerAdmitsTerminalClient(Some("2.0.9")))
+    // 2.1.0's milestones and release candidates record and check the marker as 2.1.0 does.
+    assert(!sbtServerAdmitsTerminalClient(Some("2.1.0-M1")))
+    assert(!sbtServerAdmitsTerminalClient(Some("2.1.0-RC3")))
+    assert(!sbtServerAdmitsTerminalClient(Some("2.1.0")))
+    assert(!sbtServerAdmitsTerminalClient(Some("2.1.1")))
+    // A version the comparison cannot read may attach, so it gets the note.
+    assert(sbtServerAdmitsTerminalClient(None))
+    assert(sbtServerAdmitsTerminalClient(Some("main")))
+    for attaches <- Seq("0.12.17-jvm", "1.0.6-jvm", "1.1.0-RC4-jvm", "main-jvm") do
+      assert(millDaemonAdmitsTerminalClient(attaches), attaches)
+    // 1.1 ends the daemon instead, and from 1.2 no daemon runs.
+    for ends <- Seq("1.1.0-jvm", "1.1.10-jvm", "1.2.0-RC1-jvm", "1.3.0-jvm") do
+      assert(!millDaemonAdmitsTerminalClient(ends), ends)
+
+  test("the mill version is read from each place the bootstrap reads, in its order"):
     PosixPaths.assume()
     assertEquals(millVersion(workspace, files(".mill-version" -> Seq("1.1.8"))), Right("1.1.8"))
     assertEquals(
@@ -359,7 +452,7 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
 
   test("the bootstrap's own trimming is reproduced: quotes and trailing comments"):
     assertEquals(
-      millVersion(workspace, files("build.mill.yaml" -> Seq("  mill-version: \"1.1.8\"  # pinned"))),
+      millVersion(workspace, files("build.mill.yaml" -> Seq("  mill-version: \"1.1.8\"  # comment"))),
       Right("1.1.8"),
     )
 
@@ -367,13 +460,13 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
     assertEquals(millJvm(workspace, files("build.mill.yaml" -> Seq("mill-jvm-version: system"))), Right(MillJvm.System))
     assertEquals(millJvm(workspace, files("build.mill" -> Seq("//| mill-jvm-version: system"))), Right(MillJvm.System))
     assertEquals(millJvm(workspace, files(".mill-jvm-version" -> Seq("system"))), Right(MillJvm.System))
-    val pinned = Right(MillJvm.Pinned("temurin:25"))
-    assertEquals(millJvm(workspace, files("build.mill.yaml" -> Seq("mill-jvm-version: temurin:25"))), pinned)
-    assertEquals(millJvm(workspace, files("build.mill" -> Seq("//| mill-jvm-version: 'temurin:25' # LTS"))), pinned)
-    assertEquals(millJvm(workspace, files(".mill-jvm-version" -> Seq("temurin:25"))), pinned)
+    val temurin25 = Right(MillJvm.Id("temurin:25"))
+    assertEquals(millJvm(workspace, files("build.mill.yaml" -> Seq("mill-jvm-version: temurin:25"))), temurin25)
+    assertEquals(millJvm(workspace, files("build.mill" -> Seq("//| mill-jvm-version: 'temurin:25' # LTS"))), temurin25)
+    assertEquals(millJvm(workspace, files(".mill-jvm-version" -> Seq("temurin:25"))), temurin25)
     assertEquals(
       millJvm(workspace, files(".mill-jvm-version" -> Seq("graalvm-community:25.0.1"))),
-      Right(MillJvm.Pinned("graalvm-community:25.0.1")),
+      Right(MillJvm.Id("graalvm-community:25.0.1")),
     )
     assertEquals(millJvm(workspace, files("build.mill.yaml" -> Seq("extends: ScalaModule"))), Right(MillJvm.Unset))
     assertEquals(millJvm(workspace, files("build.mill" -> Seq("//| mill-version: 1.1.10", "package build"))),
@@ -391,7 +484,7 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
       )
       // Mill reads a set version the same way under every launcher.
       assertEquals(millUnsetJvmAccepted(MillJvm.System, refused), Right(()), refused)
-      assertEquals(millUnsetJvmAccepted(MillJvm.Pinned("temurin:25"), refused), Right(()), refused)
+      assertEquals(millUnsetJvmAccepted(MillJvm.Id("temurin:25"), refused), Right(()), refused)
     val worded = wording(Refusal.PrereqMillJvmUnset("1.0.6-jvm"))
     assert(clue(worded).contains("1.0.6-jvm") && worded.contains("before mill 1.1.0") && worded.contains("`system`"))
 
@@ -418,7 +511,7 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
     // .mill-jvm-version beats .config, which beats the header. An empty first file is the answer, and mill reads no
     // line of it as unset.
     val dotBeatsConfig = files(".mill-jvm-version" -> Seq("temurin:25"), ".config/mill-jvm-version" -> Seq("system"))
-    assertEquals(millJvm(workspace, dotBeatsConfig), Right(MillJvm.Pinned("temurin:25")))
+    assertEquals(millJvm(workspace, dotBeatsConfig), Right(MillJvm.Id("temurin:25")))
     val emptyFirst = files(".mill-jvm-version" -> Seq(""), "build.mill.yaml" -> Seq("mill-jvm-version: system"))
     assertEquals(millJvm(workspace, emptyFirst), Right(MillJvm.Unset))
     // The value is compared as written, because mill keeps the opts-file line untrimmed and tests equality.
@@ -473,10 +566,10 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
     assertEquals(millJvm(workspace, yamlFirst), Right(MillJvm.Unset))
 
   test("no version anywhere is a refusal"):
-    assertEquals(millVersion(workspace, files()), Left(Refusal.PrereqMillVersionUnpinned))
+    assertEquals(millVersion(workspace, files()), Left(Refusal.PrereqMillVersionUnset))
     assertEquals(
       millVersion(workspace, files(".mill-version" -> Seq(""))),
-      Left(Refusal.PrereqMillVersionUnpinned),
+      Left(Refusal.PrereqMillVersionUnset),
     )
 
   private val bootstrap = Seq(
@@ -484,18 +577,18 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
     """if [ -z "${DEFAULT_MILL_VERSION}" ] ; then DEFAULT_MILL_VERSION="1.1.8"; fi""",
   )
 
-  test("with nothing else pinned, the version is the bootstrap's own DEFAULT_MILL_VERSION"):
+  test("when no file names a version, the version is the bootstrap's own DEFAULT_MILL_VERSION"):
     assertEquals(millVersion(workspace, files("mill" -> bootstrap)), Right("1.1.8"))
-    // A pin anywhere in the chain wins over the default, as it does in the script.
-    val pinned = files("mill" -> bootstrap, ".mill-version" -> Seq("1.1.7"))
-    assertEquals(millVersion(workspace, pinned), Right("1.1.7"))
+    // A version anywhere in the chain wins over the default, as it does in the script.
+    val named = files("mill" -> bootstrap, ".mill-version" -> Seq("1.1.7"))
+    assertEquals(millVersion(workspace, named), Right("1.1.7"))
     val noDefault = files("mill" -> Seq("#!/bin/sh"))
-    assertEquals(millVersion(workspace, noDefault), Left(Refusal.PrereqMillVersionUnpinned))
+    assertEquals(millVersion(workspace, noDefault), Left(Refusal.PrereqMillVersionUnset))
 
   test("the first existing file decides, empty or not: the bootstrap's elif chain has no fall-through"):
     assertEquals(
       millVersion(workspace, files(".mill-version" -> Seq(""), "build.mill.yaml" -> Seq("mill-version: 1.1.8"))),
-      Left(Refusal.PrereqMillVersionUnpinned),
+      Left(Refusal.PrereqMillVersionUnset),
     )
     // An empty chain result falls back to the default, as the script's `if [ -z "$MILL_VERSION" ]` does.
     assertEquals(
@@ -508,13 +601,13 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
         workspace,
         files("build.mill" -> Seq("package build"), "build.mill.scala" -> Seq("//| mill-version: 1.1.8")),
       ),
-      Left(Refusal.PrereqMillVersionUnpinned),
+      Left(Refusal.PrereqMillVersionUnset),
     )
     assertEquals(millVersion(workspace, files("build.sc" -> Seq("//| mill-version: 0.11.5"))), Right("0.11.5"))
     // The script's grep `//\|.*mill-version` takes the marker before the key, never after it.
     assertEquals(
       millVersion(workspace, files("build.mill" -> Seq("mill-version//|: 1.1.8"))),
-      Left(Refusal.PrereqMillVersionUnpinned),
+      Left(Refusal.PrereqMillVersionUnset),
     )
 
   test("canonical paths compare exactly: a case-sensitive volume keeps coursier and Coursier apart"):
@@ -527,29 +620,29 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
   test("two markers are no version, and a version file's whitespace is kept as the script keeps it"):
     assertEquals(
       millVersion(workspace, files("build.mill.yaml" -> Seq("mill-version: 1.1.8", "mill-version: 1.1.9"))),
-      Left(Refusal.PrereqMillVersionUnpinned),
+      Left(Refusal.PrereqMillVersionUnset),
     )
     assertEquals(
       millVersion(workspace, files(".mill-version" -> Seq("1.1.8 "))),
-      Left(Refusal.PrereqMillVersionUnpinned),
+      Left(Refusal.PrereqMillVersionUnset),
     )
 
   test("a version that could name a path other than a directory entry is refused"):
     for bad <- Seq("../../etc", "a/b", "1.1.8 --flag") do
       assertEquals(
         millVersion(workspace, files(".mill-version" -> Seq(bad))),
-        Left(Refusal.PrereqMillVersionUnpinned),
+        Left(Refusal.PrereqMillVersionUnset),
         clue(bad),
       )
 
-  test("the launcher is the JVM one for a bare or -jvm pin; a -native pin is refused by name"):
+  test("the launcher is the JVM one for a bare or -jvm version; a -native version is refused by name"):
     assertEquals(millLauncherVersion("1.1.9"), Right("1.1.9-jvm"))
     assertEquals(millLauncherVersion("1.1.9-jvm"), Right("1.1.9-jvm"))
     assertEquals(millLauncherVersion("1.1.9-native"), Left(Refusal.PrereqMillNativeLauncher("1.1.9-native")))
     val worded = wording(Refusal.PrereqMillNativeLauncher("1.1.9-native"))
     assert(worded.contains("`1.1.9`") && worded.contains("`1.1.9-jvm`"), worded)
 
-  test("a provisioned launcher is the bootstrap's file for a -jvm pin, present and executable"):
+  test("a provisioned launcher is the bootstrap's file for a -jvm version, present and executable"):
     val executable = millDownload.resolve("1.1.9")
     assertEquals(millExecutable(millDownload, "1.1.9-jvm", _ == executable), Right(executable))
     // A neighbour with a similar prefix is not the executable.
@@ -570,33 +663,33 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
     val shown = HostCommands.displayPath(_, Os.Linux, Map("HOME" -> "/home/me").get)
     assert(clue(wording(refusal, shown)).contains("under ~/.cache/mill/download;"))
 
-  test("a pinned or unset mill-jvm-version runs on the JDK mill's java-home file records, checked as JAVA_HOME is"):
+  test("an id or unset mill-jvm-version runs on the JDK mill's java-home file records, checked as JAVA_HOME is"):
     PosixPaths.assume()
     val present = exists(jdkHome, javaBinary, archiveCache)
     def recordedJdk(id: Option[String], recorded: Option[String], canonicalize: Path => Option[Path]) =
       millRecordedJdk(id, "1.1.10-jvm", recorded, unpacked, canonicalize, _ == javaBinary)
-    def pinnedJdk(recorded: Option[String], canonicalize: Path => Option[Path] = present) =
+    def jvmIdJdk(recorded: Option[String], canonicalize: Path => Option[Path] = present) =
       recordedJdk(Some("temurin:25"), recorded, canonicalize)
     def unsetJdk(recorded: Option[String], canonicalize: Path => Option[Path] = present) =
       recordedJdk(None, recorded, canonicalize)
     def recorded(key: String, home: Any) = Some(s"""["$key","$home"]""")
     val key = "temurin:25:0.0.4-162-4be9be:"
-    assertEquals(pinnedJdk(recorded(key, jdkHome)), Right(jdkHome))
-    assertEquals(pinnedJdk(recorded("temurin:25:0.0.4-162-4be9be:https://r.example", jdkHome)), Right(jdkHome))
+    assertEquals(jvmIdJdk(recorded(key, jdkHome)), Right(jdkHome))
+    assertEquals(jvmIdJdk(recorded("temurin:25:0.0.4-162-4be9be:https://r.example", jdkHome)), Right(jdkHome))
     // The host run provisions the JDK when the file is absent, records another id, or is not the pair mill writes.
     val missing = Left(Refusal.PrereqMillJdkMissing(Some("temurin:25"), "1.1.10-jvm"))
     val unsetMissing = Left(Refusal.PrereqMillJdkMissing(None, "1.1.10-jvm"))
-    assertEquals(pinnedJdk(None), missing)
+    assertEquals(jvmIdJdk(None), missing)
     assertEquals(unsetJdk(None), unsetMissing)
-    assertEquals(pinnedJdk(recorded("temurin:21:0.0.4-162-4be9be:", jdkHome)), missing)
-    assertEquals(pinnedJdk(recorded("temurin:251:0.0.4-162-4be9be:", jdkHome)), missing)
+    assertEquals(jvmIdJdk(recorded("temurin:21:0.0.4-162-4be9be:", jdkHome)), missing)
+    assertEquals(jvmIdJdk(recorded("temurin:251:0.0.4-162-4be9be:", jdkHome)), missing)
     // The id of an unset version is the launcher's own, so the validator takes the home under any key.
     for anyKey <- Seq("zulu:21:0.0.4-162-4be9be:", "zulu:21:0.0.4-125-77e06d", key) do
       assertEquals(unsetJdk(recorded(anyKey, jdkHome)), Right(jdkHome), anyKey)
     for malformed <- Seq("", "{}", s"""["$key"]""", s"""["$key","$jdkHome"]\n""", s"""["$key","$jdkHome","x"]""",
         s"""["$key","/a\\u002fb"]""")
     do
-      assertEquals(pinnedJdk(Some(malformed)), missing, malformed)
+      assertEquals(jvmIdJdk(Some(malformed)), missing, malformed)
       assertEquals(unsetJdk(Some(malformed)), unsetMissing, malformed)
     // A command can write the file, so the validator does not grant these homes:
     // - a home outside the Coursier cache;
@@ -607,21 +700,62 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
     val unsetNotCoursier = Left(Refusal.PrereqMillJdkNotCoursier(None, "1.1.10-jvm", unpacked))
     val planted = workspace.resolve("jdk")
     val everything: Path => Option[Path] = path => Some(path.normalize())
-    assertEquals(pinnedJdk(recorded(key, planted), everything), notCoursier)
+    assertEquals(jvmIdJdk(recorded(key, planted), everything), notCoursier)
     assertEquals(unsetJdk(recorded(key, planted), everything), unsetNotCoursier)
-    assertEquals(pinnedJdk(recorded(key, "Library/Caches/Coursier/arc/jdk"), everything), notCoursier)
-    assertEquals(pinnedJdk(recorded(key, archiveCache), everything), notCoursier)
-    assertEquals(pinnedJdk(recorded(key, jdkHome), exists(archiveCache)), notCoursier)
+    assertEquals(jvmIdJdk(recorded(key, "Library/Caches/Coursier/arc/jdk"), everything), notCoursier)
+    assertEquals(jvmIdJdk(recorded(key, archiveCache), everything), notCoursier)
+    assertEquals(jvmIdJdk(recorded(key, jdkHome), exists(archiveCache)), notCoursier)
     val escaping: Path => Option[Path] =
       path => if path == javaBinary then Some(planted.resolve("bin/java")) else Some(path.normalize())
-    assertEquals(pinnedJdk(recorded(key, jdkHome), escaping), notCoursier)
+    assertEquals(jvmIdJdk(recorded(key, jdkHome), escaping), notCoursier)
     assertEquals(unsetJdk(recorded(key, jdkHome), escaping), unsetNotCoursier)
+
+  test("a launcher before 1.1.0 has its cache under out/, one quoted line each, the JDK keyed by its id"):
+    PosixPaths.assume()
+    val inOut = MillLauncherCache.Lines("out/mill-")
+    val inLauncherDir = MillLauncherCache.Lines("out/mill-launcher/")
+    for version <- Seq("1.0.0-M1-jvm", "1.0.0-RC1-jvm", "1.0.0-RC2-jvm") do
+      assertEquals(millLauncherCache(version), Some(inOut), version)
+    for version <- Seq("1.0.0-RC3-jvm", "1.0.0-jvm", "1.0.6-jvm", "1.1.0-RC4-jvm") do
+      assertEquals(millLauncherCache(version), Some(inLauncherDir), version)
+    for version <- Seq("1.1.0-jvm", "1.1.10-jvm", "1.3.1-jvm", "unreadable") do
+      assertEquals(millLauncherCache(version), Some(MillLauncherCache.Json), version)
+    // Mill 0 caches neither file, so nothing it left in out/ is read or deleted.
+    for version <- Seq("0.12.17-jvm", "0.13.0-M2-jvm") do assertEquals(millLauncherCache(version), None, version)
+    assertEquals(inOut.classpathFile, "out/mill-resolve-runner")
+    assertEquals(inOut.javaHomeFile, "out/mill-java-home")
+    assertEquals(inLauncherDir.classpathFile, "out/mill-launcher/resolve-runner")
+    assertEquals(inLauncherDir.javaHomeFile, "out/mill-launcher/java-home")
+    val present = exists(jdkHome, javaBinary, archiveCache)
+    def jvmIdJdk(recorded: String, launcher: String = "1.0.6-jvm") =
+      millRecordedJdk(Some("temurin:21"), launcher, Some(recorded), unpacked, present, _ == javaBinary)
+    assertEquals(jvmIdJdk(s""""temurin:21"\n"$jdkHome""""), Right(jdkHome))
+    // From 1.1.0-RC1 the key carries the build's JVM index version.
+    assertEquals(jvmIdJdk(s""""temurin:21:0.0.4-162"\n"$jdkHome"""", "1.1.0-RC4-jvm"), Right(jdkHome))
+    // Mill escapes as JSON does, non-ASCII as \uXXXX, so an escaped home is decoded before it is checked.
+    val escaped = jdkHome.toString.replaceFirst("/", "\\\\u002f")
+    assertEquals(jvmIdJdk(s""""temurin:21"\n"$escaped""""), Right(jdkHome))
+    // Another id, the 1.1.0 pair, a trailing line and a broken escape record no JDK for this launcher.
+    val missing = Left(Refusal.PrereqMillJdkMissing(Some("temurin:21"), "1.0.6-jvm"))
+    for other <- Seq(s""""temurin:17"\n"$jdkHome"""", s""""temurin:211"\n"$jdkHome"""",
+        // Mill 1.0.6 compares the whole key, so a key a release candidate wrote records another JDK for it.
+        s""""temurin:21:0.0.4-162"\n"$jdkHome"""",
+        s"""["temurin:21:0.0.4:","$jdkHome"]""", s""""temurin:21"\n"$jdkHome"\n"""", s""""temurin:21"\n"/a\\u00"""")
+    do assertEquals(jvmIdJdk(other), missing, other)
+    val refusal = wording(missing.value: Refusal)
+    assert(refusal.contains("out/mill-launcher/java-home does not record it"), refusal)
+    val earlyRefusal = wording(jvmIdJdk(s""""temurin:17"\n"$jdkHome"""", "1.0.0-RC2-jvm").swap.toOption.get)
+    assert(earlyRefusal.contains("out/mill-java-home does not record it"), earlyRefusal)
+    // Mill 0 resolves the JDK for a JVM id at every start, and records none to grant.
+    val unrecorded = jvmIdJdk(s""""temurin:21"\n"$jdkHome"""", "0.12.17-jvm")
+    assertEquals(unrecorded, Left(Refusal.PrereqMillJdkMissing(Some("temurin:21"), "0.12.17-jvm")))
+    assert(wording(unrecorded.swap.toOption.get).contains("set mill-jvm-version to `system`"))
 
   test("the daemon configuration changes with what Mill restarts on, from the source Mill selects"):
     PosixPaths.assume()
-    val pinned = Seq("mill-version: 1.1.9", "mill-jvm-version: system")
-    def yaml(extra: String*) = files("build.mill.yaml" -> (pinned ++ extra))
-    def yamlAnd(extra: (String, Seq[String])*) = files(("build.mill.yaml" -> pinned) +: extra*)
+    val versions = Seq("mill-version: 1.1.9", "mill-jvm-version: system")
+    def yaml(extra: String*) = files("build.mill.yaml" -> (versions ++ extra))
+    def yamlAnd(extra: (String, Seq[String])*) = files(("build.mill.yaml" -> versions) +: extra*)
     val baseConfig = millDaemonConfig(workspace, yaml("extends: ScalaModule"))
     assertEquals(baseConfig, millDaemonConfig(workspace, yaml("extends: ScalaModule")), "deterministic")
     // The configuration takes the header whole. An edit outside the keys restarts the daemon too, which is the cheaper
@@ -637,7 +771,7 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
     // configuration, and so does removing it.
     val headerOpts = yaml("mill-jvm-opts: [-Xmx1g]")
     for empty <- Seq(".mill-jvm-opts", ".config/mill-jvm-opts", ".mill-repositories", ".config/mill-repositories") do
-      val withEmpty = files(("build.mill.yaml" -> (pinned :+ "mill-jvm-opts: [-Xmx1g]")) , empty -> Seq.empty)
+      val withEmpty = files(("build.mill.yaml" -> (versions :+ "mill-jvm-opts: [-Xmx1g]")) , empty -> Seq.empty)
       assertNotEquals(millDaemonConfig(workspace, withEmpty), millDaemonConfig(workspace, headerOpts), empty)
     // One file's lines never read as another file's lines.
     assertNotEquals(
@@ -649,8 +783,8 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
     assertNotEquals(millDaemonConfig(workspace, version), baseConfig)
     val jvm = files("build.mill.yaml" -> Seq("mill-version: 1.1.9", "mill-jvm-version: temurin:25"))
     assertNotEquals(millDaemonConfig(workspace, jvm), baseConfig)
-    // Under a pinned or unset mill-jvm-version, the java-home file's text names the JDK that the daemon runs on. Under
-    // system, mill does not read the file.
+    // Under a mill-jvm-version that names an id or is unset, the java-home file's text names the JDK that the daemon
+    // runs on. Under system, mill does not read the file.
     val recordedHome = Some("""["temurin:25:0.0.4:","/jdk-25"]""")
     assertNotEquals(millDaemonConfig(workspace, jvm, recordedHome), millDaemonConfig(workspace, jvm))
     assertNotEquals(
@@ -1038,7 +1172,7 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
   test("every refusal is worded for the blocked reader, never through its enum spelling"):
     val cases = Seq(
       Refusal.PrereqJvmNotCoursier("/usr/bin/java"), Refusal.PrereqSbtNotCoursier(Paths.get("/usr/local/bin/sbt")),
-      Refusal.PrereqMillBootstrapMissing, Refusal.PrereqMillVersionUnpinned,
+      Refusal.PrereqMillBootstrapMissing, Refusal.PrereqMillVersionUnset,
       Refusal.PrereqMillExecutableMissing("1.1.8", millDownload), Refusal.PrereqMillJvmUnreadable("25"),
       Refusal.PrereqMillJvmUnset("1.0.6-jvm"),
       Refusal.PrereqMillJdkMissing(Some("temurin:25"), "1.1.8-jvm"), Refusal.PrereqMillJdkMissing(None, "1.1.8-jvm"),

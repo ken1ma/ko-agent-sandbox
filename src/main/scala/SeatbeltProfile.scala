@@ -139,6 +139,8 @@ object SeatbeltProfile:
     ivyHome: Option[Path],
     gradleUserHome: Option[Path],
     m2Repository: Option[Path],
+    // Read-only: what a mill launcher from 0.12.15 through 1.1.0-RC4 loads at every start (RunOnHostSandbox.Assembled).
+    millJLineNative: Option[Path],
     proxyPort: Int,
     // The directory of the proxy's CA certificate. The profile grants the two files in it that the command's
     // environment names (RunOnHostInspection).
@@ -177,7 +179,7 @@ object SeatbeltProfile:
     val trustFiles = Seq(RunOnHostInspection.caBundle(inputs.trust), RunOnHostInspection.trustStore(inputs.trust))
     val everyPath =
       readOnly ++ readWriteExec ++ inputs.systemPaths.reads ++ inputs.systemPaths.executes ++ serverTmp
-        :+ inputs.trust
+        ++ inputs.millJLineNative :+ inputs.trust
 
     val program = prereqs.program
     val fileRuleFilters = SeatbeltProfile.fileRuleFilters(prereqs.workspaceRoot, inputs.fileRules)
@@ -213,6 +215,8 @@ object SeatbeltProfile:
         Left(s"a ${program.name} profile has no Gradle user home to grant")
       case _ if program != Program.Mvn && inputs.m2Repository.isDefined =>
         Left(s"a ${program.name} profile has no Maven local repository to grant")
+      case _ if program != Program.Mill && inputs.millJLineNative.isDefined =>
+        Left(s"a ${program.name} profile has no mill JLine library to grant")
       case Some(bad) => Left(invalidPathReason(bad))
       case None if inputs.proxyPort < 1 || inputs.proxyPort > 65535 =>
         Left(s"the proxy port ${inputs.proxyPort} is not a port")
@@ -232,7 +236,7 @@ object SeatbeltProfile:
         // than the path.
         (ancestorLiterals(
           readOnly ++ readWriteExec ++ inputs.systemPaths.reads ++ inputs.systemPaths.executes
-            ++ DevicePaths ++ serverTmp ++ trustFiles,
+            ++ DevicePaths ++ serverTmp ++ inputs.millJLineNative ++ trustFiles,
         ))
           .foreach(path => lines += s"(allow file-read-metadata file-test-existence ${literal(path)})")
         lines += ""
@@ -256,6 +260,13 @@ object SeatbeltProfile:
         lines += ""
         lines += ";; What the command may change, and run: a child inherits this profile."
         readWriteExec.foreach(path => lines += s"(allow file-read* file-write* process-exec* ${subpath(path)})")
+        lines += ""
+        inputs.millJLineNative.foreach: dir =>
+          // System.load maps the library executable, which (deny default) leaves allowed (seatbelt.md, "What the JDK
+          // needs").
+          lines += ";; JLine's native library, which a mill launcher from 0.12.15 through 1.1.0-RC4 loads at" +
+            " every start."
+          lines += s"(allow file-read* ${subpath(dir)})"
         lines += ""
         lines += ";; The CA of the command's proxy: outside tmp/, so no command replaces what the next one trusts."
         trustFiles.foreach(path => lines += s"(allow file-read* ${literal(path)})")

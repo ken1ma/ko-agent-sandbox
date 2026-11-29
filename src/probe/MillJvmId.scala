@@ -5,24 +5,24 @@
 //> using file ../test/scala/RunOnHostChecks.scala
 
 /*
-  Measures what Mill does under the command profile when a build pins its JVM with `mill-jvm-version: temurin:21`.
-  RunOnHostPrereqs.millRecordedJdk rests on these measurements (doc/run-on-host-internals.md, "A pinned JVM"). Run the
-  probe on each new Mill release.
+  Measures what Mill does under the command profile when a build names its JVM with `mill-jvm-version: temurin:21`.
+  RunOnHostPrereqs.millRecordedJdk rests on these measurements (doc/run-on-host-internals.md, "A JVM id in
+  `mill-jvm-version`"). Run the probe on each new Mill release.
 
-  Mill's launcher writes the JDK home that it resolved for the pin to `out/mill-daemon/cache/java-home`, with a key
-  that names the pin. The launcher uses that home while the key matches and the directory exists
+  Mill's launcher writes the JDK home that it resolved for the id to `out/mill-daemon/cache/java-home`, with a key
+  that names the id. The launcher uses that home while the key matches and the directory exists
   (`CoursierClient.resolveJavaHome`, Mill 1.1.10). The supervisor grants the JDK that the file names, and a command
   can write that file. So the rows measure whether Mill then runs that JDK without fetching, and what Mill does when
   the file is absent, has another key or names another JDK.
 
   Run the probe on the macOS HOST from the repository root, with no sandbox session on this workspace:
 
-      src/probe/MillPinnedJvm.scala [PIN]     # a Coursier JVM id; temurin:21 when omitted
+      src/probe/MillJvmId.scala [JVM-ID]     # a Coursier JVM id; temurin:21 when omitted
 
-  - A pin that resolves to the JDK that JAVA_HOME names measures no second grant, so pass a pin that resolves to
+  - An id that resolves to the JDK that JAVA_HOME names measures no second grant, so pass an id that resolves to
     another JDK.
   - The provisioning run runs as you: Mill's launcher runs unconfined in your environment. The run downloads the
-    pinned JDK into your Coursier cache, where the JDK stays.
+    id's JDK into your Coursier cache, where the JDK stays.
   - Every row runs `mill --no-daemon --version`, which prints the `java.home` of the JVM that Mill started and
     evaluates no build. `--no-daemon` and a daemon start take the JVM from the same call
     (`MillProcessLauncher.javaExe`), so the rows need no runner. No proxy runs: a row that fetches fails at its first
@@ -39,9 +39,9 @@ import java.nio.file.{Files, Path}
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
 
-@main def measure(args: String*): Unit = MillPinnedJvm.run(args)
+@main def measure(args: String*): Unit = MillJvmId.run(args)
 
-object MillPinnedJvm:
+object MillJvmId:
   private val env: String => Option[String] = sys.env.get
 
   /** The pair that Mill writes (`CoursierClient.cached`), read as RunOnHostPrereqs.millRecordedJdk reads it: a file
@@ -50,9 +50,9 @@ object MillPinnedJvm:
 
   def run(args: Seq[String]): Unit =
     orExit(Either.cond(sys.props("os.name") == "Mac OS X", (), "Run this on macOS."))
-    val pin = args.headOption.getOrElse("temurin:21")
-    orExit(Either.cond(pin != "system" && pin.matches("[A-Za-z0-9.:+_-]+"), (),
-      "usage: src/probe/MillPinnedJvm.scala [PIN]   a Coursier JVM id other than system, such as temurin:21"))
+    val jvmId = args.headOption.getOrElse("temurin:21")
+    orExit(Either.cond(jvmId != "system" && jvmId.matches("[A-Za-z0-9.:+_-]+"), (),
+      "usage: src/probe/MillJvmId.scala [JVM-ID]   a Coursier JVM id other than system, such as temurin:21"))
     val workspace = workingDir.toRealPath()
     val sourceFixture = workspace / "src" / "test" / "run-on-host" / "fixtures" / "mill"
     orExit(Either.cond(Files.isExecutable(sourceFixture / "mill"), (), "Run this from the repository root."))
@@ -78,8 +78,8 @@ object MillPinnedJvm:
 
     // A fixed path: the run-on-host cache is kept per workspace path, so a new path in each run would leave a cache
     // behind each time.
-    val work = workspace / "target" / "mill-pinned-jvm"
-    val fixture = work / "pinned-jvm-fixture"
+    val work = workspace / "target" / "mill-jvm-id"
+    val fixture = work / "jvm-id-fixture"
     val javaHomeFile = fixture / "out" / "mill-daemon" / "cache" / "java-home"
     removeTree(work)
     Files.createDirectories(fixture)
@@ -95,7 +95,7 @@ object MillPinnedJvm:
     println(s"  JAVA_HOME: $jdkHome (${firstLine(Seq((jdkHome / "bin" / "java").toString, "-version"))})")
     val millVersion =
       "\"[0-9][^\"]*\"".r.findFirstIn(Files.readString(fixture / "mill")).getOrElse("?").replace("\"", "")
-    println(s"  mill $millVersion, pin $pin")
+    println(s"  mill $millVersion, JVM id $jvmId")
 
     // The emit creates a temporary directory for this run alone (EmitRunOnHostProfile.newSessionTmp). The cleanup
     // removes it, and the fixture, which the next launch's provisioning would meet as a build directory.
@@ -105,8 +105,8 @@ object MillPinnedJvm:
         .foreach(tmp => removeTree(tmp.getParent))
       removeTree(fixture))
 
-    // The probe emits the profile before the pin replaces `system`, so the profile grants no pinned JDK. The rows add
-    // that grant themselves.
+    // The probe emits the profile before the id replaces `system`, so the profile grants no JDK for the id. The rows
+    // add that grant themselves.
     println(s"emitting the mill profile, for $fixture")
     val baseProfile = work / "base.sb"
     val emit = HostDriver.run(Seq("sbt", "-batch",
@@ -165,47 +165,47 @@ object MillPinnedJvm:
         fail(s"  it does not run, so the rows would measure nothing (${work / "control.log"}):\n${said(control)}")
 
     Files.writeString(fixture / "build.mill.yaml", buildFile.linesIterator
-      .map(line => if line == "mill-jvm-version: system" then s"mill-jvm-version: $pin" else line)
+      .map(line => if line == "mill-jvm-version: system" then s"mill-jvm-version: $jvmId" else line)
       .mkString("", "\n", "\n"))
-    println(s"provisioning $pin: the launcher, unconfined, in your environment (${work / "provision.log"})")
-    println("  the first run for a pin downloads its JDK")
+    println(s"provisioning $jvmId: the launcher, unconfined, in your environment (${work / "provision.log"})")
+    println("  the first run for an id downloads its JDK")
     val provision = logged(work / "provision.log", HostDriver.run(versionCommand, cwd = fixture))
     if !provision.ok then fail(s"the provisioning run failed:\n${said(provision)}")
     if !Files.isRegularFile(javaHomeFile) then fail(s"the provisioning run left no $javaHomeFile")
 
-    val (pinnedKey, recordedHome) = Files.readString(javaHomeFile) match
+    val (idKey, recordedHome) = Files.readString(javaHomeFile) match
       case RecordedJavaHome(key, recorded) => (key, recorded)
       case text => fail(s"$javaHomeFile is not the pair Mill writes: $text")
-    val pinnedHome = Some(Path.of(recordedHome)).filter(Files.isDirectory(_)).map(_.toRealPath())
+    val idHome = Some(Path.of(recordedHome)).filter(Files.isDirectory(_)).map(_.toRealPath())
       .getOrElse(fail(s"$javaHomeFile names no directory: $recordedHome"))
-    safePath("the pinned home", pinnedHome)
+    safePath("the id's home", idHome)
     println()
     println("the java-home file the provisioning run wrote")
-    println(s"  key:  $pinnedKey")
+    println(s"  key:  $idKey")
     println(s"  home: $recordedHome")
-    if pinnedHome.toString != recordedHome then println(s"  canonical: $pinnedHome")
-    println(s"  ${firstLine(Seq((pinnedHome / "bin" / "java").toString, "-version"))}")
-    jdkHomeRefusal(pinnedHome, archiveCache, jvmCache) match
+    if idHome.toString != recordedHome then println(s"  canonical: $idHome")
+    println(s"  ${firstLine(Seq((idHome / "bin" / "java").toString, "-version"))}")
+    jdkHomeRefusal(idHome, archiveCache, jvmCache) match
       case None => println("  the home passes the checks JAVA_HOME passes (RunOnHostPrereqs.resolveJdkHome)")
       case Some(refusal) =>
         println(s"  the home fails a check JAVA_HOME passes (RunOnHostPrereqs.resolveJdkHome): $refusal")
-    println(s"  it is ${if pinnedHome.startsWith(archiveCache) then "inside" else "outside"} your Coursier archive " +
+    println(s"  it is ${if idHome.startsWith(archiveCache) then "inside" else "outside"} your Coursier archive " +
       s"cache, $archiveCache")
-    val distinct = pinnedHome != jdkHome
+    val distinct = idHome != jdkHome
     if !distinct then println("  it is the JDK JAVA_HOME names: the rows that withhold or swap the grant are skipped")
 
-    // granted.sb is base.sb with the pinned home granted the way JAVA_HOME's home is: read and execute on the home,
+    // granted.sb is base.sb with the id's home granted the way JAVA_HOME's home is: read and execute on the home,
     // and metadata on each ancestor. The grant goes right after JAVA_HOME's grant, so that the guard denies stay last.
     val ownGrant = s"""(allow process-exec* file-read* (subpath "$jdkHome"))"""
-    val pinnedGrant =
-      Iterator.iterate(pinnedHome.getParent)(_.getParent).takeWhile(dir => dir != null && dir.getParent != null)
+    val idHomeGrant =
+      Iterator.iterate(idHome.getParent)(_.getParent).takeWhile(dir => dir != null && dir.getParent != null)
         .map(dir => s"""(allow file-read-metadata file-test-existence (literal "$dir"))""").toSeq :+
-        s"""(allow process-exec* file-read* (subpath "$pinnedHome"))"""
+        s"""(allow process-exec* file-read* (subpath "$idHome"))"""
     val baseLines = Files.readAllLines(baseProfile).asScala.toSeq
     if !baseLines.contains(ownGrant) then
-      fail(s"$baseProfile has no grant of $jdkHome to place the pinned home's after")
+      fail(s"cannot insert the grant for $idHome because $baseProfile has no grant for $jdkHome")
     val grantedProfile = work / "granted.sb"
-    Files.write(grantedProfile, baseLines.flatMap(line => if line == ownGrant then line +: pinnedGrant else Seq(line))
+    Files.write(grantedProfile, baseLines.flatMap(line => if line == ownGrant then line +: idHomeGrant else Seq(line))
       .asJava)
 
     var rows = 0
@@ -221,7 +221,7 @@ object MillPinnedJvm:
       val after = fileText
       val jvm = javaHomeOf(output) match
         case None => "no JVM"
-        case Some(ran) if ran == pinnedHome.toString || ran == recordedHome => "the pinned JDK"
+        case Some(ran) if ran == idHome.toString || ran == recordedHome => "the id's JDK"
         case Some(ran) if ran == jdkHome.toString => "JAVA_HOME's JDK"
         case Some(ran) => s"another JDK, $ran"
       val fileAfter =
@@ -236,12 +236,12 @@ object MillPinnedJvm:
 
     println()
     println("rows: mill --no-daemon --version under the command profile, no proxy running")
-    row("java-home file present, its home granted", grantedProfile, pinnedKey, recordedHome)
-    if distinct then row("java-home file present, its home not granted", baseProfile, pinnedKey, recordedHome)
-    row("java-home file absent, the pinned home granted", grantedProfile, "", "")
-    row("java-home file under another key, the pinned home granted", grantedProfile, s"stale $pinnedKey", recordedHome)
+    row("java-home file present, its home granted", grantedProfile, idKey, recordedHome)
+    if distinct then row("java-home file present, its home not granted", baseProfile, idKey, recordedHome)
+    row("java-home file absent, the id's home granted", grantedProfile, "", "")
+    row("java-home file under another key, the id's home granted", grantedProfile, s"stale $idKey", recordedHome)
     if distinct then
-      row("java-home file names JAVA_HOME's JDK under the pin's key", baseProfile, pinnedKey, jdkHome.toString)
+      row("java-home file names JAVA_HOME's JDK under the id's key", baseProfile, idKey, jdkHome.toString)
 
     println()
     println(s"logs: $work")

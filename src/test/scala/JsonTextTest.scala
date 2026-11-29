@@ -62,3 +62,9 @@ class JsonTextTest extends munit.FunSuite:
     assert(failure("""{ "name": "a\x" }""").contains("bad escape"), failure("""{ "name": "a\x" }"""))
     assert(failure("{ \"name\": \"a\tb\" }").contains("control character"))
     assert(failure("").contains("the text ends"))
+
+  test("nesting past MaxDepth is not JSON, however small the text"):
+    def nested(levels: Int) = "[" * levels + "]" * levels
+    assert(JsonText.parse(nested(JsonText.MaxDepth)).isRight)
+    val deep = JsonText.parse(nested(64 * 1024 / 2))
+    assert(deep.swap.exists(_.contains(s"nested deeper than ${JsonText.MaxDepth} levels")), deep)

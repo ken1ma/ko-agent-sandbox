@@ -14,7 +14,7 @@
 #
 # Run the script on macOS from this repository's root when sbt or the proxy changes.
 # - The script builds the proxy dist if the dist is absent or older than AgentEgressProxy.scala.
-# - The script starts one sbt server with the sbt version pinned below, in a scratch project under /private/tmp,
+# - The script starts one sbt server at the sbt.version that it writes below, in a scratch project under /private/tmp,
 #   and ends what it started.
 # - When a reported check fails, the script keeps the scratch tree and names it.
 

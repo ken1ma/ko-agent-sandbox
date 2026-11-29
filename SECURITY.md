@@ -1580,18 +1580,24 @@ The enabled channel has these properties:
   - Each request gets a PNG when the clipboard holds one, with no prompt and no per-read consent.
     The user controls only what is on the clipboard at each moment. So a process polling the FIFOs
     can capture images copied later in the session.
+  - On Windows, a paste whose PNG would exceed `ClipboardRelay.MaxPasteBytes` (16 MiB) returns no
+    image, so a large clipboard entry from any host program cannot exhaust the resident launcher.
   - Text is never served.
     - Text pasted through the terminal, such as with Cmd+V, still reaches the session in every
       mode, `off` included. The terminal types the text in as input, and the user chooses each
       paste.
   - A `set` request is read and dropped.
 - **`bidirectional` adds writes.** A session can replace the clipboard with arbitrary text,
-  including text the user may later paste into a terminal. The user must explicitly select this
-  mode.
+  including text the user may later paste into a terminal, or with a PNG. The user must explicitly
+  select this mode.
+  - The relay stores a PNG's bytes as the host's PNG type and decodes nothing on the host. The
+    program that the user pastes into decodes the image.
+  - On Windows that type is the registered `PNG` format, which browsers and Office read and Paint
+    does not.
 - **The channel lasts for the session.**
   - The FIFOs are in the container's own home, which is removed with the container, and the relay
-    ends with the sandbox. The shim holds a copy's text in a file under the container's `/tmp`, a
-    tmpfs, for the one call.
+    ends with the sandbox. The shim holds a copy's text or PNG in a file under the container's
+    `/tmp`, a tmpfs, for the one call.
   - If the relay dies, the shim fails within its timeout rather than blocking the TUI
     indefinitely.
   - Clipboard contents written by the session can remain after exit.
@@ -1754,14 +1760,18 @@ commands execute outside the container, so the profile provides their confinemen
       paths that the workspace policy's guard added;
   - the command's own per-workspace run-on-host caches;
   - one Coursier-managed JDK, read-only:
-    - under `mill`, also the JDK that Mill's launcher resolved for a build directory's pinned or
-      unset `mill-jvm-version`, read-only, once a host run provisioned that JDK;
+    - under `mill`, also the JDK that Mill's launcher resolved for a build directory whose
+      `mill-jvm-version` names a JVM id or is unset, read-only, once a host run provisioned that
+      JDK;
     - a command can write the file that names that JDK. So the command can choose among the JDKs in
-      your Coursier cache, and nothing outside that cache (`doc/run-on-host-internals.md`, "A pinned
-      JVM");
+      your Coursier cache, and nothing outside that cache (`doc/run-on-host-internals.md`,
+      "A JVM id in `mill-jvm-version`");
   - the program's own executable and distribution, read-only:
     - the cs-installed `sbt`, and the distribution it execs in the Coursier archive cache;
     - the one mill launcher that the user provisioned;
+    - from Mill 0.12.15 through 1.1.0-RC4, JLine's native library that the provisioning run
+      wrote under `~/.cache/mill/jline` (`$XDG_CACHE_HOME/mill/jline` from Mill 1.0.0-M1), which
+      that launcher loads at every start;
     - the one Gradle that the build directory's wrapper unpacked under
       `$GRADLE_USER_HOME/wrapper/dists` (`~/.gradle/wrapper/dists` when `GRADLE_USER_HOME` is
       unset);
@@ -1999,14 +2009,22 @@ commands execute outside the container, so the profile provides their confinemen
     which are themselves sandboxed. The artifact reaches no other workspace and no unsandboxed
     command, with one exception.
   - The exception: while a launch's sbt server holds a build directory's portfile, your terminal's
-    `sbt` there attaches to that server and builds from these caches. What it builds carries a
+    `sbt` there can attach to that server and build from these caches. What it builds carries a
     poisoned artifact to wherever you run the result.
+    - From sbt 2.1.0-M1, your terminal's native client ends that server and starts its own, because
+      the server recorded a marker option that the client lacks (`doc/run-on-host.md`, "Under
+      sbt"). The client does so from `sbtn` 2.1.0 with automatic start and restart on, their
+      defaults; an older `sbtn` or one with either setting off attaches, and no note says so.
+    - Before sbt 2.1.0-M1, and under every version for sbt's JVM client and an IDE's BSP connection,
+      the client attaches.
+    - Each command asks the agent to shut the server down before its reply ends only when the live
+      server's portfile records no marker, which a server before sbt 2.1.0-M1 never records. Nothing
+      enforces the request, and a marked server gets none, though a JVM client or BSP connection
+      can attach to it.
     - Run `sbt shutdown` first before building anything you run outside the sandbox.
     - A build can refuse such a task in that server (`doc/run-on-host.md`, "Telling a host command
       apart in a build"). This repository's `dist` and `assembly` refuse there, and stop that
       server.
-    - `doc/TODO-run-on-host.md`, "A terminal's sbt in a launch's server", tracks a fix in the
-      launcher.
   - The build output in the workspace has no such separation. A session writes `target/` and
     `dist/` as it writes the sources, and `git diff` shows neither the class files nor the jars
     there. Your own server's incremental build reuses `target/`, so run `sbt clean dist` when a

@@ -42,11 +42,12 @@ Preserve scope, ownership and how work is separated for review.
 Read the relevant official documentation, source, issues and workspace documents, including earlier
 decisions on the subject, before reasoning, designing, experimenting or editing. Existing usage
 shows what is consistent, not what was decided. Reason and experiment about what they leave open.
-State as fact only what you read or measured, no wider than it: "only", "no", "every" or "cannot"
-needs a reading of every place a counterexample could be. Do not mark a claim unverified when
-reading can settle it, as for an option you propose or a command, flag or API you write. In
-persisted text, an unverified claim appears only as an open question, such as a TODO item. Before
-recommending, test the recommendation against its strongest objection.
+State as fact only what you read or measured, no wider than it: a claim about every case, in words
+such as "only", "no", "every" or "cannot", or as a range or a list, needs a reading of every place
+a counterexample could be. Do not mark a claim unverified when reading can settle it, as for an
+option you propose or a command, flag or API you write. In persisted text, an unverified claim
+appears only as an open question, such as a TODO item. Before recommending, test the
+recommendation against its strongest objection.
 
 Correct a mistaken premise, plan or wording before working, with the reason. Once the disagreement
 is heard, do the work as asked. Disagreement is expected; do not silently conform to a guessed

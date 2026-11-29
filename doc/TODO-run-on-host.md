@@ -57,34 +57,6 @@ measurement.
     "failed to connect to server" (2026-10-03).
   - `narrow` runs the same function in this worktree; `mach` runs it in its fixture.
 
-## A terminal's sbt in a launch's server
-
-`SECURITY.md`, "Cache poisoning stops at the workspace", names the exception: while a launch's sbt
-server holds a build directory's portfile, your terminal's `sbt` there attaches to that server and
-builds from the run-on-host caches. On 2026-11-14 a terminal's `sbt testWithPodman` reached such a
-server and was refused there (`project/KoAgentSandboxHelper.scala`). A build's own refusal covers
-only the tasks that the build wraps.
-
-- [ ] Keep a terminal's client off the launch's server, or have the launcher refuse or warn before
-  that client's command runs. First read what sbt 2's server and thin client offer for choosing or
-  authenticating a client, and how the runner's own clients find the server.
-  - A terminal's `./mill` attaches to the launch's daemon the same way under Mill 1.1
-    (`run-on-host.md`, "Under `mill`"), so the item covers Mill's client too.
-- [ ] Measure whether a terminal's `./mill` attaches to the launch's daemon under Mill 1.0, and
-  whether a terminal's `gradle` stays off the launch's daemon, whose registry is under the runner's
-  `tmp/`.
-
-## A request FIFO removed during a session
-
-The runner's reader waits in `cat` on `~/.local/state/ko-agent-sandbox/run-on-host/req`
-(`RunOnHostChannel.handshakeReader`). When something removes `req`, the reader stays blocked on the
-removed FIFO, nothing remakes it, and every later `ko-sandbox-run-on-host` fails after ten seconds
-with "this session was not launched with --run-on-host=…, or the runner has died unexpectedly". The
-clipboard relay's reader blocks the same way (`ClipboardRelayTest`'s header).
-
-- [ ] Have the reader recover, or have the shim say that `req` is gone and that a relaunch restores
-  it. Read how the microphone relay's reader behaves first.
-
 ## Forked sbt tests under `--run-on-host`
 
 sbt 2 reaches a forked test JVM on JDK 16 or later through a Unix socket under `$XDG_RUNTIME_DIR`,

@@ -293,6 +293,61 @@ object RunOnHostSbtServer:
     *   - The servers of one build directory append to the same file. */
   def serverLog(session: Session, hash: String): Path = session.directory.resolve(s"${serverRecordName(hash)}.log")
 
+  /** The option that the runner's server records in its portfile. The server JVM does not get it, so no build sees
+    * it. */
+  val ServerMarker = "-Dko.agent.sandbox.server=run-on-host"
+
+  /**
+   * Whether a portfile's text records ServerMarker, which a terminal's native client from sbt 2.1.0 checks
+   * (`Server.writePortfile`, `NetworkClient.restartServerIfSysPropsChanged`, v2.1.0).
+   *
+   *   - The client restarts the server only when the portfile says the options were recorded, `sysPropsRecorded`, and
+   *     the recorded options, `sysProps` as `name=salt:digest`, differ from the client's. A recorded option that the
+   *     client lacks is such a difference.
+   *   - sbt before 2.1.0 records nothing, and its server keeps running after the build's `sbt.version` changes.
+   */
+  def portfileRecordsMarker(portfile: String): Boolean =
+    val name = ServerMarker.drop(2).takeWhile(_ != '=')
+    JsonText.parse(portfile).toOption.exists: json =>
+      json.field("sysPropsRecorded").contains(JsonText.Json.Bool(true)) &&
+        json.field("sysProps").exists:
+          case JsonText.Json.Arr(items) => items.exists:
+              case JsonText.Json.Str(prop) => prop.startsWith(s"$name=")
+              case _                       => false
+          case _ => false
+
+  /**
+   * The variables that make the server record ServerMarker in the build directory's portfile, from sbt 2.1.0 on
+   * (sbt's `NetworkClient.recordedSysProps`, `Server.writePortfile`, v2.1.1).
+   *
+   *   - A terminal's thin client that lacks the option then ends the server, after any running command, and starts
+   *     a server of its own (run-on-host.md, "Under sbt"). The runner's own JVM client checks nothing.
+   *   - The value spells each option as sbt does: `<name>=<salt>:<SHA-256 of salt and option>` in base64, with a
+   *     random 8-byte salt in hex.
+   *   - The server records the options only when SBT_SERVER_SYS_PROPS_PORTFILE names its own portfile. An earlier
+   *     sbt reads neither variable.
+   *   - Both variables are `private[sbt]`, so a later sbt may drop them. The server then records nothing, and a
+   *     terminal's client attaches again.
+   */
+  def serverMarkerEnvironment(buildDirectory: Path, salt: Array[Byte]): Map[String, String] =
+    val saltHex = java.util.HexFormat.of().formatHex(salt)
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    digest.update(saltHex.getBytes(UTF_8))
+    digest.update(ServerMarker.getBytes(UTF_8))
+    val name = ServerMarker.drop(2).takeWhile(_ != '=')
+    val recorded = s"$name=$saltHex:${java.util.HexFormat.of().formatHex(digest.digest())}"
+    Map(
+      "SBT_SERVER_SYS_PROPS" -> java.util.Base64.getEncoder.encodeToString(recorded.getBytes(UTF_8)),
+      "SBT_SERVER_SYS_PROPS_PORTFILE" -> RunOnHostSession.sbtPortfile(buildDirectory).toString,
+    )
+
+  private val saltSource = java.security.SecureRandom()
+
+  private def randomSalt(): Array[Byte] =
+    val salt = new Array[Byte](8)
+    saltSource.nextBytes(salt)
+    salt
+
   /** Starts the server (run-on-host-internals.md, "sbt") under the server profile. The server's output goes to
     * serverLog, and the runner's `tmp/` is its temporary and socket directory. The server is up when the build
     * directory's portfile names a connectable socket under that `tmp/`. */
@@ -306,7 +361,11 @@ object RunOnHostSbtServer:
           Right(startRuntimeStarter(
             start.record, profileFile,
             serverCommand(assembled.prereqs.executable, assembled.sbtGlobal, start.arguments),
-            start.buildDirectory, start.inputs.environment, output,
+            start.buildDirectory,
+            // The server alone gets the marker, after the runtime's fingerprint was taken: the salt is new at each
+            // start.
+            start.inputs.environment ++ serverMarkerEnvironment(start.buildDirectory, randomSalt()),
+            output,
           ))
         catch case ex: IOException => Left(s"starting the sbt server: ${ex.getMessage}")
       _ <- awaitServer(session, start, leader, output)

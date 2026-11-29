@@ -12,6 +12,7 @@ writes.
 DIR, the FIFO's directory, holds the relay's request FIFO `req` and the pid files of the controller and the writer.
 """
 
+import errno
 import os
 import select
 import signal
@@ -36,6 +37,9 @@ START_WAIT_SECONDS = 3.0
 # The controller retries a `start` that the relay did not take this soon, rather than at the next tick. The relay
 # takes no `start` while its FIFO is missing, or while nobody reads the FIFO, as between two of the relay's execs.
 UNDELIVERED_RETRY_SECONDS = 0.2
+# While `req` stays missing or no FIFO, the controller kills the relay's stale reader at most this often
+# (Controller.recover_reader).
+READER_KILL_RETRY_SECONDS = 5.0
 DAEMON_WAIT_SECONDS = 30.0
 
 
@@ -147,6 +151,8 @@ class Controller:
         # When the controller wrote the last delivered `start`, while the wait for its writer lasts.
         self.started_at = None
         self.undelivered = False
+        # When `recover_reader` last killed the relay's reader, while `req` stays missing or no FIFO.
+        self.reader_killed_at = None
         self.writer = None  # a Writer, the one last seen alive
         self.reconciled_at = clock()
 
@@ -190,17 +196,47 @@ class Controller:
 
     def send_start(self):
         """Returns whether `start` reached a reader of the relay's FIFO."""
+        request_fifo = os.path.join(self.directory, "req")
         try:
-            fd = os.open(os.path.join(self.directory, "req"), os.O_WRONLY | os.O_NONBLOCK | os.O_CLOEXEC)
-        except OSError:
-            # ENOENT: the relay's first exec has not made the FIFO yet. ENXIO: nobody reads the FIFO.
+            fd = os.open(request_fifo, os.O_WRONLY | os.O_NONBLOCK | os.O_CLOEXEC | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            # The relay's first exec has not made the FIFO yet, or the FIFO was removed.
+            self.recover_reader(request_fifo)
+            return False
+        except OSError as ex:
+            # ENXIO: nobody reads the FIFO. ELOOP: `req` is a symlink, which the relay's next exec replaces.
+            if ex.errno == errno.ELOOP:
+                self.recover_reader(request_fifo)
+            else:
+                self.reader_killed_at = None
             return False
         try:
+            # A regular file in the FIFO's place takes the write, and no reader sees it.
+            if not stat.S_ISFIFO(os.fstat(fd).st_mode):
+                self.recover_reader(request_fifo)
+                return False
+            self.reader_killed_at = None
             return os.write(fd, b"start\n") == 6
         except OSError:
             return False
         finally:
             os.close(fd)
+
+    def recover_reader(self, request_fifo):
+        """Kills the relay's reader while `req` is missing or no FIFO. A reader started before the FIFO was removed
+        waits on the removed FIFO forever, and the relay's next exec makes the FIFO again, replacing what is in its
+        place (Podman.fifoRequestReader in the launcher).
+        - A kill at each retry would start a process five times a second, so the kills come READER_KILL_RETRY_SECONDS
+          apart. A relay that does not make the FIFO again has no reader to kill.
+        - A later kill catches a reader that started after the earlier one and lost its FIFO too."""
+        now = self.clock()
+        if self.reader_killed_at is not None and now - self.reader_killed_at < READER_KILL_RETRY_SECONDS:
+            return
+        subprocess.run(
+            ["pkill", "-KILL", "-xf", f"head -n 1 {request_fifo}"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+        )
+        self.reader_killed_at = now
 
     def reconcile(self):
         self.reconciled_at = self.clock()

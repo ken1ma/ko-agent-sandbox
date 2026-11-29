@@ -82,7 +82,7 @@ A command that misses a prerequisite is refused, and the refusal names what to f
 The launcher checks `mill`'s, Gradle's and Maven's prerequisites before its start prompt. So you
 see a Mill launcher, JDK or distribution that is not yet provisioned before the agent's first
 command fails on it. The launcher checks nothing for sbt: its executable is the one
-`cs install sbt` produced, whatever the workspace pins.
+`cs install sbt` produced, whatever version `project/build.properties` names.
 
 - The launcher finds every build directory of the selected programs, and resolves each directory's
   executable as the directory's first command would. The launcher prints each refusal in the
@@ -109,8 +109,9 @@ command fails on it. The launcher checks nothing for sbt: its executable is the 
     at once.
 - Without a start prompt, the launcher prints the refusals and runs nothing. The launcher shows no
   start prompt when it has no terminal or runs with `--session-start=immediate`.
-- The launcher cannot see a pin changed during the session, or a build directory created later. The
-  first command there is refused, naming the same run. A relaunch offers the run.
+- The launcher cannot see a version that a build file changes during the session, or a build
+  directory created later. The first command there is refused, naming the same run. A relaunch
+  offers the run.
 
 ### The JVM
 
@@ -121,7 +122,8 @@ Coursier-managed JVMs are accepted.
   cache where an older Coursier unpacked JDKs. `COURSIER_ARCHIVE_CACHE` and `COURSIER_JVM_CACHE`
   move these directories; `COURSIER_CACHE` names the download cache and moves neither.
 - The one other source is the JDK that Mill's launcher resolved for a `mill` build's daemon, from
-  a pinned or unset `mill-jvm-version` ("`mill`" below). That JDK passes the same checks.
+  a `mill-jvm-version` that names a JVM id or is unset ("`mill`" below). That JDK passes the same
+  checks.
 - `java` on `PATH` is `/usr/bin/java`, a macOS stub that resolves through `JAVA_HOME` or
   `/usr/libexec/java_home`. The stub reports the right JVM, but its path is not the JDK's.
 - Rejected: the stub, `/Library/Java/JavaVirtualMachines`, Homebrew and SDKMAN JVMs, and a
@@ -136,12 +138,12 @@ Install sbt with `cs install sbt`. An `sbt` from elsewhere on `PATH` is not used
 The build directory's own `mill` bootstrap script runs. A globally installed `mill` is not used.
 
 - Run `MILL_VERSION=<v>-jvm ./mill version` once on the host in the build directory, and again
-  whenever the pinned version changes. The start prompt offers that run.
-  - The run provisions Mill's JVM launcher, and the JDK for a pinned or unset
-    `mill-jvm-version`.
+  whenever the build directory names another Mill version. The start prompt offers that run.
+  - The run provisions Mill's JVM launcher, and the JDK for a `mill-jvm-version` that names a JVM
+    id or is unset.
   - A command refused for the launcher or the JDK names the same run.
-- The host command runs the JVM launcher, not the native image. A `<v>-native` pin is refused with
-  the reason.
+- The host command runs the JVM launcher, not the native image. A Mill version `<v>-native` is
+  refused with the reason.
 - Set `mill-jvm-version` to `system`, to one JVM id such as `temurin:25`, or leave it unset.
   - `system` runs the daemon on `JAVA_HOME`'s JDK.
   - Before Mill 1.1.0, an unset `mill-jvm-version` is refused.
@@ -231,6 +233,9 @@ result you run outside the sandbox.
 
 - Under sbt, the build runs in the server, so the variable marks the launch's server. Your
   terminal's `sbt` that attaches to that server sees the variable too ("Under sbt").
+- Under mill, the daemon's `sys.env` holds the variable, and a task's `Task.env` holds the
+  environment of the client that asked for it. A wrapped task there tells your terminal's
+  `./mill` on the launch's daemon by its `Task.env` (read at Mill 1.1.10).
 - The JVMs and processes that the build forks inherit the variable.
 - A value forwarded with `--env` never replaces it.
 - `project/KoAgentSandboxHelper.scala` wraps a task or a command in that refusal. Copy the file
@@ -273,14 +278,16 @@ A host command's recurring cost is the program's start. Each program starts anew
   directory ("Where a host command deviates from the stock program"). Either program starts:
   - at the first command from a directory;
   - after `ko-sandbox-run-on-host <program> shutdown`, which the agent runs before a reply ends
-    ("Under sbt");
+    where your terminal's client could otherwise run on the server or daemon ("Under sbt");
+  - after your terminal's client ends it: from sbt 2.1.0-M1 and Mill 1.1.0, a client that lacks the
+    launch's marker does ("Under sbt", "Under `mill`");
   - after the program's own idle exit: seven days for sbt (`TODO-run-on-host.md`, "an idle bound for
     the sbt server"), thirty minutes for Mill.
 - An sbt server keeps the `sbt.version` and options it started with until `shutdown`, as in a
   terminal. A cancelled sbt command leaves its server warm.
 - `mill` also starts anew after a cancel, which ends the daemon as stock Mill does.
-- `mill` starts anew after an edit to a setting that makes Mill restart its daemon: the version
-  pin, `mill-jvm-opts`, `mill-repositories`, or anything in `build.mill.yaml`, the header Mill
+- `mill` starts anew after an edit to a setting that makes Mill restart its daemon: the Mill
+  version, `mill-jvm-opts`, `mill-repositories`, or anything in `build.mill.yaml`, the header Mill
   reads them from.
 - A `mill` start costs only the daemon's start, because the runner ends the starter as soon as the
   daemon listens (`run-on-host-internals.md`, "`mill`").
@@ -389,21 +396,45 @@ operability, since the caller is not interactive. A quoted section name in this 
 - **The global base and the Ivy home are the workspace's own — confinement.** The runner redirects
   both into the run-on-host cache, where stock sbt uses `~/.sbt` and `~/.ivy2` ("sbt", "The
   run-on-host cache").
-- **While the launch's server lives, your terminal's `sbt` in the build directory runs on it, and
-  `sbt shutdownall` does not end it — ownership.** Run `sbt shutdown` there first to end the
-  server.
-  - Stock sbt attaches to whatever server holds the portfile, so your command runs under the
-    profile and the launch's environment. A test that runs podman fails there, unless the build
-    refuses it first ("Telling a host command apart in a build").
-  - `sbt shutdownall` kills what `jps -v` lists as `sbt-launch`, which does not include a launch's
-    server (sbt 2.0.9, macOS 26.4.1, 2026-09-28). The server ends with the launch anyway.
-  - The launcher's "What this session may do" section tells the agent to run
-    `ko-sandbox-run-on-host sbt shutdown` before a reply ends, in each build directory where the
-    reply ran `ko-sandbox-run-on-host sbt`, and `ko-sandbox-run-on-host mill shutdown` likewise.
-    - Nothing enforces the instruction: a reply that you interrupt leaves the server running, and
-      your `sbt` during a reply still attaches. So `sbt shutdown` stays your own step before you
-      build anything you run outside the sandbox.
-    - "Under `mill`" has what a terminal's `./mill` does on the launch's daemon.
+- **From sbt 2.1.0-M1, your terminal's `sbt` ends the launch's server and starts its own —
+  ownership.** The runner has the server record a marker option in the portfile
+  (`RunOnHostSbtServer.serverMarkerEnvironment`). Your terminal's native client lacks that option,
+  so it ends the server after any running command and starts a server of its own.
+  - The marker is the one difference that a client checks. sbt hard-codes the portfile's path in
+    server and client, and the client's `initialize` carries no name, pid or environment.
+  - A launch's server was ended this way by a terminal's `sbt about`, which printed "sbt server is
+    running with different JVM options; restarting it" and "dropped: ko.agent.sandbox.server"
+    (sbt 2.1.1 build, the `sbt` script 2.0.11 with its `sbtn` 2.1.0-6eac8efa, macOS 27.2,
+    2026-11-29). The `sbtn` that the script downloads decides, not the script's own version.
+  - The client restarts the server only from `sbtn` 2.1.0, and only while `sbt.server.autostart`
+    and `sbt.server.autorestart` are unset or `true` (`NetworkClient.scala`, v2.1.0). The launcher
+    cannot see your client, so it prints no note for an older `sbtn` or for restarts turned off.
+  - Each command reads the server's portfile and prints the note when the portfile records no
+    marker (`RunOnHostSbtServer.portfileRecordsMarker`). That covers a server that started while
+    `sbt.version` named an earlier sbt and kept running after it changed.
+  - The agent's next command ends your server in turn, as it ends any server of yours that holds
+    the portfile (`run-on-host-internals.md`, "The channel and the command").
+- **Before sbt 2.1.0-M1, your terminal's `sbt` runs on the launch's server while it lives —
+  ownership.** Stock sbt attaches to whatever server holds the portfile, so your command runs under
+  the profile and the launch's environment. A test that runs podman fails there, unless the build
+  refuses it first ("Telling a host command apart in a build").
+  - Under sbt 1, only `sbt --client` attaches ("Telling a host command apart in a build").
+  - The launch's run-on-host lines name such a build at the workspace root. Each command in such a
+    build prints a note asking the agent to run `ko-sandbox-run-on-host sbt shutdown` before its
+    reply ends, and a build whose sbt version cannot be read gets the same note.
+  - Nothing enforces the request: a reply that you interrupt leaves the server running. Run
+    `sbt shutdown` there before you build anything you run outside the sandbox.
+- **Under every sbt version, sbt's JVM client and an IDE's BSP connection attach — ownership.**
+  Neither checks the marker (`NetworkClient.scala`, v2.1.1):
+  - The JVM client, which `sbt --jvm-client` runs, holds no `-D` options in its arguments: the
+    script hands them to the client's own JVM.
+  - The BSP client skips the check. An IDE runs `.bsp/sbt.json`'s command, which a launch's server
+    writes as your own `sbt bsp` (measured 2026-11-29).
+  - A marked server prints no note, so nothing reminds the agent to shut it down for these
+    clients. Run `sbt shutdown` there before you build anything you run outside the sandbox.
+- **`sbt shutdownall` does not end the launch's server — ownership.** `sbt shutdownall` kills what
+  `jps -v` lists as `sbt-launch`, which does not include a launch's server (sbt 2.0.9, macOS
+  26.4.1, 2026-09-28). The server ends with the launch anyway.
 
 ### Under `mill`
 
@@ -414,15 +445,26 @@ operability, since the caller is not interactive. A quoted section name in this 
   runs the native image for a version with no suffix.
   - The supervisor sets `MILL_VERSION` to `<v>-jvm`, so that the client takes the environment's
     `preferIPv4Stack` and connects under the one-port rule. The image cannot do either ("`mill`").
-  - The user provisions that launcher, and a `-native` pin is refused with the reason.
+  - The user provisions that launcher, and a Mill version `<v>-native` is refused with the reason.
+  - From Mill 0.12.15 through 1.1.0-RC4, the launcher loads JLine's native library from
+    `~/.cache/mill/jline` at every start, and writes it there when it is absent. The host run that
+    provisions the launcher writes it, and the command reads it (`RunOnHostPrereqs.
+    millLoadsJLineAtStart`).
+  - From Mill 1.0.0-M1 the directory is `$XDG_CACHE_HOME/mill/jline` when `XDG_CACHE_HOME` is
+    set, and the command gets your `XDG_CACHE_HOME` so that its launcher opens the same directory
+    (`RunOnHostPrereqs.millJLineNativeDir`).
+  - Without that read, Mill 1.0.6's launcher failed with `UnsatisfiedLinkError` on
+    `libjlinenative.jnilib` before any daemon started; with it, the command ran (macOS 27.2,
+    2026-11-29).
 - **After a configuration edit, the runner replaces the daemon before the command —
   operability.** Stock Mill's client ends a daemon whose fingerprint differs and starts a
   replacement itself.
   - A replacement that a confined client starts cannot bind, so the command would fail.
   - The runner reads the same inputs before each command and replaces the daemon first.
-- **Under a pinned or unset `mill-jvm-version`, the daemon runs on the JDK that a host run
-  provisioned — confinement.** Stock Mill resolves the id, or its default, and downloads the JDK
-  itself. A command may not fetch a JDK ("A pinned JVM", "An unset `mill-jvm-version`").
+- **Under a `mill-jvm-version` that names a JVM id or is unset, the daemon runs on the JDK that a
+  host run provisioned — confinement.** Stock Mill resolves the id, or its default, and downloads
+  the JDK itself. A command may not fetch a JDK ("A JVM id in `mill-jvm-version`", "An unset
+  `mill-jvm-version`").
   - Before Mill 1.1.0, an unset `mill-jvm-version` is refused.
 - **The supervisor ignores a request's `MILL_VERSION`, `DEFAULT_MILL_VERSION`, `MILL_OUTPUT_DIR`
   and `MILL_BSP_OUTPUT_DIR` — confinement.** The supervisor's `MILL_VERSION` names the granted
@@ -430,29 +472,43 @@ operability, since the caller is not interactive. A quoted section name in this 
   lifetime and environment").
 - **A redirected `out/mill-daemon` is refused — confinement.** Mill's launcher would act on another
   build directory's daemon through it ("`mill`").
-- **Before a start, the runner deletes a `mill-daemon-classpath` file that names paths the profile
-  denies — confinement.** Stock Mill keeps the file, since the paths exist. Under the profile the
-  daemon could not open them ("`mill`").
+- **Before a start, the runner deletes Mill's cached daemon classpath when it names paths the
+  profile denies — confinement.** Stock Mill keeps the file, since the paths exist. Under the
+  profile the daemon could not open them ("`mill`").
 - **Clients use the runner's temporary directory, not their own — confinement.** A JVM that the
   daemon forks inherits the daemon's profile and gets the client's environment ("The command's
   lifetime and environment").
-- **While the launch's daemon lives, your terminal's `./mill` in the build directory runs on it —
-  ownership.** The agent's `ko-sandbox-run-on-host mill shutdown` before a reply ends is what
-  ends the daemon ("Under sbt").
-  - Stock Mill attaches to whatever daemon holds `out/mill-daemon`, so your command runs under the
-    profile, with your terminal's environment.
-  - A terminal's `./mill hello` there failed in the build's own compilation, with
-    `FileAlreadyExistsException` on `~/Library/Caches/Coursier/v1` (Mill 1.1.10, macOS,
-    2026-11-28). That is your Coursier cache, and a host command gets the run-on-host cache in its
-    place (`SECURITY.md`, "Cache poisoning stops at the workspace").
-  - After the agent's shutdown, the same `./mill hello` succeeded on a daemon of its own.
-  - From Mill 1.2 on, no daemon runs for a terminal's `./mill` to attach to.
+- **From Mill 1.1.0, your terminal's `./mill` ends the launch's daemon and starts its own —
+  ownership.** The runner adds a marker option to the `JAVA_OPTS` of each mill command that runs a
+  daemon (`RunOnHostSandbox.MillDaemonMarker`), and Mill records `JAVA_OPTS` in the daemon's
+  fingerprint. Your terminal's client lacks the marker, so it ends the daemon, a running command
+  included, and starts a daemon of its own (`ServerLauncher.scala`, Mill 1.1.10).
+  - With the marker, a terminal's `./mill hello` ran in a daemon of its own, and the agent's next
+    command succeeded (Mill 1.1.10, macOS 27.2, 2026-11-29).
+  - The agent's next command ends your daemon in turn once it is idle (`run-on-host-internals.md`,
+    "The channel and the command").
+  - Without the marker, a terminal's `./mill hello` ran on the launch's daemon and failed in the
+    build's own compilation, with `FileAlreadyExistsException` on `~/Library/Caches/Coursier/v1`
+    (Mill 1.1.10, macOS, 2026-11-28). That is your Coursier cache, and a host command gets the
+    run-on-host cache in its place (`SECURITY.md`, "Cache poisoning stops at the workspace").
+- **Before Mill 1.1.0, your terminal's `./mill` runs on the launch's daemon while it lives —
+  ownership.** Mill's launcher attaches to whatever daemon holds `out/mill-daemon`, so your command
+  runs under the profile, with your terminal's environment. The launch's run-on-host lines and each
+  command's note ask the agent for `ko-sandbox-run-on-host mill shutdown`, as under sbt.
+  - A terminal's `./mill hello` ran on the launch's daemon and failed with
+    `FileAlreadyExistsException` on your Coursier cache. After that shutdown, it succeeded in a
+    daemon of its own (Mill 1.0.6, macOS 27.2, 2026-11-29).
+- From Mill 1.2 on, no daemon runs for a terminal's `./mill` to attach to.
 
 ### Under Gradle
 
 - **The daemon registry is the launch's, under the runner's `tmp/` — confinement.** Stock Gradle
   keeps the registry in the user home, where one launch's `gradle --stop` would end another
   launch's builds ("Gradle").
+  - Your terminal's `./gradlew` in the build directory therefore starts a daemon of its own and
+    never runs on the launch's. With the launch's daemon up, a terminal's `./gradlew hello` ran in
+    another daemon, and `./gradlew --status` listed only that one (Gradle 9.9.3, macOS 27.2,
+    2026-11-29).
 - **The command runs the distribution's `bin/gradle`, never `gradlew` — confinement.** The wrapper
   script would download Gradle. A `distributionBase`, `distributionPath` or
   `systemProp.gradle.user.home` that moves the distribution to a place the workspace chooses is

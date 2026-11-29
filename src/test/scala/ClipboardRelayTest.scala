@@ -5,8 +5,8 @@
 package agentsandbox.launcher
 
 import java.nio.charset.StandardCharsets.UTF_8
-import java.nio.file.{Files, Path, Paths}
-import java.nio.file.attribute.PosixFilePermissions
+import java.nio.file.{Files, LinkOption, Path, Paths}
+import java.nio.file.attribute.{BasicFileAttributes, PosixFilePermissions}
 
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
@@ -14,7 +14,7 @@ import scala.util.Using
 class ClipboardRelayTest extends munit.FunSuite:
 
   // The shim runs in the Debian image, so its programs are the image's; a macOS host lacks them.
-  private val programs = Vector("sh", "flock", "timeout", "setsid", "mkfifo")
+  private val programs = Vector("sh", "flock", "timeout", "setsid", "mkfifo", "pkill")
   private def onPath(program: String): Boolean =
     sys.env.getOrElse("PATH", "").split(":").exists(dir => Files.isExecutable(Paths.get(dir, program)))
 
@@ -23,9 +23,9 @@ class ClipboardRelayTest extends munit.FunSuite:
   /**
    * The suite never uses the production path. A suite runs inside a sandbox session as readily as
    * outside one, and there ClipboardRelay.SandboxDir holds the FIFOs that the session's relay
-   * is reading. Removing them leaves the relay's reader blocked on an unlinked inode, and nothing inside
-   * the container can restore the channel. The suite points both sides here instead: the relay's shell
-   * functions by their argument, and the shim by the one line rewritten below.
+   * is reading. Removing them would make the session's next call kill the session's reader.
+   * The suite points both sides here instead: the relay's shell functions by their argument, and the
+   * shim by the one line rewritten below.
    */
   private val FifoDir = Files.createTempDirectory("clipboard-fifos")
 
@@ -57,7 +57,17 @@ class ClipboardRelayTest extends munit.FunSuite:
   // Calls the shim by its symlink name, as Claude Code invokes it. ProcessBuilder resolves a bare name
   // through the parent's PATH, so this method spells the name absolute.
   private def sandboxCall(sandboxBin: Path, stdin: Array[Byte], command: String*): (Int, Array[Byte]) =
+    sandboxCallWith(Map.empty, sandboxBin, stdin, command*)
+
+  /** `environment` adds to the variables that the suite inherits. */
+  private def sandboxCallWith(
+      environment: Map[String, String],
+      sandboxBin: Path,
+      stdin: Array[Byte],
+      command: String*,
+  ): (Int, Array[Byte]) =
     val builder = ProcessBuilder((sandboxBin.resolve(command.head).toString +: command.tail)*)
+    builder.environment.putAll(environment.asJava)
     builder.redirectError(ProcessBuilder.Redirect.DISCARD)
     val process = builder.start()
     process.getOutputStream.write(stdin)
@@ -106,6 +116,7 @@ class ClipboardRelayTest extends munit.FunSuite:
       if blockingCopy then "sleep 60"
       else if failingCopy then "cat >/dev/null; exit 1"
       else s"""cat > "$host/copied.txt"; sleep 60 &"""
+    val copyPngAction = copyAction.replace("copied.txt", "copied.png")
     executable(
       host.resolve("xclip"),
       s"""#!/bin/sh
@@ -113,6 +124,7 @@ class ClipboardRelayTest extends munit.FunSuite:
          |  "-selection clipboard -t TARGETS -o") printf 'text/plain\\nimage/png\\n' ;;
          |  "-selection clipboard -t image/png -o") cat "$host/image.bin" ;;
          |  "-selection clipboard -i") $copyAction ;;
+         |  "-selection clipboard -t image/png -i") $copyPngAction ;;
          |esac
          |""".stripMargin
     )
@@ -125,7 +137,15 @@ class ClipboardRelayTest extends munit.FunSuite:
          |esac
          |""".stripMargin
     )
-    executable(host.resolve("wl-copy"), s"#!/bin/sh\ncat > \"$host/copied.txt\"\n")
+    executable(
+      host.resolve("wl-copy"),
+      s"""#!/bin/sh
+         |case "$$*" in
+         |  "--type image/png") cat > "$host/copied.png" ;;
+         |  "") cat > "$host/copied.txt" ;;
+         |esac
+         |""".stripMargin
+    )
     Vector("xclip", "xsel", "wl-paste", "wl-copy").foreach: name =>
       Files.createSymbolicLink(sandboxBin.resolve(name), Shim)
     deleteRecursively(FifoDir)
@@ -180,10 +200,15 @@ class ClipboardRelayTest extends munit.FunSuite:
       assertEquals(String(sandboxCall(sandboxBin, Array.empty, (optionFirst :+ "TARGETS")*)._2, UTF_8), "image/png\n")
       assertEquals(sandboxCall(sandboxBin, Array.empty, (optionFirst :+ "image/png")*)._2.toVector, Image.toVector)
       assertEquals(String(sandboxCall(sandboxBin, Array.empty, "wl-paste", "--list-types")._2, UTF_8), "image/png\n")
-      // Paste mode acknowledges the drop without changing the host clipboard.
+      assertEquals(sandboxCall(sandboxBin, Array.empty, "wl-paste", "-t", "image/png")._2.toVector, Image.toVector)
+      // Paste mode acknowledges the drop without changing the host clipboard, for text and for a PNG.
       assertEquals(sandboxCall(sandboxBin, "secret".getBytes(UTF_8), "wl-copy")._1, 0)
+      val screenshot = Files.write(host.resolve("..").resolve("shot.png"), Image)
+      val pngCopy = Seq("xclip", "-selection", "clipboard", "-t", "image/png", "-i", screenshot.toString)
+      assertEquals(sandboxCall(sandboxBin, Array.empty, pngCopy*)._1, 0)
       Thread.sleep(300)
       assert(!Files.exists(host.resolve("copied.txt")), "paste mode set the host clipboard")
+      assert(!Files.exists(host.resolve("copied.png")), "paste mode set the host clipboard to a PNG")
       assertEquals(String(sandboxCall(sandboxBin, Array.empty, "wl-paste", "-l")._2, UTF_8), "image/png\n")
 
   /** Returns the call's exit status, and asserts that the call returned on the relay's answer rather
@@ -210,6 +235,24 @@ class ClipboardRelayTest extends munit.FunSuite:
       // Copilot's /copy spelling, under the WAYLAND_DISPLAY the launcher exports in this mode.
       assertEquals(sandboxCall(sandboxBin, "via copilot".getBytes(UTF_8), "wl-copy", "--type", "text/plain")._1, 0)
       assertEquals(copied(), "via copilot")
+      // wl-clipboard's short options for the same forms.
+      val shortOptions =
+        Seq(Seq("-t", "text/plain") -> "via -t", Seq("-t", "text/html") -> "via html", Seq("-p") -> "via -p")
+      for (options, text) <- shortOptions do
+        assertEquals(sandboxCall(sandboxBin, text.getBytes(UTF_8), ("wl-copy" +: options)*)._1, 0, options)
+        assertEquals(copied(), text)
+
+  for wayland <- Vector(false, true) do
+    test(s"bidirectional sets the host clipboard to Claude Code's screenshot copy (wayland=$wayland)"):
+      exchange("bidirectional", wayland = wayland): (sandboxBin, host) =>
+        // The file's name has a space, and the bytes hold a NUL, a newline and the request grammar's words.
+        val png = Array[Byte](0x89.toByte, 'P', 'N', 'G', 0, '\n') ++ "set 3\ntypes\n".getBytes(UTF_8) ++ Image
+        val screenshot = Files.write(host.resolve("..").resolve("screen shot.png"), png)
+        val pngCopy = Seq("xclip", "-selection", "clipboard", "-t", "image/png", "-i", screenshot.toString)
+        assertEquals(promptly(sandboxCall(sandboxBin, Array.empty, pngCopy*)), 0)
+        Thread.sleep(300)
+        assertEquals(Files.readAllBytes(host.resolve("copied.png")).toVector, png.toVector)
+        assert(!Files.exists(host.resolve("copied.txt")), "the PNG copy set the clipboard as text")
 
   /** Writes to the request FIFO without the shim, as any process in the sandbox can. */
   private def rawRequest(bytes: Array[Byte]): Int =
@@ -278,6 +321,24 @@ class ClipboardRelayTest extends munit.FunSuite:
       assertEquals(sandboxCall(sandboxBin, "after".getBytes(UTF_8), "wl-copy")._1, 0)
       assertEquals(copied(), Some("after"))
 
+  test("the call after a FIFO was removed, or became a regular file or a link, is served and makes the FIFO again"):
+    exchange("paste"): (sandboxBin, _) =>
+      // The shim waits for the FIFOs only in a session launched with --clipboard.
+      val session = Map("KO_AGENT_SANDBOX_CLIPBOARD" -> "paste")
+      val elsewhere = Files.createTempDirectory("elsewhere").resolve("fifo")
+      assume(ProcessBuilder("mkfifo", elsewhere.toString).start().waitFor() == 0)
+      for name <- Seq("req", "rsp"); replacement <- Seq("nothing", "regular file", "link to a FIFO") do
+        val fifo = FifoDir.resolve(name)
+        Files.delete(fifo)
+        // A shell `>` leaves a regular file where a writer found its FIFO removed in mid-call.
+        if replacement == "regular file" then Files.writeString(fifo, "set 4\nheld")
+        // ko-sandbox-mic opens no link, so the relay replaces a link even to a FIFO.
+        if replacement == "link to a FIFO" then Files.createSymbolicLink(fifo, elsewhere)
+        val answer = sandboxCallWith(session, sandboxBin, Array.empty, "wl-paste", "--list-types")
+        assertEquals((answer._1, String(answer._2, UTF_8)), (0, "image/png\n"), s"$name, $replacement")
+        // A FIFO is neither a regular file, a directory nor a link.
+        assert(Files.readAttributes(fifo, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS).isOther, fifo)
+
   test("a copy blocked in the clipboard program leaves no body file for the session's end"):
     exchange("bidirectional", blockingCopy = true): (sandboxBin, host) =>
       // The copy never returns, so the shim waits out its own timeout for the `ok` that never comes. The
@@ -295,19 +356,49 @@ class ClipboardRelayTest extends munit.FunSuite:
       // xclip exits nonzero, so the relay answers nothing, and the shim fails the copy rather than
       // report success on a write that never reached the host.
       assertEquals(sandboxCall(sandboxBin, "lost".getBytes(UTF_8), "wl-copy")._1, 1)
+      val screenshot = Files.write(Files.createTempFile("shot", ".png"), Image)
+      val pngCopy = Seq("xclip", "-selection", "clipboard", "-t", "image/png", "-i", screenshot.toString)
+      assertEquals(sandboxCall(sandboxBin, Array.empty, pngCopy*)._1, 1)
+      Files.delete(screenshot)
+
+  test("the Windows relay stores a PNG copy only when the body starts with the PNG signature"):
+    val png = Array[Byte](0x89.toByte, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13)
+    assert(ClipboardRelay.startsAsPng(png))
+    // WinForms' serialized-object header starts with a GUID, never with the signature.
+    for body <- Seq(Array.empty[Byte], Image, Array.fill[Byte](32)(0x16), png.drop(1)) do
+      assert(!ClipboardRelay.startsAsPng(body), body.toSeq)
+
+  test("the Windows relay reads a host command's output up to MaxPasteBytes, and nothing of a longer one"):
+    assume(onPath("head"), "needs head")
+    import ClipboardRelay.{MaxPasteBytes, host}
+    val dir = Files.createTempDirectory("powershell")
+    def printing(bytes: Int): Path =
+      val script = dir.resolve(s"powershell-$bytes")
+      Files.writeString(script, s"#!/bin/sh\nhead -c $bytes /dev/zero\n")
+      script.toFile.setExecutable(true)
+      script
+    try
+      val (whole, wholeStatus) = host(printing(MaxPasteBytes), "ignored", Array.empty)
+      assertEquals((whole.length, wholeStatus), (MaxPasteBytes, 0))
+      val (cut, cutStatus) = host(printing(MaxPasteBytes + 1), "ignored", Array.empty)
+      assertEquals((cut.length, cutStatus), (0, -1))
+    finally deleteRecursively(dir)
 
   test("the Windows relay's stream grammar is the POSIX relay's"):
     import ClipboardRelay.{MaxRequestBytes, Request, requests}
     def stream(text: String): Array[Byte] = text.getBytes(UTF_8)
     def bodies(text: String): Vector[String] =
       requests(stream(text)).map:
-        case Request.Set(body) => String(body, UTF_8)
-        case other             => other.toString
+        case Request.Set(body)    => String(body, UTF_8)
+        case Request.SetPng(body) => s"PNG ${String(body, UTF_8)}"
+        case other                => other.toString
     assertEquals(requests(stream("types\n")), Vector(Request.Types))
     assertEquals(requests(stream("get image/png\n")), Vector(Request.Get("image/png")))
     assertEquals(requests(stream("get text/plain\n")), Vector(Request.Get("text/plain")))
     assertEquals(bodies("set 3\nabc"), Vector("abc"))
     assertEquals(bodies("set 0\n"), Vector(""))
+    assertEquals(bodies("set image/png 3\nabc"), Vector("PNG abc"))
+    assertEquals(bodies("set image/png 3\nabcset 1\nd"), Vector("PNG abc", "d"))
     // The parser reads requests in order, up to the first request that cannot be read: the counted body
     // frames the next line.
     assertEquals(bodies("types\nget image/png\n"), Vector("Types", "Get(image/png)"))
@@ -319,6 +410,7 @@ class ClipboardRelayTest extends munit.FunSuite:
       "types", "junk\nget image/png\n", "types x\n", "types \n", "get\n",
       "set\n", "set -1\nx", "set +1\nx", "set 1 2\nx", "set 6\nabc",
       "set 03\nabc", "set 00\n", "set ٣\nabc",
+      "set image/png\n", "set image/png \n", "set image/png  3\nabc", "set image/jpeg 3\nabc", "set image/png 6\nabc",
       s"set ${MaxRequestBytes + 1}\nx", "set 99999999999999999999\nx",
     ).foreach(text => assertEquals(requests(stream(text)), Vector.empty, text))
     val cut = stream(s"set ${MaxRequestBytes - 8}\n") ++ Array.fill[Byte](MaxRequestBytes - 13)(0)
@@ -343,13 +435,12 @@ class ClipboardRelayTest extends munit.FunSuite:
     // is touched.
     Files.createDirectories(FifoDir)
     try
-      ProcessBuilder("mkfifo", FifoDir.resolve("req").toString).start().waitFor()
+      for name <- Seq("req", "rsp") do ProcessBuilder("mkfifo", FifoDir.resolve(name).toString).start().waitFor()
       assertEquals(sandboxCall(sandboxBin, Array.empty, "xclip", "-o")._1, 64)
-      // Claude Code's copy of a screenshot begins as an image read does and has one more word. Read as the shorter
-      // form, the call would answer with the host's image and leave the file uncopied.
-      val screenshot =
-        sandboxCall(sandboxBin, Array.empty, "xclip", "-selection", "clipboard", "-t", "image/png", "-i", "shot.png")
-      assertEquals((screenshot._1, screenshot._2.toVector), (64, Vector.empty[Byte]))
+      // A form with one word more than a served form is refused, not read as the shorter form.
+      val longer =
+        sandboxCall(sandboxBin, Array.empty, "xclip", "-selection", "clipboard", "-t", "image/png", "-o", "x")
+      assertEquals((longer._1, longer._2.toVector), (64, Vector.empty[Byte]))
       // The refusal names the forms the called name answers, and how to paste text instead.
       for name <- Seq("wl-paste", "xsel", "wl-copy") do Files.createSymbolicLink(sandboxBin.resolve(name), Shim)
       def refusal(command: String*): String =
@@ -360,7 +451,7 @@ class ClipboardRelayTest extends munit.FunSuite:
         said
       val bare = refusal("wl-paste")
       assert(bare.contains("unsupported arguments: ''"), bare)
-      assert(bare.contains("'wl-paste -l', 'wl-paste --list-types' and 'wl-paste --type image/<type>'"), bare)
+      assert(bare.contains("'wl-paste -l', 'wl-paste --list-types' and 'wl-paste --type image/<type>' or '-t"), bare)
       assert(bare.contains("paste text through the terminal"), bare)
       assert(refusal("xclip", "-o").contains("'xclip -selection clipboard -t TARGETS -o'"))
       assert(refusal("xsel", "-o").contains("'xsel --clipboard --input'"))

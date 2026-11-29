@@ -67,8 +67,7 @@ object RunOnHostChannel:
   val RunOnHostVariable = "KO_AGENT_SANDBOX_RUN_ON_HOST"
 
   def handshakeReader(sandboxDir: String): String =
-    s"trap \"\" INT HUP TERM; d=$sandboxDir; mkdir -p -m 700 $$d; " +
-      s"[ -p $$d/req ] || mkfifo -m 600 $$d/req; cat $$d/req"
+    Podman.fifoRequestReader(sandboxDir, Seq("req"), "cat")
 
   /** A pid. The id is interpolated into the transaction's FIFO names, so nothing else is accepted. */
   private val TransactionId = "[0-9]{1,18}".r

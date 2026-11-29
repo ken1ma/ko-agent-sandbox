@@ -51,8 +51,7 @@ object MicRelay:
 
   /** Reads one request per exec: the first line written to `req`, whatever a writer adds after it. */
   def sandboxRequestReader(sandboxDir: String = SandboxDir): String =
-    s"trap \"\" INT HUP TERM; d=$sandboxDir; mkdir -p -m 700 $$d; " +
-      s"[ -p $$d/req ] || mkfifo -m 600 $$d/req; head -n 1 $$d/req"
+    Podman.fifoRequestReader(sandboxDir, Seq("req"), "head -n 1")
 
   /** The writer's command line inside the sandbox, run with [[Podman.ExecWithInput]] and no shell. */
   def writerCommand(sandboxDir: String = SandboxDir): Vector[String] =

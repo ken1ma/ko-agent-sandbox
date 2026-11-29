@@ -29,7 +29,7 @@ import RunOnHostSession.{daemonRecordName, proxyRecordName, serverRecordName, Se
  *     same proxy. The records and the build file are deleted only when the last runtime of the hash is retired.
  *   - A mill daemon whose configuration changed is replaced the same way. The configuration is the one Mill's
  *     launcher restarts the daemon on (RunOnHostPrereqs.millDaemonConfig). The replacement is assembled afresh,
- *     since a changed version pin grants another launcher.
+ *     since another Mill version grants another launcher.
  *   - On a cancel, the runner follows each program:
  *     - A cancelled sbt command's server is not retired, since stock sbt's disconnect cancels the exec and leaves the
  *       server.
@@ -166,7 +166,7 @@ final class RunnerRuntimes(
         //   started from.
         // - A daemon may be gone, by its idle exit, by `shutdown`, or by the cancel that ends it as stock Mill does. A
         //   daemon may also run under a changed configuration. In either case, a fresh daemon starts under the same
-        //   proxy, from a fresh assembly: a changed version pin grants another launcher, and the assembly is what
+        //   proxy, from a fresh assembly: another Mill version grants another launcher, and the assembly is what
         //   grants it.
         // - The exit file of the daemon's starter shows no liveness, since the starter is ended, or exits, by design
         //   once the daemon is up.
@@ -344,7 +344,13 @@ final class RunnerRuntimes(
     processes.startOf(found.pid).contains(found.start)
 
   private def daemonConfig(buildDirectory: Path): Either[String, String] =
-    try Right(millDaemonConfig(buildDirectory, readLines, millJavaHomeText(buildDirectory)))
+    // The Mill version as the bootstrap reads it picks the cache layout. A version that cannot be read gets the 1.1.0
+    // layout, and millDaemonConfig then records no version either.
+    try
+      val cache = millVersion(buildDirectory, readLines).flatMap(millLauncherVersion).toOption
+        .fold(Some(MillLauncherCache.Json))(millLauncherCache)
+      val javaHome = cache.flatMap(layout => millJavaHomeText(buildDirectory, layout.javaHomeFile))
+      Right(millDaemonConfig(buildDirectory, readLines, javaHome))
     catch case ex: Unreadable => Left(wording(ex.refusal))
 
   /** Removes the links that a tree the user's own sbt built leaves under `target/`

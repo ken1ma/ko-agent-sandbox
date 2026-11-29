@@ -820,6 +820,7 @@ RUN --mount=type=bind,target=/mnt/context \
     # The image names its own programs ko-sandbox-* and the variables it sets for them KO_SANDBOX_*. The agent CLIs
     # installed above share /usr/local/bin and the environment, where a bare sandbox-* or SANDBOX_* name does not
     # say whose it is. KO_AGENT_SANDBOX_* are the launcher's variables (AgentSandboxLauncher.LauncherVariablePrefix).
+    # design.md, "The image's programs: shell while simple, Rust otherwise", says which language a program uses.
     install -m 0755 \
         ko-sandbox-jdk-use-proxy ko-sandbox-apt-get ko-sandbox-install-podman ko-sandbox-run-on-host \
         ko-sandbox-egress-check ko-sandbox-clipboard ko-sandbox-text-width ko-sandbox-markdown-link-check \

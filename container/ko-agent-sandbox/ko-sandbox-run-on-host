@@ -17,23 +17,34 @@ program=$1
 shift
 case "$program" in sbt|mill|gradle|mvn) ;; *) usage ;; esac
 
-# The launcher's runner creates "$dir/req".
+# The launcher's runner creates "$dir/req". A "$dir/req" removed during the session leaves the runner's reader waiting
+# on it forever; killing that reader makes the runner start another, which makes the FIFO again
+# (Podman.fifoRequestReader).
+# - The check and the kill run under the lock, so an invocation never kills a reader that an earlier invocation's
+#   recovery started and is now using.
+# - The script makes "$dir" for the lock as the runner's reader makes it.
 dir=/home/nonroot/.local/state/ko-agent-sandbox/run-on-host
 # Seconds for startup through opening both streams, and separately for the exit-status read.
 bound=30
-if [ -n "${KO_AGENT_SANDBOX_RUN_ON_HOST:-}" ]; then
-  i=0
-  while [ ! -p "$dir/req" ] && [ "$i" -lt 100 ]; do i=$((i + 1)); sleep 0.1; done
-fi
-[ -p "$dir/req" ] || {
+unavailable() {
   echo "ko-sandbox-run-on-host: this session was not launched with --run-on-host=$program," \
     "or the runner has died unexpectedly" >&2
   exit 1
 }
+# A symlink counts as missing, since the runner's next reader replaces it.
+fifo() { [ -p "$dir/req" ] && [ ! -L "$dir/req" ]; }
+if [ -n "${KO_AGENT_SANDBOX_RUN_ON_HOST:-}" ]; then mkdir -p -m 700 "$dir"; else fifo || unavailable; fi
 
 # One command at a time; a later invocation waits here until the running one completes.
 exec 9> "$dir/lock"
 flock 9
+
+if [ -n "${KO_AGENT_SANDBOX_RUN_ON_HOST:-}" ]; then
+  fifo || pkill -KILL -xf "cat $dir/req" || :
+  i=0
+  while ! fifo && [ "$i" -lt 100 ]; do i=$((i + 1)); sleep 0.1; done
+fi
+fifo || unavailable
 
 # Fresh FIFOs keep a reused pid from adopting a killed predecessor's transaction.
 # SIGKILL bypasses cleanup, so the watchdog can survive until its deadline and signal a reused pid.

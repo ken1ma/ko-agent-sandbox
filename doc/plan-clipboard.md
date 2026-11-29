@@ -17,11 +17,11 @@ The agents' clipboard paths below were read from the installed binaries and the 
 
 ## Permissions, today and after the change
 
-| Mode            | Host reads through the channel | Host writes through the channel             |
-| --------------- | ------------------------------ | ------------------------------------------- |
-| `off`           | none; call fails               | none; call fails                            |
-| `paste`         | the current image as PNG       | none; call reports `ok`                     |
-| `bidirectional` | the current image as PNG       | text; on Linux, also the primary selection  |
+| Mode            | Host reads through the channel | Host writes through the channel              |
+| --------------- | ------------------------------ | -------------------------------------------- |
+| `off`           | none; call fails               | none; call fails                             |
+| `paste`         | the current image as PNG       | none; call reports `ok`                      |
+| `bidirectional` | the current image as PNG       | text or PNG; on Linux also primary selection |
 
 - OSC 52 requests bypass the channel and this table (SECURITY.md, "Terminal clipboard requests
   (OSC 52)").
@@ -43,8 +43,8 @@ primary selection").
 
 ### The channel
 
-- The host relay answers `types`, `get image/png` and `set <bytes>` on two FIFOs in the sandbox
-  (`ClipboardRelay`). SECURITY.md has what each mode grants ("Clipboard").
+- The host relay answers `types`, `get image/png`, `set <bytes>` and `set image/png <bytes>` on
+  two FIFOs in the sandbox (`ClipboardRelay`). SECURITY.md has what each mode grants ("Clipboard").
 - `ko-sandbox-clipboard` is installed as `xclip`, `xsel`, `wl-paste` and `wl-copy`. The shim answers
   only the argument patterns in its `case`, and exits 64 on any other.
 - The launcher sets `WAYLAND_DISPLAY=ko-sandbox-clipboard` only under `bidirectional`
@@ -80,6 +80,9 @@ Claude Code 2.1.332:
   - Under `off` and `paste`: OSC 52 alone.
   - Under `bidirectional`: OSC 52 and `wl-copy`, which reaches the host through the shim.
     - In a VTE-based terminal, Claude Code writes no OSC 52 once it has started a native copy.
+- A screenshot copy runs `xclip -selection clipboard -t image/png -i FILE` and no other command.
+  The shim serves the form: under `bidirectional` the PNG reaches the host, and under `paste` the
+  relay drops it and the copy reads as done. `AgentClipboardCommandsTest` reads this form too.
 
 Codex 0.157.1 (`codex-rs/tui/src/clipboard_paste.rs`, `clipboard_copy.rs`):
 
@@ -91,12 +94,29 @@ Codex 0.157.1 (`codex-rs/tui/src/clipboard_paste.rs`, `clipboard_copy.rs`):
   mode.
 - `/copy` and Ctrl+O write text and HTML through arboard, and write OSC 52 only when arboard fails.
   In the sandbox arboard always fails, so every mode copies through OSC 52 alone.
+- Codex 0.172.0's binary holds arboard 3.6.1 and wl-clipboard-rs 0.9.3, and names none of
+  `wl-copy`, `wl-paste` and `xclip` (2026-11-29).
 
-agy 1.2.12:
+agy 1.5.18 (read from the code of the image's binary, and measured signed in with logging
+stand-ins on 2026-11-29):
 
-- agy is a Go binary. agy's functions `readWayland`, `wlListTypes`, `wlReadType`, `readX11`,
-  `xclipListTypes` and `xclipReadType` read the clipboard, and its copy contains OSC 52 and
-  `wl-copy`. The exact arguments are not recoverable from the binary.
+- agy is a Go binary. Image paste is `ReadClipboardMedia`, which reads through commands. No
+  function of the binary names a Wayland protocol.
+  - `wlListTypes` runs `wl-paste --list-types`, and `wlReadType` runs `wl-paste --type <type>`.
+  - `xclipListTypes` runs `xclip -selection clipboard -t TARGETS -o`, and `xclipReadType` runs
+    `xclip -selection clipboard -t <type> -o`.
+  - The shim serves all four forms for an image type, so Ctrl+V pastes a copied image under
+    `paste` and `bidirectional`.
+  - Under `bidirectional`, Ctrl+V ran `wl-paste --list-types`, then `wl-paste --type image/png`.
+  - Under `paste`, where neither `WAYLAND_DISPLAY` nor `DISPLAY` is set, Ctrl+V ran the two
+    `xclip` forms with `TARGETS` and `image/png`.
+  - `AgentClipboardCommandsTest` does not read these forms: they are in the binary's code, which no
+    test can read cheaply.
+- Copy: `commands.writeClipboard` and `copyToClipboardCmd` read `CLI_CLIPBOARD_FILE`, and the
+  binary's two clipboard writers are `OSC52Clipboard` and `FileClipboard`.
+  - The text fields' own copy and paste call atotto/clipboard, whose `init` reads
+    `WAYLAND_DISPLAY` and looks up `wl-copy`, `wl-paste`, `xclip` and `xsel`. The arguments that
+    the library passes are not read.
 
 kiro-cli 2.24.1:
 
@@ -105,6 +125,8 @@ kiro-cli 2.24.1:
   commands fail in every mode, before and after this plan.
 - `kiro-cli` links arboard with the Wayland feature and has a "Copy to clipboard" action. What that
   action copies is under "Tests".
+- kiro-cli 3.7.0 is one binary, without `kiro-cli-chat`. The binary holds arboard 3.6.1 and x11rb
+  0.13.2 and no wl-clipboard-rs, and names none of `wl-copy`, `wl-paste` and `xclip` (2026-11-29).
 
 Copilot 1.0.88 (`app.js` and `prebuilds/linux-arm64/cli-native.node` of its package):
 
@@ -125,16 +147,27 @@ Copilot 1.0.88 (`app.js` and `prebuilds/linux-arm64/cli-native.node` of its pack
   - Copilot skips the selection copy on macOS and Windows. Inside the sandbox, Copilot sees Linux.
 - A text read runs `wl-paste --no-newline --type text/plain`, which the shim refuses, and then
   calls the native module.
+- Copilot 1.0.117 runs the same commands, from its native module (`cli-main.js` calls the
+  module's functions). Measured on 2026-11-29 by calling those functions with a logging stand-in on
+  `PATH`:
+  - `clipboardWlCopyText` runs `wl-copy --type text/plain`, and with its primary flag
+    `wl-copy --primary --type text/plain`;
+  - `clipboardXclipCopyText` runs `xclip -selection clipboard`, and with its primary flag
+    `xclip -selection primary`, which the shim refuses;
+  - `clipboardWlPasteText` runs `wl-paste --no-newline --type text/plain`;
+  - the module's image read and its text and HTML writes run no command, and fail under
+    `bidirectional`'s socketless display. No call runs `wl-copy --type text/html`.
+  - The module holds wl-clipboard-rs 0.9.5.
 
 OpenCode 1.18.32:
 
-- Image paste runs `wl-paste -t image/png`, which the shim refuses, then
-  `xclip -selection clipboard -t image/png -o`, which the shim serves. Image paste works under
-  `paste` and `bidirectional`.
+- Image paste runs `wl-paste -t image/png`, then `xclip -selection clipboard -t image/png -o`.
+  The shim serves both, so image paste works under `paste` and `bidirectional`.
 - Copy writes OSC 52, then runs `wl-copy` when `WAYLAND_DISPLAY` is set, else
   `xclip -selection clipboard`, else `xsel --clipboard --input`.
   - Under `paste`: OSC 52, and `xclip`, which the relay drops.
   - Under `bidirectional`: OSC 52 and `wl-copy`, which reaches the host.
+- OpenCode 1.19.6 holds the same read and copy commands (2026-11-29).
 
 ### Terminals
 
@@ -159,7 +192,8 @@ On that reading:
   - wl-clipboard-rs binds only a seat of version 2 or later, at version 2, and otherwise reports no
     seats (`src/common.rs`). The seat sends its capabilities and its name on binding.
   - wl-clipboard-rs 0.9.3 binds `ext-data-control-v1` first and falls back to the wlroots
-    protocol (`src/common.rs`). So the service adds the wlroots protocol only if agy needs it.
+    protocol (`src/common.rs`). agy reads through commands and binds no protocol, so the service
+    does not add the wlroots protocol for agy.
 - Under `paste` and `bidirectional`, the entrypoint starts the service, waits for its socket, and
   then starts the agent. The entrypoint keeps the agent's signals and exit status.
 - The launcher sets `WAYLAND_DISPLAY` to the socket's absolute path under both modes.
@@ -219,8 +253,8 @@ On that reading:
 ### Shims
 
 - All four names stay, and they keep calling the relay directly.
-- The shim gains these forms: agy's forms once they are measured, Copilot's
-  `wl-copy --primary --type text/plain`, and `wl-paste -t image/png` (OpenCode).
+- The shim gains Copilot's `wl-copy --primary --type text/plain`. The shim already serves agy's
+  four forms and OpenCode's `wl-paste -t image/png`.
 
 ### Copies to the primary selection
 
@@ -255,7 +289,7 @@ On that reading:
   - Reconsider `fullscreen_transcript = false` in the image's `codex/config.toml`. With the
     service, Codex's own copies reach the host under `bidirectional`, but under `paste` only the
     terminal's selection copies.
-- agy: the result depends on the measured invocations.
+- agy: image paste keeps reading through the shim's commands.
 - kiro-cli: `/paste` and `/copy` still fail. Serving those commands needs an X server, which this
   plan excludes.
 - Copilot: image paste works under `paste` and `bidirectional`.
@@ -278,8 +312,8 @@ On that reading:
   - On macOS and Windows hosts, a selection copies nothing, since each selection would replace the
     clipboard. Use `/copy` instead.
 - README's Reference block, which `--help` prints: the `--clipboard=paste` text "lets the agent
-  read a copied image" names the agents the claim holds for. Those are Claude Code, Codex, agy as
-  measured, Copilot and OpenCode, but not kiro-cli.
+  read a copied image" names the agents the claim holds for. Those are Claude Code, Codex, agy,
+  Copilot and OpenCode, but not kiro-cli.
 - SECURITY.md, "Clipboard": the service's socket beside the FIFOs, and that `bidirectional` also
   sets the primary selection on Linux hosts.
 - The relay's code records that `primary` follows Copilot's own build for each host.
@@ -300,8 +334,11 @@ Specific checks:
 - On the four OSC 52 terminals, `c` sets the clipboard. Record which iTerm2 setting that needs, and
   what `p` and `p!` do on macOS.
 - Codex's and Copilot's image paste fails in every mode. Record what each agent shows the user.
-- agy: record its exact clipboard invocations with a logging shim, and whether agy chooses the
-  Wayland or X11 commands by `WAYLAND_DISPLAY`.
+- Claude Code's screenshot copy under `bidirectional` puts the PNG on the clipboard of a macOS, a
+  Linux and a Windows host. Record which programs paste it on Windows, where the relay sets only
+  the registered `PNG` format.
+- wl-clipboard-rs 0.9.5, which Copilot 1.0.117 holds, binds `ext-data-control-v1` first, as 0.9.3
+  does.
 - kiro-cli: `/paste` and `/copy` fail in every mode. Record what `kiro-cli`'s "Copy to clipboard"
   is.
 - Copilot's clipboard-rs stderr line appears on screen under `bidirectional`.

@@ -39,6 +39,30 @@ object LaunchMessages:
     )
     Vector(programs) ++ shutdown ++ readOnly
 
+  /** A line under the run-on-host line for each program whose terminal client in the workspace root's build would run
+    * on the agent's server or daemon there (RunOnHostSandbox.rootTerminalClients). */
+  def runOnHostTerminalClientLines(
+    clients: Vector[(RunOnHostPrereqs.Program, Option[String])],
+    color: Boolean = colorStderr,
+  ): Vector[String] =
+    clients.map: (program, version) =>
+      val (client, runtime, since) = program match
+        case RunOnHostPrereqs.Program.Mill => ("./mill", "daemon", RunOnHostPrereqs.MillClientEndsDaemonSince)
+        case _                             => ("sbt", "server", RunOnHostPrereqs.SbtClientRestartsServerSince)
+      // The workspace wrote the version, so a version that cannot be read is not repeated, and one that can is shown
+      // through `shown`.
+      val because = version.filter(RunOnHostPrereqs.releasedBefore(_, since).isDefined) match
+        case Some(v) => s"its ${program.name} ${shown(v)} comes before ${since.toList.mkString(".")}"
+        case None =>
+          program match
+            case RunOnHostPrereqs.Program.Mill => "its Mill version cannot be read"
+            case _ => "its `project/build.properties` holds no `sbt.version` that can be read"
+      "  " + lookedUp(
+        s"your terminal's $client in the workspace root can run on the agent's ${program.name} $runtime while it " +
+          s"lives: $because",
+        color,
+      )
+
   /** What the workspace line says after the root: the workspace mode, and on Windows the mount path. The mount
     * path is not the root's spelling but the /mnt/<drive> spelling that the agent will print. Each part takes the
     * shade of its source (`sourceOf`, OptionsInForce.workspacePartSource). */
@@ -204,24 +228,20 @@ object LaunchMessages:
           case Vector(one)       => s"\n${one.capitalize} $verb warm across invocations."
           case Vector(one, more) => s"\n${one.capitalize} and $more stay warm across invocations."
           case _                 => ""
-        // The user builds in the same directories between replies. A terminal's `sbt` or `./mill` there runs on this
-        // session's live server or daemon (doc/run-on-host.md, "Under sbt", "Under `mill`").
-        // Each program has its own sentence part: the two keep separate servers in one build directory, and only
-        // mill's runs without a daemon. The condition names the shim, so a build in the container asks for nothing.
+        // The user builds in the same directories between replies. Where the user's client would run on this session's
+        // server or daemon there, the command prints a note asking for the shutdown (RunOnHostSandbox.
+        // terminalClientNote). A sentence in this section makes the request one the agent follows, rather than text
+        // in a tool's output. Where no client attaches, no note asks, and the server stays warm across replies.
         val shutdownPrograms = selected("sbt", "mill")
-        val shutdownBeforeReplyEnds =
+        val shutdownWhenAsked =
           if shutdownPrograms.isEmpty then ""
           else
-            val shutdowns = shutdownPrograms.map: program =>
-              val unlessDaemonless =
-                if program == "mill" then ", unless mill's stderr said that it runs the build without a daemon" else ""
-              s"`ko-sandbox-run-on-host $program shutdown` if the reply ran\n" +
-                s"`ko-sandbox-run-on-host $program` there$unlessDaemonless"
-            val userRuns = shutdownPrograms.map(program => s"`$program`").mkString(" and ")
+            val asked = shutdownPrograms.map(program => s"`ko-sandbox-run-on-host $program shutdown`").mkString(" or ")
+            val clients = shutdownPrograms.map(program => if program == "mill" then "`./mill`" else s"`$program`")
             s"""
-               |Before you end a reply, and once its commands in a build directory have ended, run there
-               |${shutdowns.mkString(",\nand ")}.
-               |Between replies the user runs their own $userRuns in those directories.""".stripMargin
+               |When a command's output asks for $asked
+               |before your reply ends, run it as asked: the user's own ${clients.mkString(" and ")} in that build
+               |directory would otherwise run on this session's server or daemon.""".stripMargin
         val sbtUsage =
           if runOnHost.contains("sbt") then
             """ To run several
@@ -242,7 +262,7 @@ object LaunchMessages:
         val listenerGranted =
           if withListener.isEmpty then ""
           else s" Under ${listed(withListener)} a build's processes can bind listeners."
-        val usage = daemons + sbtUsage + listenerDenied + listenerGranted + shutdownBeforeReplyEnds
+        val usage = daemons + sbtUsage + listenerDenied + listenerGranted + shutdownWhenAsked
         s"""
            |## Run on host
            |

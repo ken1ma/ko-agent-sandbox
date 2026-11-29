@@ -4,8 +4,8 @@
 //   and Maven distributions the user provisions.
 // - The launch checks every build directory of the workspace before the session starts. On the user's yes, the
 //   stock script's own run provisions what is missing.
-// - The launch misses a pin changed during the session and a build directory that a later edit creates. The first
-//   command from such a directory refuses and names the same run.
+// - The launch misses a version that a build file changes during the session, and a build directory that a later
+//   edit creates. The first command from such a directory refuses and names the same run.
 
 package agentsandbox.launcher
 
@@ -80,6 +80,10 @@ object RunOnHostProvisioning:
       case Right(_) => None
       case Left(refusal @ StepRefusal(_, Refusal.PrereqMillExecutableMissing(launcherVersion, _))) =>
         Some(millVersionRun(build, worded(refusal), launcherVersion))
+      // Mill 0 records no JDK, so a host run would provision nothing (RunOnHostPrereqs.millLauncherCache).
+      case Left(refusal @ StepRefusal(_, Refusal.PrereqMillJdkMissing(_, launcherVersion)))
+          if RunOnHostPrereqs.millLauncherCache(launcherVersion).isEmpty =>
+        Some(Finding.Notice(build.program, build.path, worded(refusal)))
       case Left(refusal @ StepRefusal(_, Refusal.PrereqMillJdkMissing(_, launcherVersion))) =>
         Some(millVersionRun(build, worded(refusal), launcherVersion))
       case Left(refusal @ StepRefusal(_, Refusal.PrereqGradleDistributionMissing(_, _))) =>
@@ -98,8 +102,8 @@ object RunOnHostProvisioning:
         ))
       case Left(refusal) => Some(Finding.Notice(build.program, build.path, worded(refusal)))
 
-  /** `MILL_VERSION=<v>-jvm ./mill version`. The bootstrap downloads the launcher. The launcher then resolves a
-    * pinned or unset `mill-jvm-version` and downloads that JDK. */
+  /** `MILL_VERSION=<v>-jvm ./mill version`. The bootstrap downloads the launcher. The launcher then resolves the
+    * JVM id that `mill-jvm-version` names, or its built-in id when unset, and downloads that JDK. */
   private def millVersionRun(build: BuildDirectory, wording: String, launcherVersion: String): Finding =
     Finding.Provisionable(
       build.program, build.path, wording, Vector("./mill", "version"), Map("MILL_VERSION" -> launcherVersion),
