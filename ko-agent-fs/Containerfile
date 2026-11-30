@@ -39,7 +39,7 @@ RUN set -eux; \
     rustup target add "$(uname -m)-unknown-linux-musl"
 
 # The license check (`deny.toml`).
-ARG CARGO_DENY_VERSION=0.20.2
+ARG CARGO_DENY_VERSION=0.22.2
 RUN set -eux; \
     cargo install cargo-deny --version "${CARGO_DENY_VERSION}" --locked
 
