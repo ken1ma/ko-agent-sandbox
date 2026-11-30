@@ -353,7 +353,7 @@ class BuildsRows(run: CheckRun, emitted: Map[String, Emitted]):
     val unsetLabel = s"an unset JVM's $runner runs on the JDK the java-home file records"
     val defaultJvm = version match
       case v if v.startsWith("1.1.") => Some("zulu:21")
-      case "1.3.0" | "1.3.1" => Some("zulu:25")
+      case "1.3.0" | "1.3.1" | "1.4.0" => Some("zulu:25")
       case _ => None
     defaultJvm match
       case None => run.skip(unsetLabel, s"the id built into mill $version is unread")

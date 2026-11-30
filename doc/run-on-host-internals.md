@@ -642,7 +642,8 @@ The host run that provisions the launcher also provisions the JDK ([run-on-host.
   - the text is never printed.
 
 Measured under the command profile with no proxy running (`src/probe/MillJvmId.scala`,
-`temurin:21`; macOS 26.4.1 with Mill 1.1.10, 2026-10-02; macOS 27.2 with Mill 1.3.1, 2026-11-17):
+`temurin:21`; macOS 26.4.1 with Mill 1.1.10, 2026-10-02; macOS 27.2 with Mill 1.3.1, 2026-11-17,
+and with Mill 1.4.0, 2026-11-30):
 
 - With the file present and its home granted, Mill runs that JDK, fetches nothing and leaves the
   file as it is.
@@ -676,8 +677,8 @@ records, under the same checks.
     built-in id otherwise (read in their source). No file records which of the two a run took.
 - Mill's launcher resolves an unset version to the id built into it, through the call that
   resolves a named id (`MillProcessLauncher.javaHome`, `BuildInfo.defaultJvmVersion`).
-  - The id is `zulu:21` in Mill 1.1.0, 1.1.5 and 1.1.10, and `zulu:25` in 1.3.0, read in their
-    source and the 1.1.0 changelog. An unset version is not measured under the profile.
+  - The id is `zulu:21` in Mill 1.1.0, 1.1.5 and 1.1.10, and `zulu:25` in 1.3.0 and 1.4.0, read
+    in their source and the 1.1.0 changelog. An unset version is not measured under the profile.
 - The supervisor does not read that id, so it accepts the `java-home` file under any key.
   - A file that an earlier id or another Mill version wrote passes the check. Mill then resolves
     its built-in id again, and the command fails at Mill's fetch. The host run rewrites the file.

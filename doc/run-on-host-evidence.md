@@ -7,15 +7,15 @@ mechanism depends on beside that mechanism.
 ## The run-on-host checks
 
 The four checks under `src/test/run-on-host/` measure the exit criteria. On macOS 27.2 arm64 with
-Temurin 25.0.4, sbt 2.1.0, Mill 1.3.1 and 1.1.10, Gradle 9.8.2 and 8.14.6, Maven 3.9.16 and podman
+Temurin 25.0.4, sbt 2.1.2, Mill 1.4.0 and 1.1.10, Gradle 9.8.2 and 8.14.6, Maven 3.9.16 and podman
 6.2.1 on libkrun, every row passes and none is skipped:
 
 | Check | Rows | Time | Date |
 |---|---|---|---|
-| `SeatbeltCheck.scala` | 382 | 25s | 2026-11-29 |
-| `BuildsCheck.scala` | 41 | 65s | 2026-11-30 |
-| `CommandLifecycleCheck.scala` | 6 | 48s | 2026-11-30 |
-| `ChannelCheck.scala` | 45 | 6min 46s | 2026-11-30 |
+| `SeatbeltCheck.scala` | 382 | 24s | 2026-11-30 |
+| `BuildsCheck.scala` | 41 | 64s | 2026-11-30 |
+| `CommandLifecycleCheck.scala` | 6 | 52s | 2026-11-30 |
+| `ChannelCheck.scala` | 45 | 6min 33s | 2026-11-30 |
 
 - Each time runs from the machine block to the totals, the setup's emitting included. Scala CLI's
   compile of the driver comes before it.
