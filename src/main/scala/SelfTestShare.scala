@@ -4,7 +4,7 @@
 // A scratch lower created inside the current directory puts the real share in the path: host filesystem
 // -> share -> ko-agent-fs -> container. The launcher performs the host-side steps.
 //
-// The rows meet the standard of doc/TODO.md, "Deferred — `--self-test`'s remaining share rows":
+// The rows meet the standard of ko-agent-fs/fuse/doc/TODO.md, "Deferred — `--self-test`'s remaining share rows":
 // - the launcher drives the rows, and the run records the machine;
 // - the scratch is gone on success and kept on failure;
 // - a killed run leaves nothing that the reset sweep does not match:

@@ -487,6 +487,97 @@ defended"). That leaves:
     - refuse a target through a host-made symlink whose own target is absolute or climbs. One
       lookup per component at creation.
 
+### ko-agent-fs-fuse's mount, unseen by containers on a WSL machine under systemd
+
+The launcher's mount script starts ko-agent-fs-fuse through `podman machine ssh`
+(`KoAgentFs.koAgentFsScriptCommand`), whose shell runs in PID 1's mount namespace. Rootless podman
+starts containers from a mount namespace of its own. On a WSL machine that `podman machine init`
+created under podman 6.2.1, the mount does not propagate there, so a container that binds the
+mountpoint gets the bare directory beneath it.
+
+- [ ] On every OS, run the prepare, mount, reap and unmount scripts inside rootless podman's mount
+  namespace with `podman unshare`, `--reset-all`'s sweep and the self-test's unmount included.
+  Until then, an agent in a `--workspace=live,fuse` session on such a machine works in an empty
+  directory of the machine, not the workspace.
+  - The prepare script's `mountpoint -q` decides whether a launch joins a running mount under its
+    file rules (`KoAgentFs.koAgentFsPrepareScript`). In PID 1's namespace, a second launch on such
+    a machine would not see the first session's mount.
+  - On macOS and Windows, `podman unshare` runs inside the machine: the remote client does not
+    support it (https://docs.podman.io/en/latest/markdown/podman-unshare.1.html).
+  - The mount script's `stat -f` check then looks where the containers look, and refuses a
+    session whose workspace is not the mount.
+  - `--reset-all` also unmounts a ko-agent-fs-fuse that an earlier build started in PID 1's
+    namespace.
+  - Rerun `--self-test` on macOS and Windows, and record the share rows in `verification-log.md`.
+  - Measured on 2026-11-30 on such a machine, under systemd, kernel 6.18.58.1:
+    - `/` is `private` in PID 1's namespace and in the namespace that `podman unshare` enters.
+      The machine saw a ko-agent-fs-fuse mount as `fuse`; podman's namespace saw the bare
+      directory as `ext2/ext3`.
+    - In a `--workspace=live,fuse` session, `findmnt -T "$PWD"` showed the bare mountpoint
+      directory on the machine's ext4. That directory held only the mountpoints podman made for
+      the sbt build volumes, and the next launch refused it as not empty.
+    - `--self-test`'s first share row failed with "mkdir .git succeeded", and the probe found no
+      seed file.
+    - The mount script's `stat -f` check passed, because it runs in PID 1's namespace.
+  - systemd makes `/` shared at boot only outside a container (`mount_setup()`), and it reads a
+    kernel release containing "WSL" as the container `wsl` (`detect_container()`). On this
+    machine, `systemd-detect-virt -c` prints `wsl`.
+    - https://github.com/systemd/systemd/blob/main/src/shared/mount-setup.c
+    - https://github.com/systemd/systemd/blob/main/src/basic/virt.c
+  - A ko-agent-fs-fuse started inside podman's namespace with `podman unshare` serves containers
+    there, on the same machine and day:
+    - A container under the session's uid/gid mapping lists the files as 65532, writes, and is
+      refused `mkdir .git`. A file it writes is the machine user's.
+    - `mountpoint -q` and `stat -f` answer there, `fusermount3 -uz` unmounts there and the
+      process exits, and `podman` runs there, as the reap script needs.
+  - The share rows passed on 2026-11-09 on the machine that podman 6.1 had created, under the
+    cgroupfs manager (`verification-log.md`; `../../bpf/doc/evidence.md`, "Environment
+    evidence"). Why the mount reached the containers there is open.
+  - Whether `/` is shared on the macOS machine is unmeasured.
+
+
+## Deferred — `--self-test`'s remaining share rows
+
+`--self-test` runs share rows after the ko-agent-fs workspace's suites (`SelfTestShare.scala`,
+`../../doc/testing.md`):
+
+- the share is what the container suites cannot reach;
+- the coherency rows cross the share launcher-driven and machine-recorded;
+- the scratch is gone on success and kept on failure. The scratch's files tell a row that measured a
+  refusal apart from a row where the probe broke;
+- a killed run leaves nothing outside the mounts/ sweep, `--reset-all`'s container sweep and the
+  named scratch.
+
+Still to fold, to that same standard:
+
+- [ ] The `probe/lower-probe.py` rows (hard-link identity, rename flags, symlink creation, case
+  folding, open-file holds), with the launcher in place of `lower-probe-host.py`. Delete both probe
+  halves when their rows are added. The rows' machine record adds the upper volume's filesystem,
+  which the staged design needs the answers for (the root `doc/plan-staged.md`).
+- [ ] The row that needs `--run-on-host`: a command through the channel, then `target/` read back
+  from the container. A host-native build turns host writes from an occasional human edit into
+  every build.
+
+
+## Deferred — writable git from a linked worktree, under the FUSE backend
+
+The root `doc/TODO.md` has what the writable form gives and the BPF backend's form ("Writable git
+from a linked worktree, under the BPF backend"). The FUSE backend's form binds the `.git` of the
+main worktree's FUSE mount at the gitdir's target, so the FUSE backend governs that `.git`.
+
+- The linked session joins the daemon of the main worktree's mount as one of that daemon's
+  sessions. The session's marker goes under that mount's directory, so that the reap counts the
+  session, and the mount-time guard runs on the main root (`KoAgentFs`).
+- `--reset` in the main worktree unmounts that FUSE mount, and every linked session's git then fails
+  with `ENOTCONN`. Either record that failure beside the volume's behavior (`SECURITY.md`, "What
+  the persistent volume holds"), or refuse the reset while a linked session uses that mount, as
+  podman refuses the volume.
+- Unverified: a bind of a subpath of the FUSE mount keeps the FUSE backend's positional
+  classification. Lookups name the parent inode, so the bind should keep it. The mounted suite
+  proves the classification before the bind is offered.
+- The mount-path probe already asks about the target. The SELinux label question does not arise:
+  the FUSE backend's mountpoint needs no relabel.
+
 
 ## Deferred research
 

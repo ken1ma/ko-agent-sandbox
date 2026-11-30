@@ -396,9 +396,9 @@ for that reason ("One hook on WSL").
     - beside a live container of an earlier launcher without the labels;
     - two such launches racing, one of them refused;
   - a linked git worktree, whose main gitdir the launcher binds read-only
-    (`../../../doc/TODO.md`, "Deferred — writable git from a linked worktree"), and a symlink
-    under its main worktree's `.git/objects` to a socket outside. The worktree's container cannot
-    connect through the symlink;
+    (`../../../doc/TODO.md`, "Writable git from a linked worktree, under the BPF backend"), and
+    a symlink under its main worktree's `.git/objects` to a socket outside. The worktree's
+    container cannot connect through the symlink;
   - the preloaded set ("Lifecycle"):
     - a launch takes it by rename and fills its maps through the pinned programs' ids. It passes
       the read-back and the proof, and its step 2 costs what a recreate's does;

@@ -4,7 +4,8 @@ This file lists remaining work that adds real security or maintainability for th
 model. This file also lists ideas whose benefit is uncertain, each with the condition that decides
 whether to build it. design.md records each idea examined and found without benefit, with its
 reason, so that nobody proposes it again. `TODO-run-on-host.md` lists the work on `--run-on-host`,
-and `TODO-win.md` the work that only a Windows host has.
+`TODO-win.md` the work that only a Windows host has, and `../ko-agent-fs/fuse/doc/TODO.md` the
+FUSE backend's, the launcher's side included.
 
 ## Credential brokering — `--egress-cred`, then the preset plan
 
@@ -480,6 +481,51 @@ built.
     and consult them.
   - The FUSE backend resolves those entries at its mount, after the create, and keeps the gap.
 
+## Writable git from a linked worktree, under the BPF backend
+
+A launch from a linked worktree binds the main worktree's gitdir read-only under both backends
+(`SECURITY.md`, "The host's git executing what the sandbox wrote"). The writable form lets the
+session write its index and refs there. `worktrees/<name>` is a nested gitdir, whose `config`,
+`hooks/`, `commondir` and `gitdir` stay frozen, as the common gitdir's executable state does
+(`../ko-agent-fs/policy/doc/git-metadata.md`, "The immutable set"). Only the gitdir crosses; the
+main worktree's working files stay out of the session. The FUSE backend's form comes later
+(`../ko-agent-fs/fuse/doc/TODO.md`, "Deferred — writable git from a linked worktree, under the FUSE
+backend").
+
+Under the BPF backend, two things refuse a write to the gitdir today: the bind is read-only, and
+the policy refuses every mutation on the share's filesystem type outside a recorded root
+(`../ko-agent-fs/bpf/doc/architecture.md`, "The policy").
+
+- [ ] In a `--workspace=live,bpf` session, bind the main gitdir read-write, and record it in the
+  policy as a `.git` object (`ROOT_GUARDED_GIT`), so that the policy classifies beneath it as
+  beneath a workspace's `.git`.
+  - A `--workspace=read-only` session keeps the read-only bind, and its policy keeps recording no
+    root (`../ko-agent-fs/bpf/doc/architecture.md`, "The policy"). Both modes build the bind at one
+    site (`AgentSandboxLauncher`, `mountedGitdir`).
+  - The walk takes a recorded `.git` object as its root where no workspace root lies above it
+    (`policy.bpf.c`, `walk_once`). No suite measures that for a gitdir bound from outside the
+    workspace.
+  - The policy suite refuses a write to a `worktrees/<name>` gitdir's `commondir`
+    (`../ko-agent-fs/bpf/test/podman/policy/exercise.c`). Add rows through such a bind: the index
+    and refs are written; `config`, `hooks/`, `commondir`, `gitdir` and `objects/info/alternates`
+    are refused.
+- [ ] Revise the guard's checks that rely on the sandbox writing nothing in a gitdir outside the
+  workspace (`guard.rs`, `check_object_store`).
+- [ ] Derive the launcher's git warning, the agent instructions' git line and
+  `KO_AGENT_SANDBOX_GIT` from the bind's access, not from the bind's presence
+  (`SandboxWorkspace.readOnlyGitWarning`, `SandboxWorkspace.readOnlyGitInstruction`,
+  `AgentSandboxLauncher.sessionFactArguments`).
+  - A live session with the writable bind reads `available` (`design.md`, `KO_AGENT_SANDBOX_GIT`).
+- [ ] Add rows to the Launcher suite (`../ko-agent-fs/bpf/test/podman/launcher/Launcher.scala`):
+  - a linked worktree's live session updates its index, and its read-only session's update is
+    refused;
+  - under `unix-socket`, the linked session's bind of a socket in the main gitdir is refused (the
+    socket rule, `../ko-agent-fs/bpf/doc/architecture.md`, "The hooks", `file_receive`). The WSL
+    share answers a socket bind `ENOTSUP`, so the row measures on macOS.
+  - Rerun its rows that pair a linked worktree with its main worktree: `worktreeRow` and the
+    refusals beside a session under the other backend or `unix-socket` setting.
+- [ ] Update `SECURITY.md`'s linked worktree list for the BPF backend.
+
 ## Japanese names in file rules
 
 - [ ] Let `read-only` and `writable` lines name Japanese directories and files; `file-rules.md`
@@ -620,29 +666,6 @@ If `git lfs pull` becomes important:
 
 Do not blindly allow the batch `POST` endpoint merely because downloads use it.
 
-## Deferred — writable git from a linked worktree
-
-A launch from a linked worktree binds the main worktree's gitdir read-only (`SECURITY.md`,
-"The host's git executing what the sandbox wrote"). The writable form binds the `.git` of the main
-worktree's FUSE mount at the same target, so the FUSE backend governs that `.git`.
-`worktrees/<name>` is a nested gitdir there. That gitdir's `config`, `hooks/`, `commondir` and
-`gitdir` stay frozen while the session writes its index and refs
-(`../ko-agent-fs/policy/doc/git-metadata.md`, "The immutable set"). Only `.git` crosses; the main
-worktree's working files stay out of the session.
-
-- The linked session joins the daemon of the main worktree's mount as one of that daemon's
-  sessions. The session's marker goes under that mount's directory, so that the reap counts the
-  session, and the mount-time guard runs on the main root (`KoAgentFs`).
-- `--reset` in the main worktree unmounts that FUSE mount, and every linked session's git then fails
-  with `ENOTCONN`. Either record that failure beside the volume's behavior (`SECURITY.md`, "What
-  the persistent volume holds"), or refuse the reset while a linked session uses that mount, as
-  podman refuses the volume.
-- Unverified: a bind of a subpath of the FUSE mount keeps the FUSE backend's positional
-  classification. Lookups name the parent inode, so the bind should keep it. The mounted suite
-  proves the classification before the bind is offered.
-- The mount-path probe already asks about the target. The SELinux label question does not arise:
-  the FUSE backend's mountpoint needs no relabel.
-
 ## Deferred — LAN destinations, as a session option
 
 The proxy refuses every private, loopback, link-local and CGNAT address after resolution, and the
@@ -770,28 +793,6 @@ fails.
     same workspace; sessions sharing a name still share those resources.
   - Define safe name encoding, resource limits, management-command selection, workspace-wide apply
     serialization and migration from the sole unnamed stage before exposing it.
-
-## Deferred — `--self-test`'s remaining share rows
-
-`--self-test` runs share rows after the ko-agent-fs workspace's suites (`SelfTestShare.scala`,
-`../ko-agent-fs/doc/testing.md`):
-
-- the share is what the container suites cannot reach;
-- the coherency rows cross the share launcher-driven and machine-recorded;
-- the scratch is gone on success and kept on failure. The scratch's files tell a row that measured a
-  refusal apart from a row where the probe broke;
-- a killed run leaves nothing outside the mounts/ sweep, `--reset-all`'s container sweep and the
-  named scratch.
-
-Still to fold, to that same standard:
-
-- [ ] The `probe/lower-probe.py` rows (hard-link identity, rename flags, symlink creation, case
-  folding, open-file holds), with the launcher in place of `lower-probe-host.py`. Delete both probe
-  halves when their rows are added. The rows' machine record adds the upper volume's filesystem,
-  which the staged design needs the answers for (`plan-staged.md`).
-- [ ] The row that needs `--run-on-host`: a command through the channel, then `target/` read back
-  from the container. A host-native build turns host writes from an occasional human edit into
-  every build.
 
 ## Deferred — keep the host awake during long sandbox work (caffeinate)
 
