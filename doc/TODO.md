@@ -186,18 +186,6 @@ Why the refusals cover more than the creation:
 - The BPF hooks never see that flush, so the BPF backend refuses the open instead. The FUSE
   backend's daemon receives the flush as a `SETATTR` request and refuses it.
 
-## One list of launch refusals
-
-- [ ] List every condition that stops a launch, in the launcher (`AgentSandboxLauncher.scala`,
-  `SandboxWorkspace.scala`, `RunOnHostPrereqs.scala`, …) and in the workspace policy's guard
-  (`../ko-agent-fs/policy/src/guard.rs`). No document lists them all:
-  - `SECURITY.md` has the guard's refusals;
-  - `../ko-agent-fs/fuse/doc/troubleshooting.md` has some of the FUSE backend's messages;
-  - `run-on-host.md` has its prerequisites.
-- [ ] Write one list from it in `doc/launch-refusals.md`, linked from `README.md` and
-  `SECURITY.md`. Each entry gives the refusal's message, what the user does, and the document that
-  records the refusal's reason. The reason stays where it was decided.
-
 ## The `ssh` that `podman machine ssh` runs on macOS
 
 - [ ] Check whether a workspace can supply the `ssh` that `podman machine ssh` runs on macOS.
@@ -250,6 +238,9 @@ its item (`../ko-agent-fs/bpf/doc/evidence.md` has the procedure).
   "Benchmark on WSL" from the reruns.
 - [ ] Rerun the launcher suite on macOS and on WSL, and rewrite "Launcher on macOS" and
   "Launcher on WSL" from the reruns.
+  - Record a launch that skips the proof fixture beside the 258 to 367ms that a launch with the
+    fixture pays on WSL, and the first launch's cleanup of a fixture in the earlier layout, which
+    held the tree directly in `bpf/proof/<id>` (`KoAgentBpf.launchScript`).
 
 ## The BPF backend's later versions
 
@@ -393,31 +384,6 @@ Decided 2026-10-26: the rule stays for every session, and the routes become valu
   `ENOTTY` on both machines closes the two rows. The alternative is the value for file flags and
   the ioctls above.
 
-## The proof fixture skipped on an unchanged launch
-
-The BPF backend proves its attachment at every launch, restart and recreate, in two parts
-(`../ko-agent-fs/bpf/doc/architecture.md`, "Lifecycle", 3):
-
-- the read-back, 35 to 51ms on WSL;
-- the fixture's proof, 68 operations the kernel judges: 344 to 438ms on WSL and 35 to 46ms on
-  macOS ("Lifecycle on WSL", "Lifecycle on macOS", in `../ko-agent-fs/bpf/doc/evidence.md`).
-
-The user, 2026-10-26: 0.4s on Windows matters. Every launch pays the proof until this item is
-built.
-
-- [ ] Run the proof on the first launch after a boot, after `--build`, after a rule change and
-  after a failed proof; run the read-back on every launch.
-  - The launcher keeps a marker beside the fixture tree. The marker holds the installed object's
-    tag, the resolved rule set's hash and the boot id.
-  - The launcher skips the proof while all three match the marker's, and the marker names a passed
-    proof.
-  - What a skipped proof does not catch: a defect that none of the three signals, such as a
-    controller bug that depends on the session's own records. The read-back still proves the
-    attached set, the tags and the records. Record that residual beside the rule when the rule
-    ships.
-  - The controller keeps the two parts of step 3 separable for this
-    (`../ko-agent-fs/bpf/doc/architecture.md`, "Lifecycle", 3).
-
 ## The retired boot unit's removal
 
 - [ ] Before the first release, delete what removes the boot unit that a839d14 and ee8793c
@@ -468,18 +434,6 @@ built.
     `../container/ko-agent-sandbox/AGENTS-SANDBOX.md`;
   - for `CAP_SYS_CHROOT`, the `same-uid` launch line (`LaunchMessages.scala`, `nestingLine`) and
     `README.md`'s `--nesting` entry, which name the capability as what `same-uid` adds.
-
-## The guard's read-only paths in the sbt build volumes
-
-- [ ] Under the BPF backend, skip an sbt build whose `project` or `project/target` lies under a path
-  the workspace policy's guard makes read-only, before creating either directory.
-  `SbtBuildVolumes.plan` consults only the rule lines, so a build inside a hook directory the
-  repository keeps, or inside a listed symlink's target, gets an empty `project/target` created on
-  the host and hidden in the session.
-  - `KoAgentBpf.Launched.resolved` holds the guard's `read-only-path` and `read-only-under` entries
-    in `createUnderLaunchLock`, before `podman create`, so `SbtBuildVolumes.prepare` can move there
-    and consult them.
-  - The FUSE backend resolves those entries at its mount, after the create, and keeps the gap.
 
 ## Writable git from a linked worktree, under the BPF backend
 

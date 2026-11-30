@@ -1187,7 +1187,11 @@ object AgentSandboxLauncher:
             s"In the sandbox image, $dir cannot be entered by the sandbox user, so nothing mounted beneath\n" +
             "it is reachable. Move the workspace root elsewhere and run this again.",
         )
-      case other => Some(s"error: the sandbox image gave no answer about $mountPath\n$other")
+      case other =>
+        Some(
+          s"error: the sandbox image gave no answer about $mountPath\n$other\n" +
+            "Rebuild the image with --build; if the answer stays, report it.",
+        )
 
   // -------------------------------------------------------------------------
   // Main
@@ -1630,7 +1634,11 @@ object AgentSandboxLauncher:
     //   way (ko-agent-fs/bpf/doc/architecture.md, "The hooks", `file_receive`).
     val bpfFacts: Option[KoAgentBpf.Facts] = startedBpfChecks.flatMap: awaitChecks =>
       val checks = timings.timed("waited for the BPF backend's probe")(awaitChecks())
-      if !checks.ok then fail(s"error: the BPF backend's probe did not run in the podman machine:\n${checks.err}")
+      if !checks.ok then
+        fail(
+          s"error: the BPF backend's probe did not run in the podman machine:\n${checks.err}\nFix the error above, " +
+            s"then launch again. ${KoAgentBpf.fuseRemedy(workspaceSettings)}",
+        )
       val facts = KoAgentBpf.parseFacts(checks.text)
       val missing = KoAgentBpf.requirementFailures(facts, os, KoAgentBpf.bundledSourceId(), bundledKoAgentFsSourceId())
       if missing.isEmpty then Some(facts)
@@ -1861,28 +1869,34 @@ object AgentSandboxLauncher:
     reconciling.foreach(awaitReconcile => timings.timed("waited for the BPF backend's reconcile")(awaitReconcile()))
 
     // The launch creates the sbt builds' mount points only once the user has chosen to start, and just before the
-    // create, so that a directory has the least time to change between the check and podman's mount. A build that
-    // changed since the walk keeps sharing project/target; the TUI clears the note with the rest.
-    val sbtVolumeMounts = sbtVolumes.toVector.flatMap: planned =>
-      val (mounts, changed) = SbtBuildVolumes.prepare(planned, os)
-      SbtBuildVolumes.skippedWarning(changed, os).foreach(warn)
-      mounts
+    // create under the launch lock, so that a directory has the least time to change between the check and podman's
+    // mount, and the guard's additions are known under the BPF backend (createUnderLaunchLock). A build that changed
+    // since the walk keeps sharing project/target; the TUI clears the note with the rest.
+    val sbtVolumeMounts = (guard: FileRules.Resolved) =>
+      sbtVolumes.toVector.flatMap: planned =>
+        val (mounts, changed) = SbtBuildVolumes.prepare(planned, guard, os)
+        SbtBuildVolumes.skippedWarning(changed, os).foreach(warn)
+        mounts
     // --add-host supplies the one name that the sandbox must resolve (sandboxCreateCommand). The address is read back
     // from podman, so no subnet is reserved.
     val proxyHostArgument = () =>
       val proxyNetworks = timings.timed("waited for the egress proxy")(startingProxy())
         .fold(reason => fail(s"error: $reason"), identity)
       val proxyIp = addressOn(proxyNetworks, sandboxNetwork)
-        .getOrElse(fail(s"error: could not determine the egress proxy's address on $sandboxNetwork"))
+        .getOrElse(
+          fail(
+            s"error: could not determine the egress proxy's address on $sandboxNetwork; launch again, and report " +
+              "it if it recurs",
+          ),
+        )
       s"--add-host=$EgressProxyHost:$proxyIp"
-    val createWithVolumes = createCommand.copy(
-      sbtVolumes = sbtVolumeMounts,
-      commandLineLimit = Option.when(os == Os.Windows)(SbtBuildVolumes.WindowsCommandLineLimit),
-    )
+    val createWithLimit =
+      createCommand.copy(commandLineLimit = Option.when(os == Os.Windows)(SbtBuildVolumes.WindowsCommandLineLimit))
 
     startSandbox(
-      parsed, settings, workspace, rules, names, mount, git, createWithVolumes, proxyHostArgument, fuseReap, runFiles,
-      channelLogFile, micLogFile, backendLogFile, launchLogFile, afterHoldShell, timings, cleanup, os,
+      parsed, settings, workspace, rules, names, mount, git, createWithLimit, sbtVolumeMounts, proxyHostArgument,
+      fuseReap, runFiles, channelLogFile, micLogFile, backendLogFile, launchLogFile, afterHoldShell, timings, cleanup,
+      os,
     )
 
   /**
@@ -2041,6 +2055,7 @@ object AgentSandboxLauncher:
     forbiddenWorkspaceRootReason(workspaceRoot, homeProtection).foreach: reason =>
       fail(s"error: refusing to mount ${pathInline(workspaceRoot, os)}\n\n$reason")
     forbiddenStateRootReason(os, stateRoot(os), workspaceRoot).foreach(fail(_))
+    unbindableStateRootReason(os, stateRoot(os).toString).foreach(fail(_))
 
     // -----------------------------------------------------------------------
     // Shared agent state
@@ -2143,7 +2158,7 @@ object AgentSandboxLauncher:
         ClaudePlugins.resolve(
           parsed.claudePlugins,
           ClaudePlugins.SessionWritten(workspaceRoot, "the workspace, which the session writes")
-            +: hostCommandWrites(os).fold(fail(_), identity),
+            +: hostCommandWrites(os, ClaudePlugins.OptionName, "plugin").fold(fail(_), identity),
           os,
           directory => !selinuxEnforcing || selinuxContainerReadable(directory),
         ).fold(fail(_), identity)
@@ -2186,7 +2201,7 @@ object AgentSandboxLauncher:
               ),
             identity,
           )
-      val sessionWritten = hostCommandWrites(os).fold(fail(_), identity)
+      val sessionWritten = hostCommandWrites(os, CacheOverlay.OptionName, "cache").fold(fail(_), identity)
         .map(written => CacheOverlay.Protected(written.directory, written.what))
       // On Linux a bind mount can show a protected directory's contents at another path (CacheOverlay.refusal).
       val mounts =
@@ -2224,15 +2239,18 @@ object AgentSandboxLauncher:
    * The method names the cache root and the host commands' root whole, because a reset removes the cache tree, and
    * the host commands' root holds every session's directory. The method names them whether or not the launch runs
    * host commands, because a plugin there is also under a reset's removal. The Left, where the caches cannot be found,
-   * refuses every plugin, because no plugin can be shown to lie outside the caches.
+   * refuses every directory that `option` names, a `what`, because none can be shown to lie outside the caches.
    */
-  private def hostCommandWrites(os: Os): Either[String, Vector[ClaudePlugins.SessionWritten]] =
+  private def hostCommandWrites(
+    os: Os,
+    option: String,
+    what: String,
+  ): Either[String, Vector[ClaudePlugins.SessionWritten]] =
     val caches = RunOnHostPrereqs.cacheRootOf(os, env).toOption match
       case None => Right(Vector.empty)
       case Some(cacheRoot) =>
         RunOnHostPrereqs.writtenCacheDirectories(cacheRoot)
-          .left.map: reason =>
-            s"error: ${ClaudePlugins.OptionName}; $reason, so no plugin can be shown to lie outside them"
+          .left.map(reason => unlistedCachesRefusal(option, what, reason))
           .map: written =>
             ClaudePlugins.SessionWritten(
               cacheRoot, s"the launcher's cache directory $cacheRoot, which --run-on-host commands write",
@@ -2242,6 +2260,10 @@ object AgentSandboxLauncher:
       val root = RunOnHostSession.root(com.sun.security.auth.module.UnixSystem().getUid.toInt)
       ClaudePlugins.SessionWritten(root, s"the host commands' directory $root, which --run-on-host commands write")
     caches.map(_ ++ sessions)
+
+  /** hostCommandWrites' refusal of the `option` that names a `what`, when the run-on-host caches cannot be listed. */
+  private[launcher] def unlistedCachesRefusal(option: String, what: String, reason: String): String =
+    s"error: $option: no $what can be shown to lie outside the run-on-host caches: $reason, then launch again"
 
   /** The machine's answers that a launch reads beside `podman info` (requirePodman's `beside`). */
   private final case class LaunchReads(
@@ -2584,7 +2606,7 @@ object AgentSandboxLauncher:
 
         val ca =
           try InspectionCa.create(workspaceSlug)
-          catch case ex: Exception => fail(s"error: could not create this run's inspection CA\n$ex")
+          catch case ex: Exception => fail(s"error: could not create this run's inspection CA\n$ex\nReport this error.")
         val caCertFile = runFiles.resolve("ca.crt")
         writeReadable(caCertFile, ca.certificatePem)
 
@@ -2596,7 +2618,8 @@ object AgentSandboxLauncher:
             val leaf = X509Helper.issueLeaf(inspectedHosts, ca.certificate, ca.privateKey)
             writePrivate(leafKeyFile, leaf.privateKeyPem)
             writePrivate(leafCertFile, leaf.certificatePem)
-          catch case ex: Exception => fail(s"error: could not issue this run's inspection certificate\n$ex")
+          catch case ex: Exception =>
+            fail(s"error: could not issue this run's inspection certificate\n$ex\nFix the error above, or report it.")
           (leafCertFile, leafKeyFile)
 
         // The sandbox's trust is the image's own CA bundle, plus this run's CA. The workstation's bundle is a different
@@ -2611,7 +2634,9 @@ object AgentSandboxLauncher:
 
         if bundleStale then
           val imageBundle = imageFiles.get(imageBundlePath).filter(_.nonEmpty)
-            .getOrElse(fail(s"error: could not read the CA bundle out of $image\n$imageFilesMissing"))
+            .getOrElse(
+              fail(s"error: could not read the CA bundle out of $image\n$imageFilesMissing\nRebuild it with --build."),
+            )
           rewriteStampedCache(imageBundleStampFile, imageId):
             writeReadable(imageBundleFile, String(imageBundle, StandardCharsets.US_ASCII).stripLineEnd + "\n")
         val bundleFile = runFiles.resolve("sandbox-ca-bundle.crt")
@@ -3061,6 +3086,8 @@ object AgentSandboxLauncher:
    *   launcher's reconcile takes a session with pins and no container for an orphan
    *   (ko-agent-fs/bpf/doc/architecture.md, "Lifecycle", step 7).
    * - `identities` gives each path's identity in the machine, as the labels record it.
+   * - `sbtVolumeMounts` creates the sbt builds' mount points after `prepare`, given the guard's additions that the
+   *   backend's steps resolved (SbtBuildVolumes.prepare).
    * - On native Linux no backend but the FUSE backend runs, so no identity is read, and no live session is compared.
    * - The listing runs beside `prepare` (liveSessions), and the launch reads it after `prepare`, so a failed backend
    *   step still refuses first.
@@ -3071,6 +3098,7 @@ object AgentSandboxLauncher:
    */
   private def createUnderLaunchLock(
     createCommand: CreateCommand,
+    sbtVolumeMounts: FileRules.Resolved => Vector[String],
     proxyHostArgument: () => String,
     settings: CommandLine.WorkspaceSettings,
     persistentVolume: String,
@@ -3085,10 +3113,11 @@ object AgentSandboxLauncher:
       launched.toVector.flatMap: done =>
         Vector(s"--cgroup-parent=${done.parent}", "--restart=no", s"--label=${KoAgentBpf.CgroupLabel}=${done.cgroup}")
     if os == Os.Linux then
+      val command = createCommand.copy(sbtVolumes = sbtVolumeMounts(FileRules.Resolved.Empty))
       val options = KoAgentBpf.labelArguments(settings, persistentVolume, Vector.empty, None) :+ proxyHostArgument()
-      createCommand.leftOutWarning(options).foreach(warn)
+      command.leftOutWarning(options).foreach(warn)
       val created = timings.timed("created the container"):
-        runWithEnvironment(environment, createCommand.withOptions(options)*)
+        runWithEnvironment(environment, command.withOptions(options)*)
       return (None, created)
     val asked = System.nanoTime()
     withFileLock(KoAgentBpf.launchLockFile(stateRoot(os))):
@@ -3100,15 +3129,19 @@ object AgentSandboxLauncher:
       val known = timings.timed("read the mounts' identities")(identities(launched)(paths))
       val mine = mountPaths.map: path =>
         val identity = known.getOrElse(path, fail(s"error: the machine answered no identity for $path"))
-        if identity == "gone" then fail(s"error: the machine finds nothing at $path, which this launch mounts")
+        if identity == "gone" then
+          fail(s"error: the machine finds nothing at $path, which this launch mounts; restore it, then launch again")
         KoAgentBpf.RawMount(path, identity)
       KoAgentBpf.refusalBeside(settings, persistentVolume, mine, live, path => known.get(path).filter(_ != "gone"))
         .foreach(reason => fail(reason))
+      val command = createCommand.copy(
+        sbtVolumes = sbtVolumeMounts(launched.map(_.resolved).getOrElse(FileRules.Resolved.Empty)),
+      )
       val options =
         KoAgentBpf.labelArguments(settings, persistentVolume, mine, None) ++ bpfOptions(launched) :+ proxyHostArgument()
-      createCommand.leftOutWarning(options).foreach(warn)
+      command.leftOutWarning(options).foreach(warn)
       val created = timings.timed("created the container"):
-        runWithEnvironment(environment, createCommand.withOptions(options)*)
+        runWithEnvironment(environment, command.withOptions(options)*)
       (launched, created)
 
   /**
@@ -3158,6 +3191,7 @@ object AgentSandboxLauncher:
     mount: LaunchMount,
     git: GitAccess,
     createCommand: CreateCommand,
+    sbtVolumeMounts: FileRules.Resolved => Vector[String],
     proxyHostArgument: () => String,
     fuseReap: Option[String],
     runFiles: Path,
@@ -3217,8 +3251,8 @@ object AgentSandboxLauncher:
           if !asked.ok then fail(s"error: the machine did not answer the mounts' identities\n${asked.err}")
           KoAgentBpf.parseIdentities(asked.text)
     val (launched, created) = createUnderLaunchLock(
-      createCommand, proxyHostArgument, workspaceSettings, persistentVolume, mountPaths, () => bpf.map(backendSteps),
-      identities, awsCredential.map(_.environment).getOrElse(Map.empty), timings, os,
+      createCommand, sbtVolumeMounts, proxyHostArgument, workspaceSettings, persistentVolume, mountPaths,
+      () => bpf.map(backendSteps), identities, awsCredential.map(_.environment).getOrElse(Map.empty), timings, os,
     )
     if !created.ok then
       fail(
@@ -3322,7 +3356,7 @@ object AgentSandboxLauncher:
           fileRules = resolvedFileRules.map(_ => runnerFileRules),
           credentials = credentials,
         ))
-      then fail("error: could not spawn the command runner, which serves --run-on-host")
+      then fail("error: could not spawn the command runner, which serves --run-on-host; launch again, or without it")
 
     launched.zip(initializing).foreach: (done, task) =>
       val initialized = timings.timed("waited for podman init")(task.get())
@@ -3338,7 +3372,7 @@ object AgentSandboxLauncher:
               s"${(System.nanoTime() - waiting) / 1_000_000}ms of waiting",
           )
         case Left(reason) =>
-          fail(s"error: $reason; the container has not started. Launch with --workspace=live,fuse meanwhile")
+          fail(s"error: $reason; the container has not started. ${KoAgentBpf.fuseRemedy(workspaceSettings)}")
 
     // Separate the launch diagnostics from the agent's terminal UI.
     System.err.println()

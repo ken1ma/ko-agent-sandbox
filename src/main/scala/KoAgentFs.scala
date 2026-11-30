@@ -169,7 +169,7 @@ object KoAgentFs:
     reader.prompt("Apply it now? [y/N] ")
     if !consented(reader.readLine()) then fail(s"error: not applied; $yourself")
     val enable = run(koAgentFsScriptCommand(podman, os, KoAgentFsFuseConfEnable)*)
-    if !enable.ok then fail(s"error: enabling user_allow_other failed: ${enable.err}", enable.exit)
+    if !enable.ok then fail(s"error: enabling user_allow_other failed: ${enable.err.trim}\n$yourself", enable.exit)
     if enable.text.linesIterator.contains(UserAllowOtherPresent) then
       System.err.println("another launch has already added user_allow_other; not adding it again")
 
@@ -777,10 +777,15 @@ object KoAgentFs:
     val prepared = run(koAgentFsScriptCommand(podman, os, koAgentFsPrepareScript(workspaceId, expected))*)
     if !prepared.ok then
       fail(
-        s"error: preparing the FUSE backend's mountpoint with ${koAgentFsLabel(os)} failed:\n${prepared.err}",
+        s"error: preparing the FUSE backend's mountpoint with ${koAgentFsLabel(os)} failed:\n${prepared.err}\n" +
+          TroubleshootingPointer,
         prepared.exit,
       )
     KoAgentFsPrepared(expected, s"$home/${koAgentFsMountDir(workspaceId)}/workspace", runningMountOf(prepared.text))
+
+  /** The refusals' pointer to what a user does about the FUSE backend's failures at launch. */
+  val TroubleshootingPointer =
+    "ko-agent-fs/fuse/doc/troubleshooting.md, \"The launch refuses to start\", says what to do."
 
   /** What a koAgentFsChecks answer calls for. */
   enum KoAgentFsChecked:
@@ -795,7 +800,13 @@ object KoAgentFs:
     val home = lines.headOption.getOrElse("")
     val marker = lines.indexWhere(line => line == ChecksSelfTestMarker || line == ChecksLacksUserAllowOther)
     val version = lines.slice(1, if marker < 0 then lines.length else marker).mkString("\n")
-    if home.isEmpty then KoAgentFsChecked.Refused("error: cannot determine the FUSE backend daemon's home directory", 1)
+    if home.isEmpty then
+      KoAgentFsChecked.Refused(
+        s"error: cannot determine the FUSE backend daemon's home directory\n" +
+          (if checks.err.trim.nonEmpty then s"${checks.err.trim}\nFix the error above, then launch again."
+           else "The checks printed nothing; launch again, and report it if it recurs."),
+        1,
+      )
     else if marker < 0 || !koAgentFsReportedSourceId(version).contains(expected) then
       KoAgentFsChecked.Refused(
         s"""error: the installed ko-agent-fs-fuse is not this launcher's build
@@ -807,7 +818,10 @@ object KoAgentFs:
     else if lines(marker) == ChecksLacksUserAllowOther then
       KoAgentFsChecked.LacksUserAllowOther(lines.drop(marker + 1).mkString("\n"))
     else if !checks.ok then
-      KoAgentFsChecked.Refused(s"error: ko-agent-fs-fuse self-test failed; not launching:\n${checks.err}", checks.exit)
+      KoAgentFsChecked.Refused(
+        s"error: ko-agent-fs-fuse self-test failed; not launching:\n${checks.err}\n$TroubleshootingPointer",
+        checks.exit,
+      )
     else KoAgentFsChecked.Ready(home)
 
   /** What prepareKoAgentFs proved and where: the installed build's source id, the absolute

@@ -106,7 +106,8 @@ object AwsCredential:
       values <- Names.foldLeft[Either[String, Vector[(String, String)]]](Right(Vector.empty)): (done, name) =>
         done.flatMap: taken =>
           lines.get(name).filter(_.nonEmpty).toRight(
-            s"error: ${request.spelled}; aws configure export-credentials --profile $profile printed no $name",
+            s"error: ${request.spelled}; aws configure export-credentials --profile $profile printed no $name; " +
+              "run that command yourself to see what the profile gives",
           ).map(value => taken :+ (name -> value))
     yield Resolved(profile, values, expiration, None)
 

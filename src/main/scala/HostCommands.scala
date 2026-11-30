@@ -24,7 +24,8 @@ object HostCommands:
     else Os.Linux
 
   /** Prints the message on stderr and exits. A stack trace would read as a launcher bug, not as operator guidance. The
-    * message is ASCII (design-win.md, "The launcher's text is ASCII"). */
+    * message is ASCII (design-win.md, "The launcher's text is ASCII"). doc/launch-refusals.md lists the refusals of a
+    * launch; a change that adds or rewords one updates its entry there. */
   def fail(message: String, code: Int = 1): Nothing =
     if shuttingDown then
       val interrupted = "the launch was interrupted; the failure below is its consequence, not a fault of its own"

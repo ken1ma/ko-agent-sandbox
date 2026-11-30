@@ -161,6 +161,12 @@ What the launcher does in a `--workspace=live` session:
    the host, as sbt does at its first run, so that the directory exists for podman to mount over.
    A build that no longer holds a build at the path found, or whose directories became symlinks,
    is skipped instead.
+1. Under the BPF backend, it also skips a build whose `project` or `project/target` the workspace
+   policy's guard makes read-only, such as a hook directory or a listed symlink's target. The FUSE
+   backend finds those paths only when it mounts, after podman creates the container, so under it
+   such a build gets an empty `project/target` created on the host and hidden in the session.
+   - The guard's resolved set leaves out a `writable` line below a symlink's target, so a build that
+     such a line makes writable there is skipped too (`FileRules.readOnlyByGuard`).
 1. It mounts an empty volume over that `project/target` in the container. The host keeps its own
    `project/target`, and the volume is removed with the container.
 1. On Windows, it leaves out the volumes that would push the `podman` command line past 32,767

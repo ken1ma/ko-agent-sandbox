@@ -108,7 +108,8 @@ class KoAgentFsTest extends munit.FunSuite:
       assertEquals(
         checkedKoAgentFs(checks(Some(home.toString)), "abc"),
         KoAgentFsChecked.Refused(
-          "error: ko-agent-fs-fuse self-test failed; not launching:\nself-test failed: no fusermount3",
+          "error: ko-agent-fs-fuse self-test failed; not launching:\nself-test failed: no fusermount3\n" +
+            TroubleshootingPointer,
           3,
         ),
       )
@@ -140,8 +141,15 @@ class KoAgentFsTest extends munit.FunSuite:
     val unanswered = checkedKoAgentFs(HostCommands.Run(255, Array.emptyByteArray, "ssh: connect refused"), "abc")
     assertEquals(
       unanswered,
-      KoAgentFsChecked.Refused("error: cannot determine the FUSE backend daemon's home directory", 1),
+      KoAgentFsChecked.Refused(
+        "error: cannot determine the FUSE backend daemon's home directory\nssh: connect refused\n" +
+          "Fix the error above, then launch again.",
+        1,
+      ),
     )
+    // Without an error to fix, the refusal still names a next step.
+    val silent = checkedKoAgentFs(HostCommands.Run(1, Array.emptyByteArray, ""), "abc")
+    assert(silent.toString.contains("The checks printed nothing; launch again"), silent.toString)
 
   test("the fuse.conf script adds the line once, saves the original first, and says when the line is there"):
     assume(!isWindows, "the script runs under /bin/sh")

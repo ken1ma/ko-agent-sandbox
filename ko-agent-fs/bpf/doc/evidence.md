@@ -302,7 +302,7 @@ for that reason ("One hook on WSL").
     lists in the VM before the attach ("The policy");
   - the launch cost of steps 2 and 3 on both machines, the verifier's 0.5s and 0.9s for the nine
     programs among it ("Policy on macOS", "Policy on WSL"), and a restart's cost with the pinned
-    programs ("Lifecycle", 5). The proof at every launch and the preloaded set rest on those
+    programs ("Lifecycle", 5). The proof's skip rule and the preloaded set rest on those
     figures ("Lifecycle", 3 and the preloaded set).
   - The rows that the reuse of pins, the reconcile's identities and the cleanup add, on both
     machines:

@@ -180,7 +180,10 @@ class OptionsFileTest extends munit.FunSuite:
       relative.toString,
     )
     assert(OptionsFile.pathOf(Os.Windows, Map("APPDATA" -> "config").get).isLeft)
-    assertEquals(OptionsFile.pathOf(Os.Linux, Map.empty[String, String].get), Left("error: HOME is not set"))
+    assertEquals(
+      OptionsFile.pathOf(Os.Linux, Map.empty[String, String].get),
+      Left("error: HOME is not set; set it to an absolute directory, then run the launcher again"),
+    )
 
     val workspace = Files.createDirectories(base.resolve("workspace"))
     val outside = Files.createDirectories(base.resolve("config/ko-agent-sandbox")).resolve("options")

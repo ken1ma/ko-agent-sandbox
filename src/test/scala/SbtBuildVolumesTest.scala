@@ -66,7 +66,7 @@ class SbtBuildVolumesTest extends munit.FunSuite:
       touch(root, "used/project/target/active.json")
       val planned = SbtBuildVolumes.plan(root, Vector.empty, os)
       assert(!Files.exists(root.resolve("fresh/project")))
-      val (mounts, changed) = SbtBuildVolumes.prepare(planned, os)
+      val (mounts, changed) = SbtBuildVolumes.prepare(planned, FileRules.Resolved.Empty, os)
       assertEquals(changed, Vector.empty)
       assertEquals(mounts, Vector("fresh", "used").map(mountOf(root, _)))
       assert(Files.isDirectory(root.resolve("fresh/project/target")))
@@ -89,6 +89,27 @@ class SbtBuildVolumesTest extends munit.FunSuite:
       assert(!Files.exists(root.resolve("vendor/lib/project")))
       val lifted = SbtBuildVolumes.plan(root, Vector(Line(Word.ReadOnly, "tools"), Line(Word.Writable, "keep")), os)
       assert(targets(lifted).contains(targetOf(root, "tools/x/keep")))
+
+  workspace.test("prepare skips, creating nothing, a build whose project or project/target the guard makes read-only"):
+    root =>
+      Vector("hooks/b", "hooks-extra", "shared/claude/skills/x", "shared/claude/a", "shared/claude/other/c", "kept")
+        .foreach(build => touch(root, s"$build/build.sbt"))
+      val planned = SbtBuildVolumes.plan(root, Vector.empty, os)
+      assertEquals(planned.skipped, Vector.empty)
+      val guard = FileRules.Resolved(
+        lines = Vector.empty,
+        readOnlyPaths = Vector("HOOKS"), // compared as the workspace policy folds it
+        immovablePaths = Vector("shared", "shared/claude"),
+        readOnlyUnder = Vector("shared/claude" -> "skills", "shared/claude" -> "*/project"),
+      )
+      val (mounts, changed) = SbtBuildVolumes.prepare(planned, guard, os)
+      val covered = Vector("hooks/b", "shared/claude/a", "shared/claude/skills/x")
+      assertEquals(changed.map(_._1).sorted, covered.map(root.resolve))
+      assertEquals(mounts.sorted, Vector("hooks-extra", "kept", "shared/claude/other/c").map(mountOf(root, _)).sorted)
+      covered.foreach: build =>
+        assert(!Files.exists(root.resolve(s"$build/project")), build)
+      val warning = SbtBuildVolumes.skippedWarning(changed, os).getOrElse("")
+      assert(warning.contains("the workspace policy's guard makes its project or project/target read-only"), warning)
 
   test("a rule line matches a component as the workspace policy folds it"):
     val lines = Vector(Line(Word.ReadOnly, ".vscode"))
@@ -123,7 +144,7 @@ class SbtBuildVolumesTest extends munit.FunSuite:
       Files.move(root.resolve("moved"), root.resolve("moved-away"))
       touch(root, "decoy/inner/build.sbt")
       Files.createSymbolicLink(root.resolve("moved"), root.resolve("decoy")) // an ancestor that became a symlink
-      val (mounts, changed) = SbtBuildVolumes.prepare(planned, os)
+      val (mounts, changed) = SbtBuildVolumes.prepare(planned, FileRules.Resolved.Empty, os)
       assertEquals(mounts, Vector.empty)
       assertEquals(changed.map(_._1).sorted, Vector("linked-project", "moved/inner", "removed").map(root.resolve))
       assert(!Files.exists(root.resolve("removed")))

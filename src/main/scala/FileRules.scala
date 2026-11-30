@@ -131,17 +131,38 @@ object FileRules:
   /**
    * Whether the last of `lines` that names the entry at `relative` (its components below the workspace root) or an
    * ancestor of it is a `read-only` line. A line's name matches at any depth, `*` within one component, against each
-   * component as `fold` spells it. The guard's additions, such as a hook directory or a symlink's target, are not
-   * consulted.
+   * component as `fold` spells it. The guard's additions, such as a hook directory or a symlink's target, are
+   * readOnlyByGuard's.
    */
   def readOnlyByLines(relative: Vector[String], lines: Vector[Line]): Boolean =
     val folded = relative.map(fold)
     val entries = (1 to folded.size).map(folded.take)
     def names(line: Line, entry: Vector[String]): Boolean =
       val pattern = line.name.split("/").toVector
-      entry.size >= pattern.size && entry.takeRight(pattern.size).zip(pattern).forall: (component, glob) =>
-        glob.split("\\*", -1).map(java.util.regex.Pattern.quote).mkString("(?s)", ".*", "").r.matches(component)
+      entry.size >= pattern.size && entry.takeRight(pattern.size).zip(pattern).forall(globMatches)
     lines.findLast(line => entries.exists(names(line, _))).exists(_.word == Word.ReadOnly)
+
+  /**
+   * Whether the guard's additions in `resolved` make the entry at `relative` read-only: a `read-only-path` naming it
+   * or an ancestor, or a `read-only-under` whose rest names it or an ancestor below the directory. Both are anchored
+   * at the workspace root and compared as `fold` spells each component.
+   * - The guard's lines come after every rule line, so a `writable` line lifts none of them (rulefile.rs,
+   *   `with_additions`).
+   * - The resolved text leaves out a `writable` line that lifts part of a rest, which reads stricter than the policy.
+   */
+  def readOnlyByGuard(relative: Vector[String], resolved: Resolved): Boolean =
+    val folded = relative.map(fold)
+    def components(path: String) = path.split("/").toVector.map(fold)
+    resolved.readOnlyPaths.exists(path => folded.startsWith(components(path))) ||
+      resolved.readOnlyUnder.exists: (directory, rest) =>
+        val prefix = components(directory)
+        val below = Option.when(folded.startsWith(prefix))(folded.drop(prefix.size))
+        val pattern = rest.split("/").toVector
+        below.exists(entry => entry.size >= pattern.size && entry.zip(pattern).forall(globMatches))
+
+  /** Whether a folded component matches a rule component, whose `*` matches any run within the component. */
+  private def globMatches(component: String, glob: String): Boolean =
+    glob.split("\\*", -1).map(java.util.regex.Pattern.quote).mkString("(?s)", ".*", "").r.matches(component)
 
   /**
    * A name component as the workspace policy compares it with a rule line: the code points a filesystem may ignore

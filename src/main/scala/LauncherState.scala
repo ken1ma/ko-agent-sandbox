@@ -5,7 +5,7 @@
 package agentsandbox.launcher
 
 import java.io.IOException
-import java.nio.file.{Files, Path, Paths}
+import java.nio.file.{Files, LinkOption, NoSuchFileException, Path, Paths}
 
 import AgentSandboxLauncher.*
 import HostCommands.*
@@ -226,7 +226,7 @@ object LauncherState:
     perWorkspaceStateRoots(os).foreach(root => deleteTree(root.resolve(id)))
     // The BPF backend's proof fixture for the workspace. The fixture's pins and cgroups go with the reconcile at the
     // next launch, once the containers above are gone (KoAgentBpf.reconcileScript).
-    deleteTree(KoAgentBpf.fixtureRoot(stateRoot(os), id))
+    removeProofFixture(KoAgentBpf.fixtureDir(stateRoot(os), id), deleteTree)
     // The run-on-host cache goes too. The cache is the one store that a command can poison (SECURITY.md, "Cache
     // poisoning stops at the workspace"), and a reset that kept the cache would not mean "never opened".
     // - The reset checks the root against the directory that the reset runs in, as for every deletion under the root.
@@ -266,6 +266,33 @@ object LauncherState:
           failures += 1
           System.err.println(s"record of $id: $ex")
     Reset(failures, found)
+
+  /**
+   * Removes a workspace's proof fixture directory (KoAgentBpf.fixtureDir) with `remove`, the markers first, so that a
+   * removal interrupted inside the tree leaves neither a stamp nor a passed proof for it.
+   * - A `dir` that is a symlink loses the link alone: the markers' paths would lie in the link's target.
+   */
+  private[launcher] def removeProofFixture(dir: Path, remove: Path => Unit): Unit =
+    if Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS) then
+      Vector(KoAgentBpf.ProofMarker, KoAgentBpf.FixtureStamp).foreach(name => remove(dir.resolve(name)))
+    remove(dir)
+
+  /**
+   * Removes every workspace's proof fixture under `root` (KoAgentBpf.fixturesRoot) with removeProofFixture, and answers
+   * why `root` could not be listed. An absent root holds no fixture, and a symlink at `root` is never listed.
+   */
+  private[launcher] def removeProofFixtures(root: Path, remove: Path => Unit): Option[String] =
+    if Files.isSymbolicLink(root) then
+      remove(root)
+      None
+    else
+      val listed =
+        try Right(directoryEntries(root))
+        catch
+          case _: NoSuchFileException => Right(Vector.empty)
+          case ex: IOException        => Left(s"error: cannot list the BPF proof fixtures in $root: $ex")
+      // A failed removal throws as every other removeTree step of the reset does, and is no absent root.
+      listed.map(_.foreach(removeProofFixture(_, remove))).left.toOption
 
   /** `rm -rf`, echoed only where there is something to remove, so a reset lists what the reset removed. */
   private def removeTree(dir: Path): Unit =
@@ -341,6 +368,10 @@ object LauncherState:
       .foreach(name => remove("network", name))
 
     perWorkspaceStateRoots(os).foreach(removeTree)
+    // Every workspace's BPF proof fixture, as the per-workspace reset removes one.
+    removeProofFixtures(KoAgentBpf.fixturesRoot(stateRoot(os)), removeTree).foreach: reason =>
+      failures += 1
+      System.err.println(reason)
 
     // Every workspace's FUSE mount. The step is best effort, as in the per-workspace reset.
     unmountKoAgentFs(os, koAgentFsUnmountAllScript)
@@ -463,13 +494,17 @@ object LauncherState:
           case Some(value) => (xdgVariable, Some(value))
           case None        => ("HOME", env("HOME").filter(_.nonEmpty).map(_ + "/" + homeRelative))
     configured.filter(_.nonEmpty) match
-      case None => Left(s"error: $variable is not set")
+      case None => Left(s"error: $variable is not set; set it to an absolute directory, then run the launcher again")
       case Some(value) =>
         val base =
           try Some(Paths.get(value))
           catch case _: java.nio.file.InvalidPathException => None
         base match
-          case None => Left(s"error: $variable is not a valid path: '$value'")
+          case None =>
+            Left(
+              s"error: $variable is not a valid path: '$value'; set it to an absolute directory, then run the " +
+                "launcher again",
+            )
           case Some(path) if !path.isAbsolute =>
             Left(
               s"""error: $variable is '$value', which is not an absolute path
@@ -478,6 +513,17 @@ object LauncherState:
                  |sandboxed, so it is refused rather than resolved.""".stripMargin,
             )
           case Some(path) => Right((variable, path))
+
+  /**
+   * A launch's refusal of a state root whose path holds a `:` on macOS or Linux. Each file the launch binds from the
+   * root travels in a `--volume` value (Podman.fileBind), where podman reads a `:` as a field separator. The actions
+   * that only read the root, such as --egress-log and --stats, accept it.
+   */
+  def unbindableStateRootReason(os: Os, stateRoot: String): Option[String] =
+    Option.when(os != Os.Windows && stateRoot.contains(':'))(
+      s"error: the launcher's state root $stateRoot holds a `:`, which podman reads as a --volume field separator " +
+        "in the binds of the files there; point XDG_STATE_HOME at a directory whose path has none",
+    )
 
   /**
    * Why the resolved state root may not serve this workspace, or None. The answer is a reason when the state root and

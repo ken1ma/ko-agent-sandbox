@@ -266,6 +266,8 @@ object KoAgentBpf:
    * The install, in the machine:
    * - the image's /out goes into the install directory, and the script checks the source id;
    * - the script records the installed object's tags under the running kernel ("Lifecycle", 3);
+   * - the script writes a new `install-id`, so the launch script's proof marker (launchScript) names the install that
+   *   it proved: reinstalling the same object on the same kernel writes the same `tags.txt`;
    * - the script prepares the preloaded set afresh, since the set of an earlier build fails the tag
    *   check.
    */
@@ -284,6 +286,7 @@ object KoAgentBpf:
          |fi
          |$MountPseudoFilesystems
          |sudo -n "$$dir/readback" tags policy.bpf.o "$$dir/tags.txt"
+         |cat /proc/sys/kernel/random/uuid > "$$dir/install-id"
          |sudo -n "$$dir/controller" unpin $PreloadedPinDir >/dev/null 2>&1 || true
          |sudo -n "$$dir/controller" preload $PreloadedPinDir
          |cat "$$dir/clang-version.txt" "$$dir/build-kernel.txt" "$$dir/objects.sha256\"""".stripMargin,
@@ -542,8 +545,23 @@ object KoAgentBpf:
    *   backing path, the fixture root, the rule text and the other sessions' paths travel
    *   base64-encoded.
    * - Each step prints a `step=<name>` line before it runs, so a failure names the step reached.
-   * - A mismatch in the proof ends the script with status 4 after `rm` of the fixture's stamp, so the
-   *   next launch lays the fixture out again ("Lifecycle", 3).
+   * - The fixture's tree is `fixture`, and its markers lie in the directory above it (fixtureRoot), where no rule
+   *   entry that `fixture make` lays out can take their names.
+   *   - A directory holding a `.git` holds the earlier layout, which laid the tree out in the directory itself, its
+   *     `.git` included; the script empties it first, `.git` last, so an interrupted cleanup is taken up again. The
+   *     current layout keeps `.git` inside `tree`.
+   *   - A missing tree, as an interrupted removal leaves, invalidates both markers, so the script lays the tree out
+   *     and proves it again.
+   * - A mismatch in the proof ends the script with status 4 after `rm` of the stamp FixtureStamp, so the next launch
+   *   lays the fixture out again ("Lifecycle", 3).
+   * - The proof's fixture part runs on the first launch after a boot, after `--build`, after a change of the rules or
+   *   of the hooks' settings, and after a failed proof. Otherwise the marker ProofMarker holds the passed proof's
+   *   installed tags and install id, stamp, settings and boot id, and the script prints ProofSkippedLine. A boot id
+   *   or an install id that cannot be read proves every launch; each value is read on its own, since `sh` in the
+   *   machine runs a command substitution under `set -e` and would end a joint read at its first failure.
+   *   - The script removes the marker before the attach and writes it once the proof passed or was skipped, so a
+   *     failure at any step between, the read-back's included, leaves no marker.
+   *   - The read-back runs at every launch. "Lifecycle", 3, has why and what a skipped proof leaves uncaught.
    * - The caller holds the launch lock across this script and its `podman create`. Otherwise the
    *   reconcile of another launcher, under the same lock, would take the session's record without its
    *   container for an orphan's ("Lifecycle", 7).
@@ -588,12 +606,22 @@ object KoAgentBpf:
            |  "$$dir/fixture" run "$$fixture" $proofRules $proofFlags
            |rmdir "$$cg/proof" 2>/dev/null || true""".stripMargin
     val identities = (Vector(backing) ++ gitdirSource ++ otherPaths).map(identLine)
+    // What the proof judges besides the installed tags and the stamp's rules: the hooks and the expectations they set.
+    val proofKey = s"$hookList $flags $proofFlags"
+    val proofFailedLine =
+      s"the proof fixture found a mismatch or did not run; report the lines above. ${fuseRemedy(settings)}"
     withScriptPath(
       s"""set -eu
          |dir="$$HOME/$InstallDir"
          |sess="$$dir/sessions/$session"
          |backing="$$(${printingCommand(backing)})"
          |fixture="$$(${printingCommand(fixture)})"
+         |marks="$$(dirname "$$fixture")"
+         |if [ -d "$$marks/.git" ]; then
+         |  find "$$marks" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+         |  rm -rf "$$marks/.git"
+         |fi
+         |[ -d "$$fixture" ] || rm -rf "$$marks/$FixtureStamp" "$$marks/$ProofMarker"
          |mkdir -p "$$sess" "$$fixture"
          |${stepLine("checks")}
          |case "$$("$$HOME/$KoAgentFsBinary" --version 2>/dev/null || true)" in
@@ -611,11 +639,19 @@ object KoAgentBpf:
            "--bpf-records \"$sess/records.bin\" > \"$sess/resolved\""}
          |${stepLine("fixture")}
          |stamp="$$({ echo $bpfSourceId; cat "$$sess/rules" $proofRules 2>/dev/null; } | sha256sum | cut -d' ' -f1)"
-         |if [ "$$(cat "$$fixture/.laid" 2>/dev/null || true)" != "$$stamp" ]; then
+         |if [ "$$(cat "$$marks/$FixtureStamp" 2>/dev/null || true)" != "$$stamp" ]; then
+         |  rm -rf "$$marks/$FixtureStamp"
          |  find "$$fixture" -mindepth 1 -delete
          |  "$$dir/fixture" make "$$fixture" $proofRules >/dev/null
-         |  printf %s "$$stamp" > "$$fixture/.laid"
+         |  printf %s "$$stamp" > "$$marks/$FixtureStamp"
          |fi
+         |boot="$$(cat $BootIdFile 2>/dev/null || true)"
+         |installed="$$(cat "$$dir/install-id" 2>/dev/null || true)"
+         |tags="$$(cat "$$dir/tags.txt")"
+         |proved="$$(printf '%s\\n' "$$tags" "$$installed" "$$stamp $proofKey" | sha256sum)"
+         |proved="$${proved%% *} $$boot"
+         |earlier="$$(cat "$$marks/$ProofMarker" 2>/dev/null || true)"
+         |rm -rf "$$marks/$ProofMarker"
          |${stepLine("cgroup")}
          |${attachCgroupStep(facts, session)}
          |echo "cgroup path=$$cg id=$$(stat -c %i "$$cg") parent=$parent"
@@ -631,12 +667,17 @@ object KoAgentBpf:
          |sudo -n "$$dir/readback" verify "$$cg" --tags "$$dir/tags.txt" $recordsOption --workspace "$$backing" \\
          |  --fixture "$$fixture" --volume "$$volmp" $flags $noRootFlag $hookList
          |${stepLine("proof")}
-         |proof="$$($proofStep)" || true
-         |printf '%s\\n' "$$proof" | grep -e mismatch -e '^fixture ops' || true
-         |case "$$proof" in
-         |  *" mismatches=0 "*) ;;
-         |  *) rm -f "$$fixture/.laid"; echo "the proof fixture found a mismatch or did not run" >&2; exit 4 ;;
-         |esac
+         |if [ -n "$$boot" ] && [ -n "$$installed" ] && [ "$$earlier" = "$$proved" ]; then
+         |  echo "$ProofSkippedLine"
+         |else
+         |  proof="$$($proofStep)" || true
+         |  printf '%s\\n' "$$proof" | grep -e mismatch -e '^fixture ops' || true
+         |  case "$$proof" in
+         |    *" mismatches=0 "*) ;;
+         |    *) rm -f "$$marks/$FixtureStamp"; echo "$proofFailedLine" >&2; exit 4 ;;
+         |  esac
+         |fi
+         |printf %s "$$proved" > "$$marks/$ProofMarker"
          |${stepLine("placement")}
          |placement="$$(${printingCommand(placement)})"
          |mkdir -p "$$(dirname "$$placement")"
@@ -723,6 +764,12 @@ object KoAgentBpf:
     if !initialized.ok then Left(s"could not initialize the sandbox container: ${initialized.err.trim}")
     else report.toRight("the machine reported no placement").flatMap(placementVerdict(attachCgroup, _))
 
+  /** The machine's boot id, which changes at each boot (proc(5), `/proc/sys/kernel/random/boot_id`). */
+  val BootIdFile = "/proc/sys/kernel/random/boot_id"
+
+  /** The launch script's line in place of the proof's when the marker shows a passed proof (launchScript). */
+  val ProofSkippedLine = "fixture skipped: passed on this boot for the installed tags, rules and settings"
+
   /** What the launch script established. */
   final case class Launched(
     cgroup: String,
@@ -773,7 +820,7 @@ object KoAgentBpf:
       field("preloaded", attach).contains("1"),
       attach,
       lines.find(_.startsWith("verify ")).getOrElse(""),
-      lines.find(_.startsWith("fixture ops")).getOrElse(""),
+      lines.find(line => line.startsWith("fixture ops") || line == ProofSkippedLine).getOrElse(""),
       stepMillis(output),
     )
 
@@ -782,9 +829,11 @@ object KoAgentBpf:
     val hooksAttached = field("hooks", launched.attachLine).getOrElse("?")
     val load = field("load_ms", launched.attachLine).getOrElse("?")
     val verify = field("ms", launched.verifyLine).getOrElse("?")
-    val proof = field("ms", launched.proofLine).getOrElse("?")
+    val proof =
+      if launched.proofLine == ProofSkippedLine then "proof skipped, passed earlier on this boot"
+      else s"tested in ${field("ms", launched.proofLine).getOrElse("?")}ms"
     val how = if launched.preloaded then "the program set verified ahead" else "programs verified now"
-    s"attached $hooksAttached hooks in ${load}ms from $how; read back in ${verify}ms; tested in ${proof}ms"
+    s"attached $hooksAttached hooks in ${load}ms from $how; read back in ${verify}ms; $proof"
 
   /** What each step of the launch script took in the machine. The run's `launch.log` (LaunchTimings)
     * has the script's round trip, which adds `podman machine ssh`. */
@@ -1029,10 +1078,19 @@ object KoAgentBpf:
   /** The lock every launch holds from its listing of the live sessions until its container exists. */
   def launchLockFile(stateRoot: Path): Path = stateRoot.resolve("bpf").resolve("launch.lock")
 
-  /** The proof fixture's root for a workspace, under the launcher's state root, which the machine
-    * shares ("Lifecycle", 3). */
-  def fixtureRoot(stateRoot: Path, workspaceId: String): Path =
-    stateRoot.resolve("bpf").resolve("proof").resolve(workspaceId)
+  /** The directory of a workspace's proof fixture, under the launcher's state root, which the machine
+    * shares ("Lifecycle", 3): the fixture's tree (fixtureRoot) and the launch script's markers. */
+  def fixtureDir(stateRoot: Path, workspaceId: String): Path = fixturesRoot(stateRoot).resolve(workspaceId)
+
+  /** Every workspace's fixtureDir. */
+  def fixturesRoot(stateRoot: Path): Path = stateRoot.resolve("bpf").resolve("proof")
+
+  /** The launch script's markers in fixtureDir: the stamp of the laid-out tree, and the passed proof's key. */
+  val FixtureStamp = "laid"
+  val ProofMarker = "proved"
+
+  /** The proof fixture's tree for a workspace, the root that the policy records beside the workspace's. */
+  def fixtureRoot(stateRoot: Path, workspaceId: String): Path = fixtureDir(stateRoot, workspaceId).resolve("tree")
 
   /** The note after a `podman create` that failed under the backend on Windows: on a machine that
     * podman older than 6.2.0 created, the placement below the attach cgroup needs a WSL setting

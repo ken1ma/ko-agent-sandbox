@@ -725,7 +725,11 @@ What an auditor trusts, and how each link is checked:
     map's shape and contents with the launch's records.
   - The four maps that hold the records are frozen against writes from user space.
   - Then the launcher's own process, below the attach cgroup, runs one refused operation per hook
-    and one write per rule line against a fixture under the state root.
+    and one write per rule line against a fixture under the state root. The fixture runs on the
+    first launch after a boot, after `--build`, after a change of the rules or the hook settings,
+    and after a failed run; a later launch keeps the read-back alone
+    ([architecture.md](ko-agent-fs/bpf/doc/architecture.md#lifecycle), step 3, has what that
+    leaves uncaught).
   - A difference ends the launch with nothing bound writable.
   - The container then starts only once the machine has read the cgroup of the container's
     initialized process, below the attach cgroup.

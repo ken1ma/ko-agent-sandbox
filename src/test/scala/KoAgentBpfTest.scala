@@ -167,57 +167,150 @@ class KoAgentBpfTest extends munit.FunSuite:
     assert(!script.contains("My Project") && script.contains("base64 -d"), script)
     assert(script.contains("findmnt -n -o FSTYPE -T"), script)
 
-  test("under cgroupfs a proof whose scope or join fails ends the launch script before the container's steps"):
+  /**
+   * The launch script under cgroupfs, run against stubs of the machine's programs. `run` takes the workspace setting,
+   * the rule text and the names of the stubs' failure switches, and answers the exit status and the output.
+   * - The fixture stub appends a line to `proofRuns` for each proof it runs.
+   * - `bootId` stands for the machine's BootIdFile, and `tags` for the installed tags.
+   */
+  private final class LaunchScriptRig(dir: java.nio.file.Path):
+    val home: java.nio.file.Path = dir.resolve("home")
+    val install: java.nio.file.Path = Files.createDirectories(home.resolve(InstallDir))
+    val proofRuns: java.nio.file.Path = dir.resolve("proof-runs")
+    val bootId: java.nio.file.Path = dir.resolve("boot_id")
+    val tags: java.nio.file.Path = install.resolve("tags.txt")
+    val installId: java.nio.file.Path = install.resolve("install-id")
+    /** The workspace's fixture directory (fixtureDir), whose `tree` the script gets. */
+    val fixtureDir: java.nio.file.Path = dir.resolve("proof").resolve("app-0123456789ab")
+    private val bin = Files.createDirectories(dir.resolve("bin"))
+
+    private def stub(file: java.nio.file.Path, body: String): Unit =
+      Files.writeString(file, s"#!/bin/sh\n$body\n")
+      file.toFile.setExecutable(true)
+
+    Files.writeString(install.resolve("source-id"), "bpf-id")
+    Files.writeString(bootId, "boot-1\n")
+    Files.writeString(tags, "kernel=k tag=t1\n")
+    Files.writeString(installId, "install-1\n")
+    stub(home.resolve(KoAgentFs.KoAgentFsBinary), "case $1 in --version) echo 'ko-agent-fs source fs-id' ;; esac")
+    stub(install.resolve("controller"), "[ \"$1\" = attach ] && echo 'attach preloaded=0 hooks=8 load_ms=1'; true")
+    stub(install.resolve("readback"),
+      "[ \"$1\" = verify ] && { [ -n \"$STUB_VERIFY_FAILS\" ] && exit 3; echo 'verify ok=1'; }; true")
+    // The proof's two ways to fail on WSL: the user manager's scope, and the move into the leaf.
+    stub(install.resolve("fixture"),
+      s"""case $$1 in
+        |  join) [ -n "$$STUB_JOIN_FAILS" ] && { echo 'join: Permission denied' >&2; exit 2; }; shift 2; exec "$$@" ;;
+        |  make) mkdir -p "$$2/proved/settings" "$$2/laid" ;;
+        |  run) echo run >> "$proofRuns"
+        |    if [ -n "$$STUB_MISMATCH" ]; then echo 'fixture ops=68 mismatches=1 share_answered=0 ms=1.0'
+        |    else echo 'fixture ops=68 mismatches=0 share_answered=0 ms=1.0'; fi ;;
+        |esac""".stripMargin)
+    stub(bin.resolve("systemd-run"),
+      """[ -n "$STUB_SCOPE_FAILS" ] && { echo 'Failed to start transient scope unit' >&2; exit 1; }
+        |while [ "$1" != -q ]; do shift; done; shift; exec "$@"""".stripMargin)
+    stub(bin.resolve("sudo"), "[ \"$1\" = -n ] && shift\nexec \"$@\"")
+    stub(bin.resolve("podman"),
+      "case \"$1 $2\" in 'volume inspect') echo /vol ;; inspect*) echo 'initialized 1' ;; esac")
+    stub(bin.resolve("stat"), "echo 1")
+    if HostCommands.findOnPath("sha256sum", Os.Linux).isEmpty then
+      stub(bin.resolve("sha256sum"), "exec shasum -a 256")
+
+    def proofCount: Int = if Files.exists(proofRuns) then Files.readAllLines(proofRuns).size else 0
+
+    def run(
+      workspace: String = "live,bpf", rules: String = "", failures: Vector[String] = Vector.empty,
+    ): (Int, String) =
+      val script = launchScript(
+        "s1", settings(workspace), parseFacts("manager=cgroupfs\nuid=1000"), dir.toString,
+        fixtureDir.resolve("tree").toString, dir.resolve("placement").toString, rules, "vol", None, Vector.empty,
+        "fs-id", "bpf-id", Os.Windows,
+      ).linesIterator.drop(1).mkString("\n")
+        .replace("/sys/fs/cgroup", dir.resolve("cgroup").toString).replace(BootIdFile, bootId.toString)
+      val builder = ProcessBuilder("/bin/sh", "-c", script).redirectErrorStream(true)
+      builder.environment().put("HOME", home.toString)
+      builder.environment().put("PATH", s"$bin:${System.getenv("PATH")}")
+      failures.foreach(name => builder.environment().put(name, "1"))
+      val process = builder.start()
+      val output = String(process.getInputStream.readAllBytes())
+      (process.waitFor(), output)
+
+  private def withLaunchScriptRig(body: LaunchScriptRig => Unit): Unit =
     assume(!System.getProperty("os.name").toLowerCase.contains("win"), "the stubs are /bin/sh scripts")
     val dir = Files.createTempDirectory("launch-script").toRealPath()
-    try
-      val bin = Files.createDirectories(dir.resolve("bin"))
-      val home = dir.resolve("home")
-      val install = Files.createDirectories(home.resolve(InstallDir))
-      def stub(file: java.nio.file.Path, body: String): Unit =
-        Files.writeString(file, s"#!/bin/sh\n$body\n")
-        file.toFile.setExecutable(true)
-      Files.writeString(install.resolve("source-id"), "bpf-id")
-      stub(home.resolve(KoAgentFs.KoAgentFsBinary), "case $1 in --version) echo 'ko-agent-fs source fs-id' ;; esac")
-      stub(install.resolve("controller"), "[ \"$1\" = attach ] && echo 'attach preloaded=0 hooks=8 load_ms=1'; true")
-      stub(install.resolve("readback"), "[ \"$1\" = verify ] && echo 'verify ok=1'; true")
-      // The proof's two ways to fail on WSL: the user manager's scope, and the move into the leaf.
-      stub(install.resolve("fixture"),
-        """case $1 in
-          |  join) [ -n "$STUB_JOIN_FAILS" ] && { echo 'join: Permission denied' >&2; exit 2; }; shift 2; exec "$@" ;;
-          |  run) echo 'fixture ops=68 mismatches=0 share_answered=0 ms=1.0' ;;
-          |esac""".stripMargin)
-      stub(bin.resolve("systemd-run"),
-        """[ -n "$STUB_SCOPE_FAILS" ] && { echo 'Failed to start transient scope unit' >&2; exit 1; }
-          |while [ "$1" != -q ]; do shift; done; shift; exec "$@"""".stripMargin)
-      stub(bin.resolve("sudo"), "[ \"$1\" = -n ] && shift\nexec \"$@\"")
-      stub(bin.resolve("podman"),
-        "case \"$1 $2\" in 'volume inspect') echo /vol ;; inspect*) echo 'initialized 1' ;; esac")
-      stub(bin.resolve("stat"), "echo 1")
-      if HostCommands.findOnPath("sha256sum", Os.Linux).isEmpty then
-        stub(bin.resolve("sha256sum"), "exec shasum -a 256")
-      val cgroupRoot = dir.resolve("cgroup").toString
-      val script = launchScript(
-        "s1", settings("live,bpf"), parseFacts("manager=cgroupfs\nuid=1000"), dir.toString,
-        dir.resolve("proof").toString, dir.resolve("placement").toString, "", "vol", None, Vector.empty, "fs-id",
-        "bpf-id", Os.Windows,
-      ).linesIterator.drop(1).mkString("\n").replace("/sys/fs/cgroup", cgroupRoot)
-      def ran(failure: Option[String]): (Int, String) =
-        val builder = ProcessBuilder("/bin/sh", "-c", script).redirectErrorStream(true)
-        builder.environment().put("HOME", home.toString)
-        builder.environment().put("PATH", s"$bin:${System.getenv("PATH")}")
-        failure.foreach(name => builder.environment().put(name, "1"))
-        val process = builder.start()
-        val output = String(process.getInputStream.readAllBytes())
-        (process.waitFor(), output)
-      val (passed, passedOutput) = ran(None)
+    try body(LaunchScriptRig(dir))
+    finally FileHelper.deleteRecursively(dir)
+
+  test("under cgroupfs a proof whose scope or join fails ends the launch script before the container's steps"):
+    withLaunchScriptRig: rig =>
+      val (passed, passedOutput) = rig.run()
       assertEquals(passed, 0, passedOutput)
       assert(passedOutput.contains("step=done"), passedOutput)
+      // A boot id the script cannot read proves every launch, so the passed run above leaves no skip behind.
+      Files.delete(rig.bootId)
       for failure <- Vector("STUB_SCOPE_FAILS", "STUB_JOIN_FAILS") do
-        val (status, output) = ran(Some(failure))
+        val (status, output) = rig.run(failures = Vector(failure))
         assertEquals(status, 4, s"$failure:\n$output")
         assert(output.contains("step=proof") && !output.contains("step=placement"), s"$failure:\n$output")
-    finally FileHelper.deleteRecursively(dir)
+
+  test("the proof runs after a boot, a build, a rule or setting change and a failed proof, and is skipped otherwise"):
+    withLaunchScriptRig: rig =>
+      // The earlier layout laid the tree out in the fixture directory itself, rule entries named `tree` and
+      // `proved` included; the first launch empties it.
+      Vector(".git", "tree/entry", "proved/entry")
+        .foreach(entry => Files.createDirectories(rig.fixtureDir.resolve(entry)))
+      def proved(expected: Int, workspace: String = "live,bpf", rules: String = "")(using munit.Location): String =
+        val (status, output) = rig.run(workspace, rules)
+        assertEquals(status, 0, output)
+        assert(output.contains("step=done"), output)
+        assertEquals(rig.proofCount, expected, output)
+        output
+      proved(1)
+      Vector(".git", "tree/entry", "proved/entry")
+        .foreach(entry => assert(!Files.exists(rig.fixtureDir.resolve(entry)), entry))
+      val skipped = proved(1)
+      assert(skipped.linesIterator.contains(ProofSkippedLine), skipped)
+      assertEquals(parseLaunched(skipped).map(_.proofLine), Right(ProofSkippedLine))
+      proved(2, rules = "read-only .vscode\n")
+      proved(2, rules = "read-only .vscode\n")
+      proved(3, workspace = "live,bpf,unix-socket")
+      proved(4)
+      Files.writeString(rig.bootId, "boot-2\n")
+      proved(5)
+      Files.writeString(rig.tags, "kernel=k tag=t2\n") // what --build installs
+      proved(6)
+      proved(6)
+      Files.writeString(rig.installId, "install-2\n") // a --build that installs the same object again
+      proved(7)
+      proved(7)
+      Files.writeString(rig.bootId, "boot-3\n")
+      val (failed, output) = rig.run(failures = Vector("STUB_MISMATCH"))
+      assertEquals(failed, 4, output)
+      assertEquals(rig.proofCount, 8)
+      proved(9)
+      // A failed read-back after a passed proof leaves no marker, so the next launch proves again.
+      val (unverified, verifyOutput) = rig.run(failures = Vector("STUB_VERIFY_FAILS"))
+      assertNotEquals(unverified, 0, verifyOutput)
+      assertEquals(rig.proofCount, 9)
+      proved(10)
+      proved(10)
+      // A marker in another form, as an interrupted cleanup of the earlier layout can leave, is removed.
+      Files.delete(rig.fixtureDir.resolve(ProofMarker))
+      Files.createDirectories(rig.fixtureDir.resolve(ProofMarker).resolve("entry"))
+      proved(11)
+      proved(11)
+      // A tree that a reset removed before its markers is laid out and proved again.
+      FileHelper.deleteRecursively(rig.fixtureDir.resolve("tree"))
+      proved(12)
+      proved(12)
+      // An install from before install-id: every launch proves, a rule change included.
+      Files.delete(rig.installId)
+      proved(13)
+      proved(14, rules = "read-only .idea\n")
+      proved(15)
+      Files.writeString(rig.installId, "install-3\n")
+      Files.delete(rig.bootId)
+      proved(16)
+      proved(17)
 
   test("the attach cgroup is a slice under systemd and a directory under the user's delegated subtree under cgroupfs"):
     val systemd = parseFacts("manager=systemd\nuid=501")
@@ -279,7 +372,8 @@ class KoAgentBpfTest extends munit.FunSuite:
     assert(script.contains("--no-root"), script)
     assert(!script.contains("--bpf-records"), "a no-root policy needs no records")
     // On Windows the share is NTFS, so both the attach and the read-back refuse the short-name form.
-    assertEquals(script.linesIterator.count(_.contains("--flags short-names,unix-socket")), 2, script)
+    val flagged = script.linesIterator.filter(_.contains("--flags short-names,unix-socket")).toVector
+    assertEquals(flagged.count(line => line.contains("--bind-source") || line.contains("--fixture")), 2, script)
     assert(script.contains("run \"$fixture\" \"$sess/proof-rules\" --unix-socket --no-root"), script)
     assertEquals(policyFlags(settings("live,bpf"), Os.Mac), "")
     assertEquals(policyFlags(settings("live,bpf"), Os.Windows), "--flags short-names")
@@ -324,6 +418,10 @@ class KoAgentBpfTest extends munit.FunSuite:
     assertEquals(
       stepsLogLine(launched),
       "attached 8 hooks in 0.9ms from the program set verified ahead; read back in 14.2ms; tested in 40.3ms",
+    )
+    assert(
+      stepsLogLine(launched.copy(proofLine = ProofSkippedLine))
+        .endsWith("; proof skipped, passed earlier on this boot"),
     )
     assertEquals(
       machineStepsLogLine(launched),
@@ -667,9 +765,8 @@ class KoAgentBpfTest extends munit.FunSuite:
 
   test("the proof fixture, the placement report and the launch lock lie under the state root the machine shares"):
     val root = Files.createTempDirectory("ko-agent-bpf-test")
-    assertEquals(
-      fixtureRoot(root, "app-0123456789ab"), root.resolve("bpf").resolve("proof").resolve("app-0123456789ab"),
-    )
+    assertEquals(fixtureDir(root, "app-0123456789ab"), root.resolve("bpf").resolve("proof").resolve("app-0123456789ab"))
+    assertEquals(fixtureRoot(root, "app-0123456789ab"), fixtureDir(root, "app-0123456789ab").resolve("tree"))
     assertEquals(placementFile(root, "s1"), root.resolve("bpf").resolve("placement").resolve("s1"))
     assertEquals(launchLockFile(root), root.resolve("bpf").resolve("launch.lock"))
 

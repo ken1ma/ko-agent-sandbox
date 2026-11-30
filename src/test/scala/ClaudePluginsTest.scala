@@ -113,7 +113,16 @@ class ClaudePluginsTest extends munit.FunSuite:
     assertEquals(RunOnHostPrereqs.writtenCacheDirectories(root.resolve("fresh")), Right(Vector.empty))
     val blocked = Files.createDirectories(root.resolve("blocked"))
     Files.writeString(RunOnHostPrereqs.runOnHostCachesOf(blocked), "")
-    assert(RunOnHostPrereqs.writtenCacheDirectories(blocked).swap.exists(_.contains("cannot be listed")))
+    val listing = RunOnHostPrereqs.writtenCacheDirectories(blocked)
+    assert(listing.swap.exists(_.endsWith("are not a directory; remove what is in their place")), listing)
+
+  test("a cache that is a dangling link leaves the caches unknown, and the refusal says to repair or remove it"):
+    assume(!System.getProperty("os.name").toLowerCase.contains("win"), "creating a symlink on Windows needs rights")
+    val cacheRoot = Files.createTempDirectory("claude-plugins").toRealPath()
+    val workspaceCaches = Files.createDirectories(RunOnHostPrereqs.runOnHostCachesOf(cacheRoot).resolve("p1"))
+    Files.createSymbolicLink(workspaceCaches.resolve("ivy-home"), cacheRoot.resolve("gone"))
+    val dangling = RunOnHostPrereqs.writtenCacheDirectories(cacheRoot)
+    assert(dangling.swap.exists(_.endsWith("repair or remove it")), dangling)
 
   test("a cache tree this user cannot list leaves the caches unknown"):
     assume(FileSystems.getDefault.supportedFileAttributeViews.contains("posix"), "no POSIX permissions here")
@@ -126,6 +135,7 @@ class ClaudePluginsTest extends munit.FunSuite:
       assume(!Files.isReadable(tree), "this user reads the directory whatever its mode")
       val unlisted = RunOnHostPrereqs.writtenCacheDirectories(cacheRoot)
       assert(unlisted.swap.exists(_.contains("cannot be listed")), unlisted)
+      assert(unlisted.swap.exists(_.endsWith("make that directory readable")), unlisted)
     finally Files.setPosixFilePermissions(tree, listable)
 
   test("a plugin holding a symlink, a hard-linked file or a pipe, and one the container cannot read, are refused"):

@@ -514,7 +514,7 @@ object Launcher:
         val flagOption = if flags.isEmpty then "" else s"--flags ${flags.mkString(",")}"
         val hooks = (if session.unixSocket then Hooks9 else Hooks8).mkString(" ")
         val sess = s"$dir/sessions/${session.container}"
-        val fixture = quoted(seen(stateDir / "bpf" / "proof" / session.id))
+        val fixture = quoted(seen(stateDir / "bpf" / "proof" / session.id / "tree"))
         vm(sh(
           s"cg=$$(sed -n 's/^cgroup=\\([^ ]*\\).*/\\1/p' $sess/cgroup)",
           s"volmp=$$(podman volume inspect --format '{{.Mountpoint}}' $volume)",

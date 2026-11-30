@@ -4,7 +4,7 @@
 
 package agentsandbox.launcher
 
-import java.nio.file.{Files, Path, Paths}
+import java.nio.file.{Files, LinkOption, Path, Paths}
 import scala.jdk.CollectionConverters.*
 
 import java.time.ZoneId
@@ -57,6 +57,14 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       JdkTrust.jdkPreparationCreateCommand("podman", "image", "egress-proxy", 3128, Vector("sh")),
     )
 
+
+  test("the unlisted run-on-host caches refuse the option the launch gave, a plugin or a cache overlay"):
+    val reason = "the run-on-host caches /c cannot be listed: denied; make that directory readable"
+    val plugin = unlistedCachesRefusal(ClaudePlugins.OptionName, "plugin", reason)
+    val overlay = unlistedCachesRefusal(CacheOverlay.OptionName, "cache", reason)
+    assert(plugin.startsWith("error: --claude-plugin-dir: no plugin can"), plugin)
+    assert(overlay.startsWith("error: --cache-overlay: no cache can"), overlay)
+    assert(overlay.endsWith("make that directory readable, then launch again"), overlay)
   test("requirePodman settles the reads started beside podman info, and starts them again once the machine runs"):
     // A probe JVM (RequirePodmanProbe), because podman resolves once per JVM from PATH and prints its `using:` line
     // once. The fake's `info` fails until `machine start` has run, as a stopped machine's does; PATH holds only the
@@ -2681,6 +2689,48 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     val twice = workspaceIdOperands("--reset", List("a-0123456789ab", "b-0123456789ab", "a-0123456789ab"))
     assert(twice.left.exists(_.contains("names a-0123456789ab twice")), twice.toString)
 
+  test("a reset removes a proof fixture's markers before its tree, so an interruption leaves no passed proof"):
+    val dir = Files.createDirectories(Files.createTempDirectory("fixture").resolve("app-0123456789ab"))
+    Vector(KoAgentBpf.ProofMarker, KoAgentBpf.FixtureStamp).foreach(name => Files.writeString(dir.resolve(name), "x"))
+    Files.createDirectories(dir.resolve("tree/.git"))
+    val removed = Vector.newBuilder[Path]
+    removeProofFixture(dir, path => { removed += path; FileHelper.deleteRecursively(path) })
+    assertEquals(removed.result(), Vector(KoAgentBpf.ProofMarker, KoAgentBpf.FixtureStamp).map(dir.resolve) :+ dir)
+    assert(!Files.exists(dir))
+    FileHelper.deleteRecursively(dir.getParent)
+
+  test("a reset removes no proof marker through a symlinked fixture or fixtures root, and reports an unlisted root"):
+    assume(!System.getProperty("os.name").toLowerCase.contains("win"), "creating a symlink on Windows needs rights")
+    val base = Files.createTempDirectory("fixtures").toRealPath()
+    try
+      val target = Files.createDirectories(base.resolve("elsewhere"))
+      val markers = Vector(KoAgentBpf.ProofMarker, KoAgentBpf.FixtureStamp)
+      markers.foreach(name => Files.writeString(target.resolve(name), "x"))
+      val fixtures = Files.createDirectories(base.resolve("proof"))
+      Files.createSymbolicLink(fixtures.resolve("app-0123456789ab"), target)
+      assertEquals(removeProofFixtures(fixtures, FileHelper.deleteRecursively), None)
+      assert(!Files.exists(fixtures.resolve("app-0123456789ab"), LinkOption.NOFOLLOW_LINKS))
+      val linkedRoot = Files.createSymbolicLink(base.resolve("linked-proof"), base.resolve("elsewhere"))
+      assertEquals(removeProofFixtures(linkedRoot, FileHelper.deleteRecursively), None)
+      assert(!Files.exists(linkedRoot, LinkOption.NOFOLLOW_LINKS))
+      markers.foreach(name => assert(Files.exists(target.resolve(name)), name))
+      assertEquals(removeProofFixtures(base.resolve("absent"), FileHelper.deleteRecursively), None)
+      val file = Files.writeString(base.resolve("a-file"), "")
+      assert(removeProofFixtures(file, FileHelper.deleteRecursively).exists(_.contains("cannot list")))
+      // A removal that fails is the reset's failure, not an absent root that answers nothing.
+      Files.createDirectories(fixtures.resolve("b-0123456789ab"))
+      val failing = intercept[java.nio.file.NoSuchFileException]:
+        removeProofFixtures(fixtures, path => throw java.nio.file.NoSuchFileException(path.toString))
+      assert(failing.getMessage.contains("b-0123456789ab"), failing.getMessage)
+    finally FileHelper.deleteRecursively(base)
+
+  test("a launch refuses a state root holding a `:` on macOS and Linux, where podman would split its file binds"):
+    for os <- Seq(HostCommands.Os.Mac, HostCommands.Os.Linux) do
+      val refusal = unbindableStateRootReason(os, "/Users/me/a:b/ko-agent-sandbox")
+      assert(refusal.exists(_.contains("point XDG_STATE_HOME at a directory whose path has none")), refusal.toString)
+      assertEquals(unbindableStateRootReason(os, "/Users/me/.local/state/ko-agent-sandbox"), None)
+    assertEquals(unbindableStateRootReason(HostCommands.Os.Windows, "C:\\Users\\me\\AppData\\Local"), None)
+
   test("the state root is absolute, canonical and outside the workspace; an empty variable is unset"):
     // A relative root is refused rather than resolved, on every platform spelling.
     assert(stateRootOf(HostCommands.Os.Linux, Map("XDG_STATE_HOME" -> "relative/state").get).isLeft)
@@ -2690,12 +2740,12 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     // An empty variable counts as unset: the result is the default, or the refusal that nothing is set.
     assertEquals(
       stateRootOf(HostCommands.Os.Linux, Map("HOME" -> "").get),
-      Left("error: HOME is not set"),
+      Left("error: HOME is not set; set it to an absolute directory, then run the launcher again"),
       "never /.local/state",
     )
     assertEquals(
       stateRootOf(HostCommands.Os.Windows, Map("LOCALAPPDATA" -> "").get),
-      Left("error: LOCALAPPDATA is not set"),
+      Left("error: LOCALAPPDATA is not set; set it to an absolute directory, then run the launcher again"),
     )
 
     val base = Files.createTempDirectory("state-root").toRealPath()

@@ -265,7 +265,11 @@ object ClipboardRelay:
           row.length == 2 && row(0) == me.pid.toString
             && me.parent.map[Boolean](parent => row(1) == parent.pid.toString).orElse(row(1).forall(_.isDigit))
         if own then Right(ps)
-        else Left(s"error: $option needs a ps answering `ps -A -o pid=,ppid=`, which $ps did not")
+        else
+          Left(
+            s"error: $option needs a ps answering `ps -A -o pid=,ppid=`, which $ps did not; put procps's or the " +
+              "system's ps ahead of it on PATH",
+          )
 
   // The registered "PNG" format comes first, as stored, and a bitmap is encoded as PNG otherwise. Windows synthesizes
   // no bitmap from "PNG", so a copy through CopyPng, or from a browser, would otherwise read as no image.

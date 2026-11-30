@@ -24,10 +24,10 @@ object SbtBuildVolumes:
   val WindowsCommandLineLimit = 32767
 
   /**
-   * The builds found before the start prompt: `targets` are the `project/target` directories to give a volume, which
-   * may not exist yet, and `skipped` are the builds that get none, each with the reason.
+   * The builds found before the start prompt under `workspaceRoot`: `targets` are the `project/target` directories to
+   * give a volume, which may not exist yet, and `skipped` are the builds that get none, each with the reason.
    */
-  final case class Planned(targets: Vector[Target], skipped: Vector[(Path, String)])
+  final case class Planned(workspaceRoot: Path, targets: Vector[Target], skipped: Vector[(Path, String)])
 
   /** A `project/target` directory to give a volume, and the real paths of its build directory and of the workspace
     * root when `plan` read them. */
@@ -69,8 +69,7 @@ object SbtBuildVolumes:
    *   and mount the volume over whatever it names;
    * - when the last of `ruleLines` that names its `project`, its `project/target` or an ancestor is `read-only`, so
    *   that the launch neither creates a directory there nor hides what is there. The guard's own additions, a hook
-   *   directory or a listed symlink's target, are not consulted yet (doc/TODO.md, "The guard's read-only paths in the
-   *   sbt build volumes"): they hold hooks and agent configuration rather than builds.
+   *   directory or a listed symlink's target, are known only later (prepare).
    * mountPathOf refuses a `:`, which a `--volume` value cannot carry.
    */
   def plan(workspaceRoot: Path, ruleLines: Vector[FileRules.Line], os: Os): Planned =
@@ -79,11 +78,11 @@ object SbtBuildVolumes:
       val project = root.resolve("project")
       val target = project.resolve("target")
       def skip(reason: String) = Right((root, reason))
-      def components(path: Path) = workspaceRoot.relativize(path).iterator.asScala.map(_.toString).toVector
       if Vector(project, target).exists(path => Files.exists(path, LinkOption.NOFOLLOW_LINKS) && !plainDirectory(path))
       then skip("its project or project/target is not a plain directory")
-      else if Vector(project, target).exists(path => FileRules.readOnlyByLines(components(path), ruleLines)) then
-        skip("a read-only file rule covers its project or project/target")
+      else if Vector(project, target)
+          .exists(path => FileRules.readOnlyByLines(components(workspaceRoot, path), ruleLines))
+      then skip("a read-only file rule covers its project or project/target")
       else if SandboxWorkspace.mountPathOf(os, target).isLeft then skip("its path holds a `:`")
       else
         try
@@ -93,12 +92,16 @@ object SbtBuildVolumes:
             Left(Target(target, realRoot, realWorkspace))
           else skip("its real path is not the path the walk found")
         catch case ex: IOException => skip(s"reading the build directory failed: ${ex.getMessage}")
-    Planned(targets, skipped)
+    Planned(workspaceRoot, targets, skipped)
 
   /**
    * After the start prompt, creates each target's missing `project` and `project/target` on the host, as sbt does at
    * its first run, so that the mount point exists before podman mounts the volume there. Returns the container paths
-   * to mount at, and the builds that changed since `plan` read them.
+   * to mount at, and the builds that changed since `plan` read them or that `guard` covers.
+   * - `guard` holds the workspace policy's guard's additions where the launch has them before `podman create`: the
+   *   BPF backend's launch script resolves them. A build whose `project` or `project/target` they make read-only is
+   *   skipped before anything is created, as plan skips one under a read-only rule line. The FUSE backend resolves
+   *   them at its mount, after the create, so its launches pass none.
    * - A build directory that no longer holds a build, or whose real path changed or lies outside the workspace, as
    *   when an ancestor became a symlink, is skipped and nothing is created in it.
    * - Each directory is created alone, which never follows a symlink at its own name, and is read again afterwards.
@@ -107,14 +110,17 @@ object SbtBuildVolumes:
    *   build volumes' host creation, relative to the checked directories"). The creation then lands wherever the
    *   changed path leads, and the mount stays inside the container.
    */
-  def prepare(planned: Planned, os: Os): (Vector[String], Vector[(Path, String)]) =
+  def prepare(planned: Planned, guard: FileRules.Resolved, os: Os): (Vector[String], Vector[(Path, String)]) =
+    val workspaceRoot = planned.workspaceRoot
     planned.targets.partitionMap: planned =>
       val target = planned.target
       val project = target.getParent
       val root = project.getParent
       def changed(reason: String) = Right((root, reason))
       try
-        if !holdsBuild(root) || root.toRealPath() != planned.realRoot
+        if Vector(project, target).exists(path => FileRules.readOnlyByGuard(components(workspaceRoot, path), guard))
+        then changed("the workspace policy's guard makes its project or project/target read-only")
+        else if !holdsBuild(root) || root.toRealPath() != planned.realRoot
           || !planned.realRoot.startsWith(planned.realWorkspace) then
           changed("it no longer holds a build at the path the launch found")
         else
@@ -161,6 +167,10 @@ object SbtBuildVolumes:
       val heading = "sbt in the session shares project/target with the host in these builds, so a host sbt may then " +
         "need `sbt shutdownall` (doc/limitations.md, \"sbt in a build made during a session\"):"
       (heading +: lines).mkString("\n")
+
+  /** The components of `path` below `workspaceRoot`, as the file rules name an entry. */
+  private def components(workspaceRoot: Path, path: Path): Vector[String] =
+    workspaceRoot.relativize(path).iterator.asScala.map(_.toString).toVector
 
   private def holdsBuild(dir: Path): Boolean =
     regularFile(dir.resolve("build.sbt")) || regularFile(dir.resolve("project").resolve("build.properties"))

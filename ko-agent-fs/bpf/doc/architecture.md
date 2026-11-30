@@ -819,11 +819,22 @@ session:
      another build, loaded the wrong records, or whose program uses another map. They do not catch
      a defect the program shares with the fixture's expectations; the policy suite's corpus is for
      that, and `--self-test` runs it on the user's kernel (`BpfSelfTest.scala`).
-   - The proof runs at every launch, by the user's decision of 2026-10-26. The controller keeps the
-     two parts separable for the skip rule `../../../doc/TODO.md` plans ("The proof fixture skipped
-     on an unchanged launch"), since every launch pays the proof: on WSL, 344 to 438ms in the
-     lifecycle suite's fixture and 258 to 367ms in the launcher suite's ("Lifecycle on WSL",
-     "Launcher on WSL").
+   - The read-back runs at every launch. The fixture runs on the first launch after a boot, after
+     `--build`, after a change of the rules or of the settings that choose the hooks, and after a
+     failed proof (`KoAgentBpf.launchScript`).
+     - Why: the fixture costs 344 to 438ms on WSL in the lifecycle suite's fixture and 258 to
+       367ms in the launcher suite's ("Lifecycle on WSL", "Launcher on WSL"). The user,
+       2026-10-26: 0.4s on Windows matters.
+     - The marker `proved`, beside the fixture's tree, holds the passed proof's installed tags and
+       install id, rules, records, hook settings and boot id. `--build` writes a new install id.
+     - The launch script removes the marker before the attach, skips the fixture while every value
+       matches, and writes the marker once the fixture passed or was skipped. A failure at any step
+       between, the read-back's included, leaves no marker.
+     - A machine whose boot id cannot be read runs the fixture at every launch.
+     - A skipped fixture leaves uncaught a defect that none of those values signals, such as a
+       controller bug that depends on the session's cgroup or on whether the launch took the
+       preloaded set. The read-back still proves the attached set, the tags, the records and the
+       frozen maps.
 4. Create and start the container. Its scope, or its directory under cgroupfs, lands below the
    proven cgroup.
    - `podman init` makes the container first, and the start waits for the machine to confirm the

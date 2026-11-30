@@ -101,7 +101,9 @@ pub fn resolve(
 ) -> Result<Additions, Refusal> {
     let root = backing_root.canonicalize().map_err(|err| Refusal {
         reason: format!("cannot canonicalize the backing directory {backing_root:?}: {err}"),
-        remedy: "The workspace policy will not serve a tree it cannot resolve.".to_string(),
+        remedy: "The workspace policy will not serve a tree it cannot resolve. Make the reported \
+                 path readable on the host, then relaunch."
+            .to_string(),
     })?;
 
     let mut workspace = Workspace::open(root, host_view.to_vec(), rules.clone())?;
@@ -181,7 +183,10 @@ impl Workspace {
         if depth > 32 {
             return Err(Refusal {
                 reason: format!("{dir:?} nests submodule namespaces deeper than 32 levels"),
-                remedy: "The guard will not classify a tree it cannot finish mapping.".to_string(),
+                remedy: "The guard will not classify a tree it cannot finish mapping. Keep this \
+                         checkout, whose submodule gitdirs may hold the only copy of their commits; \
+                         make a checkout whose submodules nest less deeply, then relaunch from it."
+                    .to_string(),
             });
         }
         let entries = match fs::read_dir(dir) {
@@ -195,7 +200,8 @@ impl Workspace {
             Err(err) => {
                 return Err(Refusal {
                     reason: format!("cannot enumerate the submodule gitdirs under {dir:?}: {err}"),
-                    remedy: "The guard classifies paths by these roots and will not guess at them."
+                    remedy: "The guard classifies paths by these roots and will not guess at \
+                             them. Make the reported path readable on the host, then relaunch."
                         .to_string(),
                 });
             }
@@ -204,18 +210,21 @@ impl Workspace {
         for entry in entries {
             let entry = entry.map_err(|err| Refusal {
                 reason: format!("cannot enumerate the submodule gitdirs under {dir:?}: {err}"),
-                remedy: "The guard classifies paths by these roots and will not guess at them."
+                remedy: "The guard classifies paths by these roots and will not guess at them. \
+                         Make the reported path readable on the host, then relaunch."
                     .to_string(),
             })?;
             let file_type = entry.file_type().map_err(|err| Refusal {
                 reason: format!("cannot read {:?}: {err}", entry.path()),
-                remedy: "The guard classifies paths by these roots and will not guess at them."
+                remedy: "The guard classifies paths by these roots and will not guess at them. \
+                         Make the reported path readable on the host, then relaunch."
                     .to_string(),
             })?;
             if file_type.is_symlink() {
                 return Err(Refusal {
                     reason: format!("{:?} is a symlink", entry.path()),
-                    remedy: "The guard will not map submodule gitdirs through a symlink."
+                    remedy: "The guard will not map submodule gitdirs through a symlink. Replace \
+                             the symlink with the directory it names, then relaunch."
                         .to_string(),
                 });
             }
@@ -232,7 +241,7 @@ impl Workspace {
                     return Err(Refusal {
                         reason: format!("cannot read {head:?}: {err}"),
                         remedy: "The guard classifies paths by these roots and will not guess at \
-                                 them."
+                                 them. Make the reported path readable on the host, then relaunch."
                             .to_string(),
                     });
                 }
@@ -280,7 +289,8 @@ impl Workspace {
                     return Err(Refusal {
                         reason: format!("cannot read {entry:?}: {err}"),
                         remedy: "The guard records the guarded entries by identity and will not \
-                                 guess at them."
+                                 guess at them. Make the reported path readable on the host, then \
+                                 relaunch."
                             .to_string(),
                     });
                 }
@@ -343,7 +353,7 @@ impl Workspace {
             remedy: "Hooks, configuration and object stores reachable through a writable \
                      workspace path would be writable by the sandbox and used by your git. Move \
                      them outside it; hooks and configuration can also go under the repository's \
-                     protected .git state."
+                     protected .git state, then relaunch."
                 .to_string(),
         }
     }
@@ -357,7 +367,7 @@ impl Workspace {
             remedy: "The workspace policy runs in the podman machine and cannot tell whether the \
                      host follows that path back into the workspace. Replace the link or setting \
                      with a real file or directory, inside the workspace or under a shared \
-                     directory."
+                     directory, then relaunch."
                 .to_string(),
         }
     }
@@ -490,7 +500,7 @@ impl Workspace {
             return Err(Refusal {
                 reason: format!("{subject} resolves to the workspace root itself"),
                 remedy: "Its files would be writable by the sandbox and executed on the host. \
-                         Point it at a directory of its own."
+                         Point it at a directory of its own, then relaunch."
                     .to_string(),
             });
         }
@@ -560,7 +570,8 @@ impl Workspace {
                 return Err(Refusal {
                     reason: format!("cannot read {dotgit:?}: {err}"),
                     remedy: "The workspace policy will not serve a repository whose gitdir it \
-                             cannot locate."
+                             cannot locate. Make the reported path readable on the host, then \
+                             relaunch."
                         .to_string(),
                 });
             }
@@ -577,7 +588,8 @@ impl Workspace {
             // depend on where it points at this instant.
             return Err(Refusal {
                 reason: format!("{dotgit:?} is a symlink"),
-                remedy: "Replace it with a real directory, or a `gitdir:` pointer file."
+                remedy: "Replace it with a real directory or a `gitdir:` pointer file, then \
+                         relaunch."
                     .to_string(),
             });
         }
@@ -586,7 +598,7 @@ impl Workspace {
         let text = fs::read_to_string(&dotgit).map_err(|err| Refusal {
             reason: format!("cannot read the .git pointer file {dotgit:?}: {err}"),
             remedy: "The workspace policy will not serve a repository whose gitdir it cannot \
-                     locate."
+                     locate. Make the reported path readable on the host, then relaunch."
                 .to_string(),
         })?;
         let Some(target) = text
@@ -595,7 +607,9 @@ impl Workspace {
         else {
             return Err(Refusal {
                 reason: format!("{dotgit:?} is a file but names no gitdir"),
-                remedy: "Expected a `gitdir: <path>` pointer file.".to_string(),
+                remedy: "Give the file a `gitdir: <path>` line naming the repository's gitdir, \
+                         then relaunch."
+                    .to_string(),
             });
         };
         let named = resolve_against(&self.root, target.trim());
@@ -604,7 +618,8 @@ impl Workspace {
             None => Err(Refusal {
                 reason: format!("{dotgit:?} names a gitdir that does not exist: {named:?}"),
                 remedy: "The workspace policy will not serve a repository whose gitdir it cannot \
-                         locate."
+                         locate. Point the `.git` file's `gitdir:` line at the repository's \
+                         gitdir, then relaunch."
                     .to_string(),
             }),
             Some(gitdir) => match fs::symlink_metadata(&gitdir) {
@@ -612,13 +627,15 @@ impl Workspace {
                 Ok(_) => Err(Refusal {
                     reason: format!("{dotgit:?} names {gitdir:?}, which is not a directory"),
                     remedy: "The workspace policy will not serve a repository whose gitdir it \
-                             cannot locate."
+                             cannot locate. Point the `.git` file's `gitdir:` line at the \
+                             repository's gitdir, then relaunch."
                         .to_string(),
                 }),
                 Err(err) => Err(Refusal {
                     reason: format!("cannot read {gitdir:?}: {err}"),
                     remedy: "The workspace policy will not serve a repository whose gitdir it \
-                             cannot locate."
+                             cannot locate. Make the reported path readable on the host, then \
+                             relaunch."
                         .to_string(),
                 }),
             },
@@ -638,8 +655,9 @@ impl Workspace {
             Err(err) => {
                 return Err(Refusal {
                     reason: format!("cannot read {commondir_path:?}: {err}"),
-                    remedy: "The workspace policy will not serve a repository whose common \
-                             gitdir it cannot locate."
+                    remedy: "The workspace policy will not serve a repository whose common gitdir \
+                             it cannot locate. Make the reported path readable on the host, then \
+                             relaunch."
                         .to_string(),
                 });
             }
@@ -653,7 +671,8 @@ impl Workspace {
                     "{commondir_path:?} names a directory that does not exist: {named:?}"
                 ),
                 remedy: "The workspace policy will not serve a repository whose common gitdir it \
-                         cannot locate."
+                         cannot locate. Point the commondir file at the repository's common \
+                         gitdir, then relaunch."
                     .to_string(),
             }),
             Some(common) => match fs::symlink_metadata(&common) {
@@ -662,14 +681,16 @@ impl Workspace {
                     reason: format!(
                         "{commondir_path:?} names {common:?}, which is not a directory"
                     ),
-                    remedy: "The workspace policy will not serve a repository whose common \
-                             gitdir it cannot locate."
+                    remedy: "The workspace policy will not serve a repository whose common gitdir \
+                             it cannot locate. Point the commondir file at the repository's common \
+                             gitdir, then relaunch."
                         .to_string(),
                 }),
                 Err(err) => Err(Refusal {
                     reason: format!("cannot read {common:?}: {err}"),
-                    remedy: "The workspace policy will not serve a repository whose common \
-                             gitdir it cannot locate."
+                    remedy: "The workspace policy will not serve a repository whose common gitdir \
+                             it cannot locate. Make the reported path readable on the host, then \
+                             relaunch."
                         .to_string(),
                 }),
             },
@@ -705,7 +726,8 @@ impl Workspace {
                     return Err(Refusal {
                         reason: format!("cannot read {config_path:?}: {err}"),
                         remedy: "The workspace policy cannot tell where hooks would run from, so \
-                                 it will not serve this repository."
+                                 it will not serve this repository. Make the reported path \
+                                 readable on the host, then relaunch."
                             .to_string(),
                     });
                 }
@@ -720,8 +742,8 @@ impl Workspace {
                         "{config_path:?} is not valid UTF-8, so its values cannot be read"
                     ),
                     remedy: "The workspace policy cannot tell where hooks would run from, so it \
-                             will not serve this repository. Re-encode the file, or remove the \
-                             setting."
+                             will not serve this repository. Re-encode the file or remove the \
+                             setting, then relaunch."
                         .to_string(),
                 });
             };
@@ -731,8 +753,8 @@ impl Workspace {
                     return Err(Refusal {
                         reason: format!("{config_path:?} {what}"),
                         remedy: "The workspace policy cannot tell where hooks would run from, so \
-                                 it will not serve this repository. Set an explicit \
-                                 core.hooksPath outside the workspace, or remove it."
+                                 it will not serve this repository. Set an explicit core.hooksPath \
+                                 outside the workspace or remove it, then relaunch."
                             .to_string(),
                     });
                 }
@@ -828,10 +850,10 @@ impl Workspace {
                                     chain.end
                                 ),
                                 remedy: "The workspace policy protects objects/info/alternates, \
-                                         whose paths your git opens, by its name, and a link \
-                                         into the workspace would let the sandbox write it under \
-                                         another. Point the link outside the workspace, or \
-                                         replace it with the directory or file it names."
+                                         whose paths your git opens, by its name, and a link into \
+                                         the workspace would let the sandbox write it under \
+                                         another. Point the link outside the workspace, or replace \
+                                         it with the directory or file it names, then relaunch."
                                     .to_string(),
                             });
                         }
@@ -848,7 +870,8 @@ impl Workspace {
                     return Err(Refusal {
                         reason: format!("cannot read {path:?}: {err}"),
                         remedy: "The workspace policy will not serve a repository whose object \
-                                 store it cannot inspect."
+                                 store it cannot inspect. Make the reported path readable on the \
+                                 host, then relaunch."
                             .to_string(),
                     });
                 }
@@ -880,7 +903,8 @@ impl Workspace {
             Err(err) => {
                 return Err(Refusal {
                     reason: format!("cannot list the hook directory {resolved:?}: {err}"),
-                    remedy: "The workspace policy will not serve hooks it cannot inspect."
+                    remedy: "The workspace policy will not serve hooks it cannot inspect. Make \
+                             the reported path readable on the host, then relaunch."
                         .to_string(),
                 });
             }
@@ -889,7 +913,9 @@ impl Workspace {
         for entry in entries {
             let entry = entry.map_err(|err| Refusal {
                 reason: format!("cannot list the hook directory {resolved:?}: {err}"),
-                remedy: "The workspace policy will not serve hooks it cannot inspect.".to_string(),
+                remedy: "The workspace policy will not serve hooks it cannot inspect. Make the \
+                         reported path readable on the host, then relaunch."
+                    .to_string(),
             })?;
             let hook = resolved.join(entry.file_name());
             let subject = format!("the hook {hook:?}");
@@ -964,8 +990,8 @@ impl Workspace {
     ) -> Result<(Option<PathBuf>, bool), Refusal> {
         let metadata = fs::symlink_metadata(path).map_err(|err| Refusal {
             reason: format!("cannot read {subject}: {err}"),
-            remedy: "The workspace policy will not serve an entry it protects without \
-                     inspecting it."
+            remedy: "The workspace policy will not serve an entry it protects without inspecting \
+                     it. Make the reported path readable on the host, then relaunch."
                 .to_string(),
         })?;
         if !metadata.file_type().is_symlink() {
@@ -979,7 +1005,8 @@ impl Workspace {
                     chain.end,
                 ),
                 remedy: "The host would read workspace files under its name, which the workspace \
-                         policy cannot protect there. Point it at a directory of its own."
+                         policy cannot protect there. Point it at a directory of its own, then \
+                         relaunch."
                     .to_string(),
             });
         }
@@ -1015,7 +1042,8 @@ impl Workspace {
                 return Err(Refusal {
                     reason: format!("cannot list {dir:?}, below a listed entry: {err}"),
                     remedy: "The workspace policy will not serve an entry it protects without \
-                             inspecting it."
+                             inspecting it. Make the reported path readable on the host, then \
+                             relaunch."
                         .to_string(),
                 });
             }
@@ -1026,7 +1054,8 @@ impl Workspace {
             let entry = entry.map_err(|err| Refusal {
                 reason: format!("cannot list {dir:?}, below a listed entry: {err}"),
                 remedy: "The workspace policy will not serve an entry it protects without \
-                         inspecting it."
+                         inspecting it. Make the reported path readable on the host, then \
+                         relaunch."
                     .to_string(),
             })?;
             listed.push((entry.file_name(), entry.path()));
@@ -1051,7 +1080,8 @@ impl Workspace {
                 return Err(Refusal {
                     reason: format!("cannot read {head:?}: {err}"),
                     remedy: "The workspace policy will not serve a tree whose repository layout \
-                             it cannot decide."
+                             it cannot decide. Make the reported path readable on the host, then \
+                             relaunch."
                         .to_string(),
                 });
             }
@@ -1077,7 +1107,8 @@ impl Workspace {
                     return Err(Refusal {
                         reason: format!("cannot read {:?}: {err}", self.root.join(name)),
                         remedy: "The workspace policy will not serve a tree whose repository \
-                                 layout it cannot decide."
+                                 layout it cannot decide. Make the reported path readable on the \
+                                 host, then relaunch."
                             .to_string(),
                     });
                 }
@@ -1092,8 +1123,8 @@ impl Workspace {
                 self.root
             ),
             remedy: "Its config and hooks have workspace-root names the workspace policy must \
-                     keep writable, so it cannot be served. Launch from a worktree with a .git \
-                     entry, or move the bare repository elsewhere."
+                     keep writable, so it cannot be served. Move the bare repository elsewhere, \
+                     or use a worktree with a .git entry as the workspace, then relaunch."
                 .to_string(),
         })
     }
@@ -1341,6 +1372,33 @@ fn value_readings(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_remedy_says_what_to_do_then_relaunch() {
+        // A remedy that states only why the guard refuses leaves the user to guess the fix. The
+        // literals are read from this file, so a refusal added later is held to the same form.
+        let needle = concat!("rem", "edy:");
+        let remedies: Vec<String> = include_str!("guard.rs")
+            .split(needle)
+            .skip(1)
+            .filter_map(|rest| rest.trim_start().strip_prefix('"'))
+            .map(|literal| {
+                let end = literal
+                    .char_indices()
+                    .find(|&(at, ch)| ch == '"' && !literal[..at].ends_with('\\'))
+                    .map_or(literal.len(), |(at, _)| at);
+                let mut joined = String::new();
+                for (index, line) in literal[..end].split("\\\n").enumerate() {
+                    joined.push_str(if index == 0 { line } else { line.trim_start() });
+                }
+                joined
+            })
+            .collect();
+        assert!(remedies.len() > 30, "found {} remedies", remedies.len());
+        for remedy in &remedies {
+            assert!(remedy.contains("then relaunch"), "{remedy}");
+        }
+    }
 
     #[test]
     fn a_config_without_hooks_path_is_absent() {
@@ -1848,7 +1906,10 @@ mod tests {
         std::os::unix::fs::symlink("../hooklink", root.join(".git/hooks")).unwrap();
         std::os::unix::fs::symlink(&outside, root.join("hooklink")).unwrap();
         let additions = served_read_only(&root);
-        assert_eq!(additions.immovable, BTreeSet::from(["hooklink".to_string()]));
+        assert_eq!(
+            additions.immovable,
+            BTreeSet::from(["hooklink".to_string()])
+        );
         assert!(additions.read_only.is_empty(), "{additions:?}");
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&outside);

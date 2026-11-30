@@ -18,7 +18,7 @@ import java.io.{IOException, StringReader}
 import java.math.BigInteger
 import java.net.{URI, URISyntaxException}
 import java.nio.charset.StandardCharsets.UTF_8
-import java.nio.file.{Files, InvalidPathException, LinkOption, NoSuchFileException, Path, Paths}
+import java.nio.file.{Files, InvalidPathException, LinkOption, NoSuchFileException, NotDirectoryException, Path, Paths}
 import java.security.MessageDigest
 import java.util.{Locale, Properties}
 
@@ -291,7 +291,8 @@ object RunOnHostPrereqs:
    *     workspace's caches, because another workspace's session writes its own.
    *   - A tree not yet created has no caches.
    *   - A tree that cannot be listed, or a cache that cannot be canonicalized, gives Left. The runner grants a cache
-   *     without listing the tree, so an unreadable tree says nothing about where the caches lie.
+   *     without listing the tree, so an unreadable tree says nothing about where the caches lie. Each Left ends with
+   *     what the user does about that failure.
    */
   def writtenCacheDirectories(cacheRoot: Path): Either[String, Vector[Path]] =
     val tree = runOnHostCachesOf(cacheRoot)
@@ -299,11 +300,17 @@ object RunOnHostPrereqs:
       try Right(FileHelper.directoryEntries(tree).filter(Files.isDirectory(_)))
       catch
         case _: NoSuchFileException => Right(Vector.empty)
-        case ex: IOException        => Left(s"the run-on-host caches $tree cannot be listed: ${ex.getMessage}")
+        case _: NotDirectoryException =>
+          Left(s"the run-on-host caches $tree are not a directory; remove what is in their place")
+        case ex: IOException =>
+          Left(s"the run-on-host caches $tree cannot be listed: ${ex.getMessage}; make that directory readable")
     workspaces.flatMap: dirs =>
       dirs.flatMap(workspace => cacheDirectoriesOf(cacheRoot, workspace.getFileName.toString))
         .foldLeft[Either[String, Vector[Path]]](Right(Vector.empty)): (found, dir) =>
-          found.flatMap(caches => FileHelper.canonicalizedFuturePath(dir).map(caches :+ _))
+          found.flatMap: caches =>
+            FileHelper.canonicalizedFuturePath(dir)
+              .left.map(reason => s"the run-on-host cache $dir has no real path: $reason; repair or remove it")
+              .map(caches :+ _)
         .map(_.distinct)
 
   /**
@@ -1303,7 +1310,8 @@ object RunOnHostPrereqs:
     directories.find(Files.isSymbolicLink)
       .map: link =>
         s"error: ${shown(link)} must not be a symlink\n" +
-          "Refusing to read this workspace's boundary configuration through one."
+          "Refusing to read this workspace's boundary configuration through one.\n" +
+          "Replace the symlink with the directory or file it names, then launch again."
       .orElse(directories.find(path => Files.exists(path, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(path))
         .map: file =>
           s"error: ${shown(file)} must be a directory\n" +

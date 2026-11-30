@@ -37,7 +37,10 @@ object SandboxWorkspace:
     try canonicalWorkspaceRoot(Paths.get("").toAbsolutePath.toRealPath(), os)
     catch
       case ex: IOException =>
-        fail(s"error: cannot resolve the current directory to a real path\n$ex")
+        fail(
+          s"error: cannot resolve the current directory to a real path\n$ex\n" +
+            "cd into an existing directory that your user can read, then launch again.",
+        )
 
   /**
    * Gives each directory one spelling. macOS exposes the data volume at / and at
@@ -247,10 +250,11 @@ object SandboxWorkspace:
     val resolved = parsed.collect { case (_, _, Right(result)) => result }
 
     if configured.nonEmpty && resolved.isEmpty then
-      val problem = parsed.collectFirst { case (_, _, Left(problem)) => problem }.get
+      val (name, problem) = parsed.collectFirst { case (name, _, Left(problem)) => (name, problem) }.get
       Left(
         s"""error: $problem
-           |Cannot determine which directories are safe to mount as a workspace.""".stripMargin,
+           |Cannot determine which directories are safe to mount as a workspace.
+           |Set $name to your home directory, an absolute path, then launch again.""".stripMargin,
       )
     else
       val unsetWarnings =
@@ -831,7 +835,8 @@ object SandboxWorkspace:
   def boundaryDirRefusal(boundaryDir: Path): Option[String] =
     def symlinkRefusal(path: Path): String =
       s"error: ${shown(path.toString)} must not be a symlink\n" +
-        "Refusing to read this workspace's boundary configuration through one."
+        "Refusing to read this workspace's boundary configuration through one.\n" +
+        "Replace the symlink with the directory or file it names, then launch again."
 
     val linkedEntry = BoundaryDirEntries.toVector.sorted.map(boundaryDir.resolve).find(Files.isSymbolicLink)
     if Files.isSymbolicLink(boundaryDir) then Some(symlinkRefusal(boundaryDir))
@@ -901,7 +906,8 @@ object SandboxWorkspace:
     val kind = dir.getFileName.toString
     def symlinkRefusal(path: Path): String =
       s"error: ${shown(path.toString)} must not be a symlink\n" +
-        s"Refusing to read this workspace's $kind rules through one."
+        s"Refusing to read this workspace's $kind rules through one.\n" +
+        "Replace the symlink with the directory or file it names, then launch again."
 
     if Files.isSymbolicLink(dir) then Some(symlinkRefusal(dir))
     else if !Files.exists(dir) then None
