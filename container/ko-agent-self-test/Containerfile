@@ -15,10 +15,10 @@
 ARG RUST_VERSION
 FROM docker.io/library/rust:${RUST_VERSION}-slim-trixie AS build
 
-# musl-tools supplies musl-gcc, which the musl target needs to link.
+# musl-tools supplies musl-gcc, which the musl target needs to link. jq reads Cargo's JSON messages below.
 RUN set -eux; \
     apt-get update; \
-    apt-get install -y --no-install-recommends musl-tools; \
+    apt-get install -y --no-install-recommends musl-tools jq; \
     rm -rf /var/lib/apt/lists/*
 
 RUN set -eux; rustup target add "$(uname -m)-unknown-linux-musl"
@@ -34,13 +34,15 @@ ENV KO_AGENT_FS_SOURCE_ID=${KO_AGENT_FS_SOURCE_ID}
 # The build uses the shipping triple, for the reason ko-agent-fs/Containerfile builds with it: a glibc build cannot
 # show the static-musl link constraint that fuse/src/fs.rs records at its rename.
 #
-# - The RUN writes the artifacts in the layout that each tests/binary.rs resolves by, reproduced rather than
-#   flattened: <dir>/deps/<test> beside <dir>/ko-agent-fs and <dir>/ko-agent-fs-fuse.
-# - `--message-format=json` names each executable. Guessing at hash-suffixed filenames would silently miss a test
-#   target added later.
+# - The RUN installs the test executables in /suite/tests, and the binaries and examples in /suite, which
+#   KO_AGENT_FS_BIN_DIR below names to each tests/binary.rs.
+# - `--message-format=json` names each executable, and its `profile.test` field tells a test from a binary or an
+#   example. Cargo writes test executables into its build directory, whose layout Cargo calls internal and subject to
+#   change (https://doc.rust-lang.org/cargo/reference/build-cache.html), so the RUN does not match their paths.
+#   Guessing at hash-suffixed filenames would silently miss a test target added later.
 # - Each test executable is installed as <package>:<kind>:<target>, the name ko-agent-fs-suite reports it by. Cargo's
 #   own names drop the package and the kind, so the two packages' tests/binary.rs, and a package's lib and bin unit
-#   tests, would look alike. The count check catches a JSON line the parse misses.
+#   tests, would look alike.
 # - A cache mount is not a layer, so the RUN lifts the artifacts out of the mount.
 # - The mounts are the ones that ko-agent-fs/Containerfile's build step uses, and that file says what the locks and
 #   expire-build-cache.sh are for.
@@ -52,23 +54,22 @@ RUN --mount=type=cache,target=/build/target \
     flock 9; \
     sh expire-build-cache.sh /build/target /usr/local/cargo/registry; \
     triple="$(uname -m)-unknown-linux-musl"; \
-    mkdir -p /suite/deps; \
+    mkdir -p /suite/tests; \
     cargo test --locked --no-run --target "${triple}" --message-format=json > /tmp/artifacts.json; \
-    package_field='"package_id":"[^#"]*#\([^@"]*\)@[^"]*"'; \
-    target_field='"target":{"kind":\["\([^"]*\)"\][^}]*"name":"\([^"]*\)"'; \
-    executable_field='"executable":"\([^"]*\)"'; \
-    sed -n "s/.*${package_field}.*${target_field}.*${executable_field}.*/\\1 \\2 \\3 \\4/p" \
-        /tmp/artifacts.json > /tmp/executables; \
-    test "$(grep -c '"executable":"' /tmp/artifacts.json)" -eq "$(wc -l < /tmp/executables)"; \
-    while read -r package kind target artifact; do \
-        case "${artifact}" in \
-            */deps/*) install -m 0755 "${artifact}" "/suite/deps/${package}:${kind}:${target}" ;; \
-            *) install -m 0755 "${artifact}" /suite/ ;; \
+    jq -r 'select(.reason == "compiler-artifact" and .executable != null) \
+        | [(.package_id as $id | $id | capture("#(?<name>[^@]+)@").name \
+                // ("no package name in \($id)\n" | halt_error(5))), \
+            .target.kind[0], .target.name, .profile.test, .executable] \
+        | join(" ")' /tmp/artifacts.json > /tmp/executables; \
+    while read -r package kind target test artifact; do \
+        case "${test}" in \
+            true) install -m 0755 "${artifact}" "/suite/tests/${package}:${kind}:${target}" ;; \
+            false) install -m 0755 "${artifact}" /suite/ ;; \
         esac; \
     done < /tmp/executables; \
     test -x /suite/ko-agent-fs; \
     test -x /suite/ko-agent-fs-fuse; \
-    test -n "$(ls /suite/deps)"
+    test -n "$(ls /suite/tests)"
 
 # The BPF classifier's host build, which policy/tests/bpf_equivalence.rs runs. It compiles here, where a C compiler
 # and the sources are. KO_AGENT_FS_POLICY_HOST below names it to the test, since the test's own build looks for the
@@ -111,6 +112,7 @@ COPY --from=build /suite /opt/ko-agent-fs-suite
 COPY ko-agent-self-test/ko-agent-fs-suite /usr/local/bin/ko-agent-fs-suite
 RUN chmod 0755 /usr/local/bin/ko-agent-fs-suite
 ENV KO_AGENT_FS_POLICY_HOST=/opt/ko-agent-fs-suite/policy-host
+ENV KO_AGENT_FS_BIN_DIR=/opt/ko-agent-fs-suite
 
 USER nonroot
 ENTRYPOINT ["/usr/local/bin/ko-agent-fs-suite"]

@@ -542,22 +542,6 @@ on Windows, podman 6.2.0).
   run, which the sweep removes like the run's networks, and check that podman still copies the
   image's home into it.
 
-## Rust 1.100 for ko-agent-fs: Cargo's build directory layout
-
-`ko-agent-fs/Containerfile` pins Rust 1.99.1, because Cargo 1.100 moves test executables from
-`target/<profile>/deps/` to `target/<profile>/build/<package>/<hash>/out/` (cargo #17354), and
-offers no setting that keeps the earlier layout. Bins and examples stay at their final paths.
-
-- [ ] Stop relying on where Cargo puts test executables, then move the pin to Rust 1.100.
-  - Both `tests/binary.rs` files find the binary at the test executable's `../../`. Under Cargo
-    1.100.1, all 11 of their tests that run by default fail with `NotFound`. One candidate: use
-    `env!("CARGO_BIN_EXE_<name>")` when that path exists, else the self-test's
-    `<dir>/deps/<test>` layout.
-  - `container/ko-agent-self-test/Containerfile` sorts the executables into `/suite/deps` by
-    matching `*/deps/*` in their paths. Under Cargo 1.100 no path matches, so `/suite/deps`
-    stays empty and the RUN's `test -n` check fails. Cargo's JSON `profile.test` field would
-    select the test executables instead.
-
 ## Image sets
 
 - [ ] Implement `plan-image-sets.md`, so that a branch's jar builds, tests and launches its

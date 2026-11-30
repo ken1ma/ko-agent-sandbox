@@ -6,17 +6,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// The binary under test. `env!("CARGO_BIN_EXE_...")` fixes an absolute path at *compile* time.
-/// This project compiles in the hardened sandbox (at its host path) but runs tests elsewhere, such
-/// as the self-test image's `/suite`. So the path is found relative to the running test executable
-/// (`target/debug/deps/<test>` → `target/debug/ko-agent-fs`), which works wherever the tree is.
+/// The binary under test: the one in `KO_AGENT_FS_BIN_DIR`, else the one Cargo built with this
+/// test. `env!("CARGO_BIN_EXE_ko-agent-fs")` is an absolute path fixed at compile time, so the
+/// self-test image, which runs the tests away from where they compiled, names the directory instead
+/// (`container/ko-agent-self-test/Containerfile`). An empty value counts as unset, because joining
+/// it would leave a bare name, which `Command` looks up on `PATH`.
 fn binary() -> PathBuf {
-    let test_exe = std::env::current_exe().expect("current test executable");
-    test_exe
-        .parent()
-        .and_then(Path::parent)
-        .expect("test executable outside a target directory")
-        .join("ko-agent-fs")
+    match std::env::var_os("KO_AGENT_FS_BIN_DIR").filter(|dir| !dir.is_empty()) {
+        Some(dir) => Path::new(&dir).join("ko-agent-fs"),
+        None => PathBuf::from(env!("CARGO_BIN_EXE_ko-agent-fs")),
+    }
 }
 
 fn scratch(name: &str) -> PathBuf {

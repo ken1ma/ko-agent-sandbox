@@ -31,7 +31,7 @@ passed=0
 failed=0
 rows=1
 out=$(mktemp)
-for binary in "$suite"/deps/*; do
+for binary in "$suite"/tests/*; do
     # The image names each binary <package>:<kind>:<target> (Containerfile).
     name=$(printf %s "${binary##*/}" | tr : ' ')
     echo "== $name"
