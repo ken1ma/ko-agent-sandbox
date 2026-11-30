@@ -18,8 +18,8 @@ fn answer(lines: &[(String, String)], path: &str) -> String {
     let context = rule_context_of_path(&rules, &components).expect("an ordinary path");
     if context.read_only(&rules) {
         "read-only"
-    } else if context.pinned() {
-        "pinned"
+    } else if context.immovable() {
+        "immovable"
     } else {
         "free"
     }

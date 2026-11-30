@@ -525,7 +525,7 @@ impl KoAgentFs {
         }
     }
 
-    /// `op` is also how the policy tells `mkdir`, the one way a pinned name may be created, by a
+    /// `op` is also how the policy tells `mkdir`, the one way an immovable name may be created, by a
     /// file rule or in a gitdir.
     fn allow_create(&self, parent: u64, name: &OsStr, op: &str) -> Result<(), Errno> {
         let is_mkdir = op == "mkdir";
@@ -1209,9 +1209,10 @@ fn entry_kind(
 //   setattr (chmod/chown/truncate) the target inode's classification
 //   open (write intent)            classification; write() then uses the already-authorized handle
 //
-// Each check covers the file rules too, at the same targets: a read-only name refuses every one, a
-// pinned name refuses its rename, its unlink and every creation but `mkdir`; `rename` and `link` also refuse
-// moving a directory or symlink out of a writable region, and `symlink` a target into one.
+// Each check covers the file rules too, at the same targets: a read-only name refuses every one, an
+// immovable name refuses its rename, its unlink and every creation but `mkdir`; `rename` and `link`
+// also refuse moving a directory or symlink out of a writable region, and `symlink` a target into
+// one.
 //
 // So no mutation skips the policy: unimplemented ops fail, and every implemented op is checked on
 // *all* of its targets. Reads (lookup/getattr/read/readdir/readlink) are never checked. This shows

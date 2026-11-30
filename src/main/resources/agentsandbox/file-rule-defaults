@@ -78,7 +78,7 @@ read-only .mise
 read-only .tool-versions                # its templates can run commands
 read-only .miserc.toml                  # which configuration files load
 read-only .miserc.*.toml
-read-only miserc.toml                   # .config/miserc.toml, without pinning every .config
+read-only miserc.toml                   # .config/miserc.toml, without making every .config immovable
 
 # Git LFS: the server a checkout downloads from and a push uploads to.
 read-only .lfsconfig

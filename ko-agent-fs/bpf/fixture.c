@@ -144,7 +144,7 @@ static void child_rule_context(const struct rule_line *lines, __u32 count, struc
 {
 	__u8 next[RULE_LINES] = {};
 	__s32 deciding = ctx->deciding;
-	__u32 pinned = 0;
+	__u32 immovable = 0;
 
 	for (__u32 line = 0; line < count; line++) {
 		const struct rule_line *rule = &lines[line];
@@ -157,8 +157,8 @@ static void child_rule_context(const struct rule_line *lines, __u32 count, struc
 			if ((k == 0 || ((was >> k) & 1)) && glob_matches(rule->comp[k], folded))
 				reached |= 1u << (k + 1);
 		if (reached & (1u << rule->ncomp)) {
-			if (rule->word == WORD_PINNED)
-				pinned = 1;
+			if (rule->word == WORD_IMMOVABLE)
+				immovable = 1;
 			else if ((__s32)line > deciding)
 				deciding = line;
 			reached &= ~(1u << rule->ncomp);
@@ -166,11 +166,11 @@ static void child_rule_context(const struct rule_line *lines, __u32 count, struc
 		next[line] = reached;
 	}
 	for (__u32 line = 0; line < count; line++)
-		if (next[line] && lines[line].word != WORD_PINNED && (__s32)line <= deciding)
+		if (next[line] && lines[line].word != WORD_IMMOVABLE && (__s32)line <= deciding)
 			next[line] = 0;
 	memcpy(ctx->partial, next, sizeof(next));
 	ctx->deciding = deciding;
-	ctx->pinned_path = pinned;
+	ctx->immovable_path = immovable;
 }
 
 // The lines of a records file the guard wrote (`ko-agent-fs --resolve --bpf-records`), told apart
@@ -240,8 +240,8 @@ static void read_rules(const char *path, struct rules *rules)
 			rule->word = WORD_READ_ONLY;
 		else if (!strcmp(word, "writable"))
 			rule->word = WORD_WRITABLE;
-		else if (!strcmp(word, "pinned-path"))
-			rule->word = WORD_PINNED;
+		else if (!strcmp(word, "immovable-path"))
+			rule->word = WORD_IMMOVABLE;
 		else
 			die("%s: unknown word %s", path, word);
 		rule->anchored = anchored;
@@ -257,8 +257,8 @@ static void read_rules(const char *path, struct rules *rules)
 			struct alias_context *ctx;
 			char spelled[1024];
 
-			if (rule->word != WORD_PINNED || !anchored)
-				die("%s: alias= belongs to an anchored pinned-path line", path);
+			if (rule->word != WORD_IMMOVABLE || !anchored)
+				die("%s: alias= belongs to an anchored immovable-path line", path);
 			if (rules->alias_count >= ALIASES)
 				die("%s: more than %d aliases", path, ALIASES);
 			ctx = &rules->aliases[rules->alias_count];
@@ -330,8 +330,8 @@ static int cmd_records(int argc, char **argv)
 	for (__u32 a = 0; a < rules.alias_count; a++) {
 		const char *separator = "";
 
-		printf("alias index=%u deciding=%d pinned_path=%u partial_lines=", a + 1, rules.aliases[a].deciding,
-		       rules.aliases[a].pinned_path);
+		printf("alias index=%u deciding=%d immovable_path=%u partial_lines=", a + 1, rules.aliases[a].deciding,
+		       rules.aliases[a].immovable_path);
 		for (__u32 line = 0; line < rules.count; line++)
 			if (rules.aliases[a].partial[line]) {
 				printf("%s%u", separator, line);
@@ -814,10 +814,10 @@ static int cmd_run(const char *rules_path, bool unix_socket, bool no_root)
 		__u8 word;
 
 		concrete_path(&rules.lines[i], path, sizeof(path));
-		if (rules.lines[i].word == WORD_PINNED) {
+		if (rules.lines[i].word == WORD_IMMOVABLE) {
 			format_or_die(target, sizeof(target), "%s.moved", path);
 			rc = rename(at(path), at(target));
-			record("rename-pinned", path, "EPERM", result(rc));
+			record("rename-immovable", path, "EPERM", result(rc));
 			continue;
 		}
 		if (has_entry_below(&rules, &names, i, path)) {

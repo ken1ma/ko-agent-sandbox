@@ -62,7 +62,7 @@ pub fn rule_line(word: &str, name: &str) -> RuleLine {
         "read-only" => (RuleWord::ReadOnly, false),
         "writable" => (RuleWord::Writable, false),
         "read-only-path" => (RuleWord::ReadOnly, true),
-        "pinned-path" => (RuleWord::Pinned, true),
+        "immovable-path" => (RuleWord::Immovable, true),
         other => panic!("not a resolved word: {other}"),
     };
     RuleLine {

@@ -19,7 +19,7 @@
 //! read-only .vscode
 //! writable node_modules
 //! read-only-path .husky/_
-//! pinned-path tools
+//! immovable-path tools
 //! read-only-under shared/claude settings.json
 //! ```
 //!
@@ -67,11 +67,11 @@ impl RuleFile {
         aliases: &[(String, RuleContext)],
     ) -> (FileRules, String) {
         let mut lines = self.rules.lines().to_vec();
-        let (mut read_only, mut pinned, mut under) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut read_only, mut immovable, mut under) = (Vec::new(), Vec::new(), Vec::new());
         for (word, path) in additions {
             lines.push(anchored_line(*word, path));
             match word {
-                RuleWord::Pinned => pinned.push(format!("pinned-path {path}")),
+                RuleWord::Immovable => immovable.push(format!("immovable-path {path}")),
                 RuleWord::ReadOnly => read_only.push(format!("read-only-path {path}")),
                 RuleWord::Writable => unreachable!("the guard adds no writable path"),
             }
@@ -89,7 +89,7 @@ impl RuleFile {
         }
         read_only.sort();
         read_only.dedup();
-        let text: Vec<String> = [self.rule_text.clone(), read_only, pinned, under].concat();
+        let text: Vec<String> = [self.rule_text.clone(), read_only, immovable, under].concat();
         let mut rendered = text.join("\n");
         if !rendered.is_empty() {
             rendered.push('\n');
@@ -212,18 +212,18 @@ mod tests {
         let (rules, text) = file.with_additions(
             &[
                 (RuleWord::ReadOnly, ".husky/_".to_string()),
-                (RuleWord::Pinned, "Tools".to_string()),
+                (RuleWord::Immovable, "Tools".to_string()),
             ],
             &[],
         );
         assert_eq!(
             text,
             "read-only .vscode\nwritable node_modules\nread-only *.code-workspace\n\
-             read-only-path .husky/_\npinned-path Tools\n",
+             read-only-path .husky/_\nimmovable-path Tools\n",
         );
         let last = &rules.lines()[4];
         assert!(last.anchored);
-        assert_eq!(last.word, RuleWord::Pinned);
+        assert_eq!(last.word, RuleWord::Immovable);
         // Matched folded, echoed as spelled: the profile names the path the host has.
         assert_eq!(last.components, vec![b"tools".to_vec()]);
     }
@@ -234,12 +234,12 @@ mod tests {
         let components: [&[u8]; 1] = [b".claude"];
         let claude = crate::policy::rule_context_of_path(&file.rules, &components).unwrap();
         let (rules, text) = file.with_additions(
-            &[(RuleWord::Pinned, "Shared/claude".to_string())],
+            &[(RuleWord::Immovable, "Shared/claude".to_string())],
             &[("Shared/claude".to_string(), claude)],
         );
         assert_eq!(
             text,
-            "read-only .claude/settings.json\nread-only .claude/skills\npinned-path Shared/claude\n\
+            "read-only .claude/settings.json\nread-only .claude/skills\nimmovable-path Shared/claude\n\
              read-only-under Shared/claude settings.json\nread-only-under Shared/claude skills\n",
         );
         let components: [&[u8]; 4] = [b"shared", b"claude", b"skills", b"new.md"];

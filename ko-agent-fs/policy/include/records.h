@@ -7,7 +7,7 @@
 #define KO_AGENT_FS_RECORDS_H
 
 #define RECORDS_MAGIC "KOFSBPF1"
-#define RECORDS_LAYOUT 0x863db990u
+#define RECORDS_LAYOUT 0xa15b03b2u
 
 #define RULE_LINES 128
 #define RULE_COMPS 7      /* bit k of a partial byte: the line's first k components matched */
@@ -20,7 +20,7 @@
 enum rule_word {
 	WORD_READ_ONLY = 1,
 	WORD_WRITABLE = 2,
-	WORD_PINNED = 3,
+	WORD_IMMOVABLE = 3,
 };
 
 enum root_kind {
@@ -45,7 +45,7 @@ struct records_header {
 };
 
 /* One resolved rule line, folded by the guard. `alias` names the alias context (1-based) the line's
- * end activates, for an anchored pinned-path line at the end of a symlink the guard followed; 0 is
+ * end activates, for an anchored immovable-path line at the end of a symlink the guard followed; 0 is
  * none. */
 struct rule_line {
 	__u8 word;
@@ -55,12 +55,12 @@ struct rule_line {
 	char comp[RULE_COMPS][COMP_BYTES];
 };
 
-/* The rule context of the symlink whose end a pinned-path line names: what every entry below that
+/* The rule context of the symlink whose end an immovable-path line names: what every entry below that
  * end also stands as (policy.rs, FileRules::push_alias). `deciding` is -1 for none. */
 struct alias_context {
 	__u8 partial[RULE_LINES];
 	__s32 deciding;
-	__u32 pinned_path;
+	__u32 immovable_path;
 };
 
 /* A guarded object by workspace-relative path, empty for the root itself; the controller records

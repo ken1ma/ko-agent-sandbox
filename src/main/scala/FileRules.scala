@@ -28,20 +28,21 @@ object FileRules:
    * What the resolved set holds beyond the rule lines: the paths that the workspace policy's guard found,
    * relative to the workspace root and spelled as the host spells them.
    * - `readOnlyPaths` are directories and files served read-only as a whole.
-   * - `pinnedPaths` are components pinned against rename, replacement and removal.
+   * - `immovablePaths` are components the session cannot rename or unlink, and can create only by `mkdir`
+   *   (doc/file-rules.md, "What is read-only"). The host command's profile also refuses their `mkdir` and `rmdir`.
    * - `readOnlyUnder` holds `(directory, rest)` pairs. The directory is one that a symlink makes an
    *   interior component of a `read-only` line, and the line's rest is the pattern below it.
    */
   case class Resolved(
       lines: Vector[Line],
       readOnlyPaths: Vector[String],
-      pinnedPaths: Vector[String],
+      immovablePaths: Vector[String],
       readOnlyUnder: Vector[(String, String)] = Vector.empty,
   ):
     /** The resolved text: the form the FUSE backend's mount writes back and `--resolve` prints. */
     def text: String =
       (lines.map(_.text) ++ readOnlyPaths.map(path => s"read-only-path $path") ++
-        pinnedPaths.map(path => s"pinned-path $path") ++
+        immovablePaths.map(path => s"immovable-path $path") ++
         readOnlyUnder.map((path, rest) => s"read-only-under $path $rest")).map(_ + "\n").mkString
 
   object Resolved:
@@ -191,7 +192,7 @@ object FileRules:
         case Vector("read-only", name)             => named(name, ResolvedEntry.Rule(Line(Word.ReadOnly, name)), line)
         case Vector("writable", name)              => named(name, ResolvedEntry.Rule(Line(Word.Writable, name)), line)
         case Vector("read-only-path", path)        => Right(ResolvedEntry.ReadOnlyPath(path))
-        case Vector("pinned-path", path)           => Right(ResolvedEntry.PinnedPath(path))
+        case Vector("immovable-path", path)           => Right(ResolvedEntry.ImmovablePath(path))
         case Vector("read-only-under", path, rest) => named(rest, ResolvedEntry.ReadOnlyUnder(path, rest), line)
         case _                                     => Left(line)
     parsed.collectFirst { case Left(line) => line } match
@@ -206,7 +207,7 @@ object FileRules:
           Resolved(
             entries.collect { case ResolvedEntry.Rule(line) => line },
             entries.collect { case ResolvedEntry.ReadOnlyPath(path) => path },
-            entries.collect { case ResolvedEntry.PinnedPath(path) => path },
+            entries.collect { case ResolvedEntry.ImmovablePath(path) => path },
             entries.collect { case ResolvedEntry.ReadOnlyUnder(path, rest) => (path, rest) },
           ),
         )
@@ -214,7 +215,7 @@ object FileRules:
   private enum ResolvedEntry:
     case Rule(line: Line)
     case ReadOnlyPath(path: String)
-    case PinnedPath(path: String)
+    case ImmovablePath(path: String)
     case ReadOnlyUnder(path: String, rest: String)
 
   /** The line the mount script prints before the resolved set. */

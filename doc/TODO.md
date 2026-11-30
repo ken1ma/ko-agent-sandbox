@@ -241,8 +241,14 @@ shell: `ko-sandbox-run-on-host` traps four signals and runs a startup watchdog, 
 The suites whose sources changed since their evidence was measured. One rerun of a suite clears
 its item (`../ko-agent-fs/bpf/doc/evidence.md` has the procedure).
 
-- [ ] Rerun the Launcher suite on macOS, and rewrite "Launcher on macOS" from the rerun. The code of
-  `KoAgentBpf.scala` differs from the sources of that section's evidence of 2026-11-09.
+- [ ] Rerun the policy suite on macOS and on WSL, and rewrite "Policy on macOS" and "Policy on WSL"
+  from the reruns.
+- [ ] Rerun the lifecycle suite on macOS and on WSL, and rewrite "Lifecycle on macOS" and
+  "Lifecycle on WSL" from the reruns.
+- [ ] Rerun the benchmark suite on macOS and on WSL, and rewrite "Benchmark on macOS" and
+  "Benchmark on WSL" from the reruns.
+- [ ] Rerun the launcher suite on macOS and on WSL, and rewrite "Launcher on macOS" and
+  "Launcher on WSL" from the reruns.
 
 ## The BPF backend's later versions
 
@@ -473,53 +479,6 @@ built.
     in `createUnderLaunchLock`, before `podman create`, so `SbtBuildVolumes.prepare` can move there
     and consult them.
   - The FUSE backend resolves those entries at its mount, after the create, and keeps the gap.
-
-## One term for the file rules' pinned names, in documents, comments and identifiers
-
-The workspace policy calls a name pinned when a listed name passes through it, as `.claude` for
-`.claude/settings.json` does, when the guard traversed it, or when it is a gitdir's `objects` or
-`objects/info`. The policy refuses to rename or unlink a pinned name, and refuses to create anything
-at it except an empty directory by `mkdir`. It allows `rmdir` of that directory, and each entry
-inside follows its own rules (`RuleContext::pinned` and `authorize_rule_create` in
-`../ko-agent-fs/policy/src/policy.rs`). "Pin" is this project's own word for this, and readers meet
-it undefined:
-
-- `file-rules.md`, "The rule file", says "`*` pins every entry it matches". The same document's
-  opening list describes the behavior without the word.
-- `../ko-agent-fs/fuse/doc/troubleshooting.md` sends a reader of `pinned-file-rule-component` to
-  `file-rules.md`, which never defines it.
-- The BPF backend also uses "pin" in the kernel's sense, a file in the BPF filesystem
-  (`../ko-agent-fs/bpf/doc/architecture.md`, "Lifecycle"), and `policy.bpf.c` uses both senses.
-
-- [ ] Choose the term with the user. Facts the choice must fit:
-  - The name may hold a symlink as well as a directory: the guard traverses symlinks, and
-    `.claude -> shared/claude` makes the symlink a component of a listed name.
-  - "Protected" already has another meaning: `Protected` in
-    `../ko-agent-fs/policy/doc/git-metadata.md` and the `protected-*` refusal reasons mean that
-    the session cannot modify the entry at all. A pinned directory stays writable inside.
-  - Candidates so far: "fixed name", "held name", or plain wording such as "a name that a listed
-    name passes through".
-- [ ] Rename the term in documents, comments and identifiers in one change. The identifiers include:
-  - the resolved rules' `pinned-path` word;
-  - `RuleWord::Pinned`, `RuleContext::pinned` and `is_pinned_within_gitdir`;
-  - the refusal reasons `pinned-file-rule-component` and `pinned-git-component`;
-  - the BPF program's `R_RULE_PINNED`, `R_GIT_PINNED` and record fields;
-  - `FileRules`, `SeatbeltProfile` and `BpfCorpus` on the Scala side.
-
-  `rg -i 'pinned[-_ ]?(path|file-rule|git|component)|is_pinned|R_\w*PINNED|\.pinned\(\)'`
-  lists the code. The change alters every BPF suite's sources, so each suite joins "BPF suite
-  reruns".
-- [ ] Replace each loose use of "pin" with the verb it stands for:
-  - `bpf-lsm-cgroup.md`, `the commit "Inventory" pins`: names;
-  - `../ko-agent-fs/fuse/doc/TODO.md`, "the open descriptor pins": keeps alive;
-  - `plan-executable-agent-configuration.md`, "pinned (`allowManagedHooksOnly`)" and "No
-    requirement pins `notify`": fixes through a managed setting.
-
-  Version pins stay for container images, toolchains and lock files; run-on-host says what a build
-  file names instead.
-- [ ] Consider an AGENTS.md rule that an identifier and the documents and comments that name it
-  always change together, so that an agent renames both without asking. Record the rule's reason in
-  `../agents-prompt-rationale.md`.
 
 ## Japanese names in file rules
 
@@ -1163,7 +1122,7 @@ instead, as it builds ko-review's (`ko-review/doc/design.md`, "Where the parts a
 - Once CI builds the proxy's native binary per architecture and publishes it, the image build
   fetches the binary instead, and the build stage goes.
 
-## Deferred — the sbt build volumes' host creation, pinned to the checked directories
+## Deferred — the sbt build volumes' host creation, relative to the checked directories
 
 - [ ] Create each sbt build's missing `project` and `project/target` relative to directory handles
   that `SbtBuildVolumes.prepare` checked, so that a parent changed after the check cannot redirect

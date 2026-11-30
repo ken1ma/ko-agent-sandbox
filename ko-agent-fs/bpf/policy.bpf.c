@@ -86,12 +86,12 @@ enum reason {
 	R_WALK_TORN,          // RETRY_BOUND walks each overlapped a rename
 	R_NAME_TOO_LONG,
 	R_GIT_PROTECTED,      // the object is a protected gitdir entry
-	R_GIT_PINNED,         // `objects` or `objects/info`, created by mkdir alone, never moved
+	R_GIT_IMMOVABLE,      // `objects` or `objects/info`, created by mkdir alone, never moved
 	R_GIT_NAME,           // a new `.git` name
 	R_SANDBOX_NAME,       // a new `.ko-agent-sandbox` name, or an entry below one
 	R_HEAD,               // a non-directory HEAD coming to be in a `.git` ("Directories")
 	R_RULE_READ_ONLY,
-	R_RULE_PINNED,
+	R_RULE_IMMOVABLE,
 	R_REGION,             // a directory or symlink leaving a writable region or a gitdir
 	R_SOCKET,             // a socket inode coming to be beneath a recorded root
 	R_INTERNAL,           // a map lookup failed
@@ -187,12 +187,12 @@ struct position {
 	__u32 root_kind;
 	__u32 status;         // walk status
 	__u8 protected_git;   // classify() == Protected
-	__u8 pinned_git;      // `objects` or `objects/info` of a gitdir
+	__u8 immovable_git;   // `objects` or `objects/info` of a gitdir
 	__u8 target_dotgit;   // the target's own folded name is `.git`
 	__u8 target_sandbox;  // ... `.ko-agent-sandbox`
 	__u8 target_head;     // ... `head`, directly in a `.git`-named directory
 	__u8 rule_read_only;  // under any of the entry's names
-	__u8 rule_pinned;
+	__u8 rule_immovable;
 	__u8 short_name;      // an ancestry component of the NTFS short-name form, under FLAG_SHORT_NAMES
 	__u8 alias_overflow;
 	__u8 pad[3];
@@ -220,8 +220,8 @@ struct loop_state {
 	__u32 glob_have_star;
 	__u32 reached;        // rule_child: the current line's matched components
 	__s32 deciding;       // the rule state: the last line naming the entry or an ancestor, -1 for none
-	__u32 pinned_path;    // a pinned-path line names the entry
-	__u32 any_partial;    // some line is an interior match: the entry is pinned
+	__u32 immovable_path; // an immovable-path line names the entry
+	__u32 any_partial;    // some line is an interior match: the entry is immovable
 	__u32 activate;       // rule_child: the alias contexts (bit a: aliases[a]) the entry activates
 	__u32 git_kind;       // locate: the git context so far
 	__s32 rel_start;
@@ -240,13 +240,13 @@ struct loop_state {
 
 // Where an entry stands under the rules, for the main context and each live alias context
 // (policy.rs, `RuleContext`): the lines that the entry's ancestors partially matched, the line that
-// decides, and whether a pinned-path line names the entry.
+// decides, and whether an immovable-path line names the entry.
 // The partial arrays are 8-byte aligned, so that __builtin_memcpy copies them in 16 moves of 8 bytes.
 // Bit k of a partial byte: the line's first k components match this entry's ancestors.
 struct rule_state {
 	__u8 partial[RULE_LINES] __attribute__((aligned(8)));
 	__s32 deciding;
-	__u8 pinned_path;
+	__u8 immovable_path;
 	__u8 any_partial;
 	__u8 live;
 	__u8 pad;
@@ -859,7 +859,7 @@ static __always_inline __u8 rule_word(__s32 line)
 
 // Where an ordinary entry stands under the rules, computed from its parent's state and its folded
 // name, `sc->fold`. The child's state replaces the parent's in `sc->ctx[ctx_index]`. Returns the
-// alias contexts (bit a: aliases[a]) that the pinned-path lines ending here activate, or -1 for an
+// alias contexts (bit a: aliases[a]) that the immovable-path lines ending here activate, or -1 for an
 // error. `anchored_ok` is set for a child of a workspace root. It is a global function, so the
 // verifier checks it once per program, although the main context and each alias context call it at
 // every level.
@@ -880,7 +880,7 @@ __noinline int rule_child(__u64 slot, __u64 ctx_index, __u64 anchored_ok)
 	if (count > RULE_LINES)
 		count = RULE_LINES;
 	ls->deciding = st->deciding;
-	ls->pinned_path = 0;
+	ls->immovable_path = 0;
 	ls->any_partial = 0;
 	ls->activate = 0;
 	bpf_for(line, 0, RULE_LINES) {
@@ -916,8 +916,8 @@ __noinline int rule_child(__u64 slot, __u64 ctx_index, __u64 anchored_ok)
 		reached = ls->reached;
 		ncomp = rule->ncomp & 7;
 		if (reached & (1u << ncomp)) {
-			if (rule->word == WORD_PINNED) {
-				ls->pinned_path = 1;
+			if (rule->word == WORD_IMMOVABLE) {
+				ls->immovable_path = 1;
 				if (rule->alias)
 					ls->activate |= 1u << ((rule->alias - 1) & 15);
 			} else if (line > ls->deciding) {
@@ -927,8 +927,8 @@ __noinline int rule_child(__u64 slot, __u64 ctx_index, __u64 anchored_ok)
 		}
 		sc->partial_next[BOUNDED(line, RULE_LINES)] = reached;
 	}
-	// A line earlier than the deciding one decides nothing below it. A pinned-path line pins
-	// whatever line decides.
+	// A line earlier than the deciding one decides nothing below it. An immovable-path line makes
+	// the entry immovable whatever line decides.
 	bpf_for(line, 0, RULE_LINES) {
 		__u32 key = line;
 		struct rule_line *rule;
@@ -940,23 +940,23 @@ __noinline int rule_child(__u64 slot, __u64 ctx_index, __u64 anchored_ok)
 		rule = bpf_map_lookup_elem(&rules, &key);
 		if (!rule)
 			break;
-		if (next && rule->word != WORD_PINNED && line <= ls->deciding)
+		if (next && rule->word != WORD_IMMOVABLE && line <= ls->deciding)
 			next = 0;
 		st->partial[BOUNDED(line, RULE_LINES)] = next;
 		if (next)
 			ls->any_partial = 1;
 	}
 	st->deciding = ls->deciding;
-	st->pinned_path = ls->pinned_path;
+	st->immovable_path = ls->immovable_path;
 	st->any_partial = ls->any_partial;
 	return ls->activate;
 }
 
-// Whether a rule state can still make the entry, or one below it, read-only or pinned (policy.rs,
+// Whether a rule state can still make the entry, or one below it, read-only or immovable (policy.rs,
 // `decides_anything`). An alias context that cannot is dropped.
 static __always_inline int state_decides(const struct rule_state *st)
 {
-	return rule_word(st->deciding) == WORD_READ_ONLY || st->pinned_path || st->any_partial;
+	return rule_word(st->deciding) == WORD_READ_ONLY || st->immovable_path || st->any_partial;
 }
 
 // Copies the alias contexts `mask` names (bit a: aliases[a]) into free alias slots, skipping each
@@ -990,7 +990,7 @@ __noinline int alias_activate(__u64 slot, __u64 mask)
 					free_slot = s;
 				continue;
 			}
-			if (st->deciding != alias->deciding || st->pinned_path != (alias->pinned_path != 0))
+			if (st->deciding != alias->deciding || st->immovable_path != (alias->immovable_path != 0))
 				continue;
 			ls->same = 1;
 			bpf_for(k, 0, RULE_LINES) {
@@ -1012,7 +1012,7 @@ __noinline int alias_activate(__u64 slot, __u64 mask)
 
 			__builtin_memcpy(st->partial, alias->partial, RULE_LINES);
 			st->deciding = alias->deciding;
-			st->pinned_path = alias->pinned_path != 0;
+			st->immovable_path = alias->immovable_path != 0;
 			st->any_partial = 0;
 			bpf_for(k, 0, RULE_LINES)
 				if (st->partial[BOUNDED(k, RULE_LINES)])
@@ -1263,12 +1263,12 @@ static __always_inline int locate(struct scratch *sc, __u64 slot, const struct p
 	pos->root_kind = w->root_kind;
 	pos->status = w->status;
 	pos->protected_git = 0;
-	pos->pinned_git = 0;
+	pos->immovable_git = 0;
 	pos->target_dotgit = 0;
 	pos->target_sandbox = 0;
 	pos->target_head = 0;
 	pos->rule_read_only = 0;
-	pos->rule_pinned = 0;
+	pos->rule_immovable = 0;
 	pos->short_name = 0;
 	pos->alias_overflow = 0;
 	pos->region = -1;
@@ -1396,17 +1396,17 @@ static __always_inline int locate(struct scratch *sc, __u64 slot, const struct p
 	case GIT_IN:
 		pos->protected_git = classify_in_gitdir(sc, pos);
 		if (pos->rel_len == 1 && pos->rel_start >= 0 && RAW_IS(sc, (__u32)pos->rel_start, "objects"))
-			pos->pinned_git = 1;
+			pos->immovable_git = 1;
 		if (pos->rel_len == 2 && pos->rel_start >= 1 && RAW_IS(sc, (__u32)pos->rel_start, "objects") &&
 		    fold_component(sc, pos->rel_start - 1) && FOLD_IS(sc, "info"))
-			pos->pinned_git = 1;
+			pos->immovable_git = 1;
 		break;
 	}
 	pos->deciding = sc->ctx[0].deciding;
 	pos->rule_read_only = rule_word(sc->ctx[0].deciding) == WORD_READ_ONLY;
-	pos->rule_pinned = sc->ctx[0].pinned_path || sc->ctx[0].any_partial;
+	pos->rule_immovable = sc->ctx[0].immovable_path || sc->ctx[0].any_partial;
 	pos->region = rule_word(sc->ctx[0].deciding) == WORD_WRITABLE ? sc->ctx[0].deciding : -1;
-	// Under any of the entry's other names (policy.rs, `RuleContext::read_only` and `pinned`).
+	// Under any of the entry's other names (policy.rs, `RuleContext::read_only` and `immovable`).
 	bpf_for(a, 0, ALIAS_SLOTS) {
 		struct rule_state *st = &sc->ctx[BOUNDED(1 + a, 4)];
 
@@ -1414,8 +1414,8 @@ static __always_inline int locate(struct scratch *sc, __u64 slot, const struct p
 			continue;
 		if (rule_word(st->deciding) == WORD_READ_ONLY)
 			pos->rule_read_only = 1;
-		if (st->pinned_path || st->any_partial)
-			pos->rule_pinned = 1;
+		if (st->immovable_path || st->any_partial)
+			pos->rule_immovable = 1;
 	}
 	return 1;
 }
@@ -1462,10 +1462,10 @@ static __always_inline __u32 decide_remove(const struct position *pos)
 
 	if (reason)
 		return reason;
-	if (pos->pinned_git)
-		return R_GIT_PINNED;
-	if (pos->rule_pinned)
-		return R_RULE_PINNED;
+	if (pos->immovable_git)
+		return R_GIT_IMMOVABLE;
+	if (pos->rule_immovable)
+		return R_RULE_IMMOVABLE;
 	return R_ALLOW;
 }
 
@@ -1481,12 +1481,12 @@ static __always_inline __u32 decide_create(const struct position *pos)
 		return R_SANDBOX_NAME;
 	if (pos->protected_git)
 		return R_GIT_PROTECTED;
-	if (pos->pinned_git)
-		return R_GIT_PINNED;
+	if (pos->immovable_git)
+		return R_GIT_IMMOVABLE;
 	if (pos->rule_read_only)
 		return R_RULE_READ_ONLY;
-	if (pos->rule_pinned)
-		return R_RULE_PINNED;
+	if (pos->rule_immovable)
+		return R_RULE_IMMOVABLE;
 	return R_ALLOW;
 }
 

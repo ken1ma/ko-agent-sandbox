@@ -416,7 +416,7 @@ pub fn classify_within_gitdir(components: &[&[u8]]) -> GitPathClass {
 /// - `http-alternates` names object stores by URL for a client fetching this repository over dumb
 ///   HTTP; git never writes it.
 ///
-/// [`is_pinned_within_gitdir`] keeps either from arriving inside a directory moved into place.
+/// [`is_immovable_within_gitdir`] keeps either from arriving inside a directory moved into place.
 fn classify_within_object_info(components: &[&[u8]]) -> GitPathClass {
     let name = components[0];
     if name == b"commit-graphs" {
@@ -441,7 +441,7 @@ fn classify_within_object_info(components: &[&[u8]]) -> GitPathClass {
 /// ([`classify_within_object_info`]). Created only by `mkdir`, which starts them empty, and never
 /// renamed or unlinked, so an `alternates` written in another directory cannot be moved into place.
 /// `rmdir` stays allowed: it removes only an empty directory. Git never moves either directory.
-fn is_pinned_within_gitdir(context: &GitContext) -> bool {
+fn is_immovable_within_gitdir(context: &GitContext) -> bool {
     let GitContext::InGit(rel) = context else {
         return false;
     };
@@ -474,8 +474,8 @@ fn is_operational_scratch_name(name: &[u8]) -> bool {
 }
 
 /// Both the `.git` name rule (a new gitdir the host would discover) and the destination
-/// classification (creating inside a protected tree) apply, and a pinned directory
-/// ([`is_pinned_within_gitdir`]) is created only by `mkdir`.
+/// classification (creating inside a protected tree) apply, and an immovable directory
+/// ([`is_immovable_within_gitdir`]) is created only by `mkdir`.
 pub fn authorize_create(parent_ctx: &GitContext, new_name: &[u8], is_mkdir: bool) -> Decision {
     if is_dotgit_name(new_name) {
         return Decision::Deny("protected-git-entry: refusing to create a .git entry");
@@ -495,9 +495,9 @@ pub fn authorize_create(parent_ctx: &GitContext, new_name: &[u8], is_mkdir: bool
             _ => "protected-git-control: refusing to create a protected Git entry",
         });
     }
-    if !is_mkdir && is_pinned_within_gitdir(&child_context(parent_ctx, new_name)) {
+    if !is_mkdir && is_immovable_within_gitdir(&child_context(parent_ctx, new_name)) {
         return Decision::Deny(
-            "pinned-git-component: refusing to create a Git object directory except by mkdir",
+            "immovable-git-component: refusing to create a Git object directory except by mkdir",
         );
     }
     Decision::Allow
@@ -507,9 +507,9 @@ pub fn authorize_create(parent_ctx: &GitContext, new_name: &[u8], is_mkdir: bool
 /// fires.
 pub fn authorize(ctx: &GitContext, op: Mutation) -> Decision {
     if classify(ctx) != GitPathClass::Protected {
-        if is_pinned_within_gitdir(ctx) && matches!(op, Mutation::Unlink | Mutation::RenameFrom) {
+        if is_immovable_within_gitdir(ctx) && matches!(op, Mutation::Unlink | Mutation::RenameFrom) {
             return Decision::Deny(
-                "pinned-git-component: refusing to rename or unlink a Git object directory",
+                "immovable-git-component: refusing to rename or unlink a Git object directory",
             );
         }
         return Decision::Allow;
@@ -547,12 +547,12 @@ pub enum RuleWord {
     ReadOnly,
     /// The entry and everything below it are writable: a writable region.
     Writable,
-    /// The entry itself is pinned ([`RuleContext::pinned`]); the guard's traversed components.
-    Pinned,
+    /// The entry itself is immovable ([`RuleContext::immovable`]); the guard's traversed components.
+    Immovable,
 }
 
 /// One resolved line. The launcher writes the rule lines, `read-only` and `writable`; the guard adds
-/// the anchored ones, `read-only-path` and `pinned-path`.
+/// the anchored ones, `read-only-path` and `immovable-path`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuleLine {
     pub word: RuleWord,
@@ -568,7 +568,7 @@ pub struct RuleLine {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FileRules {
     lines: Vec<RuleLine>,
-    /// `(line, context)`: an anchored `pinned-path` line naming the end of a symlink the guard
+    /// `(line, context)`: an anchored `immovable-path` line naming the end of a symlink the guard
     /// followed, and the symlink's context, which that end and every entry below it get as well
     /// (`RuleContext::also`).
     aliases: Vec<(u32, RuleContext)>,
@@ -582,13 +582,13 @@ impl FileRules {
         }
     }
 
-    /// Add an anchored `pinned-path` line for `path`, which, with every entry below it, also stands
+    /// Add an anchored `immovable-path` line for `path`, which, with every entry below it, also stands
     /// where `context` says: the directory `shared/claude` that `.claude -> shared/claude` makes
     /// `.claude`.
     pub fn push_alias(&mut self, path: &str, context: RuleContext) {
         self.aliases.push((self.lines.len() as u32, context));
         self.lines.push(RuleLine {
-            word: RuleWord::Pinned,
+            word: RuleWord::Immovable,
             components: path
                 .split('/')
                 .map(|component| fold(component.as_bytes()))
@@ -601,7 +601,7 @@ impl FileRules {
         &self.lines
     }
 
-    /// The alias contexts, each with the anchored `pinned-path` line whose end carries it
+    /// The alias contexts, each with the anchored `immovable-path` line whose end carries it
     /// ([`Self::push_alias`]), for the BPF backend's records (`bpf_records.rs`).
     pub fn aliases(&self) -> &[(u32, RuleContext)] {
         &self.aliases
@@ -625,16 +625,16 @@ impl FileRules {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct RuleContext {
     /// `(line, matched)`: lines whose first `matched` components the entry and its nearest
-    /// ancestors match, short of the whole line, and which could still decide or pin an entry
-    /// below.
+    /// ancestors match, short of the whole line, and which could still decide an entry below
+    /// or make it immovable.
     partial: Vec<(u32, u32)>,
     /// The last line whose name matches the entry or one of its ancestors.
     deciding: Option<u32>,
-    /// A `pinned-path` line names this entry.
-    pinned_path: bool,
+    /// An `immovable-path` line names this entry.
+    immovable_path: bool,
     /// The contexts of the other names a symlink gives the entry ([`FileRules::push_alias`]):
     /// `shared/claude/settings.json` is also `.claude/settings.json`. The entry is read-only or
-    /// pinned when it is under any of its names.
+    /// immovable when it is under any of its names.
     also: Vec<RuleContext>,
 }
 
@@ -653,8 +653,8 @@ impl RuleContext {
         self.deciding
     }
 
-    pub fn pinned_path(&self) -> bool {
-        self.pinned_path
+    pub fn immovable_path(&self) -> bool {
+        self.immovable_path
     }
 
     pub fn also(&self) -> &[RuleContext] {
@@ -683,13 +683,13 @@ impl RuleContext {
     ///
     /// Otherwise renaming `.claude` to `saved`, writing `saved/settings.json` and renaming it back
     /// would defeat `read-only .claude/settings.json`.
-    pub fn pinned(&self) -> bool {
-        self.pinned_path || !self.partial.is_empty() || self.also.iter().any(RuleContext::pinned)
+    pub fn immovable(&self) -> bool {
+        self.immovable_path || !self.partial.is_empty() || self.also.iter().any(RuleContext::immovable)
     }
 
-    /// Whether the context can still make the entry or one below it read-only or pinned.
+    /// Whether the context can still make the entry or one below it read-only or immovable.
     fn decides_anything(&self, rules: &FileRules) -> bool {
-        self.read_only(rules) || self.pinned()
+        self.read_only(rules) || self.immovable()
     }
 
     /// The rests of the `read-only` lines the entry is an interior component of, under any of its
@@ -753,7 +753,7 @@ pub fn child_rule_context(
     let mut child = RuleContext {
         partial: Vec::new(),
         deciding: parent.deciding,
-        pinned_path: false,
+        immovable_path: false,
         also: Vec::new(),
     };
     if rules.lines.is_empty() {
@@ -789,8 +789,8 @@ pub fn child_rule_context(
         let rule = &rules.lines[line as usize];
         if matched as usize == rule.components.len() {
             match rule.word {
-                RuleWord::Pinned => {
-                    child.pinned_path = true;
+                RuleWord::Immovable => {
+                    child.immovable_path = true;
                     if let Some(other) = rules.alias(line)
                         && !child.also.contains(other)
                     {
@@ -805,11 +805,11 @@ pub fn child_rule_context(
             child.partial.push((line, matched));
         }
     }
-    // A line earlier than the deciding one decides nothing below it; a `pinned-path` line pins
-    // regardless of what decides.
+    // A line earlier than the deciding one decides nothing below it; an `immovable-path` line makes
+    // the entry immovable regardless of what decides.
     let deciding = child.deciding;
     child.partial.retain(|&(line, _)| {
-        rules.word(line) == RuleWord::Pinned || deciding.is_none_or(|decided| line > decided)
+        rules.word(line) == RuleWord::Immovable || deciding.is_none_or(|decided| line > decided)
     });
     child.partial.sort_unstable();
     child.partial.dedup();
@@ -846,9 +846,9 @@ pub fn authorize_rule(rules: &FileRules, ctx: &RuleContext, op: Mutation) -> Dec
     }
     // `rmdir` stays allowed: it removes only an empty directory, and a later `mkdir` restores
     // the name with nothing below it.
-    if ctx.pinned() && matches!(op, Mutation::Unlink | Mutation::RenameFrom) {
+    if ctx.immovable() && matches!(op, Mutation::Unlink | Mutation::RenameFrom) {
         return Decision::Deny(
-            "pinned-file-rule-component: refusing to rename or unlink a component a file rule names",
+            "immovable-file-rule-component: refusing to rename or unlink a component a file rule names",
         );
     }
     Decision::Allow
@@ -857,16 +857,16 @@ pub fn authorize_rule(rules: &FileRules, ctx: &RuleContext, op: Mutation) -> Dec
 /// The rule decision for creating an ordinary entry whose context would be `child`.
 /// - A read-only name is refused whatever creates it, since the host program would next read a
 ///   symlink or directory planted at the name.
-/// - A pinned name may be created only by `mkdir`, which starts it empty.
+/// - An immovable name may be created only by `mkdir`, which starts it empty.
 pub fn authorize_rule_create(rules: &FileRules, child: &RuleContext, is_mkdir: bool) -> Decision {
     if child.read_only(rules) {
         return Decision::Deny(
             "protected-file-rule: refusing to create a name a host program executes",
         );
     }
-    if child.pinned() && !is_mkdir {
+    if child.immovable() && !is_mkdir {
         return Decision::Deny(
-            "pinned-file-rule-component: refusing to create a component a file rule names, \
+            "immovable-file-rule-component: refusing to create a component a file rule names, \
              except by mkdir",
         );
     }
@@ -1577,15 +1577,15 @@ mod tests {
             authorize_create(&objects, b"INFO", false),
             Decision::Deny(_)
         ));
-        for pinned in [objects.clone(), ingit(&[b"objects", b"info"])] {
+        for immovable in [objects.clone(), ingit(&[b"objects", b"info"])] {
             for op in [Mutation::Unlink, Mutation::RenameFrom] {
                 assert!(
-                    matches!(authorize(&pinned, op), Decision::Deny(_)),
+                    matches!(authorize(&immovable, op), Decision::Deny(_)),
                     "{op:?}"
                 );
             }
             for op in [Mutation::Rmdir, Mutation::SetAttr] {
-                assert_eq!(authorize(&pinned, op), Decision::Allow, "{op:?}");
+                assert_eq!(authorize(&immovable, op), Decision::Allow, "{op:?}");
             }
         }
         // Below them, and beside them, entries move as other operational state does.
@@ -1718,10 +1718,10 @@ mod tests {
     }
 
     #[test]
-    fn a_pinned_entry_is_created_only_by_mkdir_and_never_renamed_or_unlinked() {
+    fn an_immovable_entry_is_created_only_by_mkdir_and_never_renamed_or_unlinked() {
         let rules = defaults_like();
         let claude = at(&rules, ".claude");
-        assert!(claude.pinned() && !claude.read_only(&rules));
+        assert!(claude.immovable() && !claude.read_only(&rules));
         assert_eq!(
             authorize_rule_create(&rules, &claude, true),
             Decision::Allow,
@@ -1765,7 +1765,7 @@ mod tests {
         rules.push_alias(".vscode/claude", claude.clone());
         // What the session would create there is what the host reads as `.claude/y.json`.
         assert!(at(&rules, "shared/claude/y.json").read_only(&rules));
-        assert!(at(&rules, "shared/claude").pinned());
+        assert!(at(&rules, "shared/claude").immovable());
         // The name's own later line lifts under that name, and nothing else is protected.
         assert!(!at(&rules, "shared/claude/x.json").read_only(&rules));
         assert!(!at(&rules, "shared/claude/notes.md").read_only(&rules));

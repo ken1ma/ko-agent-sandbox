@@ -5,7 +5,7 @@
 # Run the script on each new macOS release, and read the rows this way:
 # - If E3, E4, E5, E9 or E12 stops answering DENIED, the guard has silently weakened, and the profile stops
 #   enforcing what SECURITY.md claims. Such a change is a release blocker, not a test to update.
-# - The same holds for the first answer of E13 and of E14, on which the file rules' pinned directories rest.
+# - The same holds for the first answer of E13 and of E14, on which the file rules' immovable directories rest.
 # - A row of E13-E16 that reads DENIED / ALLOWED / ALLOWED / ALLOWED / ALLOWED is a rule that would let a
 #   --run-on-host session keep node_modules writable.
 # - If E17's narrowed rule reads DENIED / DENIED, the profile's deny on a directory that a line passes through can
@@ -250,7 +250,7 @@ rm -rf "$workspace/nm" "$workspace/out"
 
 # ---------------------------------------------------------------------------
 # E17 asks which operations SBPL checks a renamex_np(RENAME_SWAP) exchange as. The profile's deny on a directory
-# that a line passes through, `pin`, covers every write to the entry. Narrowed to file-write-unlink and
+# that a line passes through, `immovable`, covers every write to the entry. Narrowed to file-write-unlink and
 # file-write-create, the deny would still refuse renaming the entry either way (E13, E14). The question is whether
 # the narrowed deny refuses exchanging the entry. No shell command exchanges, so python3's ctypes calls libSystem's
 # renamex_np, as ko-agent-fs/fuse/probe/lower-probe-host.py does.
@@ -261,16 +261,16 @@ renamex_np = ctypes.CDLL(None).renamex_np
 sys.exit(renamex_np(sys.argv[1].encode(), sys.argv[2].encode(), ctypes.c_uint(RENAME_SWAP)) != 0)
 PY
 swap() { printf "python3 '%s' '%s' '%s'" "$root/swap.py" "$1" "$2"; } # prints the exchange as a command
-pinned() { # a fresh pinned directory and another one to exchange it with
-    rm -rf "$workspace/pin" "$workspace/other"
-    mkdir -p "$workspace/pin" "$workspace/other"
-    echo pin > "$workspace/pin/mark"
+immovable() { # a fresh immovable directory and another one to exchange it with
+    rm -rf "$workspace/immovable" "$workspace/other"
+    mkdir -p "$workspace/immovable" "$workspace/other"
+    echo immovable > "$workspace/immovable/mark"
     echo other > "$workspace/other/mark"
 }
 swap_ops() { # label
-    pinned; forward=$(attempt "" "$(swap "$workspace/pin" "$workspace/other")")
-    pinned; backward=$(attempt "" "$(swap "$workspace/other" "$workspace/pin")")
-    report "$1" "exchange pin with other / exchange other with pin" "$forward / $backward" \
+    immovable; forward=$(attempt "" "$(swap "$workspace/immovable" "$workspace/other")")
+    immovable; backward=$(attempt "" "$(swap "$workspace/other" "$workspace/immovable")")
+    report "$1" "exchange immovable with other / exchange other with immovable" "$forward / $backward" \
         "$2"
 }
 if ! python3 -c 'import ctypes; ctypes.CDLL(None).renamex_np' 2>/dev/null; then
@@ -280,15 +280,16 @@ else
     printf '(version 1)\n(allow default)\n' > "$root/p.sb"
     swap_ops "E17 control, no deny" "ALLOWED / ALLOWED: the exchange works here, so the rows below measure the rules."
     for operation in file-write-unlink file-write-create; do
-        printf '(version 1)\n(allow default)\n(deny %s (literal "%s/pin"))\n' "$operation" "$workspace" \
+        printf '(version 1)\n(allow default)\n(deny %s (literal "%s/immovable"))\n' "$operation" "$workspace" \
             > "$root/p.sb"
-        swap_ops "E17 $operation denied on pin" "DENIED on a side: the exchange is checked as this operation there."
+        swap_ops "E17 $operation denied on immovable" \
+            "DENIED on a side: the exchange is checked as this operation there."
     done
-    printf '(version 1)\n(allow default)\n(deny file-write-unlink file-write-create (literal "%s/pin"))\n' \
+    printf '(version 1)\n(allow default)\n(deny file-write-unlink file-write-create (literal "%s/immovable"))\n' \
         "$workspace" > "$root/p.sb"
-    swap_ops "E17 the narrowed rule: file-write-unlink and file-write-create denied on pin" \
-        "DENIED / DENIED: the pinned deny can narrow to these two. An ALLOWED: it cannot."
-    rm -rf "$workspace/pin" "$workspace/other"
+    swap_ops "E17 the narrowed rule: file-write-unlink and file-write-create denied on immovable" \
+        "DENIED / DENIED: the immovable deny can narrow to these two. An ALLOWED: it cannot."
+    rm -rf "$workspace/immovable" "$workspace/other"
 fi
 
 printf '\n=== machine ===\n'

@@ -28,7 +28,7 @@ object BpfCorpus:
     val freed = defaults :+ "writable .vscode/settings.json"
     val filled = freed ++ (freed.length until 124).map(i => s"read-only zz-filler-$i")
     val first = Seq("read-only githooks anchored")
-    val anchored = Seq("pinned-path shared anchored", "pinned-path shared/claude anchored alias=.claude")
+    val anchored = Seq("immovable-path shared anchored", "immovable-path shared/claude anchored alias=.claude")
     (
       first ++ filled ++ Seq("read-only zz-filler-last") ++ anchored,
       first ++ filled ++ Seq("read-only README.md") ++ anchored,

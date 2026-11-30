@@ -564,12 +564,12 @@ class SeatbeltProfileTest extends UnixHostSuite:
       Vector.empty,
     )
     val filters = fileRuleFilters(workspace, lifted).fold(reason => fail(reason), identity)
-    assertEquals(filters.map(_(0)), Vector(Protection.Writable, Protection.Pinned, Protection.ReadOnly))
-    assertEquals(conformanceAnswer(filters, s"$workspace/.claude"), "pinned")
+    assertEquals(filters.map(_(0)), Vector(Protection.Writable, Protection.Immovable, Protection.ReadOnly))
+    assertEquals(conformanceAnswer(filters, s"$workspace/.claude"), "immovable")
     assertEquals(conformanceAnswer(filters, s"$workspace/.claude/settings.json"), "read-only")
     assertEquals(conformanceAnswer(filters, s"$workspace/.claude/notes.md"), "free")
 
-  test("a read-only-under rest renders last, anchored at its directory, its interiors pinned"):
+  test("a read-only-under rest renders last, anchored at its directory, its interiors immovable"):
     val under = FileRules.Resolved(
       Vector(
         FileRules.Line(FileRules.Word.ReadOnly, ".claude/skills/*.md"),
@@ -581,14 +581,14 @@ class SeatbeltProfileTest extends UnixHostSuite:
     )
     val filters = fileRuleFilters(workspace, under).fold(reason => fail(reason), identity)
     assertEquals(conformanceAnswer(filters, s"$workspace/shared/claude/skills/new.md"), "read-only")
-    assertEquals(conformanceAnswer(filters, s"$workspace/shared/claude/skills"), "pinned")
-    assertEquals(conformanceAnswer(filters, s"$workspace/shared/claude"), "pinned")
-    assertEquals(conformanceAnswer(filters, s"$workspace/shared"), "pinned")
+    assertEquals(conformanceAnswer(filters, s"$workspace/shared/claude/skills"), "immovable")
+    assertEquals(conformanceAnswer(filters, s"$workspace/shared/claude"), "immovable")
+    assertEquals(conformanceAnswer(filters, s"$workspace/shared"), "immovable")
     assertEquals(conformanceAnswer(filters, s"$workspace/shared/claude/notes.md"), "free")
     assertEquals(conformanceAnswer(filters, s"$workspace/shared/other/skills/new.md"), "free")
     for directory <- Vector("../x", "", "/etc", "a\"b") do
       assert(fileRuleFilters(workspace, under.copy(readOnlyUnder = Vector(directory -> "a"))).isLeft, directory)
-    val odd = under.copy(pinnedPaths = Vector.empty, readOnlyUnder = Vector("c++ (x)/claude" -> "skills/*.md"))
+    val odd = under.copy(immovablePaths = Vector.empty, readOnlyUnder = Vector("c++ (x)/claude" -> "skills/*.md"))
     val oddFilters = fileRuleFilters(workspace, odd).fold(reason => fail(reason), identity)
     assertEquals(conformanceAnswer(oddFilters, s"$workspace/c++ (x)/claude/skills/new.md"), "read-only")
     assertEquals(conformanceAnswer(oddFilters, s"$workspace/cxx (x)/claude/skills/new.md"), "free")
@@ -596,7 +596,7 @@ class SeatbeltProfileTest extends UnixHostSuite:
   test("what the workspace policy prints for a symlinked directory renders as the workspace policy decides it"):
     // The printed text comes from ko-agent-fs/policy/src/rulefile.rs,
     // an_alias_prints_the_read_only_rests_it_carries_and_decides_below_its_path.
-    val printed = "read-only .claude/settings.json\nread-only .claude/skills\npinned-path Shared/claude\n" +
+    val printed = "read-only .claude/settings.json\nread-only .claude/skills\nimmovable-path Shared/claude\n" +
       "read-only-under Shared/claude settings.json\nread-only-under Shared/claude skills\n"
     val resolved = FileRules.parseResolved(printed).fold(reason => fail(reason), identity)
     val filters = fileRuleFilters(workspace, resolved).fold(reason => fail(reason), identity)
@@ -607,7 +607,7 @@ class SeatbeltProfileTest extends UnixHostSuite:
   test("a workspace root SBPL cannot spell, and a guard path leaving the workspace, are refused"):
     assert(fileRuleFilters(Paths.get("/Users/a\"b/p"), fileRules).isLeft)
     assert(fileRuleFilters(workspace, fileRules.copy(readOnlyPaths = Vector("../outside"))).isLeft)
-    assert(fileRuleFilters(workspace, fileRules.copy(pinnedPaths = Vector(""))).isLeft)
+    assert(fileRuleFilters(workspace, fileRules.copy(immovablePaths = Vector(""))).isLeft)
     assert(render(inputs(fileRules = fileRules.copy(readOnlyPaths = Vector("a/../../b")))).isLeft)
 
   test("regex metacharacters in the workspace root's own path are literal"):
@@ -621,7 +621,7 @@ class SeatbeltProfileTest extends UnixHostSuite:
   /** How SBPL decides a path against the file-rule filters alone: the last filter that matches the path decides.
     * - An allow, or no match, leaves the path free.
     * - A deny keeps the path read-only when the last read-only or writable filter that matches it is read-only, since
-    *   that filter's subtree is what a child sees. Otherwise the deny pins the path.
+    *   that filter's subtree is what a child sees. Otherwise the deny makes the path immovable.
     *
     * The regexes use only syntax on which Java and SBPL agree: anchors, groups, alternation, `.*`, `[^/]` and
     * backslash escapes. */
@@ -637,8 +637,8 @@ class SeatbeltProfileTest extends UnixHostSuite:
     val matching = filters.filter((_, filter) => matches(filter)).map(_(0))
     matching.lastOption match
       case None | Some(Protection.Writable) => "free"
-      case _ if matching.filterNot(_ == Protection.Pinned).lastOption.contains(Protection.ReadOnly) => "read-only"
-      case _ => "pinned"
+      case _ if matching.filterNot(_ == Protection.Immovable).lastOption.contains(Protection.ReadOnly) => "read-only"
+      case _ => "immovable"
 
   test("the profile answers the file rules' conformance table as the workspace policy does"):
     // The workspace policy's own test reads the same table (ko-agent-fs/policy/tests/file_rules.rs), so one contract
@@ -663,7 +663,7 @@ class SeatbeltProfileTest extends UnixHostSuite:
       val resolved = FileRules.Resolved(
         ruleLines,
         testCase.lines.collect { case ("read-only-path", path) => path },
-        testCase.lines.collect { case ("pinned-path", path) => path },
+        testCase.lines.collect { case ("immovable-path", path) => path },
       )
       val filters = fileRuleFilters(workspace, resolved).fold(reason => fail(reason), identity)
       testCase.rows.flatMap: (path, expected) =>

@@ -13,7 +13,7 @@
 //! ```text
 //! records_header               "KOFSBPF1", the layout stamp and the three counts
 //! rule_line[rule_count]        the resolved lines in order, each naming the alias context it activates
-//! alias_context[alias_count]   the context of the symlink whose end an anchored pinned-path line names
+//! alias_context[alias_count]   the context of the symlink whose end an anchored immovable-path line names
 //! guarded_path[root_count]     the guarded objects by workspace-relative path, which the controller
 //!                              turns into identities with its own statx
 //! ```
@@ -49,7 +49,7 @@ const MAGIC: &[u8; 8] = b"KOFSBPF1";
 
 pub const WORD_READ_ONLY: u8 = 1;
 pub const WORD_WRITABLE: u8 = 2;
-pub const WORD_PINNED: u8 = 3;
+pub const WORD_IMMOVABLE: u8 = 3;
 
 pub const ROOT_WORKSPACE: u32 = 1;
 pub const ROOT_GITDIR: u32 = 2;
@@ -74,7 +74,7 @@ pub struct RuleLineRecord {
 pub struct AliasContextRecord {
     pub partial: [u8; RULE_LINES],
     pub deciding: i32,
-    pub pinned_path: bool,
+    pub immovable_path: bool,
 }
 
 /// A guarded object by its root kind code and workspace-relative path, empty for the root.
@@ -97,9 +97,9 @@ pub fn layout() -> u32 {
         "header {HEADER_BYTES} magic@0:8 layout@8 rule_count@12 alias_count@16 root_count@20; \
          rule_line {RULE_LINE_BYTES} word@0 anchored@1 ncomp@2 alias@3 comp@4:{RULE_COMPS}x{COMP_BYTES}; \
          alias_context {ALIAS_CONTEXT_BYTES} partial@0:{RULE_LINES} deciding@{RULE_LINES} \
-         pinned_path@{}; guarded_path {GUARDED_PATH_BYTES} kind@0 len@4 path@8:{PATH_BYTES}; \
+         immovable_path@{}; guarded_path {GUARDED_PATH_BYTES} kind@0 len@4 path@8:{PATH_BYTES}; \
          bounds {RULE_LINES} {ALIASES} {ROOTS} {GUARDED_PATHS}; \
-         words {WORD_READ_ONLY} {WORD_WRITABLE} {WORD_PINNED}; \
+         words {WORD_READ_ONLY} {WORD_WRITABLE} {WORD_IMMOVABLE}; \
          kinds {ROOT_WORKSPACE} {ROOT_GITDIR} {ROOT_VOLUME} {ROOT_GUARDED_GIT} {ROOT_GUARDED_SANDBOX}",
         RULE_LINES + 4,
     );
@@ -168,7 +168,7 @@ pub fn compile(rules: &FileRules, guarded: &[GuardedPath]) -> Result<Records, St
             word: match line.word {
                 RuleWord::ReadOnly => WORD_READ_ONLY,
                 RuleWord::Writable => WORD_WRITABLE,
-                RuleWord::Pinned => WORD_PINNED,
+                RuleWord::Immovable => WORD_IMMOVABLE,
             },
             anchored: line.anchored,
             alias: alias_of_line[index],
@@ -237,7 +237,7 @@ fn alias_record(context: &RuleContext, line_count: usize) -> Result<AliasContext
     Ok(AliasContextRecord {
         partial,
         deciding: context.deciding().map_or(-1, |line| line as i32),
-        pinned_path: context.pinned_path(),
+        immovable_path: context.immovable_path(),
     })
 }
 
@@ -271,7 +271,7 @@ impl Records {
         for alias in &self.aliases {
             out.extend_from_slice(&alias.partial);
             out.extend_from_slice(&alias.deciding.to_ne_bytes());
-            out.extend_from_slice(&u32::from(alias.pinned_path).to_ne_bytes());
+            out.extend_from_slice(&u32::from(alias.immovable_path).to_ne_bytes());
         }
         for object in &self.guarded {
             out.extend_from_slice(&object.kind.to_ne_bytes());
@@ -330,11 +330,11 @@ impl Records {
             let mut partial = [0u8; RULE_LINES];
             partial.copy_from_slice(cursor.take(RULE_LINES)?);
             let deciding = cursor.u32()? as i32;
-            let pinned_path = cursor.u32()?;
+            let immovable_path = cursor.u32()?;
             records.aliases.push(AliasContextRecord {
                 partial,
                 deciding,
-                pinned_path: pinned_path != 0,
+                immovable_path: immovable_path != 0,
             });
         }
         for _ in 0..root_count {
@@ -422,7 +422,7 @@ pub fn c_header() -> String {
          enum rule_word {{\n\
          \tWORD_READ_ONLY = {WORD_READ_ONLY},\n\
          \tWORD_WRITABLE = {WORD_WRITABLE},\n\
-         \tWORD_PINNED = {WORD_PINNED},\n\
+         \tWORD_IMMOVABLE = {WORD_IMMOVABLE},\n\
          }};\n\
          \n\
          enum root_kind {{\n\
@@ -447,7 +447,7 @@ pub fn c_header() -> String {
          }};\n\
          \n\
          /* One resolved rule line, folded by the guard. `alias` names the alias context (1-based) the line's\n\
-         \x20* end activates, for an anchored pinned-path line at the end of a symlink the guard followed; 0 is\n\
+         \x20* end activates, for an anchored immovable-path line at the end of a symlink the guard followed; 0 is\n\
          \x20* none. */\n\
          struct rule_line {{\n\
          \t__u8 word;\n\
@@ -457,12 +457,12 @@ pub fn c_header() -> String {
          \tchar comp[RULE_COMPS][COMP_BYTES];\n\
          }};\n\
          \n\
-         /* The rule context of the symlink whose end a pinned-path line names: what every entry below that\n\
+         /* The rule context of the symlink whose end an immovable-path line names: what every entry below that\n\
          \x20* end also stands as (policy.rs, FileRules::push_alias). `deciding` is -1 for none. */\n\
          struct alias_context {{\n\
          \t__u8 partial[RULE_LINES];\n\
          \t__s32 deciding;\n\
-         \t__u32 pinned_path;\n\
+         \t__u32 immovable_path;\n\
          }};\n\
          \n\
          /* A guarded object by workspace-relative path, empty for the root itself; the controller records\n\
@@ -518,7 +518,7 @@ mod tests {
         .unwrap();
         let mut lines = vec![anchored(RuleWord::ReadOnly, "githooks")];
         lines.extend(launcher.rules.lines().iter().cloned());
-        lines.push(anchored(RuleWord::Pinned, "shared"));
+        lines.push(anchored(RuleWord::Immovable, "shared"));
         let mut rules = FileRules::new(lines);
         // The context over the map's lines by their indices, as the controller computed it.
         let claude = rule_context_of_path(&rules, &[b".claude"]).unwrap();
@@ -529,7 +529,7 @@ mod tests {
     #[test]
     fn the_policy_suite_rules_compile_as_its_controller_read_them() {
         // The controller's line on 2026-10-23 (out-macos/transcript.log):
-        // `alias index=0 path=.claude deciding=-1 pinned_path=0 partial_lines=1:2,2:2,3:2,4:2,5:2,`
+        // `alias index=0 path=.claude deciding=-1 immovable_path=0 partial_lines=1:2,2:2,3:2,4:2,5:2,`
         let records = compile(&policy_suite_rules(), &[]).unwrap();
         assert_eq!(records.rules.len(), 12);
         assert_eq!(records.aliases.len(), 1);
@@ -537,12 +537,12 @@ mod tests {
         let mut expected = [0u8; RULE_LINES];
         expected[1..=5].fill(0x2);
         assert_eq!(alias.partial, expected);
-        assert_eq!((alias.deciding, alias.pinned_path), (-1, false));
+        assert_eq!((alias.deciding, alias.immovable_path), (-1, false));
         let end = &records.rules[11];
         assert_eq!(
             end,
             &RuleLineRecord {
-                word: WORD_PINNED,
+                word: WORD_IMMOVABLE,
                 anchored: true,
                 alias: 1,
                 components: vec![b"shared".to_vec(), b"claude".to_vec()],

@@ -543,7 +543,7 @@ The program classifies by object and position, never by a path string:
   - The records are bounded, and the guard refuses a launch whose rules exceed a bound:
     - 128 lines of at most 7 components of 63 bytes;
     - 16 alias contexts. An alias context is the context of a symlink whose end an anchored
-      `pinned-path` line names, which every entry below the end also stands as
+      `immovable-path` line names, which every entry below the end also stands as
       (`RuleContext::also`);
     - at most 2 alias contexts live at one position; a third denies the mutation.
   - The program keeps the alias contexts as the FUSE backend does: activated at the line's end,

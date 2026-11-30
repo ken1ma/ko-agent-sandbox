@@ -103,9 +103,9 @@ object SbtBuildVolumes:
    *   when an ancestor became a symlink, is skipped and nothing is created in it.
    * - Each directory is created alone, which never follows a symlink at its own name, and is read again afterwards.
    * - A change between those reads and the creation or podman's mount still redirects them: java.nio has no
-   *   directory-relative `mkdir` to pin the parents (doc/TODO.md, "Deferred — the sbt build volumes' host creation,
-   *   pinned to the checked directories"). The creation then lands wherever the changed path leads, and the mount
-   *   stays inside the container.
+   *   directory-relative `mkdir` that would create under the checked parents (doc/TODO.md, "Deferred — the sbt
+   *   build volumes' host creation, relative to the checked directories"). The creation then lands wherever the
+   *   changed path leads, and the mount stays inside the container.
    */
   def prepare(planned: Planned, os: Os): (Vector[String], Vector[(Path, String)]) =
     planned.targets.partitionMap: planned =>

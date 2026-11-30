@@ -157,7 +157,7 @@ for that reason ("One hook on WSL").
       - the name rule, the launcher's directory, hooks in the gitdir, a submodule's and a
         worktree's, a `hooks` that is itself a symlink, config, the redirections, alternates and
         operational state, with the region rules of a gitdir;
-      - the file rules: a freed file, a pinned component, the writable region, a relocated hook
+      - the file rules: a freed file, an immovable component, the writable region, a relocated hook
         directory and the symlinked `.claude`;
       - the "Directories" rules:
         - a `HEAD` made by each creating syscall in a `.git` the session makes in `sub/` and in

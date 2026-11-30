@@ -168,7 +168,7 @@ From the four groups, this state must be immutable to the sandbox:
      `modules/<name>/**` are gitdirs themselves, so their `config`, `hooks/**`, `commondir` and
      `gitdir` are immutable, while their operational state is not.
 4. **A hook directory the host relocated into the worktree**: read-only as a root, with the
-   components its chain passes through pinned ("Relocated hook directories", below).
+   components its chain passes through immovable ("Relocated hook directories", below).
 
 Everything else stays writable (see the classifier), except what the file rules list
 (`../../../doc/file-rules.md`).
@@ -366,7 +366,8 @@ name rule classifies that path as ordinary workspace data.
 
 - **So the guard resolves each such directory before the mount** (`guard::resolve`). The workspace
   policy then serves it as a read-only root.
-  - Every ordinary component its chain passes through is pinned against rename and replacement.
+  - Every ordinary component its chain passes through is immovable: the sandbox cannot rename or
+    replace it.
   - This is a `read-only-path` line of the resolved file rules (`../../../doc/file-rules.md`).
 - The mounted suite's `relocated_hooks_are_served_read_only` checks that the served directory
   refuses writes at its own name.
@@ -410,7 +411,7 @@ policy classifies as writable.
 - Every component inside the workspace that a chain passes through must classify as `Protected`,
   or the chain must have left the workspace for good.
   - A hook directory's chain may instead pass through ordinary data. That data then becomes a
-    read-only root or a pinned component (above).
+    read-only root or an immovable component (above).
 - The rule covers components, not only symlink nodes.
   - An operational *directory* on a chain is a future slot for a symlink: the sandbox can rename it
     away and plant a symlink in its place.
@@ -430,8 +431,8 @@ policy classifies as writable.
 The rule also makes the mount-time snapshot last:
 
 - A snapshot is sound only over paths its subject cannot change.
-- Every allowed chain is made of `Protected`, read-only or pinned components, which the sandbox can
-  neither write nor rename.
+- Every allowed chain is made of `Protected`, read-only or immovable components, which the sandbox
+  can neither write nor rename.
 - Only the host can invalidate the snapshot. That is the window recorded below.
 
 The same recognition covers the layout with no `.git` name at all:

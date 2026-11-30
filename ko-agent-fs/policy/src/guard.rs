@@ -39,12 +39,12 @@ impl std::fmt::Display for Refusal {
 /// What the guard adds to the file rules, as workspace-relative paths spelled as the host spells
 /// them:
 /// - the directories and files where a chain from a hook setting ends, read-only as a whole;
-/// - the components a chain passes through, pinned;
+/// - the components a chain passes through, immovable;
 /// - the end of a chain from a symlink the rules reach, with that symlink's context.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Additions {
     pub read_only: BTreeSet<String>,
-    pub pinned: BTreeSet<String>,
+    pub immovable: BTreeSet<String>,
     pub aliases: Vec<(String, RuleContext)>,
     /// No rule lines: the guarded objects the BPF backend records by identity (`bpf_records.rs`),
     /// the workspace root first, then its `.git` and `.ko-agent-sandbox` entries, each gitdir
@@ -59,9 +59,9 @@ impl Additions {
             .iter()
             .map(|path| (RuleWord::ReadOnly, path.clone()))
             .chain(
-                self.pinned
+                self.immovable
                     .iter()
-                    .map(|path| (RuleWord::Pinned, path.clone())),
+                    .map(|path| (RuleWord::Immovable, path.clone())),
             )
             .collect()
     }
@@ -91,9 +91,9 @@ pub enum GuardedKind {
 }
 
 /// Refuse the tree, or say what the mount protects beyond names: the relocated hook directories
-/// and the ends of symlinks at or below the entries `rules` make read-only or pin. `host_view`
-/// names the directories whose objects the guard sees as the host does; a chain leaving them
-/// refuses.
+/// and the ends of symlinks at or below the entries `rules` make read-only or immovable.
+/// `host_view` names the directories whose objects the guard sees as the host does; a chain leaving
+/// them refuses.
 pub fn resolve(
     backing_root: &Path,
     rules: &FileRules,
@@ -483,7 +483,7 @@ impl Workspace {
     }
 
     /// Protect what a chain recorded: its end read-only when it is ordinary workspace data, every
-    /// other ordinary component it traversed pinned. Refuses, naming `subject`, a chain ending at
+    /// other ordinary component it traversed immovable. Refuses, naming `subject`, a chain ending at
     /// the workspace root itself, which no read-only root can express short of the whole tree.
     fn record(&mut self, chain: &Chain, subject: &str) -> Result<(), Refusal> {
         if chain.end == self.root {
@@ -497,23 +497,24 @@ impl Workspace {
         for component in &chain.traversed {
             let spelled = self.spelled(component, subject)?;
             let end = *component == chain.end;
-            if self.covered(&spelled) || (!end && self.pinned_by_rules(&spelled)) {
+            if self.covered(&spelled) || (!end && self.immovable_by_rules(&spelled)) {
                 continue;
             }
             if end {
                 self.additions.read_only.insert(spelled);
             } else {
-                self.additions.pinned.insert(spelled);
+                self.additions.immovable.insert(spelled);
             }
         }
         Ok(())
     }
 
-    /// Whether a rule line already pins `spelled`, so a pinned addition would repeat it.
-    fn pinned_by_rules(&self, spelled: &str) -> bool {
+    /// Whether a rule line already makes `spelled` immovable, so an immovable addition would repeat
+    /// it.
+    fn immovable_by_rules(&self, spelled: &str) -> bool {
         let components: Vec<&[u8]> = spelled.split('/').map(str::as_bytes).collect();
         crate::policy::rule_context_of_path(&self.rules, &components)
-            .is_some_and(|context| context.pinned())
+            .is_some_and(|context| context.immovable())
     }
 
     /// Whether a rule line or an earlier read-only root already makes `spelled` read-only, so an
@@ -773,9 +774,9 @@ impl Workspace {
     }
 
     /// The common gitdir's `objects`, `objects/info` and its two alternates files. The workspace
-    /// policy protects `alternates` by its name below `objects/info` and pins the two directories
-    /// (`policy::classify_within_object_info`). Through a symlink the host made, the sandbox would
-    /// write the file under the name the link leads to, which this checks.
+    /// policy protects `alternates` by its name below `objects/info` and makes the two directories
+    /// immovable (`policy::classify_within_object_info`). Through a symlink the host made, the
+    /// sandbox would write the file under the name the link leads to, which this checks.
     ///
     /// - In a gitdir outside the workspace the sandbox writes none of them, only an ordinary
     ///   workspace entry a link there leads back to, which is served read-only as a hook's is.
@@ -863,7 +864,7 @@ impl Workspace {
     /// - an individual hook that is a symlink back into the workspace: the same relocation one
     ///   level down.
     ///
-    /// Each chain's ordinary components are pinned, so the sandbox cannot point it elsewhere.
+    /// Each chain's ordinary components are immovable, so the sandbox cannot point it elsewhere.
     fn check_hook_entries(&mut self, dir: &Path, subject: &str) -> Result<(), Refusal> {
         let chain = self.resolve_chain(dir, subject, OnOrdinary::Record)?;
         self.record(&chain, subject)?;
@@ -898,11 +899,11 @@ impl Workspace {
         Ok(())
     }
 
-    /// The redirections at and below the entries the rules make read-only or pin, from the
+    /// The redirections at and below the entries the rules make read-only or immovable, from the
     /// workspace root down.
-    /// - A symlink there is resolved and its chain pinned. Its end in ordinary workspace data gets
-    ///   the symlink's rule context ([`Self::follow`]): the host program reads the target through
-    ///   the link, while the sandbox would write it under its own name.
+    /// - A symlink there is resolved and its chain made immovable. Its end in ordinary workspace
+    ///   data gets the symlink's rule context ([`Self::follow`]): the host program reads the target
+    ///   through the link, while the sandbox would write it under its own name.
     /// - A listed entry nested deeper than the root is not walked: the gap SECURITY.md records for
     ///   nested repositories.
     fn walk_listed(&mut self) -> Result<(), Refusal> {
@@ -936,7 +937,7 @@ impl Workspace {
             }
             let child = child_rule_context(&self.rules, context, is_root, name.as_bytes());
             let read_only = child.read_only(&self.rules);
-            if !read_only && !child.pinned() {
+            if !read_only && !child.immovable() {
                 continue;
             }
             let subject = format!("the listed entry {path:?}");
@@ -987,7 +988,7 @@ impl Workspace {
             let spelled = self.spelled(&chain.end, subject)?;
             if !context.read_only(&self.rules) {
                 // An interior component: moving its end would move what the line names below it.
-                self.additions.pinned.insert(spelled.clone());
+                self.additions.immovable.insert(spelled.clone());
             }
             let alias = (spelled, context.clone());
             if !self.additions.aliases.contains(&alias) {
@@ -1563,7 +1564,7 @@ mod tests {
     fn assert_no_additions(additions: &Additions) {
         assert!(
             additions.read_only.is_empty()
-                && additions.pinned.is_empty()
+                && additions.immovable.is_empty()
                 && additions.aliases.is_empty(),
             "{additions:?}"
         );
@@ -1616,7 +1617,7 @@ mod tests {
             additions.read_only,
             BTreeSet::from(["shared-hooks".to_string()]),
         );
-        assert!(additions.pinned.is_empty(), "{additions:?}");
+        assert!(additions.immovable.is_empty(), "{additions:?}");
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1633,7 +1634,7 @@ mod tests {
     }
 
     #[test]
-    fn a_hooks_path_inside_the_workspace_is_served_read_only_with_its_ancestors_pinned() {
+    fn a_hooks_path_inside_the_workspace_is_served_read_only_with_its_ancestors_immovable() {
         // husky's `.husky/_` is this case: every husky repository sets it.
         let root = scratch("hookspath-in");
         fs::create_dir_all(root.join(".git")).unwrap();
@@ -1648,7 +1649,7 @@ mod tests {
             additions.read_only,
             BTreeSet::from(["tools/githooks".to_string()]),
         );
-        assert_eq!(additions.pinned, BTreeSet::from(["tools".to_string()]));
+        assert_eq!(additions.immovable, BTreeSet::from(["tools".to_string()]));
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1840,14 +1841,14 @@ mod tests {
         refused_with(&root, "cfglink");
         let _ = fs::remove_dir_all(&root);
 
-        // For hooks the intermediate is pinned instead, so it cannot be re-aimed; the chain
+        // For hooks the intermediate is immovable instead, so it cannot be re-aimed; the chain
         // ends outside, where the mount reaches nothing.
         let root = scratch("two-hop-hooks");
         fs::create_dir_all(root.join(".git")).unwrap();
         std::os::unix::fs::symlink("../hooklink", root.join(".git/hooks")).unwrap();
         std::os::unix::fs::symlink(&outside, root.join("hooklink")).unwrap();
         let additions = served_read_only(&root);
-        assert_eq!(additions.pinned, BTreeSet::from(["hooklink".to_string()]));
+        assert_eq!(additions.immovable, BTreeSet::from(["hooklink".to_string()]));
         assert!(additions.read_only.is_empty(), "{additions:?}");
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&outside);
@@ -2128,7 +2129,7 @@ mod tests {
             read_only_paths(&additions, &rules),
             set(&["deeper.json", "tasks-data.json"]),
         );
-        assert!(additions.pinned.is_empty(), "{additions:?}");
+        assert!(additions.immovable.is_empty(), "{additions:?}");
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -2150,7 +2151,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chained_symlink_pins_every_component_it_traverses() {
+    fn a_chained_symlink_makes_every_component_it_traverses_immovable() {
         let root = scratch("listed-chain");
         fs::create_dir_all(root.join(".vscode")).unwrap();
         fs::create_dir_all(root.join("data")).unwrap();
@@ -2163,7 +2164,7 @@ mod tests {
             read_only_paths(&additions, &rules),
             set(&["data/tasks.json"]),
         );
-        assert_eq!(additions.pinned, set(&["alias", "data"]));
+        assert_eq!(additions.immovable, set(&["alias", "data"]));
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -2231,12 +2232,12 @@ mod tests {
             read_only_paths(&additions, &rules),
             set(&["later/tasks.json"]),
         );
-        assert_eq!(additions.pinned, set(&["later"]));
+        assert_eq!(additions.immovable, set(&["later"]));
         let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn a_symlinked_interior_component_is_followed_and_its_target_pinned() {
+    fn a_symlinked_interior_component_is_followed_and_its_target_made_immovable() {
         let root = scratch("listed-interior");
         fs::create_dir_all(root.join("shared/claude")).unwrap();
         fs::write(root.join("shared/claude/settings.json"), b"{}").unwrap();
@@ -2248,7 +2249,7 @@ mod tests {
             read_only_paths(&additions, &rules).is_empty(),
             "{additions:?}",
         );
-        assert_eq!(additions.pinned, set(&["shared", "shared/claude"]));
+        assert_eq!(additions.immovable, set(&["shared", "shared/claude"]));
         let components: [&[u8]; 1] = [b".claude"];
         let claude = crate::policy::rule_context_of_path(&rules, &components).unwrap();
         assert_eq!(
@@ -2265,7 +2266,7 @@ mod tests {
         std::os::unix::fs::symlink("shared/claude", root.join(".claude")).unwrap();
         let rules = listed(&[".claude/settings.json"]);
         let additions = protected(&root, &rules);
-        assert_eq!(additions.pinned, set(&["shared", "shared/claude"]));
+        assert_eq!(additions.immovable, set(&["shared", "shared/claude"]));
         assert_eq!(additions.aliases.len(), 1, "{additions:?}");
         assert_eq!(additions.aliases[0].0, "shared/claude");
         let _ = fs::remove_dir_all(&root);

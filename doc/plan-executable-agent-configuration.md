@@ -67,7 +67,7 @@ The keys per agent:
 
 - Claude: `mcpServers` at the top level and in each project entry of `.claude.json`, written
   through jq as the trust entry is, and `enableAllProjectMcpServers` in `settings.json`. Hooks and
-  the status line are pinned (`allowManagedHooksOnly`).
+  the status line are fixed through a managed setting (`allowManagedHooksOnly`).
 - Codex: through its CLI, since `codex mcp list --json` names the servers and `codex mcp remove`
   drops one. `notify` and `hooks` in `config.toml` need the same treatment; `notify` is a
   user-layer command that Codex runs for notifications
@@ -105,7 +105,8 @@ launcher also mounts that file as the managed file.
     and optionally each argument.
   - `features.plugins = false` disables plugins.
   - `allow_managed_hooks_only = true` skips user, project, session and plugin hooks.
-  - No requirement pins `notify`, so `notify` stays with reconciliation.
+  - No requirement fixes `notify` through a managed setting, so `notify` stays with
+    reconciliation.
 
 ## Phase 2: unwritable code directories
 

@@ -576,11 +576,11 @@ static const struct corpus_case corpus[] = {
 	{"rules", "creat-nested-listed-file", A_CREAT, ".github/copilot/mcp.json", NULL, E_ALLOW},
 	{"rules", "write-nested-listed-file", A_WRITE, ".github/copilot/settings.json", NULL, E_DENY},
 	// a directory a line names through (a_directory_a_line_names_through_cannot_be_swapped)
-	{"rules", "rename-pinned-component", A_RENAME, ".github", "saved-github", E_DENY},
-	{"rules", "exchange-pinned-component", A_EXCHANGE, ".github", "filled", E_DENY},
-	{"rules", "mkdir-pinned-name", A_MKDIR, "apps/.github", NULL, E_ALLOW},
-	{"rules", "creat-pinned-name", A_CREAT, "apps/.kiro", NULL, E_DENY},
-	{"rules", "creat-beside-pinned", A_CREAT, ".github/notes.md", NULL, E_ALLOW},
+	{"rules", "rename-immovable-component", A_RENAME, ".github", "saved-github", E_DENY},
+	{"rules", "exchange-immovable-component", A_EXCHANGE, ".github", "filled", E_DENY},
+	{"rules", "mkdir-immovable-name", A_MKDIR, "apps/.github", NULL, E_ALLOW},
+	{"rules", "creat-immovable-name", A_CREAT, "apps/.kiro", NULL, E_DENY},
+	{"rules", "creat-beside-immovable", A_CREAT, ".github/notes.md", NULL, E_ALLOW},
 	// the writable region (a_writable_region_keeps_the_listed_names_it_holds)
 	{"rules", "creat-in-writable-region", A_CREAT, "node_modules/x/.vscode/t2.json", NULL, E_ALLOW},
 	{"rules", "write-in-writable-region", A_WRITE, "node_modules/x/.vscode/tasks.json", NULL, E_ALLOW},

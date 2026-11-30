@@ -35,9 +35,13 @@ names when you check out, and uploads to that server when you push.
 - The directory that a symlink at the workspace root leads to, when the symlink makes that
   directory part of a listed name. With `.claude -> shared/claude`, the session cannot create
   `shared/claude/settings.json`.
-- A directory that a listed name passes through, such as `.claude` for `.claude/settings.json`,
-  cannot be renamed or replaced. The session can still create such a directory with `mkdir`, write
-  in it, and remove it once it is empty.
+- A name that a listed name passes through, such as `.claude` for `.claude/settings.json`, is
+  immovable: the session cannot rename or unlink the entry there, and can create one at the name
+  only with `mkdir`, which starts it empty.
+  - The session can still write in such a directory, and remove it with `rmdir` once it is empty.
+  - The names that the chain of a hook directory or of a symlink above passes through are
+    immovable too, such as `shared` and `shared/claude` for `.claude -> shared/claude`. So is such
+    a name where no entry exists yet.
 
 When a session starts, the launch prints the paths that the workspace policy's guard makes
 read-only.
@@ -75,8 +79,8 @@ writable NAME      the entry and everything below it are writable
 - `NAME` is a basename, or `/`-separated components for a file a program reads under a fixed
   directory (`.claude/settings.json`). It matches at any depth.
 - `*` matches any run of characters within one component; nothing else is a wildcard. In a
-  directory component, `*` pins every entry it matches: `*/hooks.json` leaves no file in the
-  workspace creatable, renamable or removable.
+  directory component, `*` makes every entry it matches immovable: `*/hooks.json` leaves no file in
+  the workspace creatable, renamable or removable.
 - The characters are `a`–`z`, `0`–`9`, `.`, `_`, `-` and `*`. The workspace policy folds case as
   the host's filesystem may, so `read-only .vscode` covers `.VSCode`.
 - The last line naming the entry or one of its ancestors decides:

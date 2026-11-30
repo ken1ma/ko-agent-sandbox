@@ -33,7 +33,7 @@ class BpfSelfTestTest extends munit.FunSuite:
     val (rulesA, rulesB) = BpfCorpus.ruleFiles(stripped)
     assertEquals((rulesA.size, rulesB.size), (128, 128))
     assertEquals(rulesA.head, "read-only githooks anchored")
-    assertEquals(rulesA.last, "pinned-path shared/claude anchored alias=.claude")
+    assertEquals(rulesA.last, "immovable-path shared/claude anchored alias=.claude")
 
   test("the corpus runs as a session's process, without a seccomp filter, under the attach cgroup it is given"):
     val command = exerciseCommand(

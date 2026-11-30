@@ -164,7 +164,7 @@ What else a session can do with directories, and why each is safe:
   - The last two fail closed and cost availability, which `../SECURITY.md` ("Resource exhaustion")
     does not bound.
 - Remove a protected directory after removing everything inside it. "Protected" here means what
-  `policy.rs` protects at the commit "Inventory" pins. A directory that holds a protected
+  `policy.rs` protects at the commit "Inventory" names. A directory that holds a protected
   non-directory stays, since unlinking that file is refused. So the directories a session can
   remove are:
   - `.git/hooks` holding no hook, only empty directories at most;
@@ -175,9 +175,9 @@ What else a session can do with directories, and why each is safe:
     (`child_rule_context`).
 
   Only `mkdir` can bring the name back, and it starts the directory empty, which returns it to the
-  cases above. A removed gitdir's `HEAD` stays refused. `objects` and `objects/info` are pinned, not
-  protected: the FUSE backend lets the session remove them too, since only `mkdir` can create them
-  again (`is_pinned_within_gitdir`).
+  cases above. A removed gitdir's `HEAD` stays refused. `objects` and `objects/info` are immovable,
+  not protected: the FUSE backend lets the session remove them too, since only `mkdir` can create
+  them again (`is_immovable_within_gitdir`).
 
 
 ## Launches
@@ -292,9 +292,9 @@ Gained:
     - So a walk that is not validated can read a name that is neither: `node_modules` out of
       `node_modAAAA` and `BBBBBBBBules`. The defaults' `writable` line would then lift a `.vscode`
       below it, which both real names protect.
-    - `policy.rs` allows that rename, since a directory is pinned only as an interior component of
-      a line (`RuleContext::pinned`), and the move leaves no region (`authorize_region_move`). The
-      policy suite runs it as a race.
+    - `policy.rs` allows that rename: neither name is immovable, since no line passes through
+      either and the guard marked neither (`RuleContext::immovable`), and the move leaves no
+      region (`authorize_region_move`). The policy suite runs it as a race.
   - The program validates each walk with the dentries' own sequence counts:
     - It reads each dentry's count, `d_seq`, before and after reading its parent, name and inode
       (`fs/dcache.c`: `__d_move` and `d_exchange` hold it odd across the parent and name change).

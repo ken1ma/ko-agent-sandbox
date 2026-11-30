@@ -211,8 +211,8 @@ checks the repository that host git discovers from the workspace root. The guard
 These entries are served read-only instead of refused:
 
 - hooks kept in the worktree, such as husky's `.husky/_`, a `core.hooksPath` of `githooks`, or a
-  symlinked `.git/hooks`. The components that the hooks' chain passes through are pinned against
-  rename ("A host program executing a workspace file on an event", below);
+  symlinked `.git/hooks`. The components that the hooks' chain passes through are immovable: the
+  session cannot rename them ("A host program executing a workspace file on an event", below);
 - the workspace entry that a symlink at `objects`, `objects/info` or an alternates file leads to
   from a gitdir outside the workspace. Such a link that leads out of the workspace, to
   objects kept on another disk, is served as it is.

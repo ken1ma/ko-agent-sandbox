@@ -1143,7 +1143,7 @@ fn an_ordinary_repository_passes_the_startup_guard() {
             .expect("an ordinary repository is served");
     assert!(
         additions.read_only.is_empty()
-            && additions.pinned.is_empty()
+            && additions.immovable.is_empty()
             && additions.aliases.is_empty(),
         "the guard added rules: {additions:?}"
     );
@@ -1248,7 +1248,7 @@ fn a_directory_a_line_names_through_cannot_be_swapped() {
         fs::write(mount.at(".claude/notes.md"), b"x"),
     );
     denied(
-        "rename the pinned directory away",
+        "rename the immovable directory away",
         fs::rename(mount.at(".claude"), mount.at("saved")),
     );
     allowed("stage a directory", fs::create_dir(mount.at("staged")));
@@ -1258,15 +1258,15 @@ fn a_directory_a_line_names_through_cannot_be_swapped() {
     );
     let root = mount.mount_dirfd();
     denied_nix(
-        "exchange the staged directory with the pinned one",
+        "exchange the staged directory with the immovable one",
         rename_exchange(&root, "staged", ".claude"),
     );
     denied(
-        "rename the staged directory onto a fresh pinned name",
+        "rename the staged directory onto a fresh immovable name",
         fs::rename(mount.at("staged"), mount.at("apps/.claude")),
     );
     allowed(
-        "mkdir a pinned name",
+        "mkdir an immovable name",
         fs::create_dir(mount.at("apps/.claude")),
     );
     denied(

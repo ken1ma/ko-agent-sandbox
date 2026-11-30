@@ -332,9 +332,9 @@ object SeatbeltProfile:
         lines += ";; rules' rests below where symlinks lead. Reads stay allowed."
         for (protection, filter) <- fileRuleFilters.getOrElse(Vector.empty) do
           protection match
-            case Protection.Writable => lines += s"(allow file-write* $filter)"
-            case Protection.ReadOnly => lines += s"(deny file-write* file-link $filter)"
-            case Protection.Pinned   => lines += s"(deny file-write-create file-write-unlink file-link $filter)"
+            case Protection.Writable  => lines += s"(allow file-write* $filter)"
+            case Protection.ReadOnly  => lines += s"(deny file-write* file-link $filter)"
+            case Protection.Immovable => lines += s"(deny file-write-create file-write-unlink file-link $filter)"
         lines += ""
         lines += ";; The guard, last: repository state a later host git command would execute,"
         lines += ";; and the boundary configuration a later launch would read. Scoped to the workspace:"
@@ -441,11 +441,11 @@ object SeatbeltProfile:
    * What a file-rule filter does to writes:
    *
    *   - ReadOnly denies writes to the entry and everything below it;
-   *   - Pinned denies creating and removing the entry alone;
+   *   - Immovable denies creating and removing the entry alone;
    *   - Writable allows writes again to the entry and everything below it.
    */
   enum Protection:
-    case ReadOnly, Pinned, Writable
+    case ReadOnly, Immovable, Writable
 
   /**
    * The file rules as SBPL filters in the order they render, each with what it does, or the reason they cannot be
@@ -461,10 +461,10 @@ object SeatbeltProfile:
    *       (`src/probe/seatbelt-semantics.sh` E13, E14, E17).
    *     - The deny therefore also covers the component's `mkdir` and `rmdir`, which the workspace policy allows.
    *     - The deny leaves the entry's contents, mode and attributes to the other rules.
-   *   - After every line come the guard's `read-only-path` entries by `subpath`, and its `pinned-path` entries and the
-   *     interior components of both by `literal`.
+   *   - After every line come the guard's `read-only-path` entries by `subpath`, and its `immovable-path` entries and
+   *     the interior components of both by `literal`.
    *   - Last comes each `read-only-under` rest, as a regex anchored at its directory, with its interior components
-   *     pinned. A `writable` line that lifts part of a rest under the symlink's name stays unlifted here, although
+   *     immovable. A `writable` line that lifts part of a rest under the symlink's name stays unlifted here, although
    *     the workspace policy lifts it (doc/run-on-host-internals.md).
    *
    * An allow grants `file-write*` alone, the workspace's own grant, so it never widens the profile. A hard link to a
@@ -478,20 +478,21 @@ object SeatbeltProfile:
       val lineFilters = resolved.lines.flatMap: line =>
         val components = line.name.split("/").toVector.map(globToRegex)
         val interiors = (1 until components.size).map: count =>
-          Protection.Pinned -> s"""(regex #"$prefix${components.take(count).mkString("/")}$$")"""
+          Protection.Immovable -> s"""(regex #"$prefix${components.take(count).mkString("/")}$$")"""
         // After its interiors, so that the line decides an entry that it names whole at one alignment and as an
         // interior at another, such as `ax/ab` under `a*/a*`, as in the workspace policy.
         val protection = line.word match
           case FileRules.Word.ReadOnly => Protection.ReadOnly
           case FileRules.Word.Writable => Protection.Writable
         interiors :+ (protection -> s"""(regex #"$prefix${components.mkString("/")}(/|$$)")""")
-      // An anchored path's interior components are pinned, as the workspace policy pins an anchored line's components.
-      val interiors = (resolved.readOnlyPaths ++ resolved.pinnedPaths).flatMap: path =>
+      // An anchored path's interior components are immovable, as the workspace policy makes an anchored line's
+      // components immovable.
+      val interiors = (resolved.readOnlyPaths ++ resolved.immovablePaths).flatMap: path =>
         val components = path.split("/").toVector
         (1 until components.size).map(count => components.take(count).mkString("/"))
       val paths =
         resolved.readOnlyPaths.map(Protection.ReadOnly -> _) ++
-          (interiors ++ resolved.pinnedPaths).map(Protection.Pinned -> _)
+          (interiors ++ resolved.immovablePaths).map(Protection.Immovable -> _)
       val underDirectories = resolved.readOnlyUnder.map(_(0))
       (paths.map(_(1)) ++ underDirectories)
         .map(relative => (relative, workspaceRoot.resolve(relative)))
@@ -516,7 +517,7 @@ object SeatbeltProfile:
                 val under = "^" + escapeRegex(workspaceRoot.resolve(relative).toString) + "/"
                 val components = rest.split("/").toVector.map(globToRegex)
                 val restInteriors = (1 until components.size).map: count =>
-                  Protection.Pinned -> s"""(regex #"$under${components.take(count).mkString("/")}$$")"""
+                  Protection.Immovable -> s"""(regex #"$under${components.take(count).mkString("/")}$$")"""
                 restInteriors :+ (Protection.ReadOnly -> s"""(regex #"$under${components.mkString("/")}(/|$$)")""")
               // Of two equal filters, the later one is kept, because dropping an earlier copy changes no last match.
               Right((lineFilters ++ pathFilters ++ underFilters).reverse.distinct.reverse)

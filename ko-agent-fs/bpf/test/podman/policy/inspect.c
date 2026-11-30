@@ -65,7 +65,7 @@ struct last_decision {
 // policy.bpf.c's `enum reason`, by name.
 static const char *const reasons[] = {
 	"allow", "outside", "walk-noroot", "walk-bound", "walk-torn", "name-too-long", "git-protected",
-	"git-pinned", "git-name", "sandbox-name", "head", "rule-read-only", "rule-pinned", "region",
+	"git-immovable", "git-name", "sandbox-name", "head", "rule-read-only", "rule-immovable", "region",
 	"socket", "internal", "reentry", "short-name", "alias-overflow", "symlink-syntax", "symlink-short",
 	"symlink-gitdir", "symlink-region", "socket-gitdir", "receive-ns", "receive-dir", "fifo",
 };
