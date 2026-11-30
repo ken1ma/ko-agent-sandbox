@@ -17,7 +17,7 @@
            - the wildcard bind's control;
            - an exact-port rule at the LAN address;
            - a remote destination under the candidate
-    S1-S6  sbt 1.13.1 and 2.1.0, one scratch project each:
+    S1-S6  sbt 1.13.1 and 2.1.2, one scratch project each:
            - a server started by the owner's command line publishes its portfile before a deadline;
            - a client with its own tmp attaches and forks nothing;
            - the client's unix-socket rule;
@@ -80,7 +80,7 @@ import scala.util.matching.Regex
 @main def measureRunnerSession(args: String*): Unit = RunOnHostRunnerSession.run(args)
 
 object RunOnHostRunnerSession:
-  val SbtVersions: Seq[String] = Seq("1.13.1", "2.1.0")
+  val SbtVersions: Seq[String] = Seq("1.13.1", "2.1.2")
   val MillVersion = "1.1.10"
   val ScalaVersion = "3.10.1"
   val Denied = "Operation not permitted"
