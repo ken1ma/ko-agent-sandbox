@@ -13,11 +13,16 @@ FUSE backend's, the launcher's side included.
   is measured, and passes, on macOS (podman 6.1.4, fdf1d04, 2026-11-02) and on Windows (f3d413d).
 - [ ] Check `--egress-cred` under `--run-on-host` against real hosts. `egress-proxy.md`, "Brokered
   credentials", has the GitHub session's measurement. The checks:
-  - With `--run-on-host=sbt` and `maven.pkg.github.com` allowed in
-    `.ko-agent-sandbox/run-on-host/sbt/egress/rule`:
+  - With `--run-on-host=sbt` and two hosts allowed in
+    `.ko-agent-sandbox/run-on-host/sbt/egress/rule`: `maven.pkg.github.com`, and
+    `mavenregistryv2prod.blob.core.windows.net`, which the registry's 302 for a download names
+    (https://github.com/orgs/community/discussions/119679, 2024):
     - `--egress-cred=GH_TOKEN@maven.pkg.github.com` resolves a private GitHub Packages artifact;
     - `env` in the command shows the placeholder;
-    - `--egress-log` shows the sbt proxy's `inject=GH_TOKEN` line.
+    - `--egress-log` shows the sbt proxy's `inject=GH_TOKEN` line;
+    - the blob store's line carries no `inject=`, and the store answers 200, not the 400 that the
+      discussion reports for a request with an `Authorization` header. If the download is refused,
+      record the host that the 302 names instead.
   - With a binding, `src/probe/ProcArgs.java` finds the value in no environment or argument of
     `podman`, the runner or a supervisor.
 - [ ] Test that a host command's request reaches a local origin with the value. The test needs an

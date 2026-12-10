@@ -123,6 +123,36 @@ unless a parameter allows it. That rule would break sbt 2.
     their flags tell a created symlink apart is unread. Nothing in this repository uses FSEvents
     yet: the supervisor would need a binding to `FSEventStream`, through FFM or a library.
 
+## GitHub Packages under sbt and mill
+
+A build that resolves from GitHub Packages' Maven registry needs two hosts and a token. Each piece
+exists, and no run has measured sbt or mill resolving from that registry:
+
+- The program's rule file can allow `maven.pkg.github.com` and the host that its 302 for a
+  download names: `mavenregistryv2prod.blob.core.windows.net`, by a 2024 report
+  (https://github.com/orgs/community/discussions/119679).
+- GitHub requires a token even for a public package
+  (https://docs.github.com/en/packages/learn-github-packages/about-permissions-for-github-packages).
+  - `--egress-cred=GH_TOKEN@maven.pkg.github.com/<owner>/` sets `GH_TOKEN` to its placeholder in
+    host commands (`AgentSandboxLauncher.scala`, "A brokered name reaches a host command"). The
+    program's proxy puts the token in the placeholder's place.
+  - A host command cannot read a credential file under `HOME`, such as `~/.sbt/.credentials` or
+    Coursier's `credentials.properties`, and gets no `SBT_CREDENTIALS` or `COURSIER_CREDENTIALS`
+    (`run-on-host-internals.md`, "The command's lifetime and environment"). So the build must read
+    the token from `GH_TOKEN`.
+
+- [ ] Resolve a private GitHub Packages artifact under `--run-on-host=sbt` and under
+  `--run-on-host=mill`, with both hosts in each program's rule file. `TODO.md`'s `--egress-cred`
+  row checks the sbt run's binding. Record for each program:
+  - the build setting that hands `GH_TOKEN` to the resolver: sbt's `credentials`, and Mill's, which
+    is not yet read;
+  - the host that the 302 names. If the redirect is refused, add that host instead;
+  - whether the redirected request carries an `Authorization` header, which the report says the
+    blob store answers with a 400. How Coursier treats credentials on a redirect to another host is
+    not yet read.
+- [ ] Then give the recipe in `run-on-host.md`, "Configuration": the rule file's two lines, the
+  binding, and each program's build setting.
+
 ## Deferred — read grants a user adds to a host command's profile
 
 The `curl` that macOS ships does not run under a command's profile: LibreSSL stops at
