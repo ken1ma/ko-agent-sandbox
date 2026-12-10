@@ -7,7 +7,8 @@ handles the issue.
 ## sbt/sbt
 
 Found while measuring the `--run-on-host` build sandbox. `run-on-host-internals.md` and the code it
-points to say what this project does about each issue.
+points to say what this project does about each issue. The exception is sbtn's restricted-method
+warning: it came from a terminal's `sbt`, and this project does nothing about it.
 
 ### Quoted JVM options are copied into arguments
 
@@ -125,6 +126,38 @@ could then coexist with a developer's live server instead of ending it.
 
 **Related:** #8030, where a one-shot-style `sbt "show scalaVersion"` leaves a hanging server and
 surprises users. A true one-shot mode would answer that issue too.
+
+### sbtn prints JEP 472's restricted-method warning on every run
+
+**Title:** sbtn built with GraalVM 25 warns that `JLineNativeLoader` called `System::load`
+
+**Versions:** sbt 2.1.2 with its `sbtn-universal-apple-darwin` on macOS; also
+`sbtn-aarch64-pc-linux` from sbt 2.1.1 on Linux.
+
+**Reproducer:** in a terminal, from any sbt 2 project, run `sbt about`.
+
+**What happens:** sbtn prints this before its own output:
+
+```text
+WARNING: A restricted method in java.lang.System has been called
+WARNING: java.lang.System::load has been called by org.jline.nativ.JLineNativeLoader in an unnamed module (file:<sbt home>/bin/sbtn-universal-apple-darwin)
+WARNING: Use --enable-native-access=ALL-UNNAMED to avoid a warning for callers in this module
+WARNING: Restricted methods will be blocked in a future release unless native access is enabled
+```
+
+- Run without a terminal, with its output piped, sbtn prints no warning.
+- `sbt --jvm-client about` prints no warning. The runner passes `--enable-native-access=ALL-UNNAMED`
+  to the JVMs it starts.
+
+**Why:** #10073 builds sbtn with GraalVM for Java 25, and `sbtClientProj`'s `nativeImageOptions`
+has no `--enable-native-access`. sbt 2.1.0's `build.sbt` built sbtn with GraalVM for Java 23.
+
+**Expected:** no warning. GraalVM 25 documents `--enable-native-access` as a `native-image` build
+option, so adding `--enable-native-access=ALL-UNNAMED` to `nativeImageOptions` should remove the
+warning. I have not built sbtn with it.
+https://github.com/oracle/graal/blob/release/graal-vm/25.0/docs/reference-manual/native-image/BuildOptions.md
+
+**Related:** #7634, the same warning from sbt's JVM.
 
 ## sbt/sbt-assembly
 
