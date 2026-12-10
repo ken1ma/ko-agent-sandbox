@@ -33,8 +33,8 @@ class CacheOverlayTest extends munit.FunSuite:
 
   test("an absent or unknown kind, an empty or relative directory, a repeated kind and a separated value refuse"):
     def refusal(args: String*): String = parsed(args*).swap.getOrElse(fail(s"${args.mkString(" ")} was accepted"))
-    assert(refusal("--cache-overlay=ivy").contains("the kinds are coursier, exactly"))
-    assert(refusal("--cache-overlay==/c/v1").contains("the kinds are coursier"))
+    assert(refusal("--cache-overlay=ivy").contains("--cache-overlay=ivy; the kind is coursier"))
+    assert(refusal("--cache-overlay==/c/v1").contains("--cache-overlay==/c/v1; the kind is coursier"))
     assert(refusal("--cache-overlay=coursier=").contains("name the cache's directory after '='"))
     assert(refusal("--cache-overlay=coursier=cache/v1").contains("must be an absolute path"))
     assert(refusal("--cache-overlay=coursier", s"--cache-overlay=coursier=${native("/c/v1")}").contains("given twice"))
@@ -201,7 +201,7 @@ class CacheOverlayTest extends munit.FunSuite:
       assert(missing.swap.exists(_.contains("the launcher creates no cache")), missing)
       assert(missing.swap.exists(_.contains("--cache-overlay=coursier=<directory>")), missing)
       val file = Files.writeString(root.resolve("file"), "")
-      assert(resolved(Request(Kind.Coursier, Some(file.toString))).swap.exists(_.contains("is a file")))
+      assert(resolved(Request(Kind.Coursier, Some(file.toString))).swap.exists(_.contains("is not a directory")))
       // The suggested command quotes the path, so a pasted command relabels the cache alone.
       val spaced = Files.createDirectories(root.resolve("v 1"))
       val unreadable = resolved(Request(Kind.Coursier, Some(spaced.toString)), readable = false)

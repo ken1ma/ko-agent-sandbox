@@ -37,8 +37,8 @@ host.
   first word selects a preset (`egress-proxy.md`, "Choosing an egress profile"), so each launch
   names its provider's preset with `--egress-preset=`.
 - After each session, `<launcher> --egress-log` prints the proxy's log:
-  - `inject=NAME` on a line: the binding's value replaced its placeholder in that request;
-  - `cred=N`: the request carried a credential, and the same `N` means the same credential;
+  - `inject=<name>` on a line: the binding's value replaced its placeholder in that request;
+  - `cred=<n>`: the request carried a credential, and the same `<n>` means the same credential;
   - the log names no header. A binding shows the header instead: `inject=` appears only when the
     client puts the placeholder in the binding's place (`egress-proxy.md`, "Where the value goes").
 - Print a credentials file's shape, never its values: each item's `jq` command prints each field's
@@ -290,7 +290,7 @@ host.
 ## The store's lock (brokering plan, step 2)
 
 14. On macOS, Windows and Linux, in the podman that the launcher uses. On macOS and Linux, save
-    the script as a file and run it with `sh FILE`: pasted into a shell, its `set -eu` and its
+    the script as a file and run it with `sh <file>`: pasted into a shell, its `set -eu` and its
     `trap` stay in that shell, and the cleanup waits until the shell exits.
 
     ```sh

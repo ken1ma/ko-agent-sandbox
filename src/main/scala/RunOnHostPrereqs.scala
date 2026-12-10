@@ -18,9 +18,10 @@ import java.io.{IOException, StringReader}
 import java.math.BigInteger
 import java.net.{URI, URISyntaxException}
 import java.nio.charset.StandardCharsets.UTF_8
-import java.nio.file.{Files, InvalidPathException, LinkOption, NoSuchFileException, NotDirectoryException, Path, Paths}
+import java.nio.file.{Files, InvalidPathException, NoSuchFileException, NotDirectoryException, Path, Paths}
 import java.security.MessageDigest
 import java.util.{Locale, Properties}
+import agentsandbox.egress.RepositoryDocument
 
 import HostCommands.Os
 
@@ -136,9 +137,11 @@ object RunOnHostPrereqs:
     case Refusal.PrereqMvnDistributionMissing(url, home) =>
       s"Maven from $url is not unpacked at ${shown(home)}; run `./mvnw --version` once on the host"
     case Refusal.PrerequisiteFileUnreadable(path, reason) => s"${shown(path)} cannot be read: $reason"
-    case Refusal.CacheRootUnusable(reason)            => s"cache root: $reason"
+    case Refusal.CacheRootUnusable(reason) =>
+      s"cache root: $reason; point XDG_CACHE_HOME (or LOCALAPPDATA) at an absolute directory that you can write"
     case Refusal.CacheRootInsideWorkspace(root, workspaceRoot) =>
-      s"cache root ${shown(root)} overlaps the workspace root ${shown(workspaceRoot)}"
+      s"cache root ${shown(root)} overlaps the workspace root ${shown(workspaceRoot)}; point XDG_CACHE_HOME (or " +
+        "LOCALAPPDATA) at a directory outside the workspace"
     case Refusal.CachePathOverlapsStateRoot(path, stateRoot) =>
       s"the run-on-host cache path ${shown(path)} overlaps the launcher's state root ${shown(stateRoot)}; " +
         "the cache root must be the state root itself or a directory outside it: point XDG_CACHE_HOME or " +
@@ -173,12 +176,13 @@ object RunOnHostPrereqs:
    *     takes the same fallback there. The fallback is therefore the path most runs use.
    */
   def cacheRootOf(os: Os, env: String => Option[String]): Either[Refusal, Path] =
-    val (variable, configured) = os match
-      case Os.Windows => ("LOCALAPPDATA", env("LOCALAPPDATA"))
+    // The refusals show the variable's own value, so a root under HOME is resolved only after the checks.
+    val (variable, configured, subdirectory) = os match
+      case Os.Windows => ("LOCALAPPDATA", env("LOCALAPPDATA"), None)
       case _ =>
         env("XDG_CACHE_HOME").filter(_.nonEmpty) match
-          case Some(value) => ("XDG_CACHE_HOME", Some(value))
-          case None        => ("HOME", env("HOME").filter(_.nonEmpty).map(_ + "/.cache"))
+          case Some(value) => ("XDG_CACHE_HOME", Some(value), None)
+          case None        => ("HOME", env("HOME"), Some(".cache"))
     configured.filter(_.nonEmpty) match
       case None => Left(Refusal.CacheRootUnusable(s"$variable is not set"))
       case Some(value) =>
@@ -190,7 +194,7 @@ object RunOnHostPrereqs:
             Left(Refusal.CacheRootUnusable(
               s"$variable is '$value', which is not an absolute path",
             ))
-          case Some(path) => Right(path.resolve("ko-agent-sandbox").normalize())
+          case Some(path) => Right(subdirectory.fold(path)(path.resolve).resolve("ko-agent-sandbox").normalize())
 
   /**
    * This workspace's run-on-host caches, under one directory. `--reset-run-on-host` for a workspace is thus a single
@@ -1062,7 +1066,7 @@ object RunOnHostPrereqs:
     def defaultOnly(properties: Properties, key: String, default: String): Either[Refusal, Unit] =
       setting(properties, key, default).flatMap: value =>
         if value == default then Right(())
-        else unreadable(s"$key is '$value'; the wrapper's default, $default, alone is served")
+        else unreadable(s"$key is '$value'; only the wrapper's default, $default, is served")
     for
       properties <- load("gradle/wrapper/gradle-wrapper.properties", propertiesText)
       project <- load("gradle.properties", projectPropertiesText.getOrElse(""))
@@ -1274,7 +1278,7 @@ object RunOnHostPrereqs:
    */
   def readProgramRules(workspaceRoot: Path, program: Program): Either[String, Vector[String]] =
     def egressDir(each: Program) = programRulePath(workspaceRoot, each).getParent
-    val grammar = "doc/run-on-host.md"
+    val grammar = RepositoryDocument.at("doc/run-on-host.md")
     for
       _ <- programDirectoryRefusal(workspaceRoot).toLeft(())
       _ <- Program.values.iterator
@@ -1299,27 +1303,59 @@ object RunOnHostPrereqs:
   private def programDirectoryRefusal(workspaceRoot: Path): Option[String] =
     val dir = SandboxWorkspace.boundaryDirOf(workspaceRoot).resolve("run-on-host")
     val programs = Program.values.toVector.map(_.name)
-    val directories = dir +: programs.map(dir.resolve)
-    def strays(path: Path, allowed: Set[String]): Vector[String] =
-      if !Files.isDirectory(path) then Vector.empty
-      else
-        FileHelper.directoryEntries(path).map(_.getFileName.toString)
-          .filterNot(SandboxWorkspace.isMetadataEntry).filterNot(allowed).sorted
-          .map(name => HostCommands.shown(s"$path/$name"))
     def shown(path: Path) = HostCommands.shown(path.toString)
-    directories.find(Files.isSymbolicLink)
-      .map: link =>
-        s"error: ${shown(link)} must not be a symlink\n" +
-          "Refusing to read this workspace's boundary configuration through one.\n" +
-          "Replace the symlink with the directory or file it names, then launch again."
-      .orElse(directories.find(path => Files.exists(path, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(path))
-        .map: file =>
-          s"error: ${shown(file)} must be a directory\n" +
-            "Remove what is in its place; the directory holds this workspace's boundary configuration.")
-      .orElse:
-        val stray = strays(dir, programs.toSet) ++ programs.flatMap(name => strays(dir.resolve(name), Set("egress")))
-        Option.when(stray.nonEmpty):
-          s"error: ${stray.mkString(", ")}: not configuration this launcher reads (a typo, or a newer " +
+    def directoryPresent(path: Path): Either[String, Boolean] =
+      SandboxWorkspace.inspectedEntry(path).flatMap:
+        case None => Right(false)
+        case Some(attributes) if attributes.isSymbolicLink =>
+          Left(
+            s"error: ${shown(path)} must not be a symlink\n" +
+              "Refusing to read this workspace's boundary configuration through one.\n" +
+              "Replace the symlink with the directory or file it names, then launch again.",
+          )
+        case Some(attributes) if !attributes.isDirectory =>
+          Left(
+            s"error: ${shown(path)} must be a directory\n" +
+              "Remove what is in its place; the directory holds this workspace's boundary configuration.",
+          )
+        case Some(_) => Right(true)
+    def strays(path: Path, listed: Vector[Path]): Vector[String] =
+      val allowed = if path == dir then programs.toSet else Set("egress")
+      listed.map(_.getFileName.toString).filterNot(SandboxWorkspace.isMetadataEntry).filterNot(allowed).sorted
+        .map(name => HostCommands.shown(s"$path/$name"))
+    // run-on-host first, so that a file in its place refuses as one before its programs' entries fail to inspect.
+    // Then the program directories, from run-on-host's listing: one that the listing names and the inspection after
+    // it misses refuses, rather than reading as absent and dropping its rules.
+    val stray =
+      directoryPresent(dir).flatMap: present =>
+        if !present then Right(Vector.empty)
+        else
+          SandboxWorkspace.listedBoundaryDir(dir).flatMap: listed =>
+            val programDirs = programs.map(dir.resolve)
+              .foldLeft[Either[String, Vector[Path]]](Right(Vector.empty)): (found, path) =>
+                found.flatMap: dirs =>
+                  directoryPresent(path).flatMap: present =>
+                    if present then Right(dirs :+ path)
+                    else if listed.contains(path) then Left(SandboxWorkspace.listedThenMissing(path))
+                    else Right(dirs)
+            // A program directory's `egress` that its listing names must be there when inspected, as above.
+            def egressListed(path: Path, entries: Vector[Path]): Either[String, Unit] =
+              val egress = path.resolve("egress")
+              if !entries.contains(egress) then Right(())
+              else
+                SandboxWorkspace.inspectedEntry(egress).flatMap:
+                  case None    => Left(SandboxWorkspace.listedThenMissing(egress))
+                  case Some(_) => Right(())
+            programDirs.flatMap: dirs =>
+              dirs.foldLeft[Either[String, Vector[String]]](Right(strays(dir, listed))): (found, path) =>
+                found.flatMap: names =>
+                  SandboxWorkspace.listedBoundaryDir(path).flatMap: entries =>
+                    egressListed(path, entries).map(_ => names ++ strays(path, entries))
+    stray match
+      case Left(refusal) => Some(refusal)
+      case Right(names) =>
+        Option.when(names.nonEmpty):
+          s"error: ${names.mkString(", ")}: not configuration this launcher reads (a typo, or a newer " +
             "launcher's file); check the spelling or update the launcher"
 
   /** The one line form the program's rule file holds, as the refusal spells it. */

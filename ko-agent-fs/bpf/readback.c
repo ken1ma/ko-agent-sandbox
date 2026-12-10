@@ -236,7 +236,7 @@ __attribute__((format(printf, 2, 3))) static int differ(const char *what, const 
 
 	printf("verify ok=0 reason=%s ", what);
 	va_start(args, format);
-	vprintf(format, args);
+	vprint_escaped(format, args);
 	va_end(args);
 	printf("\n");
 	return 1;

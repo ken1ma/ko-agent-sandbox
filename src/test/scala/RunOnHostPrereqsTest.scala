@@ -72,6 +72,14 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
   test("no HOME and no XDG_CACHE_HOME is a refusal, not a path relative to nowhere"):
     assert(cacheRootOf(Os.Mac, env()).isLeft)
 
+  test("a refused HOME is shown as its own value, and the refusal names the variable that fixes it"):
+    assertEquals(
+      cacheRootOf(Os.Mac, env("HOME" -> "relative/home")),
+      Left(Refusal.CacheRootUnusable("HOME is 'relative/home', which is not an absolute path")),
+    )
+    assert(wording(Refusal.CacheRootUnusable("HOME is not set")).contains("point XDG_CACHE_HOME"))
+    assert(wording(Refusal.CacheRootInsideWorkspace(workspace, workspace)).contains("outside the workspace"))
+
   test("a cache root inside the workspace is refused"):
     val inside = workspace.resolve(".cache/ko-agent-sandbox")
     assert(cacheRootOutsideWorkspace(inside, workspace, Os.Mac, Right(_)).isLeft)
@@ -1262,8 +1270,8 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
     val workspace = workspaceWith(".ko-agent-sandbox/run-on-host/sbt/egress/rule")
     val rule = workspace.resolve(".ko-agent-sandbox/run-on-host/sbt/egress/rule")
     val refusals = Seq(
-      "192.0.2.1" -> "contains an IP literal '192.0.2.1'",
-      "repo_a.example" -> "contains an invalid hostname 'repo_a.example'",
+      "192.0.2.1" -> "names the IP literal '192.0.2.1'",
+      "repo_a.example" -> "names 'repo_a.example', which is not a hostname",
       "repo.example:8443" -> "carries a port in its host",
     )
     for (host, said) <- refusals do
@@ -1320,6 +1328,18 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
       Files.writeString(path, "")
       val refused = readProgramRules(workspace, Program.Mill)
       assert(refused.isLeft, s"$directory: $refused")
+
+  test("a run-on-host directory the launcher can list but not search refuses instead of reading as absent config"):
+    assume(!scala.util.Properties.isWin, "POSIX permissions only")
+    val workspace = workspaceWith(".ko-agent-sandbox/run-on-host/sbt/egress/rule")
+    val runOnHost = workspace.resolve(".ko-agent-sandbox/run-on-host")
+    Files.setPosixFilePermissions(runOnHost, java.nio.file.attribute.PosixFilePermissions.fromString("r--------"))
+    try
+      assume(!Files.exists(runOnHost.resolve("sbt")), "this user inspects an entry without search permission")
+      val refused = readProgramRules(workspace, Program.Mill)
+      assert(refused.swap.exists(_.startsWith(s"error: cannot inspect $runOnHost/")), refused)
+    finally
+      Files.setPosixFilePermissions(runOnHost, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"))
 
   test("a non-regular file where rule belongs refuses instead of being read"):
     val workspace = Files.createTempDirectory("run-on-host")

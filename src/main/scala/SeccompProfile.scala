@@ -232,21 +232,33 @@ object SeccompProfile:
     val path = reported.trim
     if path.startsWith("/") then Vector(path) else DefaultProfilePaths
 
-  /** The first readable candidate: its path on the first line, its content after.
+  /** ReadScript's exit status when no candidate is a readable file. The paths it read are the container's, so the
+    * launcher's error names the server's paths instead. */
+  val NoReadableProfile = 3
+
+  /** The first readable candidate: its path on the first line, its content after. The script ends with `cat`'s
+    * status, so a read that fails after the check reports its own error rather than an empty profile.
     * - The paths are the server's, so each path's directory is bound into a throwaway container of the
     *   image, and the script reads the file there.
     * - `label=disable` makes the read independent of what the container type may read of the host's
     *   `/etc` and `/usr/share` under SELinux, whose system labels the launcher never changes.
     * - The container has no network and reads one file. */
   val ReadScript: String =
-    """for p; do
-      |  if [ -f "$p" ] && [ -r "$p" ]; then echo "$p"; cat "$p"; exit 0; fi
+    s"""for p; do
+      |  if [ -f "$$p" ] && [ -r "$$p" ]; then echo "$$p"; exec cat "$$p"; fi
       |done
-      |echo "no readable seccomp profile at $*" >&2
-      |exit 3""".stripMargin
+      |exit $NoReadableProfile""".stripMargin
+
+  /** Where the read's container mounts the candidates' directories, the first at `<root>/0`. */
+  val CandidateMountRoot = "/mnt/seccomp"
+
+  /** The server's path of the file that a ReadScript answer names by its path in the container. */
+  def serverPath(candidates: Vector[String], readPath: String): String =
+    readPath.stripPrefix(s"$CandidateMountRoot/").takeWhile(_ != '/').toIntOption.flatMap(candidates.lift)
+      .getOrElse(readPath)
 
   def readDefaultCommand(podman: String, image: String, candidates: Vector[String]): Vector[String] =
-    val mountpoints = candidates.indices.map(index => s"/mnt/seccomp/$index")
+    val mountpoints = candidates.indices.map(index => s"$CandidateMountRoot/$index")
     val directories = candidates.map(path => Path.of(path).getParent.toString.replace('\\', '/'))
     val binds = directories.zip(mountpoints).map((directory, at) => s"--volume=$directory:$at:ro")
     val files = candidates.zip(mountpoints).map((path, at) => s"$at/${Path.of(path).getFileName}")
@@ -263,14 +275,30 @@ object SeccompProfile:
   /** Derives and writes the profile; run by --build and --update once the image exists. */
   def install(podman: String, os: Os, image: String): Unit =
     val reported = run(podman, "info", "--format", ReportedPathFormat)
-    if !reported.ok then fail(s"error: podman info did not answer the default seccomp profile's path\n${reported.err}")
-    val command = readDefaultCommand(podman, image, candidatePaths(reported.text))
+    if !reported.ok then
+      fail(stepFailure("podman info did not answer the default seccomp profile's path", reported.err))
+    val candidates = candidatePaths(reported.text)
+    val command = readDefaultCommand(podman, image, candidates)
     announceScript("reading podman's default seccomp profile")
     val read = run(command*)
-    if !read.ok then fail(s"error: could not read podman's default seccomp profile\n${read.err}", read.exit)
-    def refused(reason: String): Nothing = fail(s"error: podman's default seccomp profile: $reason")
-    val (source, default) = readAnswer(read.text).fold(refused, identity)
-    val profile = derived(default).fold(refused, identity)
+    val again = "run --build or --update again"
+    def refused(reason: String): Nothing =
+      fail(
+        s"error: podman's default seccomp profile$reason\nPoint seccomp_profile in podman's containers.conf at a " +
+          "readable profile whose defaultAction refuses, such as the one that the containers-common package " +
+          s"installs, then $again.",
+      )
+    if read.exit == NoReadableProfile then
+      refused(s" is not a readable file at ${candidates.mkString(" or ")}")
+    if !read.ok then
+      fail(
+        "error: " +
+          failedStep("could not read podman's default seccomp profile", read.err, s"Fix the error above, then $again."),
+        read.exit,
+      )
+    val (readPath, default) = readAnswer(read.text).fold(reason => refused(s": $reason"), identity)
+    val source = serverPath(candidates, readPath)
+    val profile = derived(default).fold(reason => refused(s", $source: $reason"), identity)
     val file = profileFile(stateRoot(os))
     createPrivateDirectories(file.getParent)
     writePrivate(file, JsonText.render(profile) + "\n")
@@ -283,19 +311,53 @@ object SeccompProfile:
     *   the BPF backend's protections rest, so such a profile is refused too. */
   def missingReason(stateRoot: Path): Option[String] =
     val file = profileFile(stateRoot)
-    if !Files.isRegularFile(file) then
-      Some(
-        s"""error: the seccomp profile for --nesting=none is not built: $file
-           |Run --build, or --update, which derive it from podman's default profile.""".stripMargin,
-      )
-    else
-      val content =
-        try Files.readString(file)
-        catch case ex: java.io.IOException => ex.getMessage
-      staleReason(JsonText.parse(content).toOption).map(reason =>
-        s"""error: the seccomp profile for --nesting=none, $file, $reason
-           |Run --build, or --update, which derive it again.""".stripMargin,
-      )
+    // Files.isRegularFile answers false for an entry it cannot inspect too, which --build does not repair.
+    def attributesOf(path: Path, options: java.nio.file.LinkOption*) =
+      try Right(Some(Files.readAttributes(path, classOf[java.nio.file.attribute.BasicFileAttributes], options*)))
+      catch
+        case _: java.nio.file.NoSuchFileException => Right(None)
+        case ex: java.io.IOException                => Left(ex)
+    // A file or a dangling symlink in the directory's place fails the profile's inspection as missing, or on Linux as
+    // another error for a file, and --build cannot make the directory over either.
+    val directoryOccupied =
+      attributesOf(file.getParent, java.nio.file.LinkOption.NOFOLLOW_LINKS).exists(_.isDefined)
+        && attributesOf(file.getParent).exists(_.forall(!_.isDirectory))
+    attributesOf(file) match
+      case _ if directoryOccupied =>
+        Some(
+          s"""error: the seccomp profile's directory, ${file.getParent}, is not a directory
+             |Remove what is in its place, then run --build or --update, which derive the profile.""".stripMargin,
+        )
+      case Right(None) =>
+        Some(
+          s"""error: the seccomp profile for --nesting=none is not built: $file
+             |Run --build, or --update, which derive it from podman's default profile.""".stripMargin,
+        )
+      case Left(ex) =>
+        Some(
+          s"""error: cannot inspect the seccomp profile for --nesting=none: $ex
+             |${FileHelper.inspectionRemedy(ex)}, then launch again.""".stripMargin,
+        )
+      case Right(Some(attributes)) if !attributes.isRegularFile =>
+        Some(
+          s"""error: the seccomp profile for --nesting=none, $file, is not a regular file
+             |Remove what is in its place, then run --build or --update, which derive the profile.""".stripMargin,
+        )
+      case Right(Some(_)) => readReason(file)
+
+  private def readReason(file: Path): Option[String] =
+    def stale(reason: String) =
+      s"""error: the seccomp profile for --nesting=none, $file, $reason
+         |Run --build, or --update, which derive it again.""".stripMargin
+    // A strict decode: a decode with replacement could turn a bad byte inside a string into a profile that parses.
+    try staleReason(JsonText.parse(Files.readString(file)).toOption).map(stale)
+    catch
+      case _: java.nio.charset.CharacterCodingException => Some(stale("is not UTF-8 text"))
+      case ex: java.io.IOException =>
+        Some(
+          s"""error: cannot read the seccomp profile for --nesting=none: $ex
+             |Make the file readable, or delete it and run --build or --update, which derive it again.""".stripMargin,
+        )
 
   /** Why a profile is not this build's, or None: every rule of AddedRules must be among the profile's
     * rules, in their order, as `derived` appends them. */

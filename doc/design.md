@@ -548,7 +548,7 @@ headers. Chosen instead: the `upgrade=websocket` grant, at a path that a line na
   - The client's `supports_websockets = false` cannot be set for that provider: codex-cli 0.169.0
     keeps a built-in provider's routing and accepts only `model_catalog_url` from an override
     (`codex-rs/model-provider-info/src/lib.rs`, `merge_configured_providers`).
-  - The image's Codex configuration defines no custom `[model_providers.NAME]` with
+  - The image's Codex configuration defines no custom `[model_providers.<name>]` with
     `supports_websockets = false` either. The image would then select a provider for every user,
     and follow Codex's configuration schema across releases.
 - Copilot CLI opens a WebSocket at its plan host's `/responses`, and after the `403` sends the
@@ -587,7 +587,7 @@ The costs, accepted:
 
 - The proxy holds every inspected model request's conversation and provider token in memory, in
   plaintext, whether or not the launch selects a credential. No launch asks for consent, and the
-  banner's `N inspected, M tunnel` counts are its only mention.
+  banner's `<n> inspected, <m> tunnel` counts are its only mention.
 - Returning a host to a tunnel takes a workspace's whole ruleset: `deny defaults` and a `tunnel`
   line of its own (`egress-proxy.md`, "The rule file"). `deny-unless-selected` ignores both lines,
   so under that profile an inspected host has no way back. A client release that fails over
@@ -773,16 +773,16 @@ mounted (SECURITY.md, "Who holds a brokered value").
 
 The binding:
 
-- `--egress-cred` is an option of its own, not a form of `--env`. So a forgotten `@HOST` is a
+- `--egress-cred` is an option of its own, not a form of `--env`. So a forgotten `@<host>` is a
   refusal, not the value forwarded into the sandbox.
 - Like `--env`, the option comes from the command line or the options file, never from a repository
   file: a repository cannot bind a host ([README.md](../README.md#options-file)).
-- The option takes no `NAME=VALUE@HOST`, though `--env` takes `NAME=VALUE`:
+- The option takes no `<name>=<value>@<host>`, though `--env` takes `<name>=<value>`:
   - `ps` shows a process's arguments to every user of the host. A launcher that stays resident
     keeps them for the whole launch, and a value typed there is in the shell's history file.
   - The value grammar admits `@`, `:`, `?` and `/`, which would end the value and start the host
     and the place.
-  - `NAME=VALUE <launcher> --egress-cred=NAME@HOST` already sets a value for one launch.
+  - `<name>=<value> <launcher> --egress-cred=<name>@<host>` already sets a value for one launch.
 - Each binding names one host, which a proxy of the launch must inspect.
   - A binding the proxy cannot substitute is refused at launch, and again at the proxy's start.
   - Otherwise the binding would show as a 401 inside the sandbox, with nothing in the log to
@@ -851,7 +851,7 @@ Left out:
     origin answers `SignatureDoesNotMatch`.
   - `doc/cloud-credentials.md` describes what a session forwards instead.
 - A keychain or secret-manager resolver on the host (Docker's `gh auth token`, 1Password). The
-  binding reads the host environment as `--env=NAME` does, and a resolver is a shell pipeline in
+  binding reads the host environment as `--env=<name>` does, and a resolver is a shell pipeline in
   front of it.
   - AWS is the exception, `--env-aws-cred` (`AwsCredential.scala`). The pipeline it replaces is
     retyped at every login, and the launcher checks what the pipeline cannot: that the set expires.

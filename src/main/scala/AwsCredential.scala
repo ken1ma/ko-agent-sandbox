@@ -1,7 +1,7 @@
 // --env-aws-cred forwards the AWS CLI's temporary credentials for one profile.
 //
 // - The launcher resolves the credentials on the host at launch, and forwards them by name as
-//   --env=NAME forwards a variable.
+//   --env=<name> forwards a variable.
 // - The launcher also forwards the profile's region when the profile has one.
 
 package agentsandbox.launcher
@@ -41,7 +41,7 @@ object AwsCredential:
    * - The command passes `--profile` even when the name came from `AWS_PROFILE`. botocore leaves the
    *   launching shell's `AWS_ACCESS_KEY_ID` out of its chain only for a profile given as an argument,
    *   so the command cannot resolve a stale export (`create_credential_resolver`, `disable_env_vars`).
-   * - `env-no-export` prints one `NAME=VALUE` line per value. The format prints the expiration line
+   * - `env-no-export` prints one `<name>=<value>` line per value. The format prints the expiration line
    *   only for temporary credentials (`awscli/customizations/configure/exportcreds.py`,
    *   `BasePerLineFormatter`).
    */
@@ -90,17 +90,18 @@ object AwsCredential:
       val region = Option.when(forwardRegion)(run(regionCommand(aws, profile))).filter(_.ok).map(_.text.trim)
       resolved.copy(region = region.filter(_.nonEmpty))
 
-  /** Parses `env-no-export` output into the values. The method refuses a set that is not a login's: a set
-    * with no expiration, or a set whose expiration has passed. */
+  /** Parses `env-no-export` output into the values. The method refuses a set without an expiration, which a static
+    * key and a session token the shared-credentials file holds both lack, and a set whose expiration has passed. */
   def parse(request: Request, profile: String, output: String, now: Instant): Either[String, Resolved] =
     val lines = output.linesIterator.map(_.span(_ != '=')).collect {
       case (name, value) if value.startsWith("=") => name -> value.drop(1)
     }.toMap
     for
       expiration <- lines.get(ExpirationName).toRight(
-        s"error: ${request.spelled}; profile $profile resolved a static key, which never expires; the option " +
-          "forwards a login's temporary credentials alone (doc/cloud-credentials.md). Forward a static key with " +
-          "--env=<name>.",
+        s"error: ${request.spelled}; aws configure export-credentials --profile $profile printed no $ExpirationName, " +
+          "so the launcher cannot tell when the credentials end; the option forwards only credentials that state " +
+          "their expiration. Use a profile that signs in through IAM Identity Center or assumes a role, or forward " +
+          "the values with --env=<name>.",
       )
       _ <- expiry(expiration).filter(!_.isAfter(now)).toLeft(()).left.map(expiredMessage(request.spelled, profile, _))
       values <- Names.foldLeft[Either[String, Vector[(String, String)]]](Right(Vector.empty)): (done, name) =>

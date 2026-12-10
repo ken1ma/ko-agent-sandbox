@@ -155,6 +155,36 @@ __attribute__((format(printf, 3, 4))) static inline void format_or_die(char *out
 		die("%d bytes do not fit in %zu: %s...", len, size, out);
 }
 
+// Prints the formatted text on stdout as the fields of one report line. A control byte, DEL and the
+// backslash print as \xNN, so a path holding a newline cannot end the line or start one that the
+// launcher reads as another report or step; the launcher decodes the escapes exactly
+// (KoAgentBpf.decodedReport). Text past the buffer, longer than any report's paths, ends in "...".
+__attribute__((format(printf, 1, 0))) static inline void vprint_escaped(const char *format, va_list args)
+{
+	char text[3 * PATH_MAX];
+	int len = vsnprintf(text, sizeof(text), format, args);
+
+	for (const unsigned char *at = (const unsigned char *)text; *at; at++) {
+		if (*at < 0x20 || *at == 0x7f || *at == '\\')
+			printf("\\x%02x", *at);
+		else
+			putchar(*at);
+	}
+	if (len < 0 || (size_t)len >= sizeof(text))
+		printf("...");
+}
+
+// One stdout line whose fields carry a path of the workspace, escaped as vprint_escaped escapes them.
+__attribute__((format(printf, 1, 2))) static inline void print_escaped_line(const char *format, ...)
+{
+	va_list args;
+
+	va_start(args, format);
+	vprint_escaped(format, args);
+	va_end(args);
+	printf("\n");
+}
+
 // A refusal of the launch, kept distinct from a failure. The launcher prints the reason and binds
 // nothing writable.
 __attribute__((noreturn, format(printf, 2, 3))) static inline void refuse(const char *reason, const char *format,
@@ -164,7 +194,7 @@ __attribute__((noreturn, format(printf, 2, 3))) static inline void refuse(const 
 
 	printf("refused reason=%s ", reason);
 	va_start(args, format);
-	vprintf(format, args);
+	vprint_escaped(format, args);
 	va_end(args);
 	printf("\n");
 	exit(3);

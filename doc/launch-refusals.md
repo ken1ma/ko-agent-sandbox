@@ -2,71 +2,153 @@
 
 This page lists every condition that stops a session launch, so that the refusals stay consistent
 and one without a next step or a recorded reason stands out. A change that adds or rewords a
-refusal updates its entry. Each entry quotes the start of the message, says what to do, and cites
-the document or code that records why the launcher refuses.
+refusal updates its entry. Each entry quotes the messages it covers and says what to do. An entry
+for a refusal that enforces a decision also cites the document or code that records the decision;
+a failure of the host or of a step has no reason beyond its message.
 
-- Each message starts with `error:`. A refusal after the run's resources exist also removes them.
-- A message that already names its fix is listed with that fix, so that this page finds it by its
-  text.
-- The FUSE backend's mount refusals and the workspace policy's `refusing to serve` refusals are in
+- A quote holds the message up to where the message's own remedy begins. `<name>` marks a value
+  that the launcher fills in, and `…` marks left-out text.
+- Each message starts with `error: `, which the quotes leave out.
+- A refusal after the run's resources exist tries to remove them: its containers and networks, its
+  copies of the mounted files, and the FUSE backend's mount unless another session uses it. The
+  run's log directory stays for inspection
+  ([egress-proxy.md](egress-proxy.md#audit-what-has-been-allowed-or-denied)).
+  - A container or network that a failed removal leaves stays visible to podman, and `--reset`
+    removes it. Read the logs first: `--reset` also deletes them, ends the workspace's live
+    sessions and can remove its volume ([README.md](../README.md#reference), `--reset`).
+- A message that already names its fix is listed with that fix, so that a reader finds it here by
+  its text.
+- A message that offers the FUSE backend spells the whole `--workspace` option, the socket setting
+  included: the option replaces the command line's `--workspace`, and a part it left out would come
+  from the options file.
+  - On Windows, a message that offers a live FUSE session adds that on a WSL machine under
+    systemd, such a session works in an empty directory instead of the workspace; there, take the
+    message's other step
+    ([TODO.md](../ko-agent-fs/fuse/doc/TODO.md#ko-agent-fs-fuses-mount-unseen-by-containers-on-a-wsl-machine-under-systemd)).
+  - On such a machine, `podman machine ssh uname -r` contains WSL, and
+    `podman machine ssh cat /proc/1/comm` prints `systemd`.
+- The FUSE backend's mount refusals and the workspace policy's
+  `<program>: refusing to serve "<path>"` refusals (`<program>` is `ko-agent-fs` or
+  `ko-agent-fs-fuse`) are in
   [troubleshooting.md](../ko-agent-fs/fuse/doc/troubleshooting.md#the-launch-refuses-to-start).
 
 ## The command line and the options file
 
-- A malformed option names the option and its accepted form: `the values are …`, `is given
-  twice`, `the launch options are spelled …`, `unknown option`. Correct the option; `--help` lists
-  the options, and [README.md](../README.md#reference) describes each.
-- `the launcher does not read <VAR>; <--option>=<values> replaces it`: unset the variable and pass
-  the option it names ([design.md](design.md#host-resources-are-granted-by-launch-options-not-variables)).
-- `--workspace=…; unix-socket needs the BPF backend`, also when the options file and the command
-  line merge to it: drop `unix-socket` or select `bpf`
-  ([architecture.md](../ko-agent-fs/bpf/doc/architecture.md), "The hooks", `file_receive`).
-- `<file>:<line>: …` for the options file: fix that line as the message says
-  ([README.md](../README.md#options-file)).
-- `the launcher's options file <f> is inside the workspace root`: point `XDG_CONFIG_HOME`, or
-  `APPDATA` on Windows, outside the workspace, or pass `--no-options-file`
+- A malformed option: correct the option. Each message names the option and its accepted form,
+  `--help` lists the options, and [README.md](../README.md#reference) describes each.
+  - `--workspace=<value>; the parts are these, separated by commas, at most one of each kind:`,
+    followed by these lines:
+    - `  mode            read-only, live (default)`
+    - `  backend         bpf (default), fuse`
+    - `  socket setting  unix-socket, no-unix-socket (default)`
+  - `--egress=<value>; the value is one of deny-all, deny-unless-selected or deny-unless-allowed
+    (default)`
+  - `--clipboard=<value>; the value is one of off (default), paste or bidirectional`
+  - `--nesting=<value>; the value is one of none (default), user-namespace or same-uid`
+  - `--session-start=<value>; the value is one of pause (default) or immediate`
+  - `--audio=<value>; the values are off (default), or mic separated by commas`
+  - `--run-on-host=<program>; each program is one of sbt, mill, gradle or mvn`
+  - `--cache-overlay=<value>; the kind is coursier`
+  - `--egress-preset=<value>; the value is preset names separated by commas`
+  - `--env=<name>; a variable name is a letter or _, then letters, digits and _`
+  - `<option> is given twice`
+  - `--audio=<value> names a device twice`
+  - `--run-on-host=<value> names a program twice`
+  - `--workspace=<value>; an earlier --workspace already states <parts>`
+  - `--no-options-file=<value>; --no-options-file takes no value`
+  - `<option> takes its value after an =`
+  - `unknown option <option>`
+- `the launcher does not read <variable>; <option>=<value> replaces it`: unset the variable and pass
+  the option it names
   ([design.md](design.md#host-resources-are-granted-by-launch-options-not-variables)).
-- `cannot read the options file <f>`: make the file readable by your user.
-- `<VAR> is not set`, `is not a valid path` or `is not an absolute path`, naming
-  `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `HOME`, `APPDATA` or `LOCALAPPDATA`: set that variable to an
-  absolute directory (`LauncherState.userRootOf`).
+- A Unix-socket setting under the FUSE backend, in one source or in the options file and the
+  command line merged: select the BPF backend, or drop the Unix-socket setting from `--workspace`
+  ([architecture.md](../ko-agent-fs/bpf/doc/architecture.md), "The hooks", `file_receive`).
+  - `--workspace=<value>; unix-socket needs the BPF backend, because the FUSE backend cannot allow
+    Unix sockets in the workspace`
+  - `the options file's --workspace=<value> and the command line's --workspace=<value> merge to
+    <value>; unix-socket needs the BPF backend, because the FUSE backend cannot allow Unix sockets
+    in the workspace`
+- `<file>:<line>: <reason>` for the options file: fix that line as the message says
+  ([README.md](../README.md#options-file)).
+- `the launcher's options file <file> is inside the workspace root <root> …`: point
+  `XDG_CONFIG_HOME`, or `APPDATA` on Windows, outside the workspace, or pass `--no-options-file`
+  ([design.md](design.md#host-resources-are-granted-by-launch-options-not-variables)).
+- `cannot read the options file <file>: <exception>`: make the file readable by your user, move a
+  directory at that path away, or fix what the exception names; or skip the file with
+  `--no-options-file`.
+- An unset or relative `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `HOME`, `APPDATA` or `LOCALAPPDATA`:
+  set that variable to an absolute directory (`LauncherState.userRootOf`).
+  - `<variable> is not set`
+  - `<variable> is not a valid path: '<value>'`
+  - `<variable> is '<value>', which is not an absolute path …`
+- `<variable>: cannot inspect <path>: <exception>` or
+  `<variable>: cannot resolve <path> to a real path: <exception>`: fix the path the message names,
+  or set the variable it names to another absolute directory
+  (`LauncherState.canonicalUnderUserRoot`).
 
 ## Credentials and forwarded variables
 
-- `--egress-cred=…; <reason>` for the binding's form, a reserved `KO_AGENT_SANDBOX_*` name, a name
-  bound twice, an unset variable or a value the grammar refuses: correct the binding
+- `--egress-cred=<binding>; <reason>` for the binding's form, a reserved `KO_AGENT_SANDBOX_*` name,
+  a name bound twice, an unset variable or a value the grammar refuses: correct the binding
   ([egress-proxy.md](egress-proxy.md#brokered-credentials)).
 - `<n> --egress-cred options; a launch takes at most 256`: bind fewer values
   ([egress-proxy.md](egress-proxy.md#where-the-value-goes)).
-- `--egress-cred=…; <host> is an opaque tunnel`: bind to an inspected host, or forward the value
-  with `--env` ([egress-proxy.md](egress-proxy.md#brokered-credentials)).
-- `--egress-cred=…; no proxy of this launch allows <host>`: add the `allow` line that the message
-  names to the rule file it names ([egress-proxy.md](egress-proxy.md#brokered-credentials)).
-- `--egress-cred=SystemRoot@...`: export the value under another name; Windows gives every child
-  `SystemRoot` (the message).
-- `--env=<n> and --egress-cred=<n>@...`: forward or bind the variable, not both
+- `--egress-cred=<binding>; <host> is an opaque tunnel, where nothing can be substituted`: bind to
+  an inspected host, or forward the value with `--env`
   ([egress-proxy.md](egress-proxy.md#brokered-credentials)).
-- `--env=<n>; the launcher sets KO_AGENT_SANDBOX_* itself`: forward another name
-  ([README.md](../README.md#reference), `--env`).
+- `--egress-cred=<binding>; no proxy of this launch allows <host>`: add the allow line that the
+  message names to the rule file it names; under `--egress=deny-unless-selected` or `deny-all`,
+  which ignore the workspace's allow lines, the message names the other ways
+  ([egress-proxy.md](egress-proxy.md#brokered-credentials)).
+- `--egress-cred=<binding>; Windows children always get SystemRoot`: export the value under
+  another name; the message gives the reason.
+- `--env=<name> and --egress-cred=<binding>`: forward or bind the variable, not both
+  ([egress-proxy.md](egress-proxy.md#brokered-credentials)).
+- `--env=<name>; the launcher sets KO_AGENT_SANDBOX_* itself, and a forward would replace it`:
+  forward another name ([README.md](../README.md#reference), `--env`).
 - `--env=PATH; the host's PATH names host directories`: give the session's value as
-  `--env=PATH=<value>` (the message).
-- `--env=<n>; the variable is not set on the host`: set it, or give `--env=<n>=<value>`.
-- `<option> and --env-aws-cred; the option forwards <n> itself`, and every other
-  `--env-aws-cred` refusal: follow the message
+  `--env=PATH=<value>`; the message gives the reason.
+- `--env=<name>; the variable is not set on the host, so there is nothing to forward`: set it, or
+  give `--env=<name>=<value>`.
+- A refusal of `--env-aws-cred`: follow the message
   ([cloud-credentials.md](cloud-credentials.md#aws)).
+  - `<option> and --env-aws-cred; --env-aws-cred forwards <name> itself`
+  - `--env-aws-cred names no profile and AWS_PROFILE is not set on the host`
+  - `<option>; aws is not on the host's PATH`
+  - `<option>; aws configure export-credentials --profile <profile> failed:`
+  - `<option>; aws configure export-credentials --profile <profile> printed no
+    AWS_CREDENTIAL_EXPIRATION, so the launcher cannot tell when the credentials end …`
+  - `<option>; aws configure export-credentials --profile <profile> printed no <name>`
+  - `<option>; the credentials of profile <profile> expired at <time>`
 
 ## Host features that an option selects
 
-- `the seccomp profile for --nesting=none is not built` or is from an earlier build: run `--build`
-  or `--update` ([SECURITY.md](../SECURITY.md), "The default's seccomp profile").
-- `--workspace=…bpf runs on the podman machines of macOS and Windows alone`, or `needs
-  --nesting=none`: launch with `fuse` instead, as the message shows
-  ([SECURITY.md](../SECURITY.md), "The BPF backend";
+- A missing or stale seccomp profile for `--nesting=none`: run `--build` or `--update`
+  ([SECURITY.md](../SECURITY.md), "The default's seccomp profile").
+  - `the seccomp profile for --nesting=none is not built: <file>`
+  - `the seccomp profile for --nesting=none, <file>, <reason>`
+  - `cannot read the seccomp profile for --nesting=none: <exception>`: make the file readable, or
+    delete it and run `--build` or `--update`.
+  - `cannot inspect the seccomp profile for --nesting=none: <exception>`: for an
+    `AccessDeniedException`, make the directories above it searchable by your user; otherwise fix
+    what the exception names.
+  - `the seccomp profile's directory, <directory>, is not a directory`: remove what is in its
+    place, then run `--build` or `--update`.
+  - `the seccomp profile for --nesting=none, <file>, is not a regular file`: remove what is in its
+    place, then run `--build` or `--update`.
+- The BPF backend where its first version does not run: launch with
+  `--workspace=<mode>,fuse,no-unix-socket` instead, as the message shows ([SECURITY.md](../SECURITY.md), "The BPF backend";
   [TODO.md](TODO.md#the-bpf-backends-later-versions)).
+  - `--workspace=<value> runs only on the podman machines of macOS and Windows …`
+  - `--workspace=<value> needs --nesting=none; under --nesting=<mode> the session can mount and
+    create user namespaces, which the BPF backend does not judge yet …`
 - `--run-on-host is available on macOS only`: run those programs in the container
   ([run-on-host-internals.md](run-on-host-internals.md#why-only-macos)).
 - `--audio=mic needs a recorder on this host`: install the package that the message names
   ([mic.md](mic.md#the-launch)).
+- `--audio=mic could not start its relay on this host:`: point `TMPDIR` at a writable directory
+  whose filesystem allows FIFOs, as the message says ([mic.md](mic.md#the-launch)).
 - `--audio=mic cannot run <recorder>: its path holds a control character`: link the recorder from a
   path without one, ahead on `PATH`. The relay splits the recorder's command at a control character
   (`MicRelay.WordSeparator`).
@@ -74,123 +156,261 @@ the document or code that records why the launcher refuses.
   `PATH` ([SECURITY.md](../SECURITY.md#clipboard)).
 - `--clipboard=<mode> needs xclip or wl-clipboard installed on this host`: install one of them
   ([SECURITY.md](../SECURITY.md#clipboard)).
-- `<option> needs ps on PATH`, or `needs a ps answering ps -A -o pid=,ppid=`: put the system's
-  `ps` on `PATH`. The reaper ends the relay's processes with it (the message).
+- `<option> needs ps on PATH; the reaper ends the relay's processes with it` or
+  `` <option> needs a ps answering `ps -A -o pid=,ppid=`, which <ps> did not ``: put the system's
+  `ps` on `PATH`; the first message gives the reason.
 
 ## The workspace root and the launcher's state
 
 - `cannot resolve the current directory to a real path`: `cd` into an existing directory that your
   user can read.
-- `<VAR> must name an absolute directory … Cannot determine which directories are safe to mount`:
-  set `HOME`, or `USERPROFILE` on Windows, to your home directory
+- `<variable> must name an absolute directory …` or `<variable> is not a valid path …`, followed
+  by a line about which directories are safe to mount: set `HOME`, or `USERPROFILE` on Windows, to
+  your home directory
   ([SECURITY.md](../SECURITY.md), "Accidentally exposing an over-broad workspace").
 - `refusing to mount <root>`, followed by the reason: launch from a project directory, as the
   reason says ([SECURITY.md](../SECURITY.md), "Accidentally exposing an over-broad workspace").
-- `the launcher's state root <s> holds a :`: point `XDG_STATE_HOME` at a path without one
+- ``the launcher's state root <path> holds a `:`, which podman reads as a --volume field separator
+  in the binds of the files there``: point `XDG_STATE_HOME` at a path without one
   (`LauncherState.unbindableStateRootReason`).
-- `the launcher's state root <s> overlaps the workspace root`: point `XDG_STATE_HOME`, or
-  `LOCALAPPDATA` on Windows, outside the workspace
+- `the launcher's state root <path> overlaps the workspace root <root> …`: point
+  `XDG_STATE_HOME`, or `LOCALAPPDATA` on Windows, outside the workspace
   ([design.md](design.md#host-resources-are-granted-by-launch-options-not-variables)).
-- `--persistent-volume=<n> has the launcher's generated volume-name pattern`: choose a name outside
-  the pattern, which `--reset-all` removes (`LauncherState.sharedVolumeNameRefusal`).
-- `cannot mount <path>`, about a `:` in the path: launch from a path without one. Podman reads a
-  `:` in a `--volume` value as a field separator (`SandboxWorkspace.mountPathOf`).
-- `cannot map <path> into the podman machine`: launch from a directory on a fixed drive
-  ([SECURITY.md](../SECURITY.md), "Accidentally exposing an over-broad workspace").
-- `--workspace=read-only cannot mount <root> on this SELinux-enforcing host`: launch `live,fuse`,
-  or relabel the workspace as the message shows
+- `--persistent-volume=<name> has the launcher's generated volume-name pattern, and --reset-all
+  removes every volume matching it`: choose a name outside the pattern that the message shows
+  (`LauncherState.sharedVolumeNameRefusal`).
+- `cannot mount <path>, <role> …`, where the path holds a colon: move the workspace root, the main
+  worktree or the state root, as the message says. Podman reads a colon in a `--volume` value as a
+  field separator (`SandboxWorkspace.mountPathOf`).
+- `cannot map <path>, <role>, into the podman machine …`: move it to a fixed drive, as the
+  message says ([SECURITY.md](../SECURITY.md), "Accidentally exposing an over-broad workspace").
+- `--workspace=read-only cannot mount <root> on this SELinux-enforcing host …`: launch with
+  `--workspace=live,fuse`, or relabel the workspace as the message shows
   ([SECURITY.md](../SECURITY.md), "Accidentally exposing an over-broad workspace").
 - `refusing to mount <root> at <path>`, because the image holds that path: move the workspace root
   as the message says ([SECURITY.md](../SECURITY.md), "Accidentally exposing an over-broad
   workspace").
-- `the sandbox image gave no answer about <path>`: rebuild the image with `--build`, and report the
-  answer if it stays (`AgentSandboxLauncher.mountPathRefusal`).
+- `the sandbox image gave no answer about <path>`: rebuild the image with `--build`, or drop
+  `--image`, and report the answer if it stays (`AgentSandboxLauncher.mountPathRefusal`).
 
 ## `.ko-agent-sandbox` and its rule files
 
-- `<path> must not be a symlink`, for `.ko-agent-sandbox` or an entry in it: replace the symlink
+- `<path> must not be a symlink …`, for `.ko-agent-sandbox` or an entry in it: replace the symlink
   with the directory or file it names
   ([design.md](design.md#no-following-symlinks-at-sandbox-setup)).
-- `<dir> must be a directory`, `contains <names>, which this launcher does not read`, `is not a
-  rule file` or `is not a regular file`: fix the layout or the spelling as the message says, or
-  update the launcher (`SandboxWorkspace.readBoundaryRuleFiles`).
-- `.ko-agent-sandbox/file/rule: <line>: …`: correct the line
+- An entry of `.ko-agent-sandbox` that this launcher does not read: fix the layout or the spelling
+  as the message says, or update the launcher (`SandboxWorkspace.readBoundaryRuleFiles`).
+  - `<path> must be a directory`
+  - `<path> is a file …`
+  - `<path> is not a directory …`
+  - `<path> contains <names>, which this launcher does not read …`
+  - `<path> is not a rule file …`
+  - `<path> is not a regular file …`
+- `<file> is not UTF-8 text`: save the file as UTF-8.
+- `cannot read <file>: <exception>`, for a rule file: for an `AccessDeniedException`, make the file
+  readable, and its directory searchable, by your user; otherwise fix what the exception names.
+- `<path> was listed, then missing when inspected`, for an entry of a rule directory: launch
+  again once nothing changes the directory during the launch.
+- `cannot list <directory>: <exception>`, for a boundary configuration directory: make the
+  directory readable and searchable by your user.
+- `cannot inspect <path>: <exception>`, for an entry of the boundary configuration: for an
+  `AccessDeniedException`, make the directories above it searchable by your user; otherwise fix
+  what the exception names.
+- `.ko-agent-sandbox/file/rule: <line>: <reason>`: correct the line
   ([file-rules.md](file-rules.md#the-rule-file)).
 - `this workspace's egress rules are not valid`, followed by the proxy's refusal: correct the line
   it names ([egress-proxy.md](egress-proxy.md#the-rule-file)).
 - `--egress-preset is not valid`, followed by the proxy's refusal: correct the preset it names
   ([egress-proxy.md](egress-proxy.md#choosing-an-egress-profile)).
-- `--egress-preset selects no host under --egress=deny-all`: drop the preset (the message).
+- `the egress proxy's dry run of the ruleset failed`, followed by podman's error: fix that error,
+  as the message says.
+- `--egress-preset selects no host under --egress=deny-all`: drop the preset; the message gives
+  the reason.
 - `<agent> has no fixed model provider`: name the session's presets with `--egress-preset`
   ([egress-proxy.md](egress-proxy.md#choosing-an-egress-profile)).
-- A refusal of `.ko-agent-sandbox/run-on-host/` or of a program's rule line: fix it as the message
-  says ([run-on-host.md](run-on-host.md#configuration)).
+- `<paths>: not configuration this launcher reads (a typo, or a newer launcher's file)`, under
+  `.ko-agent-sandbox/run-on-host/`, or `<file>: <reason>`, for a program's
+  `.ko-agent-sandbox/run-on-host/<program>/egress/rule`: fix it as the message says
+  ([run-on-host.md](run-on-host.md#configuration)).
 
 ## Claude Code plugins and cache overlays
 
 - `--claude-plugin-dir=<dir>; <reason>`: fix the plugin directory as the reason says
   ([agent-settings.md](agent-settings.md#claude-code-plugins-and-mods)).
-- `--claude-plugin-dir: no plugin can be shown to lie outside the run-on-host caches`, or the same
-  for `--cache-overlay`: make the cache tree readable, or repair or remove the cache link, as the
-  reason says (`AgentSandboxLauncher.hostCommandWrites`).
-- `--cache-overlay=…; <reason>`: name a cache directory the reason allows, or on macOS use
+- `--claude-plugin-dir: no plugin can be shown to lie outside the run-on-host caches: <reason>` or
+  `--cache-overlay: no cache can be shown to lie outside the run-on-host caches: <reason>`: make the
+  cache tree readable, or repair or remove the cache link, as the reason says
+  (`AgentSandboxLauncher.hostCommandWrites`).
+- `--cache-overlay=<value>; <reason>`: name a cache directory the reason allows, or on macOS use
   `--run-on-host=sbt` ([SECURITY.md](../SECURITY.md#cache-overlay)).
-- `--cache-overlay needs podman's storage roots, which podman info did not give`: fix the error
-  that `podman info` prints ([SECURITY.md](../SECURITY.md#cache-overlay)).
+- `` --cache-overlay needs podman's storage roots, and `podman info` failed ``: fix the error under
+  it ([SECURITY.md](../SECURITY.md#cache-overlay)).
+- `` --cache-overlay needs podman's storage roots, which this launcher cannot read from
+  `podman info --format '{{json .Store}}'`: <reason> ``: launch without `--cache-overlay`, and
+  report the answer ([SECURITY.md](../SECURITY.md#cache-overlay)).
 
 ## Podman, the images and the backends
 
-- `podman is not installed or not on PATH`, `<podman> does not run`, `podman is not usable` or
-  `podman machine could not be started`: install podman, run it rootless as your user, or run
-  `podman machine init` ([README.md](../README.md#prerequisites);
+- `podman is not installed or not on PATH …`, or `<podman> does not run` followed by the probe's
+  error: install podman ([README.md](../README.md#prerequisites);
   [design.md](design.md#no-repository-controlled-host-executable-resolution)).
-- `podman runs rootful`: use rootless podman ([SECURITY.md](../SECURITY.md#defended)).
-- `the podman machine has no memory or pids cgroup controller`: on WSL, recreate the machine or
-  apply the setting, as the message says
+- `` podman is not usable: `podman info` failed ``,
+  `` podman is not usable: `podman info` failed after `podman machine start` succeeded `` or
+  `podman is not usable, and podman machine start did not make it usable`, followed by podman's
+  errors: fix what they report, running rootless podman as your user
+  ([README.md](../README.md#prerequisites)).
+- `podman machine could not be started: the default machine does not exist`: create it with
+  `podman machine init`; the launcher runs only in podman's default machine
+  ([README.md](../README.md#prerequisites)).
+- `podman runs rootful …` or `podman did not say whether it runs rootless: <error> …`: use
+  rootless podman as the message says ([SECURITY.md](../SECURITY.md#defended)).
+- `the podman machine has no <controller> cgroup controller, so podman cannot apply the session's
+  memory and PID limits`: on WSL, recreate the machine or apply the setting, as the message says;
+  elsewhere, report it with the output of `podman info`
   ([evidence.md](../ko-agent-fs/bpf/doc/evidence.md#environment-evidence)).
-- `sandbox image not found`, `egress proxy image not found`, `could not read the CA bundle out of
-  <image>`, or any message saying that an image, `ko-agent-fs`, the BPF backend or a printed format
-  is not this launcher's build: run `--build`.
-- `enabling user_allow_other failed`: run the script the launch printed via `podman machine ssh`
-  yourself, then launch again. `user_allow_other still not set after enabling`: check the
-  machine's `/etc/fuse.conf` for the line
+- An image or a binary that is missing or not this launcher's build: run `--build`. For an image
+  that `--image` or `--proxy-image` names, the message gives that image's own next step instead,
+  such as pulling it or dropping the option. A line under another refusal that says the same of
+  the BPF backend or of ko-agent-fs takes `--build` too.
+  - `sandbox image not found: <image>`
+  - `egress proxy image not found: <image> …`
+  - `could not read the CA bundle out of <image>`
+  - `container image <image> was not built from the sources this launcher bundles …`
+  - `the installed ko-agent-fs-fuse is not this launcher's build`
+  - `ko-agent-fs printed no resolved file rules, so the installed one is not this launcher's`
+  - `ko-agent-fs answered a file rule line this launcher cannot read: <line> …`
+  - `the proxy image's --print-ruleset has no 'egress profile' line …`
+  - `the proxy image's --print-ruleset names no preset under the <profile> profile …`
+  - `the proxy image's --print-ruleset has no 'ruleset summary:' line with both host counts …`
+  - `the egress proxy reported no transport line before listening, so its image is not this
+    launcher's build`
+- `the launcher jar has no bundled build-context entry '<name>'`: rebuild the launcher with
+  `sbt dist`, as the message says.
+- `preparing the image's JDK at <path> failed: …`: fix what the error under it reports. Where it
+  names the image's files, fix the `--image`, which must ship `ko-sandbox-jdk-use-proxy`, or run
+  `--build` for the default image (`JdkTrust.scala`).
+- `the image's <file> is empty`: for an `--image`, ship the JDK's trust files in it; for the
+  default image, run `--build`.
+- `podman cp of the prepared <file> out of <image> succeeded, but left no file at <path>`: launch
+  again, and report it if it recurs.
+- `could not run the container of <image> that prepares its JDK`, `could not copy the prepared
+  <file> out of <image>` or `reading the CA bundle out of <image> failed`, followed by podman's or
+  the read's error: fix that error, as the message says.
+- The FUSE backend needs the line `user_allow_other` in `/etc/fuse.conf`, of the podman machine or
+  of a Linux host
   ([architecture.md](../ko-agent-fs/fuse/doc/architecture.md#user_allow_other-in-the-machines-etcfuseconf)).
-- `cannot determine the FUSE backend daemon's home directory`: fix the error printed under it, which
-  comes from the machine.
-- `preparing the FUSE backend's mountpoint … failed`: read the error under it;
-  [troubleshooting.md](../ko-agent-fs/fuse/doc/troubleshooting.md#the-launch-refuses-to-start) has
-  what to do about a mountpoint that is not empty.
-- `--workspace=…bpf cannot run on this podman machine`, followed by the failed requirements: fix
-  the requirements the lines name, or launch with `fuse`
-  ([bpf-lsm-cgroup.md](bpf-lsm-cgroup.md#launches)).
-- `the BPF backend's launch failed at its <step> step`: read the lines after it. A `refusing to
-  serve` line is the workspace policy's guard
-  ([troubleshooting.md](../ko-agent-fs/fuse/doc/troubleshooting.md#the-launch-refuses-to-start)).
-  `the proof fixture found a mismatch` means the attached policy judged an operation wrongly:
-  launch with `fuse` as the message shows, and report the lines
-  ([architecture.md](../ko-agent-fs/bpf/doc/architecture.md#lifecycle), step 3).
-- `<c> runs under --workspace=…` or `is a live session of an earlier launcher`: end that session,
-  or launch with its backend and socket setting
+  - `enabling user_allow_other failed:`, followed by the script's error: do what the error says,
+    such as launching again to see a file that changed; where it names no step, run the script the
+    launch printed via `podman machine ssh` yourself, then launch again.
+  - `the machine's /etc/fuse.conf still lacks the line user_allow_other after the script added it`:
+    add the line through `podman machine ssh`, then launch again.
+  - `the FUSE backend mounts the workspace with allow_other, which fusermount3 refuses until
+    /etc/fuse.conf has the line user_allow_other`, on Linux: add the line to `/etc/fuse.conf`.
+  - `cannot read /etc/fuse.conf, where the FUSE backend needs the line user_allow_other`, followed
+    by the read's error: make the file readable by your user, inside the podman machine through
+    `podman machine ssh` where there is one, then launch again.
+- `cannot determine the FUSE backend daemon's home directory`: fix the error printed under it,
+  which comes from the machine; when no error is printed, launch again, and report it if it
+  recurs.
+- A failed step of the FUSE backend: follow the remedy of a
+  `<program>: refusing to serve "<path>"` refusal under it; for any other error, follow
+  [troubleshooting.md](../ko-agent-fs/fuse/doc/troubleshooting.md#the-launch-refuses-to-start),
+  which the message points to.
+  - `preparing the FUSE backend's mountpoint with ko-agent-fs <where> failed:`
+  - `the FUSE backend's mount with ko-agent-fs <where> failed:`
+  - `resolving the file rules with ko-agent-fs <where> failed:`
+- `--workspace=<value> cannot run on this podman machine:`, followed by the failed requirements:
+  fix the requirements the lines name, or launch with
+  `--workspace=<mode>,fuse,no-unix-socket` ([bpf-lsm-cgroup.md](bpf-lsm-cgroup.md#launches)).
+- `the BPF backend's launch failed at its <step> step; nothing is bound writable`: follow the next
+  step after the lines it shows, or launch with `--workspace=<mode>,fuse,no-unix-socket` as the
+  message shows (`KoAgentBpf.launchFailure`).
+  - A `ko-agent-fs: refusing to serve "<path>"` line is the workspace policy's guard, which the
+    FUSE backend applies too: follow the remedy that ends the message
+    ([troubleshooting.md](../ko-agent-fs/fuse/doc/troubleshooting.md#the-launch-refuses-to-start)).
+  - A `refused reason=<reason>` or `verify ok=0 reason=<reason>` line comes from the controller or
+    the read-back; the sentence after it names the cause, such as a mount inside the workspace
+    ([architecture.md](../ko-agent-fs/bpf/doc/architecture.md#lifecycle), steps 2 and 3).
+  - A line about a bound of the policy's records: follow the remedy that ends the line; no remedy
+    removes a gitdir (`ko-agent-fs/policy/src/bpf_records.rs`).
+    - `the resolved file rules hold <n> lines, and the BPF backend holds at most <max> …`
+    - `the file rules reach more than <max> symlinks into the workspace, and the BPF backend
+      holds at most <max> …`
+    - `the file rule line <line> has <n> components and the BPF backend holds at most <max> …`
+    - `the file rule line <line> has the component <name> of <n> bytes and the BPF backend holds
+      at most <max> …`
+    - `the workspace holds <n> guarded objects, and the BPF backend records at most <max> …`
+    - `the guarded object <path> has a path of <n> bytes and the BPF backend records at most <max>`
+  - `the proof fixture found a mismatch or did not run`: the attached policy judged an operation
+    wrongly, or the proof did not run; report the lines
+    ([architecture.md](../ko-agent-fs/bpf/doc/architecture.md#lifecycle), step 3).
+- A live session that this launch cannot run beside: end that session, or launch with the option
+  the message names
   ([architecture.md](../ko-agent-fs/bpf/doc/architecture.md), "The hooks", `file_receive`).
-- `<reason>; the container has not started`: launch with `fuse` meanwhile, as the message shows
-  ([architecture.md](../ko-agent-fs/bpf/doc/architecture.md#lifecycle), step 4).
+  - `<session> is a live session of an earlier launcher, which ran the FUSE backend and recorded
+    no labels, so this launch cannot tell whether that session shares this workspace's volume or
+    tree`
+  - `<session> runs under --workspace=<value>, and its recorded path <path> no longer names the
+    directory it was launched on, so this launch cannot tell whether that session shares this
+    workspace's tree`
+  - `<session> runs under --workspace=<value> and shares this workspace's volume or tree; a
+    session under --workspace=<value> beside it would judge the shared files by another policy`
+- `<reason>; the container has not started`: launch with
+  `--workspace=<mode>,fuse,no-unix-socket` meanwhile, as the message shows ([architecture.md](../ko-agent-fs/bpf/doc/architecture.md#lifecycle), step 4).
 - `could not determine the egress proxy's address on <network>`: launch again, and report it if it
   recurs.
+- `the egress proxy exited during startup` or `the egress proxy exited after reporting ready`: fix
+  what the proxy's lines under it report, then launch again; report the lines if they name no
+  cause you can fix, such as when the proxy wrote nothing.
+- `the egress proxy did not report ready within 30s` or
+  `the egress proxy container did not start within 30s`: launch again, and report it if it
+  recurs.
+- `the launcher cannot tell whether the egress proxy is ready, because <log> could not be read
+  (<exception>)` or `..., because <log> is missing`: keep the log in place and readable by your
+  user, then launch again.
+- `could not start the egress proxy container`: fix the error under it.
+- `podman did not answer about the egress proxy`: launch again once `podman ps` answers within
+  seconds.
 - `the machine finds nothing at <path>, which this launch mounts`: the workspace or its gitdir
   vanished on the host; restore it, then launch again.
-- `--audio=mic found no recorder that records on this host`: follow the steps the message lists
-  ([mic.md](mic.md#the-launch)).
-- `could not spawn the proxy reaper` or `the command runner`: launch again, or without the option
-  the message names.
-- `the BPF backend's probe did not run in the podman machine`: fix the error under it, which comes
-  from the machine, or launch with `fuse` as the message shows.
-- `could not create this run's inspection CA` or `could not issue this run's inspection
-  certificate`: fix the error printed with it, such as a full disk, or report it.
+- `the machine could not inspect <path>, which this launch mounts` or
+  `the machine could not inspect <path>, which <session> mounts, so this launch cannot tell whether
+  that session shares this workspace's tree`, followed by `stat`'s error: fix what the error names,
+  then launch again.
+- `--audio=mic found no recorder that records on this host:`,
+  `--audio=mic's probe did not finish on this host:` or
+  `the launcher received no result from --audio=mic's probe on this host:`: follow the steps the
+  message lists ([mic.md](mic.md#the-launch)).
+- `could not spawn the proxy reaper, which serves <option>` or
+  `could not spawn the command runner, which serves --run-on-host`: launch again, or without the
+  option the message names.
+- `the BPF backend's probe did not run in the podman machine:`: fix the error under it, which comes
+  from the machine, or launch with `--workspace=<mode>,fuse,no-unix-socket` as the message
+  shows.
+- `could not create this run's inspection CA`: report it; the CA is made in memory.
+- `could not issue this run's inspection certificate`: fix the error printed with it, such as a
+  full disk, or report it.
 - `the FUSE backend did not mount the workspace; daemon log:`: read the daemon's log under it, and
   report it if it names no cause you can fix
   ([troubleshooting.md](../ko-agent-fs/fuse/doc/troubleshooting.md#state-and-log-locations)).
-- A message about an answer the launcher did not expect, such as `the machine answered no identity
-  for <path>` or `the launch script printed no resolved file rules`: launch again, and report it
-  with the output if it recurs; it points at a launcher defect or at binaries of another build.
-- Any other `could not …` or `did not answer` naming a podman or machine step, followed by the
-  step's own error: fix what that error reports and launch again.
+- A message about an answer the launcher did not expect, such as
+  `the machine answered no identity for <path>` or `the launch script printed no resolved file
+  rules`: launch again, and report it with the output if it recurs; it points at a launcher defect
+  or at binaries of another build.
+- Any other message that starts with `could not …` or says that podman or the machine did not
+  answer, naming a podman or machine step and followed by the step's own error: fix what that error
+  reports and launch again.
+  - `<step>; the step printed no error`: launch again, and report the message if it recurs.
+
+## The container's own checks
+
+The image's entrypoint checks the container's confinement before the session's command starts, and
+exits 1 on a mismatch (`container/ko-agent-sandbox/ko-sandbox-entrypoint`; SECURITY.md describes
+the checks).
+
+- `this session's container runs with Seccomp <n>, NoNewPrivs <n>, CapEff <mask>;`, followed by
+  what the sandbox needs: for Seccomp, remove `seccomp_profile = "unconfined"` from
+  `containers.conf` where podman runs; for NoNewPrivs or CapEff, report a bug with
+  `podman --version`.
+- `this session's container can create a user namespace, which --nesting=none refuses`: report a
+  bug with `podman --version`; the launcher's seccomp profile is not in force.

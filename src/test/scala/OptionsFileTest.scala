@@ -69,8 +69,8 @@ class OptionsFileTest extends munit.FunSuite:
           "${context_window.used_percentage.getOrElse(0)}%",
       )),
     )
-    assert(argument("--env=\"A=a\" b").swap.exists(_.contains("after the closing")))
-    assert(argument("--env=\"A=a").swap.exists(_.contains("without its closing")))
+    assert(argument("--env=\"A=a\" b").swap.exists(_.contains("follows the closing")))
+    assert(argument("--env=\"A=a").swap.exists(_.contains("has no closing")))
 
   test("${NAME} expands once from the launcher's environment, quoted or not; a stray $ fails"):
     val env = Map("MEM" -> "8g", "名前" -> "v", "DIR" -> "x", "V" -> "${MEM}#\"\\", "EMPTY" -> "")
@@ -92,20 +92,20 @@ class OptionsFileTest extends munit.FunSuite:
       .foreach: line =>
         assert(argument(line, env).isLeft, line)
     assert(argument("--env=A=$MEM", env).swap.exists(_.contains("\\$ in a quoted value")))
-    assert(argument("--env=A=${MEM", env).swap.exists(_.contains("without its }")))
+    assert(argument("--env=A=${MEM", env).swap.exists(_.contains("has no closing }")))
     // `#` starts a comment inside ${ too, outside quotes.
-    assert(argument("--env=A=${X#}", Map("X#" -> "1")).swap.exists(_.contains("without its }")))
+    assert(argument("--env=A=${X#}", Map("X#" -> "1")).swap.exists(_.contains("has no closing }")))
     // Option names are not expanded.
     assertEquals(argument("--${MEM}=1", env), Right(Some("--${MEM}=1")))
 
   test("each refusal names the file and its line"):
     assertEquals(
       OptionsFile.options(Array[Byte]('#', '\n', 0xc3.toByte, 0x28), Shown, Map.empty.get),
-      Left(s"error: $Shown:2: not UTF-8"),
+      Left(s"error: $Shown:2: the line is not UTF-8 text; save the file as UTF-8"),
     )
     assertEquals(
       fileOptions("# options\n\n--env=\"A=a"),
-      Left(s"error: $Shown:3: a quoted value without its closing \""),
+      Left(s"error: $Shown:3: the quoted value has no closing \"; end the value with \""),
     )
     assertEquals(
       fileOptions("claude"),
@@ -113,7 +113,7 @@ class OptionsFileTest extends munit.FunSuite:
     )
     assertEquals(
       fileOptions("--memory=8g\n--"),
-      Left(s"error: $Shown:2: -- ends the options on the command line; this file holds options alone"),
+      Left(s"error: $Shown:2: -- ends the options on the command line; this file holds only options"),
     )
     Vector("--help", "--reset", "--egress-check=pypi.org").foreach: action =>
       assertEquals(
@@ -131,11 +131,11 @@ class OptionsFileTest extends munit.FunSuite:
     assertEquals(fileOptions("--memory=1g\n# again\n--memory=2g"), Left(s"error: $Shown:3: --memory is given twice"))
     assertEquals(
       fileOptions("--nesting=on"),
-      Left(s"error: $Shown:1: --nesting=on; the values are none, user-namespace, same-uid, exactly"),
+      Left(s"error: $Shown:1: --nesting=on; the value is one of none (default), user-namespace or same-uid"),
     )
     assertEquals(
       fileOptions("--env=X\n--egress-cred=X@a.example").flatMap(merge(_, NoOptions)),
-      Left("error: --env=X and --egress-cred=X@...; pass X to one of them"),
+      Left("error: --env=X and --egress-cred=X@a.example:Authorization; pass X to one of them"),
     )
     // An absent last newline and CRLF line ends are lines like any other.
     assertEquals(file("--memory=8g\r\n--nesting=same-uid").nesting, Some("same-uid"))
@@ -210,7 +210,10 @@ class OptionsFileTest extends munit.FunSuite:
     assertEquals(OptionsFile.load(Os.Linux, workspace, config).map(_.map(_.options.memory)), Right(Some(Some("8g"))))
     Files.delete(outside)
     Files.createDirectories(outside)
-    assert(OptionsFile.load(Os.Linux, workspace, config).swap.exists(_.contains("cannot read")))
+    // A directory in the file's place gets the step for a directory; every read refusal offers to skip the file.
+    val directory = OptionsFile.load(Os.Linux, workspace, config).swap.getOrElse(fail("a directory must fail"))
+    assert(directory.contains("cannot read") && directory.contains("Move the directory away"), directory)
+    assert(directory.endsWith("or launch with --no-options-file before the command to skip the file."), directory)
 
   test("every option the file holds has a value that returns it to its default for one launch"):
     val everything =
@@ -300,7 +303,7 @@ class OptionsFileTest extends munit.FunSuite:
     // The checks across options run on the merged set, whichever source each option comes from.
     assertEquals(
       merged("--env=X", "--egress-cred=X@a.example").map(_._1),
-      Left("error: --env=X and --egress-cred=X@...; pass X to one of them"),
+      Left("error: --env=X and --egress-cred=X@a.example:Authorization; pass X to one of them"),
     )
     assert(merged("--env=X\n--egress-cred=X@a.example", "--env=").isRight)
     assert(merged("--env-aws-cred", "--env=AWS_SESSION_TOKEN").swap.exists(_.contains("forwards AWS_SESSION_TOKEN")))
@@ -336,16 +339,23 @@ class OptionsFileTest extends munit.FunSuite:
       merged("--workspace=bpf,unix-socket", "--workspace=fuse").map(_._1),
       Left(
         "error: the options file's --workspace=bpf,unix-socket and the command line's --workspace=fuse merge to " +
-          "live,fuse,unix-socket; unix-socket needs the BPF backend: the FUSE backend cannot allow Unix sockets in " +
-          "the workspace (--workspace=...,bpf or --workspace=...,no-unix-socket)",
+          "live,fuse,unix-socket; unix-socket needs the BPF backend, because the FUSE backend cannot allow Unix " +
+          "sockets in the workspace; give --workspace the bpf backend or the no-unix-socket setting",
       ),
     )
     assert(merged("--workspace=fuse", "--workspace=unix-socket").isLeft)
     // The BPF backend's refusal names a remedy that the merge then accepts, the file's unix-socket included.
     val nested = settings("--workspace=unix-socket", "claude")
     val remedy =
-      "--workspace=[a-z-]+(,[a-z-]+)*".r.findFirstIn(KoAgentBpf.fuseRemedy(nested)).getOrElse(fail("no remedy"))
+      "--workspace=[a-z-]+(,[a-z-]+)*".r.findFirstIn(KoAgentBpf.fuseRemedy(nested, Os.Mac)).getOrElse(fail("no remedy"))
     assertEquals(settings("--workspace=unix-socket", remedy).spelled, "live,fuse")
+    // The remedy replaces the command line's --workspace, so it states the socket setting even where the command line
+    // turned the file's unix-socket off: left out, the file's setting would return.
+    val overridden = settings("--workspace=unix-socket", "--workspace=bpf,no-unix-socket", "claude")
+    val replacing = "--workspace=[a-z-]+(,[a-z-]+)*".r.findFirstIn(KoAgentBpf.fuseRemedy(overridden, Os.Mac))
+      .getOrElse(fail("no remedy"))
+    assertEquals(replacing, "--workspace=live,fuse,no-unix-socket")
+    assertEquals(settings("--workspace=unix-socket", replacing).spelled, "live,fuse")
     assertEquals(settings("--workspace=bpf,unix-socket", "--workspace=fuse,no-unix-socket").spelled, "live,fuse")
 
   test("a workspace part and the egress profile name their source: the command line, the file or the default"):

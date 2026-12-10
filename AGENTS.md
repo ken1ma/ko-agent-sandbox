@@ -6,7 +6,8 @@ place. Ask the user for work only when you would still defend it as worth their 
 
 For every reported or discovered problem, however small:
 
-1. Before editing, state in one sentence what must hold and what it applies to.
+1. Before editing, state in one sentence what must hold, what it applies to, and which actors or
+   events can break it. Fix a case only when one of them can cause it, at a cost the harm justifies.
 2. Trace the cause from the reported location, then examine every place that creates or uses the
    affected code or data, every way to invoke the behavior, every variation in setup, use and
    cleanup, and related tests and documents across the workspace.
@@ -20,8 +21,8 @@ For every reported or discovered problem, however small:
    requirement and add a test covering all affected cases. Mark each location fixed, already
    correct or excluded with a concrete reason, based on inspection rather than text matches alone.
 4. Before replying, check the final changes against that list and resolve every unaccounted case.
-   Examine what each fix adds, with two actors at once and a failure between its steps. Report the
-   requirement and exclusions, not the full inventory.
+   Examine what each fix adds, with two actors at once and a failure between its steps, among the
+   actors and events step 1 names. Report the requirement and exclusions, not the full inventory.
 
 Preserve scope, ownership and how work is separated for review.
 

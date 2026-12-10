@@ -59,14 +59,14 @@ The sections below describe the limits and costs of each.
     - the value is in no podman argument, and not in the create command that podman records for the
       container;
     - `podman inspect` shows the value in the container's environment, as it shows every variable;
-    - an explicit `--env=NAME=VALUE` reaches podman's arguments and the recorded create command,
+    - an explicit `--env=<name>=<value>` reaches podman's arguments and the recorded create command,
       including when supplied by the options file.
   - `--env-aws-cred` forwards the three values that the AWS CLI resolves on the host in the same
     way. The launcher sets each value by name in the create command's own environment, passes it in
     no podman argument, and prints the names with the time left (`AwsCredential.scala`).
-- A credential brokered with `--egress-cred=NAME@HOST` reaches neither the sandbox nor a run-on-host
-  command; both see `NAME` set to a placeholder. The proxy puts the value in requests to `HOST`,
-  where the value keeps its issuer's authority ("Who holds a brokered value", below).
+- A credential brokered with `--egress-cred=<name>@<host>` reaches neither the sandbox nor a
+  run-on-host command; both see `<name>` set to a placeholder. The proxy puts the value in requests
+  to `<host>`, where the value keeps its issuer's authority ("Who holds a brokered value", below).
 
 **Workspace data reaching a destination nobody chose.**
 
@@ -694,7 +694,7 @@ access to the same files.
 - `ko-agent-fs/bpf/doc/architecture.md` says how the backend keeps those promises.
 - `ko-agent-fs/bpf/doc/evidence.md` says what the suites measured.
 - The backend serves the podman machines of macOS and Windows alone. Native Linux needs
-  `--workspace=...,fuse` (`doc/TODO.md`, "The BPF backend's later versions").
+  `--workspace=<mode>,fuse` (`doc/TODO.md`, "The BPF backend's later versions").
 
 What an auditor trusts, and how each link is checked:
 
@@ -1350,8 +1350,9 @@ A value bound with `--egress-cred` is held in memory by the launcher, the runner
 starting a proxy, and each proxy given the value:
 
 - No file holds the value, and neither does the environment or an argument of any process that the
-  launcher starts. The launcher removes `NAME` from the environment that its processes inherit, and
-  the value travels by pipe (`doc/design.md`, "Credential brokering at the egress proxy").
+  launcher starts. The launcher removes the bound variable from the environment that its processes
+  inherit, and the value travels by pipe (`doc/design.md`, "Credential brokering at the egress
+  proxy").
 - The environment that the launcher was started with keeps the value as the user gave it, for as
   long as a resident launcher runs. Withholding changes only what the launcher's children inherit.
 - Each proxy is given the bindings whose host it inspects, and no other.
@@ -1366,7 +1367,8 @@ What brokering leaves open:
 
 - The agent uses the credential at the bound host, within the methods granted there, on every
   repository or resource its issuer's scope reaches.
-- The placeholder tells the session that `NAME` exists and where the proxy substitutes it.
+- The placeholder tells the session that the bound variable exists and where the proxy substitutes
+  it.
 - The placeholder of a value with a recognized token prefix is in the value's format. The
   placeholder shows the value's length, where its `-`, `.`, `_` and `~` are, and whether each other
   character is a digit, an upper-case letter or a lower-case letter. Any other placeholder shows
@@ -1475,7 +1477,7 @@ case is denying a wanted host, which fails closed, never reaching a new host.
 
 - `**.foo.com` is the concise way to drop a provider that ships several subdomains, without
   re-listing the provider's current ones.
-- `deny preset NAME` names every host in that preset, as the provider's endpoints change
+- `deny preset <name>` names every host in that preset, as the provider's endpoints change
   (`doc/egress-proxy.md`, "The rule file").
 
 Unlike a grant, a removal can fail when a typo matches nothing. The default then stays in place,

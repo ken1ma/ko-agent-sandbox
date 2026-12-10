@@ -105,7 +105,7 @@ calls, a subagent where the agent has one, and a compaction or a long turn.
   that the defaults inspect needs none.
 
   ```text
-  allow https://HOST/ read method=POST,PUT,PATCH,DELETE
+  allow https://<host>/ read method=POST,PUT,PATCH,DELETE
   ```
 
   An agent whose entry names an `upgrade=websocket` line adds that line too.

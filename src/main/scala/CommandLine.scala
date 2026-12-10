@@ -100,8 +100,13 @@ object CommandLine:
   def parseWorkspace(value: String): Either[String, WorkspaceValue] =
     val values = value.split(",", -1).toVector
     val grammar =
-      s"the parts are a mode, ${WorkspaceModes.mkString(" or ")}, a backend, ${WorkspaceBackends.mkString(" or ")}, " +
-        s"and a socket setting, $UnixSocketValue or $NoUnixSocketValue, separated by commas, each at most once"
+      val kinds = Vector(
+        "mode" -> markedDefault(WorkspaceModes, Some(DefaultWorkspaceMode)),
+        "backend" -> markedDefault(WorkspaceBackends, Some(DefaultWorkspaceBackend)),
+        "socket setting" -> markedDefault(Vector(UnixSocketValue, NoUnixSocketValue), Some(NoUnixSocketValue)),
+      )
+      ("the parts are these, separated by commas, at most one of each kind:" +:
+        kinds.map((kind, values) => f"  $kind%-16s${values.mkString(", ")}")).mkString("\n")
     val sockets = Vector(UnixSocketValue, NoUnixSocketValue)
     val modes = values.filter(WorkspaceModes.contains)
     val backends = values.filter(WorkspaceBackends.contains)
@@ -119,8 +124,8 @@ object CommandLine:
   /** Why `settings` cannot hold, or None: the FUSE backend cannot honor `unix-socket`. */
   def unixSocketRefusal(settings: WorkspaceSettings): Option[String] =
     Option.when(settings.unixSocket && !settings.bpf)(
-      s"$UnixSocketValue needs the BPF backend: the FUSE backend cannot allow Unix sockets in the workspace " +
-        s"(--workspace=...,bpf or --workspace=...,$NoUnixSocketValue)",
+      s"$UnixSocketValue needs the BPF backend, because the FUSE backend cannot allow Unix sockets in the " +
+        s"workspace; give --workspace the bpf backend or the $NoUnixSocketValue setting",
     )
 
   /** One source's later `--workspace` value joined to its earlier ones. A part stated twice is refused, as within one
@@ -135,7 +140,7 @@ object CommandLine:
     if repeated.parts.nonEmpty then
       Left(
         s"error: --workspace=${later.spelled}; an earlier --workspace already states ${repeated.spelled}; " +
-          "give one value from each pair",
+          "state the mode, the backend and the socket setting each in one --workspace only",
       )
     else
       unixSocketRefusal(joined.settings).map(reason => s"error: --workspace=${joined.spelled}; $reason").toLeft(joined)
@@ -176,7 +181,10 @@ object CommandLine:
       val devices = value.split(",", -1).toVector
       devices.find(device => !AudioDevices.contains(device)) match
         case Some(_) =>
-          Left(s"error: $AudioOption=$value; the values are off, or ${AudioDevices.mkString(", ")} separated by commas")
+          Left(
+            s"error: $AudioOption=$value; the values are off (default), or ${AudioDevices.mkString(", ")} " +
+              "separated by commas",
+          )
         case None if devices.distinct != devices => Left(s"error: $AudioOption=$value names a device twice")
         case None                                => Right(devices)
 
@@ -202,6 +210,19 @@ object CommandLine:
   /** Skips the options file for one launch or action. Only the command line takes this option (OptionsFile). */
   final val NoOptionsFileOption = "--no-options-file"
 
+  /** A closed choice's values as a refusal states them: "is one of a (default), b or c", or "is a" when there is one.
+    * - The refused value stands beside it, so a reader sees how a value that differs only in case differs.
+    * - The default is marked because a closed choice refuses the empty value: a user returns to the default by
+    *   naming it. */
+  def isOneOf(values: Seq[String], default: Option[String] = None): String =
+    markedDefault(values, default) match
+      case Seq(only) => s"is $only"
+      case shown     => s"is one of ${shown.init.mkString(", ")} or ${shown.last}"
+
+  /** `values`, with `default` marked as a refusal shows it. */
+  def markedDefault(values: Seq[String], default: Option[String]): Seq[String] =
+    values.map(value => if default.contains(value) then s"$value (default)" else value)
+
   /** The programs that `--run-on-host` can name. The option is available on macOS only.
     * AgentSandboxLauncher.launchSettings enforces that limit, so the parser stays pure over the arguments. */
   val RunOnHostPrograms = RunOnHostPrereqs.Program.values.toVector.map(_.name)
@@ -210,11 +231,11 @@ object CommandLine:
     val names = value.split(",", -1).toVector
     names.find(name => !RunOnHostPrograms.contains(name)) match
       case Some(bad) =>
-        Left(s"error: --run-on-host=$bad; the programs are ${RunOnHostPrograms.mkString(", ")}, exactly")
+        Left(s"error: --run-on-host=$bad; each program ${isOneOf(RunOnHostPrograms)}")
       case None if names.distinct != names => Left(s"error: --run-on-host=$value names a program twice")
       case None                            => Right(names)
 
-  /** `--env=NAME`, whose value is the host's, read at launch, or `--env=NAME=VALUE`. */
+  /** `--env=<name>`, whose value is the host's, read at launch, or `--env=<name>=<value>`. */
   case class EnvForward(name: String, value: Option[String])
 
   /**
@@ -234,11 +255,11 @@ object CommandLine:
    * - A name unset on the host is an error, not an empty variable, because a forward that configures nothing would
    *   fail silently.
    * - A forward is how a secret gets in (SECURITY.md, "Credential theft"). A value that the host holds therefore
-   *   travels as `--env=NAME`, which podman fills from this process's environment. The value is in no podman argument
+   *   travels as `--env=<name>`, which podman fills from this process's environment. The value is in no podman argument
    *   and not in the create command that podman records for the container.
    * - An explicit value is already on the launch command line or in the options file, so the value's argument carries
-   *   `NAME=VALUE`.
-   * - An empty host value uses `--env=NAME=`, because the empty value contains no secret, and the argument avoids
+   *   `<name>=<value>`.
+   * - An empty host value uses `--env=<name>=`, because the empty value contains no secret, and the argument avoids
    *   relying on podman's handling of empty host variables.
    * - The launcher's own output carries names alone.
    * - A value-less PATH is refused. The host's PATH names host directories, and on Windows podman would fill it from
@@ -457,10 +478,10 @@ object CommandLine:
   private def checkedAcross(parsed: ParsedCommandLine): Either[String, ParsedCommandLine] =
     val bindings = parsed.credentialBindings
     val awsNames = parsed.awsCredential.map(_ => AwsCredential.Names).getOrElse(Vector.empty)
-    parsed.env.find(forward => bindings.exists(_.name == forward.name)) match
-      case Some(forward) =>
-        val name = forward.name
-        Left(s"error: --env=$name and --egress-cred=$name@...; pass $name to one of them")
+    parsed.env.flatMap(forward => bindings.find(_.name == forward.name)).headOption match
+      case Some(binding) =>
+        val name = binding.name
+        Left(s"error: --env=$name and --egress-cred=${binding.spelled}; pass $name to one of them")
       case None if bindings.size > CredentialGrammar.MaxBindings =>
         Left(s"error: ${bindings.size} --egress-cred options; a launch takes at most ${CredentialGrammar.MaxBindings}")
       case None =>
@@ -468,7 +489,10 @@ object CommandLine:
           ++ bindings.map(binding => s"--egress-cred=${binding.spelled}" -> binding.name))
           .find((_, name) => awsNames.contains(name)) match
           case Some((option, name)) =>
-            Left(s"error: $option and ${AwsCredential.OptionName}; the option forwards $name itself")
+            Left(
+              s"error: $option and ${AwsCredential.OptionName}; ${AwsCredential.OptionName} forwards $name itself, " +
+                s"so remove $option",
+            )
           case None => Right(parsed)
 
   val ManagementActions: Set[String] =
@@ -488,14 +512,6 @@ object CommandLine:
     CacheOverlay.OptionName -> "<kind>[=<directory>]",
   )
 
-  private val SpelledOptions: String =
-    Vector(
-      "--workspace", "--egress", PresetOption, "--clipboard", AudioOption, "--nesting", "--session-start",
-      "--memory", PersistentVolumeOption, "--image", ProxyImageOption, "--env",
-    ).map(option => s"$option=${ValuedOptions(option)}").mkString(", ") +
-      s", ${AwsCredential.OptionName}[=<profile>], --egress-cred=<name>@<host>, --run-on-host=<programs>, " +
-      s"${CacheOverlay.OptionName}=${ValuedOptions(CacheOverlay.OptionName)} and ${ClaudePlugins.OptionName}=<dir>"
-
   /**
    * One source's arguments, as given.
    * - Outside a management action's documented operands, the first non-option is the command and ends launcher
@@ -511,9 +527,9 @@ object CommandLine:
     // A closed choice takes exactly one of its values, case-sensitive, and an empty value is none of them. An unclear
     // value refuses the launch rather than being read as either side of the choice (design.md, "Security configuration
     // must fail closed"). A closed choice's default weakens nothing.
-    def choose(option: String, value: String, choices: Vector[String]): Either[String, String] =
+    def choose(option: String, value: String, choices: Vector[String], default: String): Either[String, String] =
       if choices.contains(value) then Right(value)
-      else Left(s"error: $option=$value; the values are ${choices.mkString(", ")}, exactly")
+      else Left(s"error: $option=$value; the value ${isOneOf(choices, Some(default))}")
 
     var parsed = NoOptions
 
@@ -546,16 +562,19 @@ object CommandLine:
               .flatMap(joined => update(parsed.copy(workspace = Some(joined)))),
         () =>
           single("--egress", parsed.egress, (p, v) => p.copy(egress = v))(
-            choose("--egress", _, RulesetHelper.Profiles),
+            choose("--egress", _, RulesetHelper.Profiles, RulesetHelper.DefaultProfile),
           ),
         () =>
           single("--clipboard", parsed.clipboard, (p, v) => p.copy(clipboard = v))(
-            choose("--clipboard", _, ClipboardModes),
+            choose("--clipboard", _, ClipboardModes, DefaultClipboardMode),
           ),
-        () => single("--nesting", parsed.nesting, (p, v) => p.copy(nesting = v))(choose("--nesting", _, NestingModes)),
+        () =>
+          single("--nesting", parsed.nesting, (p, v) => p.copy(nesting = v))(
+            choose("--nesting", _, NestingModes, DefaultNestingMode),
+          ),
         () =>
           single("--session-start", parsed.sessionStart, (p, v) => p.copy(sessionStart = v))(
-            choose("--session-start", _, SessionStartModes),
+            choose("--session-start", _, SessionStartModes, DefaultSessionStartMode),
           ),
         () => single("--memory", parsed.memory, (p, v) => p.copy(memory = v))(Right(_)),
         () => single(PersistentVolumeOption, parsed.persistentVolume, (p, v) => p.copy(persistentVolume = v))(Right(_)),
@@ -637,7 +656,9 @@ object CommandLine:
         case Nil             => Right(parsed)
         case "--" :: command => Right(parsed.copy(command = command))
         case arg :: _ if ValuedOptions.contains(arg) =>
-          Left(s"error: the launch options are spelled $SpelledOptions")
+          Left(s"error: $arg takes its value after an =; spell it $arg=${ValuedOptions(arg)}")
+        case "--egress-check" :: _ =>
+          Left("error: --egress-check takes its host after an =; spell it --egress-check=<host>")
         case arg :: tail if arg.startsWith("--egress-check=") =>
           Right(parsed.copy(action = Some(("--egress-check", arg.stripPrefix("--egress-check=") :: tail))))
         case action :: tail if ManagementActions(action) => Right(parsed.copy(action = Some((action, tail))))

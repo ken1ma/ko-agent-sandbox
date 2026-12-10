@@ -72,11 +72,11 @@ defaults. The file holds one rule per line. As in `egress/rule`, `#` starts a co
 of a line or after whitespace, and blank lines are ignored.
 
 ```text
-read-only NAME     the entry and everything below it are read-only
-writable NAME      the entry and everything below it are writable
+read-only <name>   the entry and everything below it are read-only
+writable <name>    the entry and everything below it are writable
 ```
 
-- `NAME` is a basename, or `/`-separated components for a file a program reads under a fixed
+- `<name>` is a basename, or `/`-separated components for a file a program reads under a fixed
   directory (`.claude/settings.json`). It matches at any depth.
 - `*` matches any run of characters within one component; nothing else is a wildcard. In a
   directory component, `*` makes every entry it matches immovable: `*/hooks.json` leaves no file in

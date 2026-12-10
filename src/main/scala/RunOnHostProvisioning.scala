@@ -109,7 +109,7 @@ object RunOnHostProvisioning:
       build.program, build.path, wording, Vector("./mill", "version"), Map("MILL_VERSION" -> launcherVersion),
     )
 
-  /** The command as the reader agrees to it: `NAME=value` assignments first, and each word rendered as the start
+  /** The command as the reader agrees to it: `<name>=<value>` assignments first, and each word rendered as the start
     * prompt renders a word. */
   def rendered(provisionable: Finding.Provisionable): String =
     (provisionable.environment.toVector.sorted.map((name, value) => s"$name=${renderArgument(value)}")

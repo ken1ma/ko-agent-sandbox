@@ -27,7 +27,7 @@ fifos() { [ -p "$dir/req" ] && [ ! -L "$dir/req" ] && [ -p "$dir/rsp" ] && [ ! -
 # the shim answers them so that an agent switching between wl-clipboard's spellings of a served form keeps working.
 #
 # Each pattern begins with the argument count, so a form with more words is refused, not read as a shorter one:
-# `xclip -selection clipboard -t image/png -i FILE`, Claude Code's copy of a screenshot, is no image read.
+# `xclip -selection clipboard -t image/png -i <file>`, Claude Code's copy of a screenshot, is no image read.
 file=
 case "$# $(basename "$0")${*:+ $*}" in
   "5 xclip -selection clipboard -t TARGETS -o"|"5 xclip -selection clipboard -o -t TARGETS")

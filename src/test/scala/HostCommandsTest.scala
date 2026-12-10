@@ -14,6 +14,81 @@ import SandboxLifecycle.*
 
 class HostCommandsTest extends munit.FunSuite:
 
+  test("a failed step's refusal shows its error, or says it printed none, then the next step"):
+    assertEquals(
+      stepFailure("could not create the network n", "Error: network n exists\n"),
+      "error: could not create the network n\nError: network n exists\n" +
+        "Fix the error above, then run the same command again.",
+    )
+    assertEquals(
+      stepFailure("could not create the network n", "  \n"),
+      "error: could not create the network n; the step printed no error\n" +
+        "Run the same command again, and report this if it recurs.",
+    )
+
+  test("a script receives a path byte for byte, trailing newlines included"):
+    assume(!scala.util.Properties.isWin, "the commands are POSIX sh")
+    for text <- Vector("/Users/me/proj\n", "/a b/$HOME/'q'\n\n", "/plain") do
+      val script = s"""${assigningCommand("p", text)}; printf %s "$$p" | od -An -c"""
+      val expected = ProcessBuilder("/bin/sh", "-c", "od -An -c").start()
+      expected.getOutputStream.write(text.getBytes)
+      expected.getOutputStream.close()
+      val decoded = ProcessBuilder("/bin/sh", "-c", script).start()
+      assertEquals(String(decoded.getInputStream.readAllBytes()), String(expected.getInputStream.readAllBytes()), text)
+
+  test("a path that cannot be decoded stops the script"):
+    assume(!scala.util.Properties.isWin, "the commands are POSIX sh")
+    val dir = Files.createTempDirectory("broken-base64")
+    try
+      val broken = Files.writeString(dir.resolve("base64"), "#!/bin/sh\nprintf /partial\nexit 1\n")
+      broken.toFile.setExecutable(true)
+      val script = s"""${assigningCommand("p", "/Users/me/proj")}; echo "reached $$p""""
+      val process = ProcessBuilder("/bin/sh", "-c", script)
+      process.environment.put("PATH", s"$dir:${System.getenv("PATH")}")
+      val started = process.start()
+      val out = String(started.getInputStream.readAllBytes())
+      val err = String(started.getErrorStream.readAllBytes())
+      assertEquals(started.waitFor(), 1)
+      assertEquals(out, "")
+      assertEquals(err, "base64 could not decode p\n")
+    finally deleteRecursively(dir)
+
+  test("a version check reports a failed run with its status, and any other version as stale"):
+    assume(!scala.util.Properties.isWin, "the commands are POSIX sh")
+    def check(program: String): Run =
+      val script = versionCheck(program, "tool", "abc", "tool is another build")
+      val process = ProcessBuilder("/bin/sh", "-c", script).start()
+      val out = process.getInputStream.readAllBytes()
+      Run(process.waitFor(), out, String(process.getErrorStream.readAllBytes()))
+    val dir = Files.createTempDirectory("version-check")
+    try
+      def stub(name: String, body: String): String =
+        val path = dir.resolve(name)
+        Files.writeString(path, s"#!/bin/sh\n$body\n")
+        path.toFile.setExecutable(true)
+        path.toString
+      assert(check(stub("this", "echo 'tool 1 source abc'")).ok)
+      val other = check(stub("other", "echo 'tool 1 source other'"))
+      assertEquals(other.err, "tool 1 source other\ntool is another build\n")
+      assertEquals(check(stub("unnamed", "echo 'tool 1'")).err, "tool 1\ntool is another build\n")
+      val missing = dir.resolve("missing").toString
+      val failed = check(missing)
+      assert(!failed.ok && failed.err.contains(missing), failed.err)
+      assert(failed.err.endsWith(versionUnrun("tool") + "\n") && !failed.err.contains("another build"), failed.err)
+      // A run that fails and prints nothing keeps its status.
+      val silent = check(stub("silent", "exit 3"))
+      assertEquals(silent.err, s"tool --version exited with status 3\n${versionUnrun("tool")}\n")
+    finally deleteRecursively(dir)
+
+  test("a one-line command prints its value on one line, whatever separators or backslashes the value holds"):
+    assume(!scala.util.Properties.isWin, "the commands are POSIX sh")
+    val value = "a\\nb\rc\nd\\"
+    val script = s"""v='$value'; ${oneLineCommand("key=", "\"$v\"")}"""
+    val process = ProcessBuilder("/bin/sh", "-c", script).start()
+    val out = String(process.getInputStream.readAllBytes())
+    assertEquals(process.waitFor(), 0)
+    assertEquals(out, "key=a\\nb c d\\\n")
+
   test("runWithin gives a command's result, and ends a command and its children at the bound"):
     assume(!scala.util.Properties.isWin, "the commands are POSIX sh")
     assertEquals(runWithin(java.time.Duration.ofSeconds(10), "/bin/sh", "-c", "echo out; echo err >&2").text, "out")
@@ -21,7 +96,8 @@ class HostCommandsTest extends munit.FunSuite:
     val stalled = runWithin(java.time.Duration.ofMillis(200), "/bin/sh", "-c", "sleep 30 & sleep 30")
     assert(System.nanoTime() - began < java.time.Duration.ofSeconds(10).toNanos, "the bound ended the wait")
     assertEquals(stalled.exit, UnansweredExit)
-    assert(stalled.err.contains("did not end within 0s"), stalled.err)
+    // The reason shows the command as an echo would, so a quoted script reads as one word.
+    assertEquals(stalled.err, "/bin/sh -c 'sleep 30 & sleep 30' did not end within 0s")
     // A command that ends while its child holds the output pipe returns by the bound. OpenJDK's reaper can drain and
     // close the pipe when the command exits before a reader blocks, so the output may also arrive whole.
     val inheriting = System.nanoTime()
@@ -270,7 +346,7 @@ class HostCommandsTest extends munit.FunSuite:
     assertEquals(
       stagedErr.linesIterator.dropWhile(!_.startsWith("error:")).toVector,
       Vector(
-        "error: the launch was interrupted; the failure below is its consequence, not a fault of its own",
+        "error: the launcher was interrupted, and the failure below comes from the interruption",
         "error: podman failed",
         "its stderr",
         "hook: removed",

@@ -15,7 +15,7 @@ import HostCommands.{fail, shownCommand}
 object ContainerfileSources:
 
   /**
-   * The patterns those Containerfiles use, and only those: one `ARG NAME[=value]` per line,
+   * The patterns those Containerfiles use, and only those: one `ARG <name>[=<value>]` per line,
    * `FROM <ref> [AS <name>]`, `COPY --from=<ref>`, `RUN --mount=...,from=<ref>`, and `${NAME}`.
    * Extend the patterns when a bundled Containerfile needs one they refuse. The remote-source test
    * reads every bundled Containerfile, so the file and line reach CI rather than a build.
@@ -199,8 +199,8 @@ object ContainerfileSources:
   /**
    * Every flag the launcher's own build commands pass, and whether it takes a following value.
    * Anything else would resolve a different source from the one podman builds, so it is refused
-   * rather than read: `--build-arg=NAME=value`, `--file`, a `--build-context` naming an image, or a
-   * `--build-arg NAME` whose value podman takes from the environment. The generated-command test
+   * rather than read: `--build-arg=<name>=<value>`, `--file`, a `--build-context` naming an image, or a
+   * `--build-arg <name>` whose value podman takes from the environment. The generated-command test
    * checks this set against the commands the launcher produces.
    */
   val BuildCommandFlags =

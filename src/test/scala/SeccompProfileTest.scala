@@ -3,7 +3,7 @@
 
 package agentsandbox.launcher
 
-import java.nio.file.{Files, Paths}
+import java.nio.file.{FileSystems, Files, Paths}
 
 import JsonText.Json
 import JsonText.Json.*
@@ -195,6 +195,9 @@ class SeccompProfileTest extends munit.FunSuite:
       ),
     )
     assertEquals(afterImage.takeRight(2), Vector("/mnt/seccomp/0/seccomp.json", "/mnt/seccomp/1/seccomp.json"))
+    // The errors name the server's path of the file read, not the container's.
+    assertEquals(serverPath(DefaultProfilePaths, "/mnt/seccomp/1/seccomp.json"), "/usr/share/containers/seccomp.json")
+    assertEquals(serverPath(DefaultProfilePaths, "/elsewhere/seccomp.json"), "/elsewhere/seccomp.json")
     assert(command.forall(word => !word.contains('"') && !word.contains('\n')), "a word a Windows launcher cannot pass")
 
   test("the read's answer is the path on the first line and the profile after it"):
@@ -215,5 +218,72 @@ class SeccompProfileTest extends munit.FunSuite:
     Files.createDirectories(profileFile(root).getParent)
     Files.writeString(profileFile(root), "{}")
     assert(missingReason(root).exists(_.contains("has no \"syscalls\" array")))
-    Files.writeString(profileFile(root), JsonText.render(derived(Default).fold(reason => fail(reason), identity)))
+    val current = JsonText.render(derived(Default).fold(reason => fail(reason), identity))
+    Files.writeString(profileFile(root), current)
     assertEquals(missingReason(root), None)
+    // A bad byte inside a string of an otherwise current profile: a decode with replacement would accept it.
+    val quoted = current.indexOf('"') + 1
+    val bytes = current.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+    Files.write(profileFile(root), bytes.take(quoted) ++ Array(0xff.toByte) ++ bytes.drop(quoted))
+    assert(missingReason(root).exists(_.contains("is not UTF-8 text")), missingReason(root))
+
+  test("a profile the launcher cannot read is reported as unreadable, not as one that holds no JSON profile"):
+    assume(FileSystems.getDefault.supportedFileAttributeViews.contains("posix"), "the test removes POSIX permissions")
+    val root = Files.createTempDirectory("ko-agent-sandbox-seccomp")
+    try
+      Files.createDirectories(profileFile(root).getParent)
+      Files.writeString(profileFile(root), "{}")
+      Files.setPosixFilePermissions(profileFile(root), java.util.Set.of())
+      assume(!Files.isReadable(profileFile(root)), "this user reads a file without read permission")
+      val unreadable = missingReason(root)
+      assert(unreadable.exists(_.startsWith("error: cannot read the seccomp profile for --nesting=none: ")), unreadable)
+      assert(unreadable.exists(_.contains("Make the file readable")), unreadable)
+      // A directory that cannot be searched is not a profile that was never built, which --build would not repair.
+      val directory = profileFile(root).getParent
+      Files.setPosixFilePermissions(directory, java.util.Set.of())
+      val unsearchable = missingReason(root)
+      assert(unsearchable.exists(_.startsWith("error: cannot inspect the seccomp profile")), unsearchable)
+      assert(unsearchable.exists(_.contains("Make the directories above it searchable")), unsearchable)
+      Files.setPosixFilePermissions(directory, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"))
+    finally FileHelper.deleteRecursively(root)
+
+  test("a directory in the profile's place is refused as such, not as a profile that was never built"):
+    val root = Files.createTempDirectory("ko-agent-sandbox-seccomp")
+    try
+      Files.createDirectories(profileFile(root))
+      val occupied = missingReason(root)
+      assert(occupied.exists(_.contains("is not a regular file")), occupied)
+      assert(occupied.exists(_.contains("Remove what is in its place")), occupied)
+    finally FileHelper.deleteRecursively(root)
+
+  test("a file in the place of the profile's directory is refused as such, which neither --build nor a chmod repairs"):
+    val root = Files.createTempDirectory("ko-agent-sandbox-seccomp")
+    try
+      Files.writeString(profileFile(root).getParent, "")
+      val occupied = missingReason(root)
+      assert(occupied.exists(_.startsWith("error: the seccomp profile's directory, ")), occupied)
+      assert(occupied.exists(_.contains("Remove what is in its place")), occupied)
+      assert(!occupied.exists(_.contains("searchable")), occupied)
+      // A dangling symlink, which Files.createDirectories does not replace, is refused the same way.
+      if !scala.util.Properties.isWin then
+        Files.delete(profileFile(root).getParent)
+        Files.createSymbolicLink(profileFile(root).getParent, root.resolve("absent"))
+        val dangling = missingReason(root)
+        assert(dangling.exists(_.startsWith("error: the seccomp profile's directory, ")), dangling)
+    finally FileHelper.deleteRecursively(root)
+
+  test("the read of podman's default profile fails with cat's status when the read fails after the check"):
+    assume(!scala.util.Properties.isWin, "the script and the stub are /bin/sh")
+    val dir = Files.createTempDirectory("seccomp-read")
+    try
+      val profile = Files.writeString(dir.resolve("seccomp.json"), "{}")
+      val bin = Files.createDirectory(dir.resolve("bin"))
+      Files.writeString(bin.resolve("cat"), "#!/bin/sh\necho 'cat: read error' >&2\nexit 1\n")
+      bin.resolve("cat").toFile.setExecutable(true)
+      val builder = ProcessBuilder("/bin/sh", "-c", ReadScript, "sh", profile.toString).redirectErrorStream(true)
+      builder.environment().put("PATH", s"$bin:${System.getenv("PATH")}")
+      val process = builder.start()
+      val output = String(process.getInputStream.readAllBytes())
+      assertEquals(process.waitFor(), 1, output)
+      assert(output.contains("cat: read error"), output)
+    finally FileHelper.deleteRecursively(dir)

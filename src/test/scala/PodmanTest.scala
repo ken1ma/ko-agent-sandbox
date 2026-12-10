@@ -37,6 +37,12 @@ class PodmanTest extends munit.FunSuite:
       do
         assertEquals(podmanUsingLine(path, result, os = Os.Linux, environment = noHome, color = false), s"using: $path")
 
+  test("the refusal for a podman that does not run states the probe's own failure"):
+    assertEquals(probeFailure(Right(Run(0, "podman version 6.1.1\n".getBytes, ""))), None)
+    assertEquals(probeFailure(Right(Run(2, Array.emptyByteArray, "bad config\n"))), Some("bad config\n"))
+    assertEquals(probeFailure(Right(Run(2, Array.emptyByteArray, ""))), Some("`podman --version` exited with status 2"))
+    assertEquals(probeFailure(Left("Permission denied")), Some("Permission denied"))
+
   test("a podman older than README.md's prerequisite gets a warning, and an unparsed answer none"):
     def warning(answer: String, exit: Int = 0) = podmanUpgradeWarning(Some(Run(exit, answer.getBytes, "")))
     for version <- Seq("6.2.0", "6.2.0-dev", "6.2.1+vendor.1", "6.10.0", "7.0.0") do

@@ -11,6 +11,7 @@ package agentsandbox.launcher
 
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.Path
+import agentsandbox.egress.RepositoryDocument
 
 import HostCommands.Os
 
@@ -82,9 +83,10 @@ object FileRules:
       line.split(" ").toVector match
         case Vector(word, name) =>
           Word.values.find(_.keyword == word) match
-            case None => Left(s"'$word' is not a word; a line is `read-only NAME` or `writable NAME`")
+            case None =>
+              Left(s"'$word' is neither read-only nor writable; a line is `read-only <name>` or `writable <name>`")
             case Some(known) => nameRefusal(name).toLeft(Line(known, name))
-        case _ => Left("a line is one word and one name: `read-only NAME` or `writable NAME`")
+        case _ => Left("a line is one word and one name: `read-only <name>` or `writable <name>`")
     parsed.zip(lines).collectFirst { case (Left(why), line) => s"error: $origin: $line: $why" }
       .toLeft(parsed.collect { case Right(line) => line })
 
@@ -118,7 +120,8 @@ object FileRules:
    * the refusals).
    */
   def readRuleFile(fileDir: Path): Either[String, Option[(String, Vector[Line])]] =
-    SandboxWorkspace.readBoundaryRuleFiles(fileDir, Vector("rule"), "doc/file-rules.md", EgressRules.normalizeRuleText)
+    val grammar = RepositoryDocument.at("doc/file-rules.md")
+    SandboxWorkspace.readBoundaryRuleFiles(fileDir, Vector("rule"), grammar, EgressRules.normalizeRuleText)
       .flatMap: files =>
         files.headOption match
           case None => Right(None)

@@ -15,7 +15,7 @@ package agentsandbox.launcher
 
 import java.nio.file.{Files, Path}
 
-import agentsandbox.egress.{AgentEgressProxy, CredentialBinding, RulesetHelper}
+import agentsandbox.egress.{AgentEgressProxy, CredentialBinding, RepositoryDocument, RulesetHelper}
 
 import AgentSandboxLauncher.*
 import HostCommands.*
@@ -48,9 +48,9 @@ object EgressRules:
 
   /**
    * The rule lines that the ruleset reports as granting beyond the defaults. The method reads them from
-   * the ruleset's `widening lines (N): ...` line, which puts `; ` between rule lines.
+   * the ruleset's `widening lines (<n>): ...` line, which puts `; ` between rule lines.
    *
-   * - The launch prints the lines under an `<file>: N widening lines` heading. A file that only removes
+   * - The launch prints the lines under an `<file>: <n> widening lines` heading. A file that only removes
    *   or narrows grants prints no such report, so the report is a signal rather than a habit.
    * - The proxy classifies against the defaults it ships (resolveRuleset has the classes), so a custom
    *   image reports against its own defaults.
@@ -117,6 +117,7 @@ object EgressRules:
     color: Boolean = colorStderr,
     presetsFromFile: Set[String] = Set.empty,
     profileFrom: ValueSource,
+    proxyImageOverridden: Boolean = false,
   ): Either[String, String] =
     val lines = resolved.linesIterator.toVector
 
@@ -130,12 +131,15 @@ object EgressRules:
         .toMap
 
     for
-      head <- lines.headOption.filter(_.startsWith(RulesetHelper.ProfileLineHead)).toRight(NoProfileLine)
+      head <- lines.headOption.filter(_.startsWith(RulesetHelper.ProfileLineHead))
+        .toRight(noProfileLine(proxyImageOverridden))
       profile = head.stripPrefix(RulesetHelper.ProfileLineHead).takeWhile(_ != ';')
       presets = head.split(RulesetHelper.PresetLabel, 2).lift(1).map(_.trim).filter(_.nonEmpty)
-      _ <- Either.cond(profile == RulesetHelper.DenyAll || presets.nonEmpty, (), noPresetField(profile))
-      inspected <- counts.get(RulesetHelper.InspectedHostsField).toRight(NoSummaryCounts)
-      tunnel <- counts.get(RulesetHelper.TunnelHostsField).toRight(NoSummaryCounts)
+      _ <- Either.cond(
+        profile == RulesetHelper.DenyAll || presets.nonEmpty, (), noPresetField(profile, proxyImageOverridden),
+      )
+      inspected <- counts.get(RulesetHelper.InspectedHostsField).toRight(noSummaryCounts(proxyImageOverridden))
+      tunnel <- counts.get(RulesetHelper.TunnelHostsField).toRight(noSummaryCounts(proxyImageOverridden))
     yield
       def named(name: String) = chosen(name, color, presetsFromFile(name))
       val selected = presets.map:
@@ -179,7 +183,8 @@ object EgressRules:
    * SandboxWorkspace.readBoundaryRuleFiles lists.
    */
   def readRuleFiles(egressDir: Path): Either[String, Vector[(String, String)]] =
-    SandboxWorkspace.readBoundaryRuleFiles(egressDir, RuleFiles.map(_(0)), "doc/egress-proxy.md", normalizeRuleText)
+    val grammar = RepositoryDocument.at("doc/egress-proxy.md")
+    SandboxWorkspace.readBoundaryRuleFiles(egressDir, RuleFiles.map(_(0)), grammar, normalizeRuleText)
 
   /**
    * The preset of each agent command, keyed by the basename of the directly launched command.
@@ -249,16 +254,22 @@ object EgressRules:
       val subject = command.fold("no command is given")(name => s"'$name' is not a recognized agent command")
       val effect =
         if profile == RulesetHelper.DenyUnlessSelected then "allows no host"
-        else "starts from the catalog alone; the workspace's rule file applies after it"
+        else "starts from only the catalog; the workspace's rule file applies after it"
       s"$subject and no ${CommandLine.PresetOption} is given, so $profile selects no preset and $effect"
 
-  /** The launch's failure when the dry run refuses. The proxy names the variable it refused, and the
-    * launcher names the option or file that the variable carries. */
-  def rulesetRefusal(err: String): String =
-    val subject =
-      if err.contains(RulesetHelper.PresetVariable) then s"${CommandLine.PresetOption} is not valid"
-      else "this workspace's egress rules are not valid"
-    s"error: $subject\n$err"
+  /** The launch's failure when the dry run fails. The proxy refuses with AgentEgressProxy.RefusedExit and a message
+    * that starts with the variable or the file it refused: `EGRESS_PRESET`, or `rule`, which also starts a conflict
+    * of a preset line that the rule file includes. The launcher names the option or file that the variable carries.
+    * Any other failure, such as a container that podman could not start or another image's usage error, which exits
+    * 2 too, blames neither. */
+  def rulesetRefusal(failed: Run): String =
+    val refused = failed.exit == AgentEgressProxy.RefusedExit
+    val ruleStarts = Vector(s"${RulesetHelper.RuleFile}:", s"${RulesetHelper.RuleFile} ")
+    if refused && failed.err.startsWith(s"${RulesetHelper.PresetVariable} ") then
+      s"error: ${CommandLine.PresetOption} is not valid\n${failed.err}"
+    else if refused && ruleStarts.exists(failed.err.startsWith) then
+      s"error: this workspace's egress rules are not valid\n${failed.err}"
+    else stepFailure("the egress proxy's dry run of the ruleset failed", failed.err)
 
   /**
    * A --print-ruleset dry run of the proxy image (--rm, --network=none, nothing mounted): the ruleset,
@@ -302,13 +313,17 @@ object EgressRules:
     log.linesIterator.flatMap(agentsandbox.egress.LogHelper.unstamped)
       .find(_.startsWith(agentsandbox.egress.TransportHelper.TransportLineHead))
 
-  /** The transport line, read once `awaitProxy` reports the proxy ready. The proxy writes the line
-    * before the ready line (AgentEgressProxy.serve), and the proxy starts in the background, so an
-    * earlier read can find the log without the line. */
-  def upstreamTransportLine(awaitProxy: () => Either[String, ?], log: () => String): Either[String, String] =
-    awaitProxy().flatMap: _ =>
-      transportLineOf(log()).toRight(
-        "the egress proxy reported no transport line before listening; the image is not this launcher's",
+  /** The transport line, from the log text that showed the proxy ready, which `awaitProxy` gives. The proxy writes
+    * the line before the ready line (AgentEgressProxy.serve), so that text holds the line of this launcher's build.
+    * `proxyImageOverridden` says whether `--proxy-image` chose the image, which decides the refusal's next step. */
+  def upstreamTransportLine(
+    awaitProxy: () => Either[String, String],
+    proxyImageOverridden: Boolean,
+  ): Either[String, String] =
+    awaitProxy().flatMap: log =>
+      transportLineOf(log).toRight(
+        "the egress proxy reported no transport line before listening, so its image is not this launcher's " +
+          s"build. ${otherBuildImageStep(CommandLine.ProxyImageOption, proxyImageOverridden)}",
       )
 
   /** The --env arguments that pass the selected profile, preset and rule files to the proxy. The dry
@@ -345,13 +360,18 @@ object EgressRules:
   /** What `--egress-log` prints with no arguments: each run's proxy audit logs, oldest run first. */
   def retainedProxyLogs(logDir: Path): Vector[Path] = runLogDirs(logDir).flatMap(proxyLogsOf)
 
-  private val OtherFormat = "An image built by another launcher version prints another format; rebuild with --build."
-  private val NoProfileLine = s"error: the proxy image's --print-ruleset has no 'egress profile' line\n$OtherFormat"
-  private def noPresetField(profile: String): String =
-    s"error: the proxy image's --print-ruleset names no preset under the $profile profile\n$OtherFormat"
-  private val NoSummaryCounts =
+  /** The next step after a --print-ruleset answer in another format; `overridden` says `--proxy-image` chose the image,
+    * which --build does not rebuild. */
+  private def otherFormat(overridden: Boolean): String =
+    "An image built by another launcher version prints another format. " +
+      otherBuildImageStep(CommandLine.ProxyImageOption, overridden)
+  private def noProfileLine(overridden: Boolean): String =
+    s"error: the proxy image's --print-ruleset has no 'egress profile' line\n${otherFormat(overridden)}"
+  private def noPresetField(profile: String, overridden: Boolean): String =
+    s"error: the proxy image's --print-ruleset names no preset under the $profile profile\n${otherFormat(overridden)}"
+  private def noSummaryCounts(overridden: Boolean): String =
     s"error: the proxy image's --print-ruleset has no '${RulesetHelper.SummaryLineHead}' line with both host counts\n" +
-      OtherFormat
+      otherFormat(overridden)
 
   /**
    * The inspected hosts in a --print-ruleset answer: the hosts of its `allow https://` lines, one line
@@ -367,9 +387,10 @@ object EgressRules:
    * - The method refuses a resolution without its profile line, which is another launcher version's
    *   format.
    */
-  def inspectedHostsOf(dryRunOutput: String): Either[String, Vector[String]] =
+  def inspectedHostsOf(dryRunOutput: String, proxyImageOverridden: Boolean = false): Either[String, Vector[String]] =
     val lines = dryRunOutput.linesIterator.toVector
-    if !lines.headOption.exists(_.startsWith(RulesetHelper.ProfileLineHead)) then Left(NoProfileLine)
+    if !lines.headOption.exists(_.startsWith(RulesetHelper.ProfileLineHead)) then
+      Left(noProfileLine(proxyImageOverridden))
     else
       Right(allowedHostsOf(dryRunOutput, tunnel = false))
 
@@ -400,7 +421,7 @@ object EgressRules:
 
     if extra.isEmpty then
       val files = retainedProxyLogs(logDir)
-      if files.isEmpty then fail("no proxy logs for this workspace\n" + pathLine("egress log dir", logDir, os))
+      if files.isEmpty then fail("error: no proxy logs for this workspace\n" + pathLine("egress log dir", logDir, os))
       files.foreach: file =>
         System.err.println(pathLine("==>", file, os, separator = " "))
         Files.copy(file, System.out)
@@ -409,13 +430,13 @@ object EgressRules:
     else
       requirePodman(os)
       val running = listedNames(podman, "ps", "--format", "{{.Names}}")
-        .fold(err => fail(s"error: could not list the running containers\n$err"), identity)
+        .fold(err => fail(stepFailure("could not list the running containers", err)), identity)
       val proxies = running
         .filter(isRunNamed(proxyRunContainer, id))
         .toList
       if proxies.isEmpty then
         fail(
-          s"""no running egress proxy for this workspace; each run's proxy is
+          s"""error: no running egress proxy for this workspace; each run's proxy is
              |removed when its sandbox exits. Its retained logs are files:
              |run --egress-log without arguments, or read files under:
              |${pathLine("egress log dir", logDir, os)}""".stripMargin,
@@ -446,9 +467,8 @@ object EgressRules:
     val proxyInspected = inspectProxyImage(proxyImage)
     if !proxyInspected.ok then
       fail(
-        s"""error: egress proxy image not found: $proxyImage
-           |
-           |Build it first: run this launcher with --build.""".stripMargin,
+        imageInspectRefusal(Podman.podman, "egress proxy image", proxyImage, proxyInspected,
+          missingImageStep(proxyImage, CommandLine.ProxyImageOption, proxyImageOverridden)),
       )
     val proxyImageId = versionLockedProxyImageId(proxyImage, proxyImageOverridden, proxyInspected.text)
 
@@ -509,8 +529,8 @@ object EgressRules:
     System.out.write(resolved.out)
     System.out.flush()
     if !resolved.ok then
-      fail(rulesetRefusal(resolved.err))
-    val inspected = inspectedHostsOf(resolved.text).fold(fail(_), identity).toSet
+      fail(rulesetRefusal(resolved))
+    val inspected = inspectedHostsOf(resolved.text, proxyImageChoice(proxyImage)._2).fold(fail(_), identity).toSet
     EgressCredentials.effectiveLines(bindings, inspected, tunnelHostsOf(resolved.text).toSet).foreach(println)
     resolved.err.linesIterator.filter(_.startsWith("warning:")).foreach(line => System.err.println(emphasized(line)))
 
@@ -548,5 +568,5 @@ object EgressRules:
 
     System.out.write(checked.out)
     System.out.flush()
-    if !checked.ok then fail(s"error: the egress check failed\n${checked.err}")
+    if !checked.ok then fail(stepFailure("the egress check failed", checked.err))
     sys.exit(0)

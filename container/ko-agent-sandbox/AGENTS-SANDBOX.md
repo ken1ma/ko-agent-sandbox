@@ -152,11 +152,11 @@ Without those lines, read one file at a time from
 Everything installs into `~`, and is gone next session.
 
 ```sh
-uvx PROGRAM ...             # Python program, without installing it
-uv run --with PKG script.py # script that needs one dependency
-npx -y PKG ...              # Node program
-cs install PROGRAM          # JVM program -> ~/.local/share/coursier/bin, on PATH
-curl -fsSL URL -o ~/.local/bin/PROGRAM && chmod +x ~/.local/bin/PROGRAM
+uvx <program> ...                 # Python program, without installing it
+uv run --with <package> script.py # script that needs one dependency
+npx -y <package> ...              # Node program
+cs install <program>              # JVM program -> ~/.local/share/coursier/bin, on PATH
+curl -fsSL <url> -o ~/.local/bin/<program> && chmod +x ~/.local/bin/<program>
 ```
 
 Last resort, when only a Debian package will do:

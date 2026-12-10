@@ -67,7 +67,7 @@ class MountLifecycleTest extends munit.FunSuite:
         .linesIterator.toVector.sorted.mkString(" ")
 
     def daemonPids(): Vector[String] =
-      // `pgrep -a NAME`, never `pgrep -f PATTERN`: matching full command lines would match the
+      // `pgrep -a <name>`, never `pgrep -f <pattern>`: matching full command lines would match the
       // shell that runs this very check, because the shell's own arguments name the mountpoint.
       vm(s"pgrep -a ko-agent-fs 2>/dev/null | grep -F -- 'mounts/$id/workspace' | cut -d' ' -f1")
         .linesIterator.filter(_.nonEmpty).toVector

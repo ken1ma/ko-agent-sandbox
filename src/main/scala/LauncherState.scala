@@ -109,7 +109,10 @@ object LauncherState:
    */
   def workspaceIdOperands(action: String, rest: List[String]): Either[String, Vector[String]] =
     rest.find(id => !isWorkspaceId(id)) match
-      case Some(odd) => Left(s"error: $action $odd; a workspace id is as --stats prints it, <slug>-<12 hex digits>")
+      case Some(odd) =>
+        Left(
+          s"error: $action $odd; $odd is not a workspace id: give an id as --stats prints it, <slug>-<12 hex digits>",
+        )
       case None =>
         rest.diff(rest.distinct).headOption match
           case Some(twice) => Left(s"error: $action names $twice twice")
@@ -144,11 +147,18 @@ object LauncherState:
             Reset(failures = 1, found = true)
       )
     val failures = outcomes.map(_._2.failures).sum
-    if failures > 0 then fail(s"error: $failures reset steps failed")
+    if failures > 0 then fail(resetFailed(failures))
     // A typed id that names nothing is refused after its no-op sweep. A directory's own id needs no such check.
     val unknown = if givenIds.isEmpty then Vector.empty else outcomes.collect { case (id, Reset(_, false)) => id }
     if unknown.nonEmpty then fail(s"error: no workspace ${unknown.mkString(", ")}; --stats lists them")
     sys.exit(0)
+
+  /** The refusal that ends a reset whose steps printed their failures above. It names no command to run: a retry
+    * spelled here could drop the ids or `--persistent-volume`, and a bare `--reset` resets the current directory's
+    * workspace instead. */
+  private[launcher] def resetFailed(failures: Int): String =
+    val steps = if failures == 1 then "1 reset step" else s"$failures reset steps"
+    s"error: $steps failed; fix what the lines above name, then run the same command again"
 
   /** One workspace's reset: how many steps failed, and whether anything named the id at all. */
   private case class Reset(failures: Int, found: Boolean)
@@ -378,7 +388,7 @@ object LauncherState:
 
     removeTree(caches)
 
-    if failures > 0 then fail(s"error: $failures reset steps failed")
+    if failures > 0 then fail(resetFailed(failures))
     // The records go last, and only after everything they locate is gone, so a volume or cache left by a failed step
     // keeps its directory in the next --stats.
     removeTree(workspacesStateRoot(os))
@@ -469,7 +479,16 @@ object LauncherState:
       os, env, "LOCALAPPDATA", "XDG_STATE_HOME", ".local/state",
       "The launcher's state root holds the CA signing key and audit logs",
     ).flatMap: (variable, root) =>
-      canonicalizedFuturePath(root.resolve("ko-agent-sandbox")).left.map(reason => s"error: $variable: $reason")
+      canonicalUnderUserRoot(variable, "XDG_STATE_HOME", root.resolve("ko-agent-sandbox"))
+
+  /** `path` under a root that userRootOf answered, canonicalized, or a refusal that names `variable`, the variable that
+    * the root came from. For a root under HOME, the refusal names `xdgVariable` as the one to set, because a changed
+    * HOME would move every program's home directory. */
+  def canonicalUnderUserRoot(variable: String, xdgVariable: String, path: Path): Either[String, Path] =
+    canonicalizedFuturePath(path).left.map: reason =>
+      val settable = if variable == "HOME" then xdgVariable else variable
+      s"error: $variable: $reason\nFix the path named above, or set $settable to another absolute directory, then " +
+        "run the launcher again."
 
   /**
    * A per-user root as the XDG Base Directory specification and Windows place it, and the variable that the root came
@@ -487,32 +506,30 @@ object LauncherState:
     homeRelative: String,
     holds: String,
   ): Either[String, (String, Path)] =
-    val (variable, configured) = os match
-      case Os.Windows => (windowsVariable, env(windowsVariable))
+    // The refusals show the variable's own value, so a root under HOME is resolved only after the checks.
+    val (variable, configured, subdirectory) = os match
+      case Os.Windows => (windowsVariable, env(windowsVariable), None)
       case _ =>
         env(xdgVariable).filter(_.nonEmpty) match
-          case Some(value) => (xdgVariable, Some(value))
-          case None        => ("HOME", env("HOME").filter(_.nonEmpty).map(_ + "/" + homeRelative))
+          case Some(value) => (xdgVariable, Some(value), None)
+          case None        => ("HOME", env("HOME"), Some(homeRelative))
+    val setIt = "set it to an absolute directory, then run the launcher again"
     configured.filter(_.nonEmpty) match
-      case None => Left(s"error: $variable is not set; set it to an absolute directory, then run the launcher again")
+      case None => Left(s"error: $variable is not set; $setIt")
       case Some(value) =>
         val base =
           try Some(Paths.get(value))
           catch case _: java.nio.file.InvalidPathException => None
         base match
-          case None =>
-            Left(
-              s"error: $variable is not a valid path: '$value'; set it to an absolute directory, then run the " +
-                "launcher again",
-            )
+          case None => Left(s"error: $variable is not a valid path: '$value'; $setIt")
           case Some(path) if !path.isAbsolute =>
             Left(
               s"""error: $variable is '$value', which is not an absolute path
-                 |$holds; a relative
-                 |value would resolve against the current directory, the repository being
-                 |sandboxed, so it is refused rather than resolved.""".stripMargin,
+                 |$holds; a relative value would resolve against the current directory, the
+                 |repository being sandboxed. Set $variable to an absolute directory, then run the launcher
+                 |again.""".stripMargin,
             )
-          case Some(path) => Right((variable, path))
+          case Some(path) => Right((variable, subdirectory.fold(path)(path.resolve)))
 
   /**
    * A launch's refusal of a state root whose path holds a `:` on macOS or Linux. Each file the launch binds from the

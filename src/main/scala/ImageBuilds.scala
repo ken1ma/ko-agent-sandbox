@@ -9,6 +9,7 @@ package agentsandbox.launcher
 
 import java.nio.file.{Files, Path}
 import scala.jdk.CollectionConverters.*
+import agentsandbox.egress.RepositoryDocument
 
 import AgentSandboxLauncher.*
 import ContainerfileSources.*
@@ -58,7 +59,7 @@ object ImageBuilds:
       // the context is unpacked, so a refusal leaves nothing behind.
       val buildBpfBackend = os != Os.Linux && !noBpf
       if buildBpfBackend then requireBpfBuildPossible(os)
-      if noBpf then System.err.println(KoAgentBpf.NoBpfNote)
+      if noBpf then System.err.println(KoAgentBpf.noBpfNote(os))
       val context = unpackBuildContext()
       val fsSourceId = koAgentFsSourceId(context)
       val selfTestSourceId = contextSourceId(context, "ko-agent-self-test")
@@ -74,9 +75,10 @@ object ImageBuilds:
         contextSourceId(context, "debian-coursier"),
       )
       val bpfBackendSourceId = KoAgentBpf.sourceId(context)
+      val bpfKernel = if buildBpfBackend then KoAgentBpf.machineKernel(podman) else ""
       val bpfBackendCommands =
         if !buildBpfBackend then Vector.empty
-        else KoAgentBpf.buildCommands(podman, KoAgentBpf.machineKernel(podman), bpfBackendSourceId)
+        else KoAgentBpf.buildCommands(podman, bpfKernel, bpfBackendSourceId)
       val commands = buildCommands(podman, ImgTagVersion, baseId, fsSourceId, sandboxBundleId, proxyBundleId)
       val remoteImages = remoteImagesForBuildCommands(
         commands ++ bpfBackendCommands,
@@ -127,7 +129,7 @@ object ImageBuilds:
       writeImageCleanupJournal(journal, remaining)
       // The note comes before the backend's failure, which a newer kernel may remove.
       if os == Os.Mac then machineOsUpdateNote(run(machineOsUpdateCommand(podman)*)).foreach(System.err.println)
-      bpfFailure.foreach(reason => fail(KoAgentBpf.buildFailedError(reason, os)))
+      bpfFailure.foreach(reason => fail(KoAgentBpf.buildFailedError(reason, os, bpfKernel)))
     sys.exit(0)
 
   /**
@@ -170,7 +172,7 @@ object ImageBuilds:
    */
   private def requireBpfBuildPossible(os: Os): Unit =
     val probed = run(koAgentFsScriptCommand(podman, os, KoAgentBpf.checksScript("/"))*)
-    if !probed.ok then fail(s"error: the machine did not answer the BPF backend's checks\n${probed.err}")
+    if !probed.ok then fail(stepFailure("the machine did not answer the BPF backend's checks", probed.err))
     val failures = KoAgentBpf.buildFailures(KoAgentBpf.parseFacts(probed.text), os)
     if failures.nonEmpty then fail(KoAgentBpf.buildRefusal(failures))
 
@@ -654,7 +656,7 @@ object ImageBuilds:
         "  root. Its own message above is the report of what failed, and this launcher does not\n" +
         "  narrow it further. If root serves, this machine never exercises the setuid fusermount3\n" +
         "  route a session takes, which is worth recording with its machine\n" +
-        "  (ko-agent-fs/fuse/doc/verification-log.md).",
+        s"  (${RepositoryDocument.at("ko-agent-fs/fuse/doc/verification-log.md")}).",
     )
     val privileged = selfTestRunCommand(podman, asRoot = true)
     finish(hostProcess(privileged).inheritIO().start().waitFor())

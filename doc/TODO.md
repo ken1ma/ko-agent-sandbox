@@ -186,6 +186,12 @@ Why the refusals cover more than the creation:
 - The BPF hooks never see that flush, so the BPF backend refuses the open instead. The FUSE
   backend's daemon receives the flush as a `SETATTR` request and refuses it.
 
+## Documents named by URL in messages
+
+- [ ] Once the repository's documents have a public URL, set `RepositoryDocument.Root`
+  (`../ko-agent-egress-proxy/app/src/main/scala/RepositoryDocument.scala`) to it, ending in `/`.
+  Messages then name each document they cite by URL instead of by its path in the repository.
+
 ## The `ssh` that `podman machine ssh` runs on macOS
 
 - [ ] Check whether a workspace can supply the `ssh` that `podman machine ssh` runs on macOS.
@@ -689,7 +695,7 @@ The rule file's order is its meaning (`egress-proxy.md`, "The rule file"). `--eg
 doas answers that question with `doas -C`, which evaluates a hypothetical command against the file
 through the same code that would run it. The equivalent here is a trace:
 
-- [ ] `--explain-request METHOD URL`, printing:
+- [ ] `--explain-request <method> <url>`, printing:
   - the request's classification;
   - each applicable line with the grant state it leaves;
   - the boundary the longest match selects;

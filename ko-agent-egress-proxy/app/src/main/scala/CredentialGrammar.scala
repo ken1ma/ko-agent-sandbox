@@ -21,7 +21,7 @@ enum CredentialPlace:
   case Header(name: String)
   case Parameter(name: String)
 
-  /** As a binding spells it after the host: `:HEADER` or `?PARAM`. */
+  /** As a binding spells it after the host: `:<header>` or `?<param>`. */
   def spelled: String = this match
     case Header(name)    => s":$name"
     case Parameter(name) => s"?$name"
@@ -31,7 +31,7 @@ enum CredentialPlace:
     case Header(name)    => name
     case Parameter(name) => s"?$name"
 
-/** `NAME@HOST[/PREFIX/][:HEADER|?PARAM]`, with `/` as the prefix of a binding naming none. */
+/** `<name>@<host>[/<prefix>/][:<header>|?<param>]`, with `/` as the prefix of a binding naming none. */
 case class CredentialBinding(name: String, host: String, prefix: String, place: CredentialPlace):
   def spelled: String = s"$name@$target${place.spelled}"
 
@@ -83,7 +83,7 @@ object CredentialGrammar:
         // Every char before the first refused one is ASCII, so its index is its byte offset.
         case -1 if value.length > MaxValueBytes => Some(s"$subject is longer than $MaxValueBytes bytes")
         case -1                                 => None
-        case offset => Some(s"$subject contains a byte a header cannot carry, at offset $offset")
+        case offset => Some(s"$subject contains a character outside visible ASCII, at offset $offset")
 
   /** The launcher's one test of a variable name, for `--env` as for a binding. */
   def environmentName(name: String): Boolean = name.matches("[A-Za-z_][A-Za-z0-9_]*")
@@ -91,7 +91,7 @@ object CredentialGrammar:
   /** environmentName's rule, as a refusal states it. */
   val EnvironmentNameForm = "a letter or _, then letters, digits and _"
 
-  def boundTwice(name: String): String = s"$name is bound twice; one name, one host"
+  def boundTwice(name: String): String = s"$name is bound twice; bind each variable to one host"
 
   /** A parameter frames nothing, so its name is free within the value grammar. The exceptions are the characters
     * that would split or end the query, and `+`, which a form parser reads as a space: the origin would read `a+b`
@@ -102,7 +102,7 @@ object CredentialGrammar:
     )
 
   /**
-   * Parses `NAME@HOST[/PREFIX/][:HEADER|?PARAM]`.
+   * Parses `<name>@<host>[/<prefix>/][:<header>|?<param>]`.
    *
    * - The host ends at the first `/`, `:` or `?`. A prefix runs to its last `/`, and the place follows the prefix.
    * - A refusal says what is wrong and what a binding is instead.
@@ -111,12 +111,13 @@ object CredentialGrammar:
   def parseBinding(spelled: String): Either[String, CredentialBinding] =
     spelled.indexOf('@') match
       case -1 =>
-        Left("a credential needs a host; to set the value itself in the sandbox, use --env=NAME")
+        Left("a credential needs a host; to set the value itself in the sandbox, use --env=<name>")
       case at =>
         val name = spelled.take(at)
         if name.contains('=') then
           Left(
-            "a credential's value is not given on the command line; set the variable for the launch and pass NAME@HOST",
+            "a credential's value is not given on the command line; set the variable for the launch and pass " +
+              "<name>@<host>",
           )
         else if !environmentName(name) then
           Left(s"'$name' is not an environment variable name: $EnvironmentNameForm")
@@ -155,19 +156,20 @@ object CredentialGrammar:
   /** A prefix is a rule's path in canonical form, and a tree: the prefix names the requests under it. */
   private def prefixProblem(prefix: String): Option[String] =
     if prefix == RulePath.Root then None
-    else if prefix.contains('?') then Some("a prefix ends at its last /, before ?PARAM")
+    else if prefix.contains('?') then Some("a prefix ends at its last /, before ?<param>")
     else
       RulePath.literalPathProblem(prefix)
         .map(problem => s"a prefix has $problem; it is written in canonical form, as a rule's path is")
 
   private def parsePlace(text: String): Either[String, CredentialPlace] =
     if text.isEmpty then Right(DefaultPlace)
-    else if text.contains(':') && text.contains('?') then Left("a binding names one place: :HEADER or ?PARAM, not both")
+    else if text.contains(':') && text.contains('?') then
+      Left("a binding names one place: :<header> or ?<param>, not both")
     else if text.startsWith(":") then headerPlace(text.drop(1))
     else if text.startsWith("?") then
       val name = text.drop(1)
       parameterProblem(name).toLeft(CredentialPlace.Parameter(name))
-    else Left(s"'$text' follows the host; a binding is NAME@HOST[/PREFIX/][:HEADER|?PARAM]")
+    else Left(s"'$text' follows the host; a binding is <name>@<host>[/<prefix>/][:<header>|?<param>]")
 
   /** Any header name but those the proxy reads or removes, kept as the user spells it. `Authorization` is the
     * default place, and the rewrite finds its token after the scheme. */
@@ -178,7 +180,7 @@ object CredentialGrammar:
     else if name.isEmpty || !name.forall(HTTPHelper.isHttpTokenChar) then
       Left(s"'$name' is not a header name: only letters, digits and !#$$%&'*+-.^_`|~")
     else if RefusedHeaders(folded) then
-      Left(s"$name is read or removed by the proxy; bind the header the service authenticates with")
+      Left(s"the proxy reads or removes $name; bind the header the service authenticates with")
     else if folded == "authorization" then Right(DefaultPlace)
     else Right(CredentialPlace.Header(name))
 

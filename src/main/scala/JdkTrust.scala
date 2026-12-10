@@ -27,11 +27,19 @@ object JdkTrust:
    * fails. A copy placed after the chain would run after a failed ko-sandbox-jdk-use-proxy. An image
    * may ship a `prepared` directory. Where one exists, that copy would hand the launcher an unprepared
    * store, which the launcher would stamp as prepared.
+   *
+   * A failed step exits with PreparationFailed, so that the launcher tells a failure in the image from one of podman's
+   * own, which `podman start --attach` reports with its own statuses.
    */
   def prepareScript(prepared: String): String =
     s"""set -eu
        |ko-sandbox-jdk-use-proxy "$$1" >&2 && mkdir $prepared \\
-       |  && cp -L "$$1/lib/security/cacerts" "$$1/conf/net.properties" $prepared""".stripMargin
+       |  && cp -L "$$1/lib/security/cacerts" "$$1/conf/net.properties" $prepared \\
+       |  || exit $PreparationFailed""".stripMargin
+
+  /** The status of a failed prepareScript step. podman exits 125, 126 or 127 for a failure of its own or of the
+    * container's command ("podman run", "Exit Status"). */
+  val PreparationFailed = 3
 
   /**
    * The JDK's home as the image itself declares it in `podman image inspect`'s `Config.Env`.
@@ -110,23 +118,49 @@ object JdkTrust:
               podman, image, proxyHost, proxyPort, quoteFreeSh(prepareScript(prepared), javaHome),
             )*
           )
-          if !created.ok then fail(s"error: could not create a container of $image to prepare its JDK\n${created.err}")
+          if !created.ok then
+            fail(stepFailure(s"could not create a container of $image to prepare its JDK", created.err))
           val container = created.text
           // The code raises the failure after it removes the container. `fail` exits the JVM, which
           // skips a `finally`, and no --reset would find the unnamed container.
           val failure =
             try
               val ran = run(podman, "start", "--attach", container)
-              if !ran.ok then
-                Some(s"error: ko-sandbox-jdk-use-proxy failed on the image's JDK at $javaHome\n${ran.err}")
+              // PreparationFailed covers ko-sandbox-jdk-use-proxy, the mkdir and the copy (prepareScript), so the
+              // message names the whole preparation and shows the error that the failed step printed.
+              // A step can also fail on the container's storage, such as a full disk, so the image is named as the
+              // place to fix only where the error is the image's.
+              if ran.exit == PreparationFailed then
+                Some(
+                  stepFailure(
+                    s"preparing the image's JDK at $javaHome failed: running ko-sandbox-jdk-use-proxy, then copying " +
+                      s"its trust files to $prepared",
+                    ran.err,
+                  ) + " An --image whose environment sets JAVA_HOME must ship ko-sandbox-jdk-use-proxy and no " +
+                    s"$prepared; where the error names the image's files, fix the image, or for the default image " +
+                    "run --build.",
+                )
+              else if !ran.ok then
+                Some(stepFailure(s"could not run the container of $image that prepares its JDK", ran.err))
               else
                 // podman cp writes into this run's directory, and the JVM, which holds the lock, publishes into the
                 // cache. A podman cp that outlives a killed launcher then writes no file that a later launch reads.
                 files.iterator.map: (file, at) =>
                   val copy = copyOf(file)
                   val copied = run(podman, "cp", s"$container:$prepared/${Path.of(at).getFileName}", copy.toString)
-                  Option.when(!copied.ok || !Files.isRegularFile(copy) || Files.size(copy) == 0L):
-                    s"error: could not copy the prepared $at out of $image\n${copied.err}"
+                  // podman cp writes to the host, so a failed copy is podman's or the host's to fix. An empty copy
+                  // comes from an empty file in the image, which the script copied.
+                  if !copied.ok then Some(stepFailure(s"could not copy the prepared $at out of $image", copied.err))
+                  else if !Files.isRegularFile(copy) then
+                    Some(
+                      s"error: podman cp of the prepared $at out of $image succeeded, but left no file at $copy\n" +
+                        "Launch again, and report this if it recurs.",
+                    )
+                  else
+                    Option.when(Files.size(copy) == 0L):
+                      s"error: the image's $at is empty\nAn --image whose environment sets JAVA_HOME must ship " +
+                        "the JDK's trust files; fix the image. For the default image, run --build, and report this " +
+                        "if it recurs."
                 .flatten.nextOption()
             finally run(podman, "rm", "--force", container)
           failure.foreach(message => fail(message))

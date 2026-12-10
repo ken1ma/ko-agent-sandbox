@@ -11,7 +11,6 @@ import java.nio.charset.{CharacterCodingException, CodingErrorAction, StandardCh
 import java.nio.file.{Files, NoSuchFileException, Path}
 
 import CommandLine.*
-import FileHelper.canonicalizedFuturePath
 import HostCommands.{colorStderr, displayPath, fromOptionsFile, Os}
 import SandboxWorkspace.overlapsInAnySpelling
 
@@ -29,8 +28,8 @@ object OptionsFile:
     LauncherState.userRootOf(
       os, env, "APPDATA", "XDG_CONFIG_HOME", ".config", "The launcher's options file chooses each launch's grants",
     ).flatMap: (variable, root) =>
-      canonicalizedFuturePath(root.resolve("ko-agent-sandbox").resolve("options"))
-        .left.map(reason => s"error: $variable: $reason")
+      val file = root.resolve("ko-agent-sandbox").resolve("options")
+      LauncherState.canonicalUnderUserRoot(variable, "XDG_CONFIG_HOME", file)
 
   /** Why the file at `file` may not configure a launch from `workspaceRoot`. A repository must not choose its own
     * launch's grants, so a file inside the workspace is refused, as LauncherState.requireStateRootOutside refuses a
@@ -54,12 +53,22 @@ object OptionsFile:
         try Right(Some(Files.readAllBytes(path)))
         catch
           case _: NoSuchFileException => Right(None)
-          case ex: IOException        => Left(s"error: cannot read the options file ${shown(path, os)}: $ex")
+          case ex: IOException        => Left(unreadable(path, os, ex))
       _ <- bytes.flatMap(_ => refusal(os, path, workspaceRoot)).toLeft(())
       loaded <- bytes match
         case None => Right(None)
         case Some(content) => options(content, shown(path, os), env).map(parsed => Some(Loaded(path, parsed)))
     yield loaded
+
+  /** The refusal of an options file that exists and cannot be read, with the step for its cause. */
+  private def unreadable(path: Path, os: Os, ex: IOException): String =
+    val step = ex match
+      case _: java.nio.file.AccessDeniedException =>
+        "Make the file readable, and its directories searchable, by your user"
+      case _ if Files.isDirectory(path) => "Move the directory away, and put the options file there if you use one"
+      case _                            => "Fix what the exception names"
+    s"error: cannot read the options file ${shown(path, os)}: $ex\n$step, or launch with --no-options-file before " +
+      "the command to skip the file."
 
   /**
    * The options in force for a launch or an action: the command line's options over the file's options named in
@@ -106,7 +115,7 @@ object OptionsFile:
             parseArguments(numbered.take(index + 1).map(_._2).toList).left.map(at(number, _))
 
   private def lineKindRefusal(argument: String): Option[String] =
-    if argument == "--" then Some("-- ends the options on the command line; this file holds options alone")
+    if argument == "--" then Some("-- ends the options on the command line; this file holds only options")
     else if argument == NoOptionsFileOption || argument.startsWith(NoOptionsFileOption + "=") then
       Some(s"$NoOptionsFileOption belongs on the command line, where it skips this file")
     else
@@ -126,15 +135,15 @@ object OptionsFile:
           .onUnmappableCharacter(CodingErrorAction.REPORT)
         val decoded =
           try Right(decoder.decode(ByteBuffer.wrap(content, start, end - start)).toString)
-          catch case _: CharacterCodingException => Left("not UTF-8")
+          catch case _: CharacterCodingException => Left("the line is not UTF-8 text; save the file as UTF-8")
         (index + 1, decoded)
 
   private def isBlank(ch: Char): Boolean = ch == ' ' || ch == '\t' || ch == '\r' || ch == '\f' || ch == '\u000b'
 
   /**
-   * One line as the argument it holds, or None for a blank line or a comment. The argument is `--name` or
-   * `--name=value`:
-   * - the whitespace around the line, the name and the value is removed;
+   * One line as the argument it holds, or None for a blank line or a comment. The argument is an option alone, or
+   * `<option>=<value>`, such as `--memory=8g`:
+   * - the whitespace around the line, the option and the value is removed;
    * - `#` outside double quotes starts a comment;
    * - each `${NAME}` in the value, unquoted or quoted, is expanded from `env`.
    */
@@ -144,7 +153,8 @@ object OptionsFile:
     else
       val name = text.takeWhile(ch => !isBlank(ch) && ch != '=' && ch != '#')
       val afterName = text.drop(name.length).dropWhile(isBlank)
-      if name.contains('"') then Left(s"$name: quotes enclose a value, never an option's name")
+      if name.contains('"') then
+        Left(s"$name: quotes enclose a value, never an option's name; remove the quotes from the name")
       else
         afterName.headOption match
           case None | Some('#') => Right(Some(name))
@@ -157,7 +167,7 @@ object OptionsFile:
   private def unquoted(spelled: String, env: String => Option[String]): Either[String, String] =
     val raw = spelled.takeWhile(_ != '#').reverse.dropWhile(isBlank).reverse
     if raw.contains('"') then
-      Left("a \" inside an unquoted value; enclose the whole value in quotes: --name=\"NAME=a b\"")
+      Left("the unquoted value holds a \"; enclose the whole value in quotes, as in --env=\"<name>=a b\"")
     else expanded(raw, env)
 
   /** Expands each `${NAME}` in `raw`. `raw` holds no escape, because `raw` is an unquoted value, where every
@@ -181,13 +191,13 @@ object OptionsFile:
   /** The value of the `${NAME}` at `index` of `text`, where `text(index)` is `$`, and the index after that `}`. */
   private def variableAt(text: String, index: Int, env: String => Option[String]): Either[String, (String, Int)] =
     if !text.startsWith("${", index) then
-      Left("a $ that starts no ${NAME}; spell a literal $ as \\$ in a quoted value")
+      Left("this $ does not start a ${NAME}; spell a literal $ as \\$ in a quoted value")
     else
       val close = text.indexOf('}', index + 2)
-      if close < 0 then Left("a ${ without its }")
+      if close < 0 then Left("a ${ has no closing }; spell a variable as ${NAME}")
       else
         val name = text.substring(index + 2, close)
-        if name.isEmpty then Left("${} names no variable")
+        if name.isEmpty then Left("${} names no variable; put the variable's name between the braces")
         else env(name).toRight(s"$${$name} is not set in the launcher's environment").map(_ -> (close + 1))
 
   /** The value after its opening quote. The value takes the escapes `\"`, `\\` and `\$` and expands `${NAME}`. Only
@@ -196,19 +206,23 @@ object OptionsFile:
     val out = StringBuilder()
     @scala.annotation.tailrec
     def from(index: Int): Either[String, String] =
-      if index >= text.length then Left("a quoted value without its closing \"")
+      if index >= text.length then Left("the quoted value has no closing \"; end the value with \"")
       else
         text(index) match
           case '"' =>
             val rest = text.drop(index + 1).dropWhile(isBlank)
             if rest.isEmpty || rest.startsWith("#") then Right(out.toString)
-            else Left("text after the closing \"; only whitespace and a comment may follow it")
+            else
+              Left(
+                "text follows the closing \"; only whitespace and a comment may follow it, so move the text inside " +
+                  "the quotes or remove it",
+              )
           case '\\' =>
             text.lift(index + 1) match
               case Some(escaped @ ('"' | '\\' | '$')) =>
                 out += escaped
                 from(index + 2)
-              case _ => Left("a backslash in a quoted value escapes \", \\ or $ alone; spell a backslash as \\\\")
+              case _ => Left("a backslash in a quoted value escapes only \", \\ or $; spell a backslash as \\\\")
           case '$' =>
             variableAt(text, index, env) match
               case Left(reason) => Left(reason)

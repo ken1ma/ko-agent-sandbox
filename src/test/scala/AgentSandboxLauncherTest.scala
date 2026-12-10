@@ -105,6 +105,25 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       )
     finally FileHelper.deleteRecursively(dir)
 
+  test("a failed image inspect is a missing image only when podman says the image does not exist"):
+    assume(!scala.util.Properties.isWin, "the fake podman is a /bin/sh script")
+    val dir = Files.createTempDirectory("image-inspect").toRealPath()
+    // `image exists` exits 1 for a missing image, and 125 when podman cannot tell.
+    def podman(exists: Int): String =
+      val path = dir.resolve(s"podman-$exists")
+      Files.writeString(path, s"#!/bin/sh\n[ \"$$1 $$2\" = 'image exists' ] && exit $exists\nexit 9\n")
+      path.toFile.setExecutable(true)
+      path.toString
+    val inspected = HostCommands.Run(125, Array.emptyByteArray, "Error: the storage is locked")
+    try
+      val absent = imageInspectRefusal(podman(1), "sandbox image", "img:1", inspected, "Build it first.")
+      assert(absent.startsWith("error: sandbox image not found: img:1\n"), absent)
+      assert(absent.endsWith("Build it first."), absent)
+      val unknown = imageInspectRefusal(podman(125), "sandbox image", "img:1", inspected, "Build it first.")
+      assert(unknown.startsWith("error: could not inspect sandbox image img:1\nError: the storage is locked"), unknown)
+      assert(!unknown.contains("Build it first."), unknown)
+    finally FileHelper.deleteRecursively(dir)
+
   test("a live session whose inspect fails is skipped only when podman says the container is gone"):
     assume(!scala.util.Properties.isWin, "the fake podman is a /bin/sh script")
     val dir = Files.createTempDirectory("live-sessions").toRealPath()
@@ -133,6 +152,17 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
           refused.swap.exists(_.startsWith(s"error: could not read the labels of the live session $Ended")),
           s"exists=$exists: $refused",
         )
+      // A listing that fails without a word gets the rerun-and-report line, not a blank error.
+      val silent = dir.resolve("podman-silent")
+      Files.writeString(silent, "#!/bin/sh\nexit 1\n")
+      silent.toFile.setExecutable(true)
+      assertEquals(
+        liveSessions(silent.toString, LaunchTimings()),
+        Left(
+          "error: could not list the live sessions to check them against this launch's backend; the step printed no " +
+            "error\nRun the same command again, and report this if it recurs.",
+        ),
+      )
     finally FileHelper.deleteRecursively(dir)
 
   test("podman init is timed where it runs, so a join after the init ended still shows how long it took"):
@@ -317,6 +347,29 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     val unknown = rootfulRefusal(Os.Linux, HostCommands.Run(0, "<no value>".getBytes, ""))
     assert(unknown.exists(_.contains("did not say")), unknown)
 
+  test("a podman info that fails after a machine start is reported as such, not as rootful podman"):
+    val refused = machineStartedRefusal("Error: unable to connect to Podman socket")
+    assert(refused.startsWith("error: podman is not usable: `podman info` failed after `podman machine start`"))
+    assert(refused.contains("unable to connect") && !refused.contains("rootful"), refused)
+
+  test("a failed machine start advises `podman machine init` only for an absent machine"):
+    // The start error of a missing machine is podman's ErrVMDoesNotExist.
+    val absent = machineStartRefusal("Cannot connect to Podman", "Error: podman-machine-default: VM does not exist")
+    assert(absent.startsWith("error: podman machine could not be started: the default machine does not exist"), absent)
+    assert(absent.endsWith("Create it:\n  podman machine init"), absent)
+    // A machine that runs but does not answer keeps `podman info`'s error as the cause, and gets no init.
+    val running = machineStartRefusal(
+      "Cannot connect to Podman. unable to connect to Podman socket",
+      "Error: unable to start \"podman-machine-default\": already running",
+    )
+    assert(running.contains("podman info: Cannot connect to Podman. unable to connect"), running)
+    assert(running.contains("podman machine start: Error: unable to start"), running)
+    assert(!running.contains("machine init"), running)
+    // Errors that were not printed are not named as the cause.
+    val silent = machineStartRefusal("", "  \n")
+    assert(silent.contains("the step printed no error\nRun the same command again, and report"), silent)
+    assert(!silent.contains("podman info:"), silent)
+
   test("a launch on Windows refuses a machine without the memory or pids controller, naming WSL's remedies on WSL"):
     def answer(controllers: String) = HostCommands.Run(0, s"$controllers\n".getBytes, "")
     // The lists that `podman info --format '{{.Host.CgroupControllers}}'` printed on WSL 3.0.3 without and with
@@ -337,6 +390,7 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     val hyperV = limitControllerRefusal(Os.Windows, wsl = false, answer("[]"))
     assert(hyperV.exists(_.startsWith("error: the podman machine has no memory or pids cgroup controller")), hyperV)
     assert(hyperV.forall(refusal => !refusal.contains("podman machine rm") && !refusal.contains("wslconfig")), hyperV)
+    assert(hyperV.exists(_.endsWith("report it with the output of `podman info`.")), hyperV)
     assertEquals(limitControllerRefusal(Os.Mac, wsl = false, answer("[]")), None)
     // Native Linux inside a WSL distribution runs WSL's kernel and podman without a machine.
     assertEquals(limitControllerRefusal(Os.Linux, wsl = true, answer("[]")), None)
@@ -631,7 +685,7 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
         assert(parseCommandLine(List(s"--nesting=$value")).isLeft, s"'$value' was not refused")
     assertEquals(
       parseCommandLine(List("--nesting=on")),
-      Left("error: --nesting=on; the values are none, user-namespace, same-uid, exactly"),
+      Left("error: --nesting=on; the value is one of none (default), user-namespace or same-uid"),
     )
     // The profile is the default's boundary, and only `same-uid` gets the loosenings. Every mode
     // sets the variable (NestingVariable gives the reason that `none` does too).
@@ -753,7 +807,7 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     Vector("", "speaker", "on", "MIC", "off,mic", "mic,", " mic").foreach: value =>
       assertEquals(
         parseCommandLine(List(s"--audio=$value")),
-        Left(s"error: --audio=$value; the values are off, or mic separated by commas"),
+        Left(s"error: --audio=$value; the values are off (default), or mic separated by commas"),
       )
     assert(parseCommandLine(List("--audio=mic", "--audio=off")).swap.exists(_.contains("twice")))
     assert(parseCommandLine(List("--audio", "mic")).swap.exists(_.contains("--audio=off|<devices>")))
@@ -812,11 +866,14 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     // `readyOn`: the log that the proxy's ready line reaches when the fake answers an inspect, so the
     // wait has asked podman before it reads the line. `stopsOn`: the container runs at the first
     // inspect and is stopped at the next, and the ready line reaches that log with the second answer.
+    // `unanswered`: the inspect fails for a container that `container exists` still reports.
     def podman(
       running: Boolean, logs: Option[String] = None, readyOn: Option[Path] = None, stopsOn: Option[Path] = None,
+      unanswered: Boolean = false,
     ): String =
       val path = dir.resolve(
-        s"podman-$running-${logs.hashCode.toHexString}-${readyOn.hashCode.toHexString}-${stopsOn.hashCode.toHexString}",
+        Vector(running, logs.hashCode.toHexString, readyOn.hashCode.toHexString, stopsOn.hashCode.toHexString,
+          unanswered).mkString("podman-", "-", ""),
       )
       // `logs` on a container that `--rm` already took gets podman's own complaint and a failure.
       val relay = logs.fold("echo 'no such container' >&2; exit 125")(text => s"printf '%s' '$text' >&2")
@@ -826,12 +883,14 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
         case Some(log) =>
           s"if [ -e '$path.asked' ]; then echo false; echo '$readyLine' >> '$log'; " +
             s"else touch '$path.asked'; echo true; echo 'sandbox-net 10.89.0.2'; fi"
+        case None if unanswered => "echo 'Error: cannot connect to the podman socket' >&2; exit 125"
         case None => s"echo $running; echo 'sandbox-net 10.89.0.2'$readying"
       Files.writeString(
         path,
         s"""#!/bin/sh
            |case "$$1 $$2" in
            |  'container inspect') $inspect ;;
+           |  'container exists') ${if unanswered then "exit 125" else "exit 1"} ;;
            |  'logs proxy') $relay ;;
            |  *) exit 9 ;;
            |esac
@@ -850,42 +909,107 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
         "2026-08-29T00:00:01Z allow a CONNECT -> 192.0.2.1\n",
     )
     // Whether the line arrives before the first inspect or after it, the wait returns the proxy's networks.
-    assertEquals(awaitProxyReady(podman(running = true), "proxy", listened, bound), Right("sandbox-net 10.89.0.2"))
+    assertEquals(
+      awaitProxyReady(podman(running = true), "proxy", listened, bound),
+      Right(ProxyReady("sandbox-net 10.89.0.2", Files.readString(listened))),
+    )
     // When the line is written and the proxy is gone, the failure shows the proxy's log, not an empty
     // address list.
     val goneAfterReady = awaitProxyReady(podman(running = false), "proxy", listened, bound).swap
       .getOrElse(fail("a proxy gone after its ready line must fail"))
-    assert(goneAfterReady.startsWith("the egress proxy exited after reporting ready\n"), goneAfterReady)
+    assert(
+      goneAfterReady.startsWith("the egress proxy exited after reporting ready; fix what the lines below report"),
+      goneAfterReady,
+    )
     assert(goneAfterReady.contains("allow https://a/ read"), goneAfterReady)
     // The proxy runs at one inspect and is stopped at the next, and the line arrives with that answer:
     // the networks that the first inspect read are not a readiness.
     val stopped = dir.resolve("stopped.log")
     Files.writeString(stopped, "")
     val cached = awaitProxyReady(podman(running = true, stopsOn = Some(stopped)), "proxy", stopped, bound)
-    assert(cached.swap.exists(_.startsWith("the egress proxy exited after reporting ready\n")), cached.toString)
+    assert(cached.swap.exists(_.startsWith("the egress proxy exited after reporting ready; ")), cached.toString)
     val later = dir.resolve("later.log")
     Files.writeString(later, "")
     assertEquals(
-      awaitProxyReady(podman(running = true, readyOn = Some(later)), "proxy", later, bound),
+      awaitProxyReady(podman(running = true, readyOn = Some(later)), "proxy", later, bound).map(_.networks),
       Right("sandbox-net 10.89.0.2"),
     )
     val refused = dir.resolve("refused.log")
     Files.writeString(refused, "2026-08-29T00:00:00Z the leaf certificate names 2 hosts; the ruleset inspects 3\n")
     val reason = awaitProxyReady(podman(running = false), "proxy", refused, bound).swap
       .getOrElse(fail("a refusal must fail"))
-    assert(reason.startsWith("the egress proxy exited before listening\n"), reason)
+    assert(reason.startsWith("the egress proxy exited during startup; fix what the lines below report"), reason)
     assert(reason.contains("names 2 hosts"), reason)
     val unopened = dir.resolve("unopened.log")
     Files.writeString(unopened, "")
     val podmanOnly =
       awaitProxyReady(podman(running = false, logs = Some("cannot open the log")), "proxy", unopened, bound)
     assert(podmanOnly.swap.exists(_.endsWith("cannot open the log")), podmanOnly.toString)
+    // Without the host log's text, the exit is named by what podman's logs show, never as before listening.
+    assert(podmanOnly.swap.exists(_.startsWith("the egress proxy exited during startup; ")), podmanOnly.toString)
+    val readyRelayed = awaitProxyReady(
+      podman(running = false, logs = Some(agentsandbox.egress.AgentEgressProxy.ReadyLine)), "proxy", unopened, bound,
+    )
+    assert(readyRelayed.swap.exists(_.startsWith("the egress proxy exited after reporting ready; ")), readyRelayed)
+    val missing = awaitProxyReady(podman(running = false), "proxy", dir.resolve("missing.log"), bound)
+    assert(missing.swap.exists(_.contains(s"${dir.resolve("missing.log")} is missing, and podman")), missing)
     val vanished = awaitProxyReady(podman(running = false), "proxy", unopened, bound)
     assert(vanished.swap.exists(_.contains(s"nothing was written to $unopened")), vanished.toString)
     assert(!vanished.swap.exists(_.contains("no such container")), vanished.toString)
+    // The proxy may open its log and exit before its first write, so an empty log names no cause.
+    assert(vanished.swap.exists(_.endsWith("podman had already removed the container and its logs")), vanished)
+    // A log that cannot be read says nothing of what the proxy wrote.
+    val unreadable = dir.resolve("unreadable.log")
+    Files.writeString(unreadable, "the proxy's refusal\n")
+    Files.setPosixFilePermissions(unreadable, java.util.Set.of())
+    if !Files.isReadable(unreadable) then
+      val unread = awaitProxyReady(podman(running = false), "proxy", unreadable, bound)
+      assert(unread.swap.exists(_.contains(s"$unreadable could not be read (")), unread)
+      assert(!unread.swap.exists(_.contains("nothing was written")), unread)
+    // So does a log in a directory that cannot be searched, which a type check would take for absent.
+    val unsearched = Files.createDirectory(dir.resolve("unsearched"))
+    val hidden = Files.writeString(unsearched.resolve("proxy.log"), "the proxy's refusal\n")
+    Files.setPosixFilePermissions(unsearched, java.nio.file.attribute.PosixFilePermissions.fromString("r--------"))
+    try
+      if !Files.exists(hidden) then
+        val unread = awaitProxyReady(podman(running = false), "proxy", hidden, bound)
+        assert(unread.swap.exists(_.contains(s"$hidden could not be read (")), unread)
+    finally
+      Files.setPosixFilePermissions(unsearched, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"))
     val silent = awaitProxyReady(podman(running = true), "proxy", unopened, bound).swap
       .getOrElse(fail("a stall must fail"))
-    assert(silent.startsWith("the egress proxy did not report ready within 2s"), silent)
+    assert(silent.startsWith("the egress proxy did not report ready within 2s; launch again"), silent)
+    // The launch creates the log before the proxy starts, so a missing log is one the launch cannot observe.
+    val vanishedLog = dir.resolve("vanished-log.log")
+    val unobserved = awaitProxyReady(podman(running = true), "proxy", vanishedLog, bound).swap
+    val unobservedStart =
+      s"the launcher cannot tell whether the egress proxy is ready, because $vanishedLog is missing; keep the log"
+    assert(unobserved.exists(_.startsWith(unobservedStart)), unobserved.toString)
+    // A ready line written during the inspect that ends past the deadline still counts: the timeout reads again.
+    val slow = dir.resolve("podman-slow")
+    val lateLog = Files.writeString(dir.resolve("late.log"), "")
+    Files.writeString(
+      slow,
+      s"""#!/bin/sh
+         |case "$$1 $$2" in
+         |  'container inspect') sleep 1.3; echo true; echo 'sandbox-net 10.89.0.2'
+         |    if [ -e '$slow.asked' ]; then echo '${agentsandbox.egress.AgentEgressProxy.ReadyLine}' >> '$lateLog'
+         |    else touch '$slow.asked'; fi ;;
+         |  *) exit 9 ;;
+         |esac
+         |""".stripMargin,
+    )
+    slow.toFile.setExecutable(true)
+    assertEquals(
+      awaitProxyReady(slow.toString, "proxy", lateLog, bound).map(_.networks),
+      Right("sandbox-net 10.89.0.2"),
+    )
+    // A running proxy's log that cannot be read ends the wait with the read error: the launch cannot see a ready line.
+    if !Files.isReadable(unreadable) then
+      val blind = awaitProxyReady(podman(running = true), "proxy", unreadable, bound).swap
+        .getOrElse(fail("an unreadable log must fail"))
+      assert(blind.startsWith("the launcher cannot tell whether the egress proxy is ready, because "), blind)
+      assert(blind.contains(s"$unreadable could not be read (") && !blind.contains("within 2s"), blind)
     // A podman that does not answer the inspect is named as such, not taken for a proxy that exited, though the ready
     // line is there.
     val stalling = dir.resolve("podman-stalling")
@@ -894,6 +1018,40 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     val stalled = awaitProxyReady(stalling.toString, "proxy", listened, java.time.Duration.ofMillis(500)).swap
       .getOrElse(fail("a podman that does not answer must fail"))
     assert(stalled.startsWith(s"$PodmanStalled\n"), stalled)
+    // A failed inspect of a container that podman does not report gone says nothing of the proxy's exit.
+    val unasked = awaitProxyReady(podman(running = false, unanswered = true), "proxy", unopened, bound).swap
+      .getOrElse(fail("a failed inspect must fail"))
+    assert(unasked.startsWith("could not ask podman whether the egress proxy runs\n"), unasked)
+    assert(unasked.contains("cannot connect to the podman socket") && !unasked.contains("exited"), unasked)
+
+  test("the attached start ends its wait on a failed inspect unless podman reports the container gone"):
+    assume(!scala.util.Properties.isWin, "the fake podman is a /bin/sh script")
+    val dir = Files.createTempDirectory("proxy-start").toRealPath()
+    // The client stays attached; the inspect fails, and `container exists` answers `exists`.
+    def podman(exists: Int): String =
+      val path = dir.resolve(s"podman-$exists")
+      Files.writeString(
+        path,
+        s"""#!/bin/sh
+           |case "$$1 $$2" in
+           |  'start --attach') exec sleep 30 ;;
+           |  'container inspect') echo 'Error: cannot connect to the podman socket' >&2; exit 125 ;;
+           |  'container exists') exit $exists ;;
+           |  *) exit 9 ;;
+           |esac
+           |""".stripMargin,
+      )
+      path.toFile.setExecutable(true)
+      path.toString
+    val credential = agentsandbox.egress.BrokeredCredential(
+      agentsandbox.egress.CredentialGrammar.parseBinding("A@api.github.com").fold(fail(_), identity), "PHa", "va",
+    )
+    val present = startProxyContainer(podman(0), "proxy", Seq(credential))(Right("ready")).swap
+      .getOrElse(fail("a failed inspect of a present container must fail"))
+    assert(present.startsWith("could not ask podman whether the egress proxy container started\n"), present)
+    assert(present.contains("cannot connect to the podman socket"), present)
+    // `--rm` removes a proxy that ran and exited, and the readiness wait reports why.
+    assertEquals(startProxyContainer(podman(1), "proxy", Seq(credential))(Right("ready")), Right("ready"))
 
   test("this build includes the proxy for --serve-proxy-on-host: its resources load"):
     // Class initialization reads /defaults eagerly, so nonEmpty proves that the resources are on this
@@ -2244,16 +2402,23 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       try assertEquals(answer(s"$image/root/src/app"), s"unreachable $image/root")
       finally image.resolve("root").toFile.setExecutable(true, true)
     val workspaceRoot = Paths.get("/usr/local/bin")
-    assertEquals(mountPathRefusal("absent\n", workspaceRoot, "/usr/local/bin"), None)
-    val entry = mountPathRefusal("entry\n", workspaceRoot, "/usr/local/bin")
+    assertEquals(mountPathRefusal("absent\n", workspaceRoot, "/usr/local/bin", imageOverridden = false), None)
+    val entry = mountPathRefusal("entry\n", workspaceRoot, "/usr/local/bin", imageOverridden = false)
     assert(entry.exists(_.contains("has an entry at /usr/local/bin")), entry.toString)
     assert(entry.exists(_.contains("/tmp/app binds into /tmp")), entry.toString)
     val underFile = "/opt/node/bin/node/app"
-    val file = mountPathRefusal("file /opt/node/bin/node\n", Paths.get(underFile), underFile)
+    val file = mountPathRefusal("file /opt/node/bin/node\n", Paths.get(underFile), underFile, imageOverridden = false)
     assert(file.exists(_.contains("/opt/node/bin/node is a file")), file.toString)
-    val unreachable = mountPathRefusal("unreachable /root\n", Paths.get("/root/src/app"), "/root/src/app")
+    val unreachable = mountPathRefusal(
+      "unreachable /root\n", Paths.get("/root/src/app"), "/root/src/app", imageOverridden = false,
+    )
     assert(unreachable.exists(_.contains("/root cannot be entered")), unreachable.toString)
-    assert(mountPathRefusal("", workspaceRoot, "/usr/local/bin").exists(_.contains("no answer")))
+    val unanswered = mountPathRefusal("", workspaceRoot, "/usr/local/bin", imageOverridden = false)
+    assert(unanswered.exists(_.contains("no answer")), unanswered.toString)
+    assert(unanswered.exists(_.contains("Rebuild the image with --build.")), unanswered.toString)
+    // --build refuses --image, so an image that --image chose is not sent to --build.
+    val chosen = mountPathRefusal("", workspaceRoot, "/usr/local/bin", imageOverridden = true)
+    assert(chosen.exists(refusal => refusal.contains("Drop --image") && !refusal.contains("--build")), chosen.toString)
     // The run sets aside the image's own entrypoint and network, and leaves nothing behind.
     val command = mountPathProbeCommand("podman", "ko-agent-sandbox:latest", "/usr/local/bin")
     assert(command.containsSlice(Vector("--rm", "--pull=never", "--network=none", "--entrypoint=")), command)
@@ -2298,33 +2463,32 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       )
     finally FileHelper.deleteRecursively(dir)
 
-  test("one run of an image reads several files, each whole, and says which it lacks"):
+  test("a run of an image reads a file whole, says when the image lacks it, and fails when the read fails"):
     assume(!scala.util.Properties.isWin, "the script runs under the local /bin/sh here")
     val dir = Files.createTempDirectory("image-files").toRealPath()
     try
-      val text = Files.writeString(dir.resolve("bundle.crt"), "-----BEGIN CERTIFICATE-----\nAAA\n")
       // Bytes that a line reader or a charset would change: a newline first, and a digit line inside.
-      val binary = Files.write(dir.resolve("agents.md"), Array[Byte](10, 52, 50, 10, -1, 0, 10))
-      val paths = Vector(text.toString, dir.resolve("absent").toString, dir.toString, binary.toString)
-      val process = ProcessBuilder(Podman.quoteFreeSh(ImageFilesScript, paths*)*).start()
-      process.getOutputStream.close()
-      val out = process.getInputStream.readAllBytes()
-      assertEquals(process.waitFor(), 0)
-      val files = imageFilesOf(out, paths)
-      assertEquals(files.keySet, Set(text.toString, binary.toString))
-      assertEquals(String(files(text.toString), "US-ASCII"), "-----BEGIN CERTIFICATE-----\nAAA\n")
-      assertEquals(files(binary.toString).toVector, Files.readAllBytes(binary).toVector)
-      // An answer cut short keeps what came whole before the cut, and nothing after it.
-      assertEquals(imageFilesOf(out.dropRight(1), paths).keySet, Set(text.toString))
-      assertEquals(imageFilesOf("12\nshort".getBytes, Vector("/a")), Map.empty)
-      assertEquals(imageFilesOf("error\n".getBytes, Vector("/a")), Map.empty)
-      // Through a podman that runs the image's command here, a file that the image lacks is named.
+      val binary = Files.write(dir.resolve("bundle.crt"), Array[Byte](10, 52, 50, 10, -1, 0, 10))
+      // A podman that runs the image's command here.
       val podman = Files.writeString(dir.resolve("podman"), "#!/bin/sh\nshift 6\nexec \"$@\"\n")
       podman.toFile.setExecutable(true)
-      val (read, missing) = readImageFiles(podman.toString, "sha256:image", Vector(text.toString, dir.toString))
-      assertEquals(read.keySet, Set(text.toString))
-      assertEquals(missing, s"no readable file at $dir")
-      assertEquals(readImageFiles(podman.toString, "sha256:image", Vector.empty), (Map.empty, ""))
+      def read(path: Path, through: Path = podman) = readImageFile(through.toString, "sha256:image", path.toString)
+      assertEquals(read(binary).map(_.map(_.toVector)), Right(Some(Files.readAllBytes(binary).toVector)))
+      assertEquals(read(dir.resolve("absent")), Right(None))
+      assertEquals(read(dir), Right(None))
+      // A read that fails after the check is the read's failure, not a missing or empty file.
+      val bin = Files.createDirectory(dir.resolve("bin"))
+      // A `cat` exiting with the missing file's status must still read as a failed read.
+      Files.writeString(bin.resolve("cat"), s"#!/bin/sh\necho 'cat: read error' >&2\nexit $ImageFileMissing\n")
+      bin.resolve("cat").toFile.setExecutable(true)
+      val failingCat = Files.writeString(
+        dir.resolve("podman-failing-cat"), s"#!/bin/sh\nshift 6\nPATH='$bin':$$PATH exec \"$$@\"\n",
+      )
+      failingCat.toFile.setExecutable(true)
+      assertEquals(read(binary, failingCat), Left("cat: read error"))
+      val failing = Files.writeString(dir.resolve("podman-failing"), "#!/bin/sh\nexit 125\n")
+      failing.toFile.setExecutable(true)
+      assertEquals(read(binary, failing), Left("podman run exited 125"))
     finally FileHelper.deleteRecursively(dir)
 
   test("an image's absent at a mount path is cached for that image and path, and no other answer is"):
@@ -2378,11 +2542,14 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     assertEquals(parseCommandLine(Nil).map(_.egressProfile), Right("deny-unless-allowed"))
 
   test("option parsing: workspace values and egress profiles are closed sets; each is selected once"):
-    assert(parseCommandLine(List("--workspace=maybe")).swap.exists(_.contains("read-only or live")))
+    assert(parseCommandLine(List("--workspace=maybe")).swap.exists(_.contains("mode            read-only, live")))
     assert(parseCommandLine(List("--egress=allow-all")).isLeft)
     assertEquals(
       parseCommandLine(List("--workspace=live", "--workspace=read-only")),
-      Left("error: --workspace=read-only; an earlier --workspace already states live; give one value from each pair"),
+      Left(
+        "error: --workspace=read-only; an earlier --workspace already states live; state the mode, the backend and " +
+          "the socket setting each in one --workspace only",
+      ),
     )
     assertEquals(
       parseCommandLine(List("--workspace=read-only", "--workspace=fuse")).map(_.workspaceSettings),
@@ -2392,8 +2559,15 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       parseCommandLine(List("--workspace=unix-socket", "--workspace=fuse")).swap.map(_.takeWhile(_ != ';')),
       Right("error: --workspace=fuse,unix-socket"),
     )
-    val workspaceSynopsis = s"--workspace=${ValuedOptions("--workspace")}"
-    assert(parseCommandLine(List("--workspace", "live")).swap.exists(_.contains(workspaceSynopsis)))
+    // An option that takes a value, spelled without its =, is refused with its own spelling.
+    assertEquals(
+      parseCommandLine(List("--workspace", "live")),
+      Left(s"error: --workspace takes its value after an =; spell it --workspace=${ValuedOptions("--workspace")}"),
+    )
+    assertEquals(
+      parseCommandLine(List("--env", "FOO")),
+      Left("error: --env takes its value after an =; spell it --env=<name>[=<value>]"),
+    )
     assert(parseCommandLine(List("--frobnicate")).swap.exists(_.contains("unknown option")))
 
   test("option parsing: --workspace states any of its parts, in any order, once each, and says one spelling"):
@@ -2421,6 +2595,13 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     assert(settings("live,").isLeft)
     assert(settings("").isLeft)
     assert(settings("live,sockets").isLeft)
+    val grammar =
+      """the parts are these, separated by commas, at most one of each kind:
+        |  mode            read-only, live (default)
+        |  backend         bpf (default), fuse
+        |  socket setting  unix-socket, no-unix-socket (default)""".stripMargin
+    assertEquals(settings("live,sockets"), Left(s"error: --workspace=live,sockets; $grammar"))
+    assertEquals(settings("live,read-only"), Left(s"error: --workspace=live,read-only; $grammar"))
     assertEquals(
       parseCommandLine(List("--workspace=unix-socket,live,bpf")).map(_.workspaceSettings),
       Right(WorkspaceSettings("live", "bpf", unixSocket = true)),
@@ -2457,7 +2638,16 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       parseCommandLine(List("--run-on-host=gradle", "claude")).map(_.runOnHost),
       Right(Some(Vector("gradle"))),
     )
-    assert(parseCommandLine(List("--run-on-host=ant")).swap.exists(_.contains("sbt, mill, gradle, mvn")))
+    assertEquals(
+      parseCommandLine(List("--run-on-host=ant")).map(_.runOnHost),
+      Left("error: --run-on-host=ant; each program is one of sbt, mill, gradle or mvn"),
+    )
+    assertEquals(CommandLine.isOneOf(Vector("coursier")), "is coursier")
+    assertEquals(CommandLine.isOneOf(Vector("pause", "immediate")), "is one of pause or immediate")
+    assertEquals(
+      CommandLine.isOneOf(Vector("pause", "immediate"), Some("pause")),
+      "is one of pause (default) or immediate",
+    )
     assertEquals(parseCommandLine(List("--run-on-host=")).map(_.runOnHost), Right(None))
     assert(parseCommandLine(List("--run-on-host=sbt,sbt")).swap.exists(_.contains("twice")))
     assert(
@@ -2673,6 +2863,11 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       parseCommandLine(List("--egress-check=pypi.org", "claude")),
       Right(ParsedCommandLine(None, None, Some(("--egress-check", List("pypi.org", "claude"))), Nil)),
     )
+    // The action is known without its =, so the refusal says how to spell it rather than calling it unknown.
+    assertEquals(
+      parseCommandLine(List("--egress-check", "pypi.org")),
+      Left("error: --egress-check takes its host after an =; spell it --egress-check=<host>"),
+    )
     assertEquals(
       parseCommandLine(List("--self-test", "--no-bpf")),
       Right(ParsedCommandLine(None, None, Some(("--self-test", List("--no-bpf"))), Nil)),
@@ -2688,6 +2883,13 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     assert(path.left.exists(_.contains("--stats prints it")), path.toString)
     val twice = workspaceIdOperands("--reset", List("a-0123456789ab", "b-0123456789ab", "a-0123456789ab"))
     assert(twice.left.exists(_.contains("names a-0123456789ab twice")), twice.toString)
+
+  test("a failed reset tells the user to repeat the same command, never a bare --reset"):
+    assertEquals(
+      resetFailed(2),
+      "error: 2 reset steps failed; fix what the lines above name, then run the same command again",
+    )
+    assert(resetFailed(1).startsWith("error: 1 reset step failed;"))
 
   test("a reset removes a proof fixture's markers before its tree, so an interruption leaves no passed proof"):
     val dir = Files.createDirectories(Files.createTempDirectory("fixture").resolve("app-0123456789ab"))
@@ -2731,12 +2933,28 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       assertEquals(unbindableStateRootReason(os, "/Users/me/.local/state/ko-agent-sandbox"), None)
     assertEquals(unbindableStateRootReason(HostCommands.Os.Windows, "C:\\Users\\me\\AppData\\Local"), None)
 
+  test("a state root under HOME that cannot be inspected names XDG_STATE_HOME as the variable to set"):
+    val locked = Files.createTempDirectory("locked-root")
+    Files.setPosixFilePermissions(locked, java.util.Set.of())
+    try
+      val inspected = canonicalUnderUserRoot("HOME", "XDG_STATE_HOME", locked.resolve(".local/state/ko-agent-sandbox"))
+      assume(inspected.isLeft, "needs a user whom a mode-000 directory refuses")
+      assert(inspected.swap.exists(_.startsWith("error: HOME: cannot inspect ")), inspected.toString)
+      assert(inspected.swap.exists(_.contains("set XDG_STATE_HOME to another absolute directory")), inspected.toString)
+    finally
+      Files.setPosixFilePermissions(locked, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"))
+      Files.delete(locked)
+
   test("the state root is absolute, canonical and outside the workspace; an empty variable is unset"):
     // A relative root is refused rather than resolved, on every platform spelling.
     assert(stateRootOf(HostCommands.Os.Linux, Map("XDG_STATE_HOME" -> "relative/state").get).isLeft)
     assert(stateRootOf(HostCommands.Os.Linux, Map("HOME" -> "relative/home").get).isLeft)
     assert(stateRootOf(HostCommands.Os.Windows, Map("LOCALAPPDATA" -> "relative").get).isLeft)
     assert(stateRootOf(HostCommands.Os.Linux, Map.empty[String, String].get).isLeft)
+    // The refusal shows HOME's own value, not the root under it, and says what to set.
+    val relativeHome = stateRootOf(HostCommands.Os.Linux, Map("HOME" -> "relative/home").get)
+    assert(relativeHome.swap.exists(_.startsWith("error: HOME is 'relative/home', which")), relativeHome.toString)
+    assert(relativeHome.swap.exists(_.contains("Set HOME to an absolute directory")), relativeHome.toString)
     // An empty variable counts as unset: the result is the default, or the refusal that nothing is set.
     assertEquals(
       stateRootOf(HostCommands.Os.Linux, Map("HOME" -> "").get),

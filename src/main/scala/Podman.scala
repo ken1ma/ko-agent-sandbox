@@ -27,11 +27,22 @@ object Podman:
     * info` has said the kernel. */
   def unannouncedPodman: String = podmanResolution._1
 
-  def podmanRuns: Boolean = podmanResolution._2.exists(_.ok)
+  def podmanRuns: Boolean = podmanProbeFailure.isEmpty
+
+  /** Why the probe's `podman --version` failed, from the probe's own answer, or None when it ran. The refusal reports
+    * this answer, not a second probe's, which could differ. */
+  def podmanProbeFailure: Option[String] = probeFailure(podmanResolution._2)
+
+  def probeFailure(answer: Either[String, Run]): Option[String] =
+    answer match
+      case Right(answer) if answer.ok => None
+      case Right(answer) =>
+        Some(if answer.err.nonEmpty then answer.err else s"`podman --version` exited with status ${answer.exit}")
+      case Left(reason) => Some(reason)
 
   /** The client build recorded by --self-test, from the same probe as the startup announcement. */
   def podmanVersion(): String =
-    podmanResolution._2.filter(_.ok).map(_.text.trim).getOrElse("podman version unknown")
+    podmanResolution._2.toOption.filter(_.ok).map(_.text.trim).getOrElse("podman version unknown")
 
   /** Whether the container runs. A podman that cannot be asked answers no. */
   def containerRunning(podman: String, container: String): Boolean =
@@ -75,30 +86,31 @@ object Podman:
       s"{ rm -f $$d/$$f; mkfifo -m 600 $$d/$$f; }; done; " +
       s"$read $$d/req"
 
-  private lazy val podmanResolution: (String, Option[Run]) =
+  /** The podman found on PATH, and its `podman --version` answer, or the reason it could not run. */
+  private lazy val podmanResolution: (String, Either[String, Run]) =
     val found = findOnPath("podman", currentOs)
       .map(_.toString)
       .getOrElse(
         fail(
-          """error: podman is not installed or not on PATH
+          s"""error: podman is not installed or not on PATH
             |
-            |PATH entries inside the current directory are not searched: it is the
-            |workspace root being sandboxed (design.md, "No repository-controlled host executable resolution").
+            |PATH entries inside the current directory are not searched: it is the workspace root being sandboxed.
             |
             |Install it first: https://podman.io/docs/installation""".stripMargin,
           127,
         ),
       )
     val version =
-      try Some(run(found, "--version"))
-      catch case _: IOException => None
+      try Right(run(found, "--version"))
+      catch case ex: IOException => Left(Option(ex.getMessage).getOrElse(ex.toString))
     (found, version)
 
   /** Prints the `using:` line once, so that every echoed command can then say just `podman` (echoCommand). `kernel`
     * is the line's tail that AgentSandboxLauncher.machineKernel gives. */
   def announcePodman(kernel: Option[String]): Unit = synchronized:
     if !announced then
-      val (found, version) = podmanResolution
+      val (found, answer) = podmanResolution
+      val version = answer.toOption
       System.err.println(podmanUsingLine(found, version, kernel))
       podmanUpgradeWarning(version).foreach(warn)
       echoAs(found, "podman")

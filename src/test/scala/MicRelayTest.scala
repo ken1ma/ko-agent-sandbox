@@ -514,6 +514,69 @@ class MicRelayTest extends munit.FunSuite:
     Using.resource(Files.walk(bin))(_.iterator().asScala.toVector.reverse.foreach(Files.deleteIfExists))
     Files.delete(empty)
 
+  test("a relay that failed before recording gets a next step for the relay, never microphone or recorder advice"):
+    val microphoneAdvice = Vector("Privacy & Security", "Sound > Input", "pulseaudio-utils", "found no recorder")
+    Vector(HostCommands.Os.Mac, HostCommands.Os.Linux).foreach: os =>
+      val fifo = MicRelay.failureMessage(Vector("relay: could not make a FIFO in /tmp/ko-agent-sandbox-mic.x"), os)
+      Vector("could not start its relay", "could not make a FIFO", "point TMPDIR at")
+        .foreach(part => assert(fifo.contains(part), s"$os: $fifo"))
+      // A relay that wrote no status may have started and stalled, so the heading claims no failed start.
+      val silent = MicRelay.failureMessage(Vector(s"relay: ${MicRelay.WroteNothing} within 9s"), os)
+      Vector("received no result from --audio=mic's probe", "Launch again", "without --audio=mic")
+        .foreach(part => assert(silent.contains(part), s"$os: $silent"))
+      assert(!silent.contains("could not start"), s"$os: $silent")
+      Vector(fifo, silent).foreach: message =>
+        microphoneAdvice.foreach(advice => assert(!message.contains(advice), s"$os: $message"))
+
+  test("a probe past its bound keeps what the relay reported, and says that the probe did not finish"):
+    val status = Files.createTempFile("mic-status", "")
+    try
+      Files.writeString(status, "waiting\nfailed afrecord: no permission\n")
+      var noticed = 0
+      val outcome = MicRelay.awaitProbe(status, HostCommands.Os.Mac, () => noticed += 1, boundSeconds = 0)
+      assertEquals(noticed, 1)
+      assertEquals(
+        outcome,
+        MicRelay.ProbeOutcome.Failed(Vector("afrecord: no permission", s"relay: ${MicRelay.Unfinished} within 0s")),
+      )
+      val reasons = outcome match
+        case MicRelay.ProbeOutcome.Failed(reasons) => reasons
+        case other                                 => fail(other.toString)
+      val mac = MicRelay.failureMessage(reasons, HostCommands.Os.Mac)
+      assert(mac.startsWith("error: --audio=mic's probe did not finish on this host:"), mac)
+      assert(mac.contains("Privacy & Security") && !mac.contains(MicRelay.WroteNothing), mac)
+      val linux = MicRelay.failureMessage(reasons, HostCommands.Os.Linux)
+      assert(linux.contains("if the probe stops again"), linux)
+      Files.writeString(status, "")
+      assertEquals(
+        MicRelay.awaitProbe(status, HostCommands.Os.Linux, () => (), boundSeconds = 0),
+        MicRelay.ProbeOutcome.Failed(Vector(s"relay: ${MicRelay.WroteNothing} within 0s")),
+      )
+      // A status that vanishes before the bound keeps the lines of the last read, and may have held the outcome.
+      // The notice runs after the read that found `waiting`, so the next poll finds the file gone.
+      Files.writeString(status, "waiting\nfailed parecord: no device\n")
+      val vanished =
+        MicRelay.awaitProbe(status, HostCommands.Os.Linux, () => Files.delete(status), boundSeconds = 1) match
+          case MicRelay.ProbeOutcome.Failed(reasons) => reasons
+          case other                                 => fail(other.toString)
+      assertEquals(vanished.head, "parecord: no device")
+      assert(vanished.last.startsWith(s"relay: ${MicRelay.Unread} within 1s: "), vanished)
+      assert(MicRelay.failureMessage(vanished, HostCommands.Os.Linux).contains("received no result from"), vanished)
+      // A status that the last read failed on is not a relay that wrote nothing, nor a probe known to be unfinished.
+      if !scala.util.Properties.isWin then
+        Files.writeString(status, "failed parecord: no device\n")
+        Files.setPosixFilePermissions(status, java.util.Set.of())
+        if !Files.isReadable(status) then
+          val unread = MicRelay.awaitProbe(status, HostCommands.Os.Linux, () => (), boundSeconds = 0)
+          val reasons = unread match
+            case MicRelay.ProbeOutcome.Failed(reasons) => reasons
+            case other                                 => fail(other.toString)
+          assert(reasons.exists(_.startsWith(s"relay: ${MicRelay.Unread} within 0s: ")), reasons)
+          val message = MicRelay.failureMessage(reasons, HostCommands.Os.Linux)
+          assert(message.contains("received no result from") && !message.contains("did not finish"), message)
+          assert(message.contains("Launch again"), message)
+    finally Files.deleteIfExists(status)
+
   private def diagnosis(endpoints: String, permissions: String): Vector[String] =
     MicRelay.windowsDiagnosis(s"endpoints $endpoints\npermissions $permissions\n")
 

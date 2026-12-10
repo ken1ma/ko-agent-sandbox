@@ -80,7 +80,7 @@ Claude Code 2.1.332:
   - Under `off` and `paste`: OSC 52 alone.
   - Under `bidirectional`: OSC 52 and `wl-copy`, which reaches the host through the shim.
     - In a VTE-based terminal, Claude Code writes no OSC 52 once it has started a native copy.
-- A screenshot copy runs `xclip -selection clipboard -t image/png -i FILE` and no other command.
+- A screenshot copy runs `xclip -selection clipboard -t image/png -i <file>` and no other command.
   The shim serves the form: under `bidirectional` the PNG reaches the host, and under `paste` the
   relay drops it and the copy reads as done. `AgentClipboardCommandsTest` reads this form too.
 

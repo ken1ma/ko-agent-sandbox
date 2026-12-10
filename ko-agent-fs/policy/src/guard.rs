@@ -100,7 +100,7 @@ pub fn resolve(
     host_view: &[PathBuf],
 ) -> Result<Additions, Refusal> {
     let root = backing_root.canonicalize().map_err(|err| Refusal {
-        reason: format!("cannot canonicalize the backing directory {backing_root:?}: {err}"),
+        reason: format!("cannot resolve the workspace root {backing_root:?}: {err}"),
         remedy: "The workspace policy will not serve a tree it cannot resolve. Make the reported \
                  path readable on the host, then relaunch."
             .to_string(),
@@ -183,9 +183,10 @@ impl Workspace {
         if depth > 32 {
             return Err(Refusal {
                 reason: format!("{dir:?} nests submodule namespaces deeper than 32 levels"),
-                remedy: "The guard will not classify a tree it cannot finish mapping. Keep this \
-                         checkout, whose submodule gitdirs may hold the only copy of their commits; \
-                         make a checkout whose submodules nest less deeply, then relaunch from it."
+                remedy: "The workspace policy will not serve a tree whose submodule gitdirs it cannot \
+                         finish mapping. Keep this checkout, whose submodule gitdirs may hold the only \
+                         copy of their commits; make a checkout whose submodules nest less deeply, \
+                         then relaunch from it."
                     .to_string(),
             });
         }
@@ -200,8 +201,9 @@ impl Workspace {
             Err(err) => {
                 return Err(Refusal {
                     reason: format!("cannot enumerate the submodule gitdirs under {dir:?}: {err}"),
-                    remedy: "The guard classifies paths by these roots and will not guess at \
-                             them. Make the reported path readable on the host, then relaunch."
+                    remedy: "The workspace policy classifies paths by the submodule gitdirs under \
+                             .git/modules and will not guess at them. Make the reported path readable \
+                             on the host, then relaunch."
                         .to_string(),
                 });
             }
@@ -210,21 +212,23 @@ impl Workspace {
         for entry in entries {
             let entry = entry.map_err(|err| Refusal {
                 reason: format!("cannot enumerate the submodule gitdirs under {dir:?}: {err}"),
-                remedy: "The guard classifies paths by these roots and will not guess at them. \
-                         Make the reported path readable on the host, then relaunch."
+                remedy: "The workspace policy classifies paths by the submodule gitdirs under \
+                         .git/modules and will not guess at them. Make the reported path readable on \
+                         the host, then relaunch."
                     .to_string(),
             })?;
             let file_type = entry.file_type().map_err(|err| Refusal {
                 reason: format!("cannot read {:?}: {err}", entry.path()),
-                remedy: "The guard classifies paths by these roots and will not guess at them. \
-                         Make the reported path readable on the host, then relaunch."
+                remedy: "The workspace policy classifies paths by the submodule gitdirs under \
+                         .git/modules and will not guess at them. Make the reported path readable on \
+                         the host, then relaunch."
                     .to_string(),
             })?;
             if file_type.is_symlink() {
                 return Err(Refusal {
                     reason: format!("{:?} is a symlink", entry.path()),
-                    remedy: "The guard will not map submodule gitdirs through a symlink. Replace \
-                             the symlink with the directory it names, then relaunch."
+                    remedy: "The workspace policy will not map submodule gitdirs through a \
+                             symlink. Replace the symlink with the directory it names, then relaunch."
                         .to_string(),
                 });
             }
@@ -240,8 +244,9 @@ impl Workspace {
                 Err(err) => {
                     return Err(Refusal {
                         reason: format!("cannot read {head:?}: {err}"),
-                        remedy: "The guard classifies paths by these roots and will not guess at \
-                                 them. Make the reported path readable on the host, then relaunch."
+                        remedy: "The workspace policy classifies paths by the submodule gitdirs \
+                                 under .git/modules and will not guess at them. Make the reported \
+                                 path readable on the host, then relaunch."
                             .to_string(),
                     });
                 }
@@ -288,9 +293,9 @@ impl Workspace {
                 Err(err) => {
                     return Err(Refusal {
                         reason: format!("cannot read {entry:?}: {err}"),
-                        remedy: "The guard records the guarded entries by identity and will not \
-                                 guess at them. Make the reported path readable on the host, then \
-                                 relaunch."
+                        remedy: "The workspace policy will not serve a tree whose .git or \
+                                 .ko-agent-sandbox entry it cannot inspect. Make the reported path \
+                                 readable on the host, then relaunch."
                             .to_string(),
                     });
                 }
@@ -350,25 +355,50 @@ impl Workspace {
                 "{subject} resolves through {component:?}, inside the workspace and writable by \
                  the sandbox"
             ),
-            remedy: "Hooks, configuration and object stores reachable through a writable \
-                     workspace path would be writable by the sandbox and used by your git. Move \
-                     them outside it; hooks and configuration can also go under the repository's \
-                     protected .git state, then relaunch."
+            remedy: "Your git would use what the sandbox can change there. Move the file or \
+                     directory that path leads to outside the workspace and point the link or \
+                     setting at its new path, or replace a link inside .git with the file or \
+                     directory it names, then relaunch."
                 .to_string(),
         }
     }
 
-    fn refuse_unverifiable(&self, subject: &str, component: &Path) -> Refusal {
+    /// A chain leaving the directories the guard sees as the host does. Under
+    /// [`OnOrdinary::Refuse`], a target moved into the workspace would refuse as operational, so
+    /// the remedy names only the shared directories.
+    fn refuse_unverifiable(
+        &self,
+        subject: &str,
+        component: &Path,
+        ordinary: OnOrdinary,
+    ) -> Refusal {
+        let shared = self
+            .host_view
+            .iter()
+            .map(|view| view.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let remedy = match ordinary {
+            OnOrdinary::Record => format!(
+                "The workspace policy runs in the podman machine and cannot tell whether the host \
+                 follows that path back into the workspace. Point the link or setting at a path \
+                 inside the workspace or under a directory the machine shares ({shared}), then \
+                 relaunch.",
+            ),
+            OnOrdinary::Refuse => format!(
+                "The workspace policy runs in the podman machine and cannot tell whether the host \
+                 follows that path back into the workspace. Move the file or directory that path \
+                 leads to under a directory the machine shares ({shared}), outside the workspace, \
+                 and point the link or setting at its new path, or replace a link inside .git \
+                 with the file or directory it names, then relaunch.",
+            ),
+        };
         Refusal {
             reason: format!(
                 "{subject} resolves through {component:?}, outside the workspace and outside the \
                  directories the podman machine shares with the host",
             ),
-            remedy: "The workspace policy runs in the podman machine and cannot tell whether the \
-                     host follows that path back into the workspace. Replace the link or setting \
-                     with a real file or directory, inside the workspace or under a shared \
-                     directory, then relaunch."
-                .to_string(),
+            remedy,
         }
     }
 
@@ -433,7 +463,7 @@ impl Workspace {
                         if !next.starts_with(&self.root)
                             && !self.verifiable(&next, !pending.is_empty())
                         {
-                            return Err(self.refuse_unverifiable(subject, &next));
+                            return Err(self.refuse_unverifiable(subject, &next, ordinary));
                         }
                     }
                 }
@@ -483,7 +513,7 @@ impl Workspace {
         // The loop lets a chain pass through an ancestor of a shared directory; one ending there,
         // `/var/..` say, ends where the guard's objects are not the host's.
         if !current.starts_with(&self.root) && !self.verifiable(&current, false) {
-            return Err(self.refuse_unverifiable(subject, &current));
+            return Err(self.refuse_unverifiable(subject, &current, ordinary));
         }
         Ok(Chain {
             end: current,
@@ -613,7 +643,7 @@ impl Workspace {
             });
         };
         let named = resolve_against(&self.root, target.trim());
-        let subject = format!("the gitdir {dotgit:?} names");
+        let subject = format!("the gitdir that {dotgit:?} names");
         match self.resolve_checked(&named, &subject)? {
             None => Err(Refusal {
                 reason: format!("{dotgit:?} names a gitdir that does not exist: {named:?}"),
@@ -664,7 +694,7 @@ impl Workspace {
             Ok(text) => text,
         };
         let named = resolve_against(gitdir, text.trim());
-        let subject = format!("the common gitdir {commondir_path:?} names");
+        let subject = format!("the common gitdir that {commondir_path:?} names");
         match self.resolve_checked(&named, &subject)? {
             None => Err(Refusal {
                 reason: format!(
@@ -736,28 +766,25 @@ impl Workspace {
             // Only NotFound means absent; a config whose bytes cannot be decoded is a config
             // whose values cannot be compared with the path hooks run from, which is the same
             // doubt every Undecidable resolves to: refusal.
-            let Ok(text) = String::from_utf8(bytes) else {
-                return Err(Refusal {
-                    reason: format!(
-                        "{config_path:?} is not valid UTF-8, so its values cannot be read"
-                    ),
-                    remedy: "The workspace policy cannot tell where hooks would run from, so it \
-                             will not serve this repository. Re-encode the file or remove the \
-                             setting, then relaunch."
-                        .to_string(),
-                });
-            };
-            match scan_hooks_path(&text) {
-                HooksPath::Absent => {}
-                HooksPath::Undecidable(what) => {
+            let text = match String::from_utf8(bytes) {
+                Ok(text) => text,
+                Err(err) => {
+                    let decoded = &err.as_bytes()[..err.utf8_error().valid_up_to()];
+                    let line = decoded.iter().filter(|&&byte| byte == b'\n').count() + 1;
                     return Err(Refusal {
-                        reason: format!("{config_path:?} {what}"),
-                        remedy: "The workspace policy cannot tell where hooks would run from, so \
-                                 it will not serve this repository. Set an explicit core.hooksPath \
-                                 outside the workspace or remove it, then relaunch."
+                        reason: format!(
+                            "{config_path:?} is not valid UTF-8 on line {line}, so its values \
+                             cannot be read"
+                        ),
+                        remedy: "The workspace policy cannot tell where hooks would run from. \
+                                 Rewrite that line in UTF-8, then relaunch."
                             .to_string(),
                     });
                 }
+            };
+            match scan_hooks_path(&text) {
+                HooksPath::Absent => {}
+                HooksPath::Undecidable(doubt) => return Err(doubt.refusal(&config_path)),
                 // Every value, not the last one: the scanner cannot see sections, so it cannot
                 // know which of them git will read as `core.hooksPath` — and judging one of them
                 // lets the others through (`scan_hooks_path`).
@@ -1180,7 +1207,75 @@ enum HooksPath {
     /// it. Which one git reads is not this scanner's to say, so the caller judges them all.
     Values(Vec<String>),
     /// The file could hide a `hooksPath` somewhere this scanner cannot follow.
-    Undecidable(&'static str),
+    Undecidable(Doubt),
+}
+
+/// Why [`scan_hooks_path`] cannot read a config file, with the 1-based line it stopped at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Doubt {
+    OpenQuote(usize),
+    OpenSectionHeader(usize),
+    /// A `path` key: section names are not read, so this covers `include.path` and
+    /// `includeIf.<condition>.path`, and also a `path` key of any other section.
+    PathKey(usize),
+    HooksPathBackslash(usize),
+    HooksPathTilde(usize),
+}
+
+impl Doubt {
+    /// The refusal for the config file `config_path`; each doubt has its own remedy.
+    fn refusal(self, config_path: &Path) -> Refusal {
+        match self {
+            Doubt::OpenQuote(line) => Refusal {
+                reason: format!(
+                    "{config_path:?} leaves a double quote open on line {line}, so its values \
+                     cannot be read"
+                ),
+                remedy: "The workspace policy cannot tell where hooks would run from. Close the \
+                         quote on that line, and join a value that a trailing backslash continues \
+                         onto one line, then relaunch."
+                    .to_string(),
+            },
+            Doubt::OpenSectionHeader(line) => Refusal {
+                reason: format!(
+                    "{config_path:?} leaves a section header open on line {line}, so its keys \
+                     cannot be read"
+                ),
+                remedy: "The workspace policy cannot tell where hooks would run from. Close the \
+                         header on that line with `]`, then relaunch."
+                    .to_string(),
+            },
+            Doubt::PathKey(line) => Refusal {
+                reason: format!(
+                    "{config_path:?} has a `path` key on line {line}; under `include` or \
+                     `includeIf`, it names another config file, which the workspace policy does \
+                     not read"
+                ),
+                remedy: "For an `include`, move the included file's settings into this file and \
+                         delete the line. Moved here, an `includeIf`'s settings would apply \
+                         whatever its condition, so either do that or delete the line while the \
+                         sandbox serves this workspace. Delete or rename a `path` key that is not \
+                         an include. Make the change, then relaunch."
+                    .to_string(),
+            },
+            Doubt::HooksPathBackslash(line) => Refusal {
+                reason: format!(
+                    "{config_path:?} sets a hooksPath containing a backslash on line {line}"
+                ),
+                remedy: "The workspace policy does not decode escapes as git does. Write that \
+                         hooksPath without backslashes, then relaunch."
+                    .to_string(),
+            },
+            Doubt::HooksPathTilde(line) => Refusal {
+                reason: format!(
+                    "{config_path:?} sets a hooksPath starting with `~` on line {line}"
+                ),
+                remedy: "The workspace policy cannot expand `~` as the host does. Write that \
+                         hooksPath as an absolute path, then relaunch."
+                    .to_string(),
+            },
+        }
+    }
 }
 
 /// A deliberately conservative scanner, not a git-config parser. It answers one question: could
@@ -1198,40 +1293,42 @@ enum HooksPath {
 /// `doc/git-metadata.md`, "Relocated hook directories".
 fn scan_hooks_path(text: &str) -> HooksPath {
     let mut found: Vec<String> = Vec::new();
-    for raw in text.strip_prefix('\u{feff}').unwrap_or(text).lines() {
+    for (index, raw) in text
+        .strip_prefix('\u{feff}')
+        .unwrap_or(text)
+        .lines()
+        .enumerate()
+    {
+        let number = index + 1;
         let Some(line) = strip_comment(raw) else {
-            return HooksPath::Undecidable(
-                "leaves a double quote open, so its values cannot be read",
-            );
+            return HooksPath::Undecidable(Doubt::OpenQuote(number));
         };
         let Some(line) = after_section_headers(line) else {
-            return HooksPath::Undecidable(
-                "leaves a section header open, so its keys cannot be read",
-            );
+            return HooksPath::Undecidable(Doubt::OpenSectionHeader(number));
         };
-        let lowercased = line.to_ascii_lowercase();
-
-        if lowercased.starts_with("path") && lowercased.contains('=') {
-            // Section names are not read here, so this cannot tell `include.path` from any other
-            // bare `path` key; the message says what was seen rather than asserting the section.
-            return HooksPath::Undecidable(
-                "has a bare `path` key, which under `include` or `includeIf` would name a file \
-                 this scanner does not follow",
-            );
-        }
-
-        if !lowercased.starts_with("hookspath") {
-            continue;
-        }
-        let Some((_, value)) = line.split_once('=') else {
+        // Git reads a key name up to `=` or whitespace and compares it ignoring case; a line
+        // without `=` sets no path.
+        let Some((key, value)) = line.split_once('=') else {
             continue;
         };
+        let key = key.trim().to_ascii_lowercase();
+
+        if key == "path" {
+            // Section names are not read here, so this cannot tell `include.path` from a `path`
+            // key of another section; the message says what was seen rather than asserting the
+            // section.
+            return HooksPath::Undecidable(Doubt::PathKey(number));
+        }
+
+        if key != "hookspath" {
+            continue;
+        }
         if value.contains('\\') {
-            return HooksPath::Undecidable("sets a hooksPath containing a backslash escape");
+            return HooksPath::Undecidable(Doubt::HooksPathBackslash(number));
         }
         for reading in value_readings(value) {
             if reading.starts_with('~') {
-                return HooksPath::Undecidable("sets a hooksPath relative to a home directory");
+                return HooksPath::Undecidable(Doubt::HooksPathTilde(number));
             }
             if !reading.is_empty() && !found.contains(&reading) {
                 found.push(reading);
@@ -1405,6 +1502,18 @@ mod tests {
         assert_eq!(
             scan_hooks_path("[core]\n\tbare = false\n\trepositoryformatversion = 0\n"),
             HooksPath::Absent
+        );
+    }
+
+    #[test]
+    fn a_key_that_only_starts_with_path_or_hooks_path_is_another_key() {
+        assert_eq!(
+            scan_hooks_path("[tool]\n\tpathPrefix = x\n\thooksPathBackup = ./x\n"),
+            HooksPath::Absent
+        );
+        assert_eq!(
+            values(scan_hooks_path("[core]\n\tHOOKSPATH\t= ./x\n")),
+            vec!["./x".to_string()]
         );
     }
 
@@ -1594,6 +1703,83 @@ mod tests {
             scan_hooks_path("[core]\n\thooksPath = ~/dotfiles/hooks\n"),
             HooksPath::Undecidable(_)
         ));
+    }
+
+    #[test]
+    fn each_unreadable_config_names_its_line_and_its_own_remedy() {
+        // A remedy written for one doubt, such as setting core.hooksPath, does nothing for an open
+        // quote or an include, which the scanner stops at before reading any hooksPath.
+        let config = Path::new("/w/.git/config");
+        for (text, doubt, in_reason, in_remedy) in [
+            (
+                "[core]\n\thooksPath = \"./unterminated\n",
+                Doubt::OpenQuote(2),
+                "double quote open on line 2",
+                "Close the quote",
+            ),
+            (
+                "[user]\n[core\nhooksPath = ./x\n",
+                Doubt::OpenSectionHeader(2),
+                "section header open on line 2",
+                "with `]`",
+            ),
+            (
+                "[include]\n\tpath = ../shared.config\n",
+                Doubt::PathKey(2),
+                "`path` key on line 2",
+                "would apply whatever its condition",
+            ),
+            // A `path` key of any section refuses, since the scanner does not read section names.
+            (
+                "[tool]\n\tpath = x\n",
+                Doubt::PathKey(2),
+                "`path` key on line 2",
+                "Delete or rename a `path` key that is not an include",
+            ),
+            (
+                "[core]\n\thooksPath = ./git\\\\hooks\n",
+                Doubt::HooksPathBackslash(2),
+                "backslash on line 2",
+                "without backslashes",
+            ),
+            (
+                "[core]\n\thooksPath = ~/dotfiles/hooks\n",
+                Doubt::HooksPathTilde(2),
+                "starting with `~` on line 2",
+                "as an absolute path",
+            ),
+        ] {
+            assert_eq!(
+                scan_hooks_path(text),
+                HooksPath::Undecidable(doubt),
+                "{text:?}"
+            );
+            let refusal = doubt.refusal(config);
+            assert!(
+                refusal.reason.starts_with("\"/w/.git/config\""),
+                "{refusal}"
+            );
+            assert!(refusal.reason.contains(in_reason), "{refusal}");
+            assert!(refusal.remedy.contains(in_remedy), "{refusal}");
+            assert!(refusal.remedy.ends_with("then relaunch."), "{refusal}");
+        }
+    }
+
+    #[test]
+    fn a_config_that_is_not_utf8_is_refused_naming_the_line() {
+        let root = scratch("not-utf8");
+        fs::create_dir_all(root.join(".git")).unwrap();
+        fs::write(
+            root.join(".git/config"),
+            b"[core]\n\tbare = false\n\tx = \xff\n",
+        )
+        .unwrap();
+        let refusal = refused_with(&root, "not valid UTF-8 on line 3");
+        assert!(
+            refusal.remedy.contains("Rewrite that line in UTF-8"),
+            "{refusal}"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     // --- The end-to-end guard, over real directories -------------------------
@@ -2427,15 +2613,52 @@ mod tests {
             format!("[core]\n\thooksPath = {}\n", outside.display()).as_bytes(),
         )
         .unwrap();
-        let elsewhere = [PathBuf::from("/nonexistent-share")];
+        // The workspace itself is in a shared directory, as it is on every launch.
+        let elsewhere = [PathBuf::from("/nonexistent-share"), root.clone()];
         let refusal = resolve(&root, &FileRules::default(), &elsewhere)
             .expect_err("a hooksPath outside the shares was served");
+        assert!(refusal.reason.contains("sets a hooksPath"), "{refusal}");
         assert!(
             refusal.reason.contains("outside the directories"),
             "{refusal}",
         );
+        // A hook directory may move into the workspace, where it is served read-only.
+        assert!(
+            refusal.remedy.contains(
+                "inside the workspace or under a directory the machine shares (/nonexistent-share, "
+            ),
+            "{refusal}",
+        );
         let shared = [outside.parent().unwrap().to_path_buf()];
         assert!(resolve(&root, &FileRules::default(), &shared).is_ok());
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn a_gitdir_outside_the_shares_is_refused_with_a_remedy_that_keeps_it_out_of_the_workspace() {
+        // Moved into the workspace, the gitdir would be writable by the sandbox and refused again.
+        let root = scratch("shares-gitdir");
+        let outside = scratch("shares-gitdir-outside");
+        fs::write(
+            root.join(".git"),
+            format!("gitdir: {}\n", outside.display()).as_bytes(),
+        )
+        .unwrap();
+        let elsewhere = [root.clone(), PathBuf::from("/nonexistent-share")];
+        let refusal = resolve(&root, &FileRules::default(), &elsewhere)
+            .expect_err("a gitdir outside the shares was served");
+        assert!(refusal.reason.starts_with("the gitdir that"), "{refusal}");
+        assert!(
+            refusal.reason.contains("outside the directories"),
+            "{refusal}",
+        );
+        assert!(
+            refusal
+                .remedy
+                .contains(", /nonexistent-share), outside the workspace"),
+            "{refusal}",
+        );
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&outside);
     }

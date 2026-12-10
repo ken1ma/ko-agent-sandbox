@@ -133,7 +133,11 @@ class SandboxWorkspaceTest extends munit.FunSuite:
     // A UNC path has no /mnt spelling, so the launcher refuses it with the reason and the remedy and
     // never guesses.
     val unc = mount(Os.Windows, """\\server\share\proj""")
-    assert(unc.left.exists(_.contains("fixed drive")), unc.toString)
+    assert(unc.left.exists(_.contains("the workspace root, into the podman machine")), unc.toString)
+    assert(unc.left.exists(_.endsWith("Launch from a directory on a fixed drive.")), unc.toString)
+    // A path under the launcher's state root moves with LOCALAPPDATA, not with the launch directory.
+    val state = mountPathOf(Os.Windows, Paths.get("""\\server\share\state"""), MountedPath.StateEntry)
+    assert(state.left.exists(_.endsWith("Point LOCALAPPDATA at a directory on a fixed drive.")), state.toString)
     // POSIX paths pass through as the runner's Path type spells them. Only a POSIX host produces
     // them for real, and a Windows runner respells them with its own separator.
     assertEquals(mount(Os.Mac, "/Users/me/proj"), Right(Paths.get("/Users/me/proj").toString))
@@ -144,6 +148,10 @@ class SandboxWorkspaceTest extends munit.FunSuite:
     Seq(Os.Linux, Os.Mac).foreach { os =>
       val colon = mountPathOf(os, Paths.get("/home/me/a:b/proj"))
       assert(colon.left.exists(_.contains("has no `:`")), colon.toString)
+      // The main worktree's gitdir is not where the launch starts, so its refusal names the worktree to move.
+      val gitdir = mountPathOf(os, Paths.get("/home/me/a:b/main/.git"), MountedPath.MainGitdir)
+      assert(gitdir.left.exists(_.contains("the main worktree's gitdir")), gitdir.toString)
+      assert(gitdir.left.exists(_.endsWith("Move the main worktree to a path without `:`.")), gitdir.toString)
     }
 
   test("a macOS launch from the data-volume alias is the same workspace as one from its own spelling"):
@@ -786,6 +794,55 @@ class SandboxWorkspaceTest extends munit.FunSuite:
     Files.createDirectory(dir.resolve("future-config"))
     val refused = boundaryDirRefusal(dir)
     assert(refused.exists(_.contains("update the launcher")), refused.toString)
+
+  test("a boundary directory the launcher cannot list refuses the launch with a next step, not an exception"):
+    assume(
+      java.nio.file.FileSystems.getDefault.supportedFileAttributeViews.contains("posix"),
+      "the test removes POSIX permissions",
+    )
+    val dir = Files.createTempDirectory("boundary-unlisted")
+    val egress = Files.createDirectory(dir.resolve("egress"))
+    try
+      Files.setPosixFilePermissions(egress, java.util.Set.of())
+      assume(!Files.isReadable(egress), "this user lists a directory without read permission")
+      val viaDirectoryCheck = ruleDirectoryRefusal(egress, Vector("rule"), "egress-proxy.md")
+      val viaRead = readBoundaryRuleFiles(egress, Vector("rule"), "egress-proxy.md", identity).left.toOption
+      for refused <- Vector(viaDirectoryCheck, viaRead) do
+        assert(refused.exists(_.startsWith(s"error: cannot list ${HostCommands.shown(egress.toString)}: ")), refused)
+        assert(refused.exists(_.contains("Make the directory readable")), refused)
+      Files.setPosixFilePermissions(dir, java.util.Set.of())
+      assert(boundaryDirRefusal(dir).exists(_.startsWith("error: cannot list ")), boundaryDirRefusal(dir))
+    finally
+      Files.setPosixFilePermissions(dir, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"))
+      Files.setPosixFilePermissions(egress, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"))
+      FileHelper.deleteRecursively(dir)
+
+  test("a boundary directory the launcher can list but not search refuses the launch, never reads as empty"):
+    assume(
+      java.nio.file.FileSystems.getDefault.supportedFileAttributeViews.contains("posix"),
+      "the test removes POSIX permissions",
+    )
+    val dir = Files.createTempDirectory("boundary-unsearched")
+    val egress = Files.createDirectory(dir.resolve("egress"))
+    Files.writeString(egress.resolve("rule"), "allow https://example.com/ read\n")
+    val listOnly = java.nio.file.attribute.PosixFilePermissions.fromString("r--------")
+    try
+      Files.setPosixFilePermissions(egress, listOnly)
+      assume(!Files.exists(egress.resolve("rule")), "this user inspects an entry without search permission")
+      val viaDirectoryCheck = ruleDirectoryRefusal(egress, Vector("rule"), "egress-proxy.md")
+      val viaRead = readBoundaryRuleFiles(egress, Vector("rule"), "egress-proxy.md", identity).left.toOption
+      val rule = HostCommands.shown(egress.resolve("rule").toString)
+      for refused <- Vector(viaDirectoryCheck, viaRead) do
+        assert(refused.exists(_.startsWith(s"error: cannot inspect $rule: ")), refused)
+        assert(refused.exists(_.contains("Make the directories above it searchable")), refused)
+      Files.setPosixFilePermissions(egress, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"))
+      Files.setPosixFilePermissions(dir, listOnly)
+      val refused = boundaryDirRefusal(dir)
+      assert(refused.exists(_.startsWith(s"error: cannot inspect ${HostCommands.shown(egress.toString)}: ")), refused)
+    finally
+      Files.setPosixFilePermissions(dir, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"))
+      Files.setPosixFilePermissions(egress, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"))
+      FileHelper.deleteRecursively(dir)
 
   test("a symlinked boundary directory or egress refuses the launch"):
     val workspaceRoot = Files.createTempDirectory("boundary-guard")

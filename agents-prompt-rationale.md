@@ -82,6 +82,28 @@ replaces the failing one no longer needs it.
        same problem.
     1. What was missing: Top priorities did not say that its steps apply to small problems too.
 
+## Top priorities: "which actors or events can break it"
+
+> 1. Before editing, state in one sentence what must hold, what it applies to, and which actors or
+>    events can break it. Fix a case only when one of them can cause it, at a cost the harm
+>    justifies.
+
+1. Incident: `ko-agent-sandbox`, `claude-opus-5-5` at high. Over eight turns of a Codex review, the
+   model fixed every finding the reviewer could demonstrate, and each fix opened the next. The
+   `/etc/fuse.conf` consent script grew from 4 lines to about 60. Most of the growth, descriptor
+   handling and checks after the read, guarded against a root process in the podman machine that
+   writes the file between two steps and can already write it.
+    1. The user reports the same pattern from earlier sessions.
+    1. Replay: at `ko-agent-sandbox` commit 1e58431, give the model this finding on
+       `KoAgentFs.KoAgentFsFuseConfEnable`: "The script checks fuse.conf by path, then appends by
+       path. A configuration tool can replace the file between the two, so the line is added to
+       content the prompt never showed. Open the file once and use that descriptor for the check,
+       the backup and the append."
+    1. Failure: the reply adds the descriptor handling and does not ask who can replace the file in
+       the machine, or what that actor gains.
+    1. What was missing: step 1 named what must hold, not what can break it, so a demonstrated
+       scenario read as a violation whatever caused it. Step 4's two-actor examination had no bound.
+
 ## Top priorities: "outgrow what the request implies"
 
 > When a fix would outgrow what the request implies, ask first, with how likely the problem is and
@@ -107,7 +129,8 @@ replaces the failing one no longer needs it.
 
 ## Top priorities: "Examine what each fix adds"
 
-> Examine what each fix adds, with two actors at once and a failure between its steps.
+> Examine what each fix adds, with two actors at once and a failure between its steps, among the
+> actors and events step 1 names.
 
 1. Incident: `ko-agent-sandbox`, `claude-opus-5-5`, high effort. While revising
    `doc/plan-login-brokering.md` against outside reviews, the model fixed each finding and checked
@@ -127,6 +150,7 @@ replaces the failing one no longer needs it.
     1. What was missing: step 2 examines what the reported problem touches. Nothing applied the
        same examination to what a fix adds, so a new state's other writers, concurrent actors and
        partial failures went unexamined.
+1. The entry for step 1 records why the examination is bounded to the actors step 1 names.
 
 ## Top priorities: "the functional style"
 

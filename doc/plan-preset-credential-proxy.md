@@ -26,7 +26,7 @@ what neither covers: stored credentials, refresh, OAuth flows and brokering at a
 
 ## Why a binding is not enough
 
-An `--egress-cred=NAME@HOST` binding lacks three things that the refusal and a forge token need:
+An `--egress-cred=<name>@<host>` binding lacks three things that the refusal and a forge token need:
 
 - A binding forwards a token that is not its placeholder, so that an application's own credential
   reaches its host (docker/sbx-releases #8). On a model host, that token can be the attacker's
@@ -45,17 +45,17 @@ image ships, not in an option that each user writes.
 ## Selection
 
 ```text
---egress-preset-cred=NAME@PRESET
+--egress-preset-cred=<name>@<preset>
 ```
 
-- `NAME` is the variable that the client reads, such as `ANTHROPIC_API_KEY` or `GH_TOKEN`.
-  `PRESET` names the catalog entry's preset, so the command line shows where the value may go.
+- `<name>` is the variable that the client reads, such as `ANTHROPIC_API_KEY` or `GH_TOKEN`.
+  `<preset>` names the catalog entry's preset, so the command line shows where the value may go.
 - The value comes from the launcher's environment, as an `--egress-cred` value does, and the
-  sandbox and the `--run-on-host` commands see `NAME` set to the placeholder.
+  sandbox and the `--run-on-host` commands see `<name>` set to the placeholder.
 - The placeholder lasts as long as the persistent volume: the volume's store holds one random
-  placeholder per `NAME@PRESET` ("The volume's store"). The launch's proxy reads it, or creates it
-  under the store's lock, so that launches that start together agree. The proxy reports it to the
-  launcher, which sets `NAME` to it in the sandbox and passes it to the run-on-host proxies before
+  placeholder per `<name>@<preset>` ("The volume's store"). The launch's proxy reads it, or creates
+  it under the store's lock, so that launches that start together agree. The proxy reports it to the
+  launcher, which sets `<name>` to it in the sandbox and passes it to the run-on-host proxies before
   either starts.
   - Clients keep the value: interactive Claude Code asks to approve each new `ANTHROPIC_API_KEY`,
     with "No (recommended)" preselected (`anthropic-evidence.md`), and Codex's TUI uses the key
@@ -73,23 +73,23 @@ image ships, not in an option that each user writes.
   - An `--egress-cred` binding keeps a new placeholder per launch (`egress-proxy.md`, "Where the
     value goes").
 - The option is separate from `--egress-cred`. The binding grammar admits a dotless host, so
-  `NAME@github` would be ambiguous there, and a binding forwards a foreign token that a preset
+  `<name>@github` would be ambiguous there, and a binding forwards a foreign token that a preset
   credential refuses.
 - The option repeats, and comes from the command line or the options file, never from a repository
   file. In the options file the option behaves as `--egress-cred` does.
 - The launch refuses each of these, and names what to change:
-  - a `NAME@PRESET` that the catalog lacks;
+  - a `<name>@<preset>` that the catalog lacks;
   - an entry with a host that the session's resolved ruleset does not inspect, such as a host that
     a workspace made a tunnel or a profile does not admit. A tunnel at a refusing host would pass
     the foreign key that the entry refuses, and `design.md` says why brokering never terminates a
     tunnel host. A credential never adds a host, and selecting one does not select its preset;
-  - a `NAME` that `--env`, an `--egress-cred` binding or another `--egress-preset-cred` also
-    names, after the options file and the command line merge. `--env=NAME` would forward the real
+  - a `<name>` that `--env`, an `--egress-cred` binding or another `--egress-preset-cred` also
+    names, after the options file and the command line merge. `--env=<name>` would forward the real
     value that the selection keeps out.
 - Nothing else selects a credential: not the agent command, the selected presets or the variable's
   presence in the environment. Docker Sandboxes let unrelated service state change the selected
   mechanism (docker/sbx-releases #344).
-- The banner, `--egress-effective` and the agent instructions name each selected `NAME@PRESET`
+- The banner, `--egress-effective` and the agent instructions name each selected `<name>@<preset>`
   with its hosts and places, and name its refusing hosts. None shows the value.
 
 ## The volume's store
@@ -455,15 +455,15 @@ alone (`RunOnHostPrereqs.egressRuleText`).
        subdirectory created by uid 65532 under the sandbox's `--userns=keep-id:uid=65532,gid=65532`,
        and one created by a container's root without it, both mounted as owned by 65532 under that
        mapping, and uid 65532 wrote into each.
-   - The launcher sends each proxy that has a recipient one record per selected `NAME@PRESET`,
+   - The launcher sends each proxy that has a recipient one record per selected `<name>@<preset>`,
      with its value, and to a run-on-host proxy also the placeholder that the launch's proxy
      reported. The proxy expands the entry's targets from its own catalog ("Run-on-host
      proxies"). Expanding in the launcher would send one name and
      placeholder several times, which the record parser refuses (`CredentialGrammar.checkDistinct`),
      and would copy the host table out of the image.
    - The record is a line kind of its own, not a binding line: the binding grammar would read
-     `NAME@PRESET` as a binding to a dotless host. Names and placeholders stay distinct across both
-     kinds.
+     `<name>@<preset>` as a binding to a dotless host. Names and placeholders stay distinct across
+     both kinds.
 3. Add the refusal.
 4. Update SECURITY.md ("Exfiltration through allowed network traffic", "Who holds a brokered
    value"), the README, the launcher help, the agent instructions and the `--egress-effective`
@@ -481,15 +481,15 @@ alone (`RunOnHostPrereqs.egressRuleText`).
 
 - Catalog: every entry's hosts are in its preset or the inspected catalog, and its places pass the
   binding grammar.
-- Selection: the launch refuses an absent or unknown `NAME@PRESET`, a `NAME` given twice, an
+- Selection: the launch refuses an absent or unknown `<name>@<preset>`, a `<name>` given twice, an
   uninspected host, and a collision with `--env` or `--egress-cred`, including one between the
   options file and the command line. Selecting a credential leaves the selected presets unchanged.
   No workspace file selects a credential.
 - The record pipe: one entry with two hosts reaches the proxy as one record and substitutes at
   both hosts. A record and a binding with the same name are refused. A host proxy receives the
   entry's hosts that its program allows, and no other.
-- Substitution: `CredentialTest` runs for each entry's places. Each `NAME`'s placeholder differs
-  from every binding's and every other `NAME`'s.
+- Substitution: `CredentialTest` runs for each entry's places. Each `<name>`'s placeholder differs
+  from every binding's and every other `<name>`'s.
 - Placeholder per volume: two launches on one volume, one with a rotated value and one from a
   launcher with another state root, get the same placeholder for an entry. A volume created again
   under the same name gets a new one. A launch that selects no entry at a host forwards another

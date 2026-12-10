@@ -100,7 +100,7 @@ fn a_workspace_whose_config_is_aliased_into_it_is_refused_before_mounting() {
     );
     // The remedy matters as much as the refusal: the operator has to know what to change.
     assert!(
-        stderr.contains("Move them outside it"),
+        stderr.contains("replace a link inside .git with the file or directory it names"),
         "no remedy offered: {stderr}"
     );
 

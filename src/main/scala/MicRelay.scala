@@ -16,6 +16,7 @@ import java.nio.file.{Files, Path, StandardOpenOption}
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 
+import CommandLine.MicOption
 import HostCommands.{Os, findOnPath, hostProcess, relayRequest, run}
 import Podman.{ExecWithInput, quoteFreeSh, serveWhileRunning}
 
@@ -194,47 +195,104 @@ object MicRelay:
   /**
    * Waits for the POSIX relay's probe through its status file, and prints the prompt notice when the
    * `waiting` line appears. The bound is the relay's own plus room for its exec and polling. Past the
-   * bound, the method takes the job for dead.
+   * bound, the method takes the job for dead, keeping the failures of the last status it read: a read that fails, as
+   * when the reaper removes the file, says nothing of the earlier lines.
    */
-  def awaitProbe(status: Path, os: Os, notice: () => Unit): ProbeOutcome =
-    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(probeBoundSeconds(os) * 2L + 10)
+  def awaitProbe(
+    status: Path,
+    os: Os,
+    notice: () => Unit,
+    boundSeconds: Long = -1,
+  ): ProbeOutcome =
+    val seconds = if boundSeconds >= 0 then boundSeconds else probeBoundSeconds(os) * 2L + 10
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds)
     var noticed = false
     var outcome = Option.empty[ProbeOutcome]
+    var lines = Vector.empty[String]
+    // The relay creates the file with its first line, so a missing file before any read is no status yet. A file
+    // missing after a read, as the reaper's removal leaves it, may have held the outcome, so it is an unread status.
+    var unread = Option.empty[IOException]
     while outcome.isEmpty do
-      val lines =
-        try Files.readAllLines(status, UTF_8).toArray.toVector.map(_.toString)
-        catch case _: IOException => Vector.empty
+      try
+        lines = Files.readAllLines(status, UTF_8).toArray.toVector.map(_.toString)
+        unread = None
+      catch
+        case ex: java.nio.file.NoSuchFileException => if lines.nonEmpty then unread = Some(ex)
+        case ex: IOException                      => unread = Some(ex)
       if !noticed && lines.contains("waiting") then
         noticed = true
         notice()
       outcome = probeOutcome(lines)
       if outcome.isEmpty then
         if System.nanoTime() > deadline then
-          outcome = Some(ProbeOutcome.Failed(Vector("the relay reported nothing; it may not have started")))
+          val failures = lines.collect { case line if line.startsWith("failed ") => line.stripPrefix("failed ") }
+          // A status that the last read failed on may have held the outcome, so only a read status says unfinished.
+          val stopped = (unread, lines.isEmpty) match
+            case (Some(ex), _) => s"$RelayLabel: $Unread within ${seconds}s: $ex"
+            case (None, true)  => s"$RelayLabel: $WroteNothing within ${seconds}s"
+            case (None, false) => s"$RelayLabel: $Unfinished within ${seconds}s"
+          outcome = Some(ProbeOutcome.Failed(failures :+ stopped))
         else Thread.sleep(50)
     outcome.get
 
   /**
-   * The launch error when every candidate on PATH failed, so installing a recorder again is not the
-   * next step. The error names the next step instead:
+   * The label of a probe failure that the POSIX relay itself hit before or instead of trying a recorder:
+   * the status line `failed relay: <reason>`, which the relay and the reaper write (SandboxLifecycle).
+   */
+  val RelayLabel = "relay"
+
+  /** How the probe's failure begins when the launcher read no status line within awaitProbe's bound. The relay may
+    * not have started, or may have stalled before its first write. */
+  val WroteNothing = "wrote no status"
+
+  /** How the probe's failure begins when the last read of the relay's status within awaitProbe's bound failed. */
+  val Unread = "status could not be read"
+
+  /** How the probe's failure begins when the relay wrote lines but no outcome within awaitProbe's bound. */
+  val Unfinished = "started, but did not finish its probe"
+
+  /**
+   * The launch error when the probe kept no recorder. The next step fits the failure:
    *
-   * - on macOS, the terminal's permission, which an unanswered prompt leaves undecided until the bound;
-   * - on Windows, what the diagnosis names;
-   * - on Linux, the device, or the other recorder.
+   * - a relay whose status the launcher did not read within the bound, empty or unreadable: launching again, since
+   *   nothing names a cause;
+   * - a relay that started but did not finish its probe: on macOS, the terminal's permission, whose prompt holds
+   *   the probe while unanswered; elsewhere, launching again;
+   * - a relay that could not make its directory or FIFO: TMPDIR, under which the relay makes both;
+   * - every candidate on PATH failed, so installing a recorder again is not the next step. The next
+   *   step is, on macOS, the terminal's permission, which an unanswered prompt leaves undecided until the
+   *   bound; on Windows, what the diagnosis names; on Linux, the device, or the other recorder.
    */
   def failureMessage(reasons: Vector[String], os: Os, diagnosis: Vector[String] = Vector.empty): String =
-    val next = os match
-      case Os.Mac =>
-        "To record, allow this terminal under System Settings > Privacy & Security > Microphone, answering " +
-          "macOS's prompt when it shows, and launch again."
-      case Os.Windows =>
-        if diagnosis.nonEmpty then "To record, change what the lines above name, and launch again."
-        else "To record, check the recording device under Settings > System > Sound > Input, and launch again."
-      case Os.Linux =>
-        "To record, check that the desktop's microphone works, or install the other of alsa-utils (arecord) " +
-          "and pulseaudio-utils (parecord), and launch again."
-    (Vector("error: --audio=mic found no recorder that records on this host:") ++ reasons.map(reason => s"  $reason")
-      ++ diagnosis.map(line => s"  $line") :+ s"  $next").mkString("\n")
+    val wroteNothing =
+      reasons.exists(reason => Vector(WroteNothing, Unread).exists(start => reason.startsWith(s"$RelayLabel: $start")))
+    val unfinished = reasons.exists(_.startsWith(s"$RelayLabel: $Unfinished"))
+    val relayFailed = !unfinished && !wroteNothing && reasons.exists(_.startsWith(s"$RelayLabel: "))
+    val next =
+      if wroteNothing then s"Launch again; if the probe stops again, launch without $MicOption."
+      else if unfinished && os != Os.Mac then
+        s"Launch again; if the probe stops again, launch without $MicOption."
+      else if relayFailed then
+        "To record, point TMPDIR at a writable directory whose filesystem allows FIFOs and launch again, or launch " +
+          s"without $MicOption."
+      else
+        os match
+          case Os.Mac =>
+            "To record, allow this terminal under System Settings > Privacy & Security > Microphone, answering " +
+              "macOS's prompt when it shows, and launch again."
+          case Os.Windows =>
+            if diagnosis.nonEmpty then "To record, change what the lines above name, and launch again."
+            else "To record, check the recording device under Settings > System > Sound > Input, and launch again."
+          case Os.Linux =>
+            "To record, check that the desktop's microphone works, or install the other of alsa-utils (arecord) " +
+              "and pulseaudio-utils (parecord), and launch again."
+    val heading =
+      if wroteNothing then s"error: the launcher received no result from $MicOption's probe on this host:"
+      else if unfinished then s"error: $MicOption's probe did not finish on this host:"
+      else if relayFailed then s"error: $MicOption could not start its relay on this host:"
+      else s"error: $MicOption found no recorder that records on this host:"
+    (Vector(heading) ++ reasons.map(reason => s"  $reason") ++ diagnosis.map(line => s"  $line") :+ s"  $next")
+      .mkString("\n")
 
   def silenceWarning(os: Os): String =
     val causes = os match

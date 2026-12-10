@@ -187,7 +187,7 @@ fn self_test_mounted(backing: &PathBuf, mountpoint: &PathBuf) -> Result<(), Self
             "mount failed: {}\n\
                  Usual causes: no fusermount3 on PATH, or allow_other refused because\n\
                  /etc/fuse.conf lacks user_allow_other\n\
-                 (fix: sudo sh -c 'echo user_allow_other >> /etc/fuse.conf')",
+                 (fix: add the line user_allow_other to /etc/fuse.conf, on a line of its own)",
             mount_error_text(&err),
         ))
     })?;
@@ -345,13 +345,13 @@ fn coherency_check(backing: &Path, mountpoint: &Path) -> Result<(), String> {
                 break;
             }
             if Instant::now() >= stamped {
-                return Err(
-                    "the scratch backing did not move the file's mtime within 5s of rewriting\n\
-                     it, so this scratch backing cannot demonstrate the invalidation either way — its\n\
-                     timestamps are too coarse. Point the scratch tree at a filesystem with\n\
-                     sub-second mtimes (doc/architecture.md, \"Coherency\")"
-                        .to_string(),
-                );
+                return Err(format!(
+                    "rewriting {host:?} for 5s did not move its mtime, so this check cannot show\n\
+                     whether a host write reaches the mount.\n\
+                     The self-test makes its scratch tree under TMPDIR, or /tmp if TMPDIR is unset.\n\
+                     On a native Linux host, set TMPDIR to a directory on a filesystem that updates\n\
+                     mtimes, then relaunch; in a podman machine, report it."
+                ));
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -371,8 +371,8 @@ fn coherency_check(backing: &Path, mountpoint: &Path) -> Result<(), String> {
                     "a host write stayed invisible for 5s: read() {by_read}, mmap {by_mmap}\n\
                      Its mtime did move on the backing, so AUTO_INVAL_DATA was negotiated and is\n\
                      not invalidating; this kernel cannot serve the workspace coherently\n\
-                     (doc/architecture.md, \"Coherency\"; the launcher's --self-test share rows\n\
-                     measure the same read and mmap behavior across the host share)"
+                     (the launcher's --self-test share rows measure the same read and mmap behavior\n\
+                     across the host share). Report it with the output of `uname -r`."
                 ));
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -407,7 +407,8 @@ fn main() -> ExitCode {
         Ok(fd) => fd,
         Err(err) => {
             eprintln!(
-                "ko-agent-fs-fuse: cannot open backing directory {:?}: {err}",
+                "ko-agent-fs-fuse: cannot open the workspace root {:?}: {err}\n\
+                 Make that directory readable on the host, then relaunch.",
                 args.source
             );
             return ExitCode::FAILURE;

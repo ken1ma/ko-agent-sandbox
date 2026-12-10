@@ -50,9 +50,9 @@ class CredentialTest extends munit.FunSuite:
 
   test("each refusal of a malformed binding says what is wrong"):
     val cases = Vector(
-      "GH_TOKEN" -> "a credential needs a host; to set the value itself in the sandbox, use --env=NAME",
+      "GH_TOKEN" -> "a credential needs a host; to set the value itself in the sandbox, use --env=<name>",
       "GH_TOKEN=ghp_x@api.github.com" ->
-        "a credential's value is not given on the command line; set the variable for the launch and pass NAME@HOST",
+        "a credential's value is not given on the command line; set the variable for the launch and pass <name>@<host>",
       "1X@api.github.com" -> "'1X' is not an environment variable name: a letter or _, then letters, digits and _",
       "X@" -> "a credential needs a host after @",
       "X@10.0.0.1" -> "'10.0.0.1' is an IP literal; a credential is bound to a hostname",
@@ -67,8 +67,8 @@ class CredentialTest extends munit.FunSuite:
       "X@h.example?a#b" -> "'a#b' is not a query parameter name: visible ASCII without &, =, # or +",
       // A form parser reads "api key".
       "X@h.example?api+key" -> "'api+key' is not a query parameter name: visible ASCII without &, =, # or +",
-      "X@h.example:Authorization?sig" -> "a binding names one place: :HEADER or ?PARAM, not both",
-      "X@h.example/a/:x-api-key?sig" -> "a binding names one place: :HEADER or ?PARAM, not both",
+      "X@h.example:Authorization?sig" -> "a binding names one place: :<header> or ?<param>, not both",
+      "X@h.example/a/:x-api-key?sig" -> "a binding names one place: :<header> or ?<param>, not both",
       "X@h.example/a/../" -> "a prefix has a dot segment; it is written in canonical form, as a rule's path is",
       "X@h.example/a%2f/" ->
         ("a prefix has an escaped ASCII character other than a space; it is written in canonical form, " +
@@ -76,7 +76,7 @@ class CredentialTest extends munit.FunSuite:
       "X@h.example/a//" -> "a prefix has an empty segment; it is written in canonical form, as a rule's path is",
       "X@h.example/public#/private/" ->
         "a prefix has a number sign; it is written in canonical form, as a rule's path is",
-      "X@h.example/a" -> "'a' follows the host; a binding is NAME@HOST[/PREFIX/][:HEADER|?PARAM]",
+      "X@h.example/a" -> "'a' follows the host; a binding is <name>@<host>[/<prefix>/][:<header>|?<param>]",
     )
     cases.foreach: (spelled, reason) =>
       assertEquals(CredentialGrammar.parseBinding(spelled), Left(reason), spelled)
@@ -109,19 +109,19 @@ class CredentialTest extends munit.FunSuite:
     names.foreach: name =>
       assertEquals(
         CredentialGrammar.parseBinding(s"X@h.example:$name"),
-        Left(s"$name is read or removed by the proxy; bind the header the service authenticates with"),
+        Left(s"the proxy reads or removes $name; bind the header the service authenticates with"),
       )
 
   test("a value is visible ASCII, at most a request head long; a refusal names the offset, never the value"):
     val refused = Vector(
       "" -> "X is empty",
-      "ab\rc" -> "X contains a byte a header cannot carry, at offset 2",
-      "ab\nc" -> "X contains a byte a header cannot carry, at offset 2",
-      "\u0000" -> "X contains a byte a header cannot carry, at offset 0",
-      "a\tb" -> "X contains a byte a header cannot carry, at offset 1",
-      "a b" -> "X contains a byte a header cannot carry, at offset 1",
-      "ab\u007f" -> "X contains a byte a header cannot carry, at offset 2",
-      "abcé" -> "X contains a byte a header cannot carry, at offset 3",
+      "ab\rc" -> "X contains a character outside visible ASCII, at offset 2",
+      "ab\nc" -> "X contains a character outside visible ASCII, at offset 2",
+      "\u0000" -> "X contains a character outside visible ASCII, at offset 0",
+      "a\tb" -> "X contains a character outside visible ASCII, at offset 1",
+      "a b" -> "X contains a character outside visible ASCII, at offset 1",
+      "ab\u007f" -> "X contains a character outside visible ASCII, at offset 2",
+      "abcé" -> "X contains a character outside visible ASCII, at offset 3",
       "a" * 16385 -> "X is longer than 16384 bytes",
     )
     refused.foreach: (value, reason) =>
@@ -157,13 +157,13 @@ class CredentialTest extends munit.FunSuite:
       "1\n" -> "the bindings ended before their count",
       "1\nX@h.example PH\n" -> "a binding line is not <binding> <placeholder> <value>",
       "1\nX@h.example PH sec ret\n" -> "a binding line is not <binding> <placeholder> <value>",
-      "1\nX@h.example PH sec\u0001ret\n" -> "X contains a byte a header cannot carry, at offset 3",
-      "1\nX@h.example PH secÿret\n" -> "X contains a byte a header cannot carry, at offset 3",
+      "1\nX@h.example PH sec\u0001ret\n" -> "X contains a character outside visible ASCII, at offset 3",
+      "1\nX@h.example PH secÿret\n" -> "X contains a character outside visible ASCII, at offset 3",
       "1\nX@h.example:Host PH secret\n" ->
-        "Host is read or removed by the proxy; bind the header the service authenticates with",
+        "the proxy reads or removes Host; bind the header the service authenticates with",
       "1\nX@h.example?a&b PH secret\n" -> "'a&b' is not a query parameter name: visible ASCII without &, =, # or +",
       "1\nX@h.example  secret\n" -> "the placeholder of X is empty",
-      "2\nX@h.example A secret\nX@i.example B secret\n" -> "X is bound twice; one name, one host",
+      "2\nX@h.example A secret\nX@i.example B secret\n" -> "X is bound twice; bind each variable to one host",
       "2\nX@h.example A secret\nY@i.example A secret\n" -> "two bindings share a placeholder",
       s"1\nX@h.example PH ${"a" * 16385}\n" -> "X is longer than 16384 bytes",
       s"1\nX@h.example PH ${"a" * (CredentialGrammar.MaxBindingBytes + 2 * CredentialGrammar.MaxValueBytes)}\n" ->

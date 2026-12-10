@@ -113,7 +113,7 @@ object BpfSelfTest:
       s"""set -eu
          |dir="$$HOME/$InstallDir"
          |sess="$$dir/sessions/$Session"
-         |scratch="$$(${printingCommand(machineScratch)})"
+         |${assigningCommand("scratch", machineScratch)}
          |mkdir -p "$$sess"
          |$prepare
          |cg="$$(sed -n 's/^cgroup=\\([^ ]*\\).*/\\1/p' "$$sess/cgroup")"
@@ -178,7 +178,8 @@ object BpfSelfTest:
     // The share's type is read at the scratch's parent, which exists before the scratch does.
     val parent = stateRoot(os).resolve("bpf")
     Files.createDirectories(parent)
-    val backing = SandboxWorkspace.mountPathOf(os, parent).fold(fail(_), identity)
+    val backing = SandboxWorkspace.mountPathOf(os, parent, SandboxWorkspace.MountedPath.StateEntry)
+      .fold(fail(_), identity)
     val probed = run(koAgentFsScriptCommand(podman, os, KoAgentBpf.checksScript(backing))*)
     if !probed.ok then Left(Vector(s"the machine did not answer the BPF backend's checks: ${probed.err.trim}"))
     else
@@ -218,7 +219,8 @@ object BpfSelfTest:
 
   private def runCorpus(podman: String, os: Os, facts: KoAgentBpf.Facts): Int =
     val scratch = scratchDir(stateRoot(os))
-    val machineScratch = SandboxWorkspace.mountPathOf(os, scratch).fold(fail(_), identity)
+    val machineScratch = SandboxWorkspace.mountPathOf(os, scratch, SandboxWorkspace.MountedPath.StateEntry)
+      .fold(fail(_), identity)
     val tree = s"$machineScratch/${BpfCorpus.Tree}"
     val teardown = koAgentFsScriptCommand(podman, os, KoAgentBpf.teardownScript(Session, facts.manager))
     def exercise(parent: Option[String], arguments: String*): Run =

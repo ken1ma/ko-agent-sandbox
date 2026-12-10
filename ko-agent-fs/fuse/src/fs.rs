@@ -1230,8 +1230,10 @@ impl Filesystem for KoAgentFs {
             .is_err()
         {
             eprintln!(
-                "ko-agent-fs: this kernel does not offer AUTO_INVAL_DATA, so cached and mmap'd\n\
-                 pages could lag a host write; refusing to mount rather than serve a stale view"
+                "ko-agent-fs-fuse: this kernel does not offer FUSE AUTO_INVAL_DATA, so cached and\n\
+                 mmap'd pages could lag a host write; refusing to mount rather than serve a stale\n\
+                 view. Update the kernel the daemon runs on, the podman machine's or the Linux\n\
+                 host's, then relaunch."
             );
             return Err(std::io::Error::from_raw_os_error(libc::ENOTSUP));
         }

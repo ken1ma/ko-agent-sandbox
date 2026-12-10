@@ -477,12 +477,13 @@ compare a spelling other than the one hooks run from, or miss a `hooksPath` git 
 
 - a `~`: expanding it needs the host's home directory, which the guard does not have;
 - a backslash: git decodes escapes the scanner does not;
-- an unterminated quote;
+- a quote left open on its line, as a value continued by a trailing backslash leaves it;
 - a section header left open on its line;
-- a bare `path` key, which under `include` or `includeIf` names a file the scanner never opens.
+- a bare `path` key, which under `include` or `includeIf` names a file the scanner never opens. The
+  scanner does not read section names, so a `path` key of any section refuses.
 
-All of these are rare in a *repository-local* config, and the message tells the operator what to
-change.
+All of these are rare in a *repository-local* config. The message names the line and tells the
+operator what to change for each case (`guard.rs`, `Doubt`).
 
 Scope: the repository at the workspace root, plus the bare-root check above. What lies below the
 root is unchecked. `../../fuse/doc/TODO.md` records this, and `SECURITY.md` names it:

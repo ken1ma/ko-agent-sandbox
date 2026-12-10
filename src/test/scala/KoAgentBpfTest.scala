@@ -65,6 +65,27 @@ class KoAgentBpfTest extends munit.FunSuite:
     "WantedBy=multi-user.target",
   ).mkString("", "\n", "\n")
 
+  test("the pseudo filesystem mount fails when either mount fails, whichever comes first"):
+    assume(!System.getProperty("os.name").toLowerCase.contains("win"), "the stubs are /bin/sh scripts")
+    val dir = Files.createTempDirectory("pseudo-mounts").toRealPath()
+    try
+      def stub(name: String, body: String): Unit =
+        Files.writeString(dir.resolve(name), s"#!/bin/sh\n$body\n")
+        dir.resolve(name).toFile.setExecutable(true)
+      stub("sudo", "[ \"$1\" = -n ] && shift\nexec \"$@\"")
+      stub("findmnt", "exit 1")
+      def exitOf(failing: String): Int =
+        stub("mount", s"[ \"$$2\" = $failing ] && { echo \"cannot mount $$2\" >&2; exit 32; }\nexit 0")
+        val builder = ProcessBuilder("/bin/sh", "-c", MountPseudoFilesystems).redirectErrorStream(true)
+        builder.environment().put("PATH", s"$dir:${System.getenv("PATH")}")
+        val process = builder.start()
+        process.getInputStream.readAllBytes()
+        process.waitFor()
+      assertEquals(exitOf("securityfs"), 1)
+      assertEquals(exitOf("bpf"), 1)
+      assertEquals(exitOf("none"), 0)
+    finally FileHelper.deleteRecursively(dir)
+
   test("the retired boot unit is removed while its text is the one written, and kept once changed"):
     assume(!System.getProperty("os.name").toLowerCase.contains("win"), "the stubs are /bin/sh scripts")
     val digest = java.security.MessageDigest.getInstance("SHA-256").digest(retiredUnitText.getBytes("UTF-8"))
@@ -106,7 +127,15 @@ class KoAgentBpfTest extends munit.FunSuite:
     // The build does not require what a launch needs beyond the kernel, the install included.
     assertEquals(buildFailures(capable, Os.Mac), Vector.empty)
     val noLsm = parseFacts("sudo=1\nlsm=lockdown,capability\ncgroup2=cgroup2fs\nmounted=1\nbtf=1")
-    assert(buildFailures(noLsm, Os.Windows).exists(_.contains("wsl --update")), buildFailures(noLsm, Os.Windows))
+    val wsl = Facts(noLsm.values + ("kernel" -> "6.6.87.2-microsoft-standard-WSL2"))
+    assert(buildFailures(wsl, Os.Windows).exists(_.contains("wsl --update")), buildFailures(wsl, Os.Windows))
+    // The Hyper-V provider runs the machine OS's kernel, which WSL's update does not replace.
+    val hyperV = Facts(noLsm.values + ("kernel" -> "6.17.1-300.fc43.x86_64"))
+    assert(buildFailures(hyperV, Os.Windows).forall(!_.contains("wsl --update")), buildFailures(hyperV, Os.Windows))
+    assert(buildFailures(hyperV, Os.Windows).exists(_.contains(MachineOsUpgrade)), buildFailures(hyperV, Os.Windows))
+    // An unread kernel gets both providers' upgrades.
+    assert(buildFailures(noLsm, Os.Windows).exists(text => text.contains("wsl --update") &&
+      text.contains(MachineOsUpgrade)), buildFailures(noLsm, Os.Windows))
     val noBtf = parseFacts("sudo=1\nlsm=bpf\ncgroup2=cgroup2fs\nmounted=1\nbtf=0")
     assert(buildFailures(noBtf, Os.Mac).exists(_.contains("/sys/kernel/btf/vmlinux")), buildFailures(noBtf, Os.Mac))
     val refusal = buildRefusal(buildFailures(noBtf, Os.Mac))
@@ -115,16 +144,26 @@ class KoAgentBpfTest extends munit.FunSuite:
     assert(checksScript("/").contains("btf="), "the probe reports the kernel's BTF")
     // A kernel that passes these checks and still lacks a feature that the program uses fails the
     // backend's own build or install. The build then completes the rest and fails, naming the upgrade.
-    val failed = buildFailedError("build failed: podman build -f ko-agent-fs/bpf/Containerfile ko-agent-fs", Os.Windows)
+    val failed = buildFailedError(
+      "build failed: podman build -f ko-agent-fs/bpf/Containerfile ko-agent-fs", Os.Windows,
+      "6.6.87.2-microsoft-standard-WSL2",
+    )
     assert(failed.startsWith("error: ") && failed.contains("rest of the build is complete"), failed)
     assert(failed.contains("wsl --update"), failed)
     assert(
-      failed.contains("The backend's build failed: podman build -f ko-agent-fs/bpf/Containerfile ko-agent-fs. "),
+      failed.contains("\nThe backend's build failed: podman build -f ko-agent-fs/bpf/Containerfile ko-agent-fs\n"),
       failed,
     )
-    assert(failed.contains("--workspace=...,fuse sessions can."), failed)
+    // An install's multi-line error stands on lines of its own.
+    val installFailed =
+      buildFailedError("install failed:\nreadback: load policy.bpf.o: Invalid argument\n", Os.Mac, "7.2.5")
+    assert(installFailed.contains("\nThe backend's install failed:\nreadback: load policy.bpf.o: Invalid argument\n"),
+      installFailed)
+    assert(failed.contains("a live session starts only with --workspace=fuse, and a read-only session"), failed)
     assert(failed.endsWith(s"run --build $NoBpfOption."), failed)
-    assert(NoBpfNote.contains("--workspace=...,fuse session starts"), NoBpfNote)
+    assert(noBpfNote(Os.Mac).endsWith("a session with --workspace=fuse starts without it."), noBpfNote(Os.Mac))
+    // On Windows, every live FUSE alternative carries the caution about WSL machines under systemd.
+    assert(noBpfNote(Os.Windows).contains("prints systemd, a live FUSE session works in an empty directory"))
 
   test("the probe reads every requirement, and each failure names what to do"):
     val answer =
@@ -150,7 +189,10 @@ class KoAgentBpfTest extends munit.FunSuite:
     def failing(key: String, value: String): Vector[String] =
       requirementFailures(parseFacts(answer.replaceAll(s"(?m)^$key=.*$$", s"$key=$value")), Os.Mac, "bpf-id", "fs-id")
     assert(failing("lsm", "capability,yama").exists(_.contains("podman machine os upgrade --restart")))
-    val windowsFacts = parseFacts(answer.replace("lsm=lockdown,capability,yama,selinux,bpf", "lsm=capability"))
+    val windowsFacts = parseFacts(
+      answer.replace("lsm=lockdown,capability,yama,selinux,bpf", "lsm=capability")
+        .replaceAll("(?m)^kernel=.*$", "kernel=6.6.87.2-microsoft-standard-WSL2"),
+    )
     assertEquals(requirementFailures(windowsFacts, Os.Windows, "bpf-id", "fs-id").count(_.contains("wsl --update")), 1)
     assert(failing("cgroup2", "tmpfs").exists(_.contains("not cgroup v2")))
     assert(failing("user_manager", "none").exists(_.contains("systemd manager")))
@@ -160,12 +202,52 @@ class KoAgentBpfTest extends munit.FunSuite:
     assert(failing("installed_source", "other").exists(_.contains("run --build")))
     assert(failing("binaries", "0").exists(_.contains("run --build")))
     assert(failing("tags_kernel", "7.1.8-300.fc44.aarch64").exists(_.contains("recorded under kernel 7.1.8")))
-    assert(failing("fs_version", "ko-agent-fs 0.1.0 source other").exists(_.contains("ko-agent-fs")))
-    assertEquals(requirementFailures(parseFacts(""), Os.Mac, "bpf-id", "fs-id").size, 9)
+    assert(failing("fs_version", "ko-agent-fs 0.1.0 source other").exists(_.contains("is not this launcher's build")))
+    // Only a version that ran and names another build is another build.
+    def unrunWith(failure: String): Vector[String] =
+      requirementFailures(parseFacts(answer.replaceAll("(?m)^fs_version=.*$", failure)), Os.Mac, "bpf-id", "fs-id")
+    val unrun = unrunWith("fs_version_status=126\nfs_version_failed=sh: ko-agent-fs: Permission denied")
+    assert(
+      unrun.exists(_.startsWith("ko-agent-fs --version exited with status 126 (sh: ko-agent-fs: Permission denied);")),
+      unrun,
+    )
+    assert(!unrun.exists(_.contains("is not this launcher's build")), unrun)
+    // A failure that printed nothing is still a failure.
+    val silent = unrunWith("fs_version_status=1\nfs_version_failed=")
+    assert(silent.exists(_.startsWith("ko-agent-fs --version exited with status 1; run --build")), silent)
+    assert(!silent.exists(_.contains("is not this launcher's build")), silent)
+    val unnamed = failing("fs_version", "ko-agent-fs")
+    assert(unnamed.exists(_.contains("is not this launcher's build (ko-agent-fs); run --build")), unnamed)
+    assertEquals(requirementFailures(parseFacts(""), Os.Mac, "bpf-id", "fs-id").size, 7)
+    // A failed `sudo -n` also fails the mount and the LSM list's read; only the sudo line names the cause.
+    def failingWith(changes: (String, String)*): Vector[String] =
+      val changed = changes.foldLeft(answer): (text, change) =>
+        val (key, value) = change
+        if text.linesIterator.exists(_.startsWith(s"$key=")) then text.replaceAll(s"(?m)^$key=.*$$", s"$key=$value")
+        else s"$text$key=$value\n"
+      requirementFailures(parseFacts(changed), Os.Mac, "bpf-id", "fs-id")
+    assertEquals(failingWith("sudo" -> "0", "mounted" -> "0", "lsm" -> "unknown").size, 1)
+    assert(failingWith("sudo" -> "0", "mounted" -> "0", "lsm" -> "unknown").head.contains("sudo -n true"))
+    // A failed mount shows its error, and leaves an unread LSM list to that line.
+    val unmounted = failingWith("mounted" -> "0", "mount_error" -> "mount: unknown filesystem type 'bpf'", "lsm" ->
+      "unknown")
+    assertEquals(unmounted.size, 1, unmounted)
+    assert(unmounted.head.contains("(mount: unknown filesystem type 'bpf')"), unmounted)
+    assert(failingWith("lsm" -> "unknown").exists(_.contains("could not read /sys/kernel/security/lsm")))
+    // The tags' kernel counts only for an installation from this build, and a tags file without a kernel says so.
+    assert(!failingWith("binaries" -> "0", "tags_kernel" -> "").exists(_.contains("tags")))
+    assert(failingWith("tags_kernel" -> "").exists(_.contains("tags name no kernel")))
+    assert(failingWith("user_manager" -> "none").exists(_.contains("systemd manager does not answer")))
+    assert(failingWith("user_manager" -> "starting").exists(_.contains("launch again once it has started")))
+    assert(failingWith("user_manager" -> "maintenance").exists(_.contains("podman machine stop")))
     // The probe reads the share's type for the backing path, which travels encoded.
     val script = checksScript("/Users/me/My Project")
     assert(!script.contains("My Project") && script.contains("base64 -d"), script)
     assert(script.contains("findmnt -n -o FSTYPE -T"), script)
+    assert(
+      script.contains(HostCommands.oneLineCommand("mount_error=", "\"$mount_error\"")),
+      "a failed mount's error reaches the requirement's line",
+    )
 
   /**
    * The launch script under cgroupfs, run against stubs of the machine's programs. `run` takes the workspace setting,
@@ -192,7 +274,7 @@ class KoAgentBpfTest extends munit.FunSuite:
     Files.writeString(bootId, "boot-1\n")
     Files.writeString(tags, "kernel=k tag=t1\n")
     Files.writeString(installId, "install-1\n")
-    stub(home.resolve(KoAgentFs.KoAgentFsBinary), "case $1 in --version) echo 'ko-agent-fs source fs-id' ;; esac")
+    stub(home.resolve(KoAgentFs.KoAgentFsBinary), "case $1 in --version) echo 'ko-agent-fs 0.1.0 source fs-id' ;; esac")
     stub(install.resolve("controller"), "[ \"$1\" = attach ] && echo 'attach preloaded=0 hooks=8 load_ms=1'; true")
     stub(install.resolve("readback"),
       "[ \"$1\" = verify ] && { [ -n \"$STUB_VERIFY_FAILS\" ] && exit 3; echo 'verify ok=1'; }; true")
@@ -384,6 +466,9 @@ class KoAgentBpfTest extends munit.FunSuite:
     assert(script.contains("cg=/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/ko-agent-bpf-s2"))
 
   test("the launch script's output parses to the cgroup, the identities, the resolved rules and the costs"):
+    val deniedError = java.util.Base64.getEncoder.encodeToString(
+      "stat: cannot statx '/Users/me/locked/p': Permission denied".getBytes,
+    )
     val attachRest = "preloaded=1 hooks=8 rule_count=56 aliases=0 roots=5 fs_type=virtiofs vol_fs_type=xfs flags=0 " +
       "no_root=0 runtime_mnt_ns=1 load_ms=0.9 fill_ms=0.1 attach_ms=8.5 total_ms=9.5"
     val output =
@@ -404,6 +489,7 @@ class KoAgentBpfTest extends munit.FunSuite:
          |step=done at_ms=61480
          |ident 36:1234 ${java.util.Base64.getEncoder.encodeToString("/Users/me/My Project".getBytes)}
          |ident gone ${java.util.Base64.getEncoder.encodeToString("/Users/me/gone".getBytes)}
+         |ident unread:$deniedError ${java.util.Base64.getEncoder.encodeToString("/Users/me/locked/p".getBytes)}
          |${FileRules.ResolvedMarker}
          |read-only .vscode
          |read-only-path /Users/me/project/.husky/_
@@ -412,7 +498,19 @@ class KoAgentBpfTest extends munit.FunSuite:
     assertEquals(launched.cgroup, "/sys/fs/cgroup/user.slice/x/ko-agent-bpf-s1.slice")
     assertEquals(launched.cgroupId, "4711")
     assertEquals(launched.parent, "ko-agent-bpf-s1.slice")
-    assertEquals(launched.identities, Map("/Users/me/My Project" -> "36:1234", "/Users/me/gone" -> "gone"))
+    assertEquals(
+      launched.identities,
+      Map(
+        "/Users/me/My Project" -> "36:1234",
+        "/Users/me/gone" -> "gone",
+        "/Users/me/locked/p" -> s"unread:$deniedError",
+      ),
+    )
+    // An entry stat could not inspect keeps stat's error.
+    assertEquals(
+      launched.identities.values.flatMap(identityError).toVector,
+      Vector("stat: cannot statx '/Users/me/locked/p': Permission denied"),
+    )
     assertEquals(launched.resolved.readOnlyPaths, Vector("/Users/me/project/.husky/_"))
     assert(launched.preloaded)
     assertEquals(
@@ -433,6 +531,99 @@ class KoAgentBpfTest extends munit.FunSuite:
     assertEquals(stepMillis("step=checks\nstep=records"), Vector.empty, "a marker without a time adds no step time")
     assert(parseLaunched("step=checks").isLeft)
 
+  test("a failed launch script's error shows the step, the refusal and its meaning, then the FUSE backend's option"):
+    val live = settings("live,bpf,unix-socket")
+    val fuse = "To start this session under the FUSE backend instead, launch with " +
+      "--workspace=live,fuse,no-unix-socket in place of any --workspace on the command line, or put that option in " +
+      "the options file when the command line states no backend or socket setting."
+    // A controller's refusal goes to stdout, with spaces in its values.
+    val attach =
+      """step=checks at_ms=1
+        |step=attach at_ms=2
+        |refused reason=mount-under-bind-source bind_source=/Users/me/My App mounts=1 first=/Users/me/My App/vendor
+        |""".stripMargin
+    assertEquals(
+      launchFailure(live, Os.Mac, attach, ""),
+      """error: the BPF backend's launch failed at its attach step; nothing is bound writable
+        |refused reason=mount-under-bind-source bind_source=/Users/me/My App mounts=1 first=/Users/me/My App/vendor
+        |The machine shows a mount inside the workspace, at the path that first= names above, which the BPF """
+        .stripMargin + "backend does not judge. Find it with `findmnt` in a shell that `podman machine ssh` opens, " +
+        "unmount it where it was made, in the machine or on the host, then launch again.\n" + fuse,
+    )
+    // The controller escapes a path's control bytes and backslashes (vprint_escaped), so a newline cannot split the
+    // report or fake a step marker. The launcher decodes the path, then spells its control characters out again.
+    val escaped = "step=attach at_ms=2\nrefused reason=mount-under-bind-source bind_source=/w mounts=1 " +
+      "first=/w/a\\x0astep=proof b\\x5cc\\x1b[2J\n"
+    val shownFailure = launchFailure(live, Os.Mac, escaped, "ko-agent-fs: a\u001bb\n")
+    assert(shownFailure.startsWith("error: the BPF backend's launch failed at its attach step;"), shownFailure)
+    assert(!shownFailure.contains('\u001b') && !shownFailure.contains("a\nstep"), shownFailure)
+    assert(shownFailure.contains("\nrefused reason=mount-under-bind-source bind_source=/w mounts=1 " +
+      "first=/w/a\\nstep=proof b\\c\\x1b[2J\n"), shownFailure)
+    assertEquals(decodedReport("a\\x0ab\\x5c\\x7f"), "a\nb\\\u007f")
+    // A path may hold a field's delimiter, so a meaning names the field rather than a value cut at the delimiter.
+    val guarded = "refused reason=guarded-path path=/w/a error=b/.git error=Too many levels of symbolic links"
+    assert(
+      reportMeaning(guarded, Os.Mac).exists(text =>
+        text.startsWith("The BPF backend could not open the path that path= names above") && !text.contains("/w/a"),
+      ),
+      reportMeaning(guarded, Os.Mac),
+    )
+    val fixture =
+      "refused reason=fixture-fs-type fixture=/mnt/c/a type=ext4 workspace_type=b type=9p workspace_type=virtiofs"
+    assert(reportMeaning(fixture, Os.Windows).exists(text =>
+      text.contains("on the filesystem type that type= names above") && text.contains("(LOCALAPPDATA)") &&
+        Seq("ext4", "9p", "virtiofs").forall(!text.contains(_)),
+    ), reportMeaning(fixture, Os.Windows))
+    assert(reportMeaning("verify ok=0 reason=tags-kernel tags recorded on a, running b", Os.Mac).exists(
+      _.endsWith("run --build."),
+    ))
+    assert(reportMeaning("verify ok=0 reason=map-contents map=roots count=3 expected=4", Os.Mac).exists(
+      _.contains("launch again"),
+    ))
+    assert(reportMeaning("verify ok=0 reason=hook-set attached=7 expected=8", Os.Mac).exists(_.contains("Run --build")))
+    assertEquals(reportMeaning("fixture op=open path=x expect=EPERM got=0 verdict=mismatch", Os.Mac), None)
+    // The proof's lines and the script's error stand on lines of their own.
+    val proof = "step=proof at_ms=3\nfixture op=open path=x expect=EPERM got=0 verdict=mismatch\n" +
+      "fixture ops=68 mismatches=1 share_answered=0 ms=1.0\n"
+    assertEquals(
+      launchFailure(settings("live,bpf"), Os.Mac, proof, "the proof fixture found a mismatch or did not run\n"),
+      Vector(
+        "error: the BPF backend's launch failed at its proof step; nothing is bound writable",
+        "fixture op=open path=x expect=EPERM got=0 verdict=mismatch",
+        "fixture ops=68 mismatches=1 share_answered=0 ms=1.0",
+        "the proof fixture found a mismatch or did not run",
+        "To start this session under the FUSE backend instead, launch with --workspace=live,fuse,no-unix-socket in " +
+          "place of any --workspace on the command line, or put that option in the options file when the command " +
+          "line states no backend or socket setting.",
+      ).mkString("\n"),
+    )
+    // The FUSE backend runs the same guard and needs the same ko-agent-fs, so neither failure names it.
+    val refusedTree = launchFailure(
+      live, Os.Mac, "step=records at_ms=2\n", "ko-agent-fs: refusing to serve \"/w\"\nthe reason\nthe remedy\n",
+    )
+    assert(refusedTree.endsWith("the reason\nthe remedy"), refusedTree)
+    val stale = launchFailure(live, Os.Mac, "step=checks at_ms=1\n", StaleKoAgentFs)
+    assert(stale.endsWith(s"step; nothing is bound writable\n$StaleKoAgentFs"), stale)
+    // A ko-agent-fs --version that failed says nothing of the build: its error stands, then the line naming --build,
+    // and no FUSE option, which needs the same ko-agent-fs.
+    val unrun = HostCommands.versionUnrun("ko-agent-fs")
+    val notRun = launchFailure(live, Os.Mac, "step=checks at_ms=1\n", s"sh: ko-agent-fs: not found\n$unrun\n")
+    assert(notRun.endsWith(s"sh: ko-agent-fs: not found\n$unrun"), notRun)
+    // On Windows, the FUSE option carries the caution about a WSL machine under systemd.
+    val onWindows = launchFailure(settings("live,bpf"), Os.Windows, proof, "the proof fixture found a mismatch\n")
+    assert(onWindows.endsWith("there, fix what keeps the BPF backend from the session."), onWindows)
+    assert(onWindows.contains("`podman machine ssh cat /proc/1/comm` prints systemd"), onWindows)
+    assert(!launchFailure(settings("live,bpf"), Os.Mac, proof, "x\n").contains("/proc/1/comm"))
+    // A path in another program's error can hold either line; the failure keeps the FUSE remedy.
+    val fuseRemedy = "To start this session under the FUSE backend instead"
+    val forged = Vector(
+      "step=attach at_ms=3\n" -> "controller: realpath /w/a\nko-agent-fs: refusing to serve \"/w\"\n: No such file",
+      "step=attach at_ms=3\n" -> s"controller: realpath /w/a\n$StaleKoAgentFs\n: No such file",
+      "step=records at_ms=2\n" -> "ko-agent-fs: cannot read /w/a\nko-agent-fs: refusing to serve \"/w\"\n",
+    )
+    for (output, err) <- forged do
+      assert(launchFailure(live, Os.Mac, output, err).contains(fuseRemedy), err)
+
   test("the container starts only from a cgroup below the attach cgroup, in the shape each manager gives"):
     val slice = "/sys/fs/cgroup/user.slice/user-501.slice/user@501.service/ko.slice/ko-agent.slice/" +
       "ko-agent-bpf.slice/ko-agent-bpf-s1.slice"
@@ -451,7 +642,10 @@ class KoAgentBpfTest extends munit.FunSuite:
     Vector(sibling, directory.stripPrefix("/sys/fs/cgroup"), "/user.slice/user-1000.slice").foreach: line =>
       assert(placementVerdict(directory, s"status=initialized pid=1 cgroup=$line").isLeft, line)
     assert(placementVerdict(directory, "status=initialized pid=0 cgroup= waited_ms=0").isLeft)
-    assert(placementVerdict(directory, "status=timeout waited_ms=60000").isLeft)
+    assertEquals(
+      placementVerdict(directory, "status=timeout waited_ms=60000"),
+      Left(s"the machine's watcher did not see the container initialized in $PlacementPolls inspections"),
+    )
     assert(placementVerdict(directory, "").isLeft)
     // The launcher's own init decides first: a failed init ends the launch whatever a report says,
     // and the launcher does not await the report.
@@ -518,7 +712,7 @@ class KoAgentBpfTest extends munit.FunSuite:
     val reread: String => Option[String] =
       Map("/Users/me/app" -> "36:1", "/Users/me/main/.git" -> "36:2", "/Users/me/main" -> "36:9").get
     def refusal(mine: String, volume: String, mounts: Vector[RawMount], live: LiveSession*) =
-      refusalBeside(settings(mine), volume, mounts, live.toVector, reread)
+      refusalBeside(Os.Mac, settings(mine), "none", volume, mounts, live.toVector, reread)
     // With the same settings, the launch refuses nothing, whichever session launched first.
     assertEquals(refusal("live,bpf", "vol-app", Vector(tree), bpfLive), None)
     assertEquals(refusal("live,fuse", "vol-app", Vector(tree), fuseLive), None)
@@ -543,15 +737,47 @@ class KoAgentBpfTest extends munit.FunSuite:
     // setting, and what that session shares is unknown. A launch beside such a session is refused under
     // any other backend or setting; a FUSE backend launch beside the session is no concern.
     assert(refusal("live,bpf", "vol-app", Vector(tree), unlabelled).exists(_.contains("earlier launcher")))
+    // On Windows, the live FUSE alternative beside such a session carries the caution, with ending the session as the
+    // other step; a read-only FUSE session binds the workspace directly and carries none.
+    val besideOnWindows =
+      refusalBeside(Os.Windows, settings("live,bpf"), "none", "vol-app", Vector(tree), Vector(unlabelled), reread)
+    assert(besideOnWindows.exists(_.endsWith("there, end that session instead.")), besideOnWindows)
+    assert(!fuseRemedy(settings("read-only,bpf"), Os.Windows).contains("/proc/1/comm"))
+    assert(fuseRemedy(settings("live,bpf"), Os.Windows).contains("`podman machine ssh uname -r` contains WSL"))
+    // Each refusal names the option that launches beside the session.
+    assert(
+      refusal("live,bpf,unix-socket", "vol-app", Vector(tree), unlabelled)
+        .exists(_.endsWith("or launch with --workspace=live,fuse,no-unix-socket.")),
+    )
+    assert(refusal("read-only,fuse", "vol-app", Vector(tree), socketLive)
+      .exists(_.endsWith("or launch with --workspace=read-only,bpf,unix-socket.")))
     assert(refusal("read-only,bpf,unix-socket", "vol-other", Vector.empty, unlabelled).isDefined)
+    // The BPF backend serves only --nesting=none, so a FUSE launch under another mode is told to change it too.
+    assert(refusalBeside(Os.Mac, settings("live,fuse"), "same-uid", "vol-app", Vector(tree), Vector(bpfLive), reread)
+      .exists(_.endsWith("or launch with --workspace=live,bpf,no-unix-socket --nesting=none.")))
     assertEquals(refusal("live,fuse", "vol-app", Vector(tree), unlabelled), None)
     assertEquals(refusal("read-only,fuse", "vol-app", Vector(tree), unlabelled), None)
     // A recorded path that no longer names its identity, because of a host rename in between.
     val renamed: String => Option[String] = path => if path == "/Users/me/app" then Some("36:77") else reread(path)
     val elsewhere = Vector(RawMount("/Users/me/x", "36:4"))
-    assert(refusalBeside(settings("live,bpf"), "vol-other", elsewhere, Vector(fuseLive), renamed)
+    assert(refusalBeside(Os.Mac, settings("live,bpf"), "none", "vol-other", elsewhere, Vector(fuseLive), renamed)
       .exists(_.contains("no longer names")))
-    assertEquals(refusalBeside(settings("live,fuse"), "vol-other", elsewhere, Vector(fuseLive), renamed), None)
+    assertEquals(
+      refusalBeside(Os.Mac, settings("live,fuse"), "none", "vol-other", elsewhere, Vector(fuseLive), renamed),
+      None,
+    )
+    // A recorded path the machine could not inspect shows no rename, so the refusal gives stat's error.
+    val denied = "stat: cannot statx '/Users/me/app': Permission denied"
+    val unread: String => Option[String] = path =>
+      if path == "/Users/me/app" then Some("unread:" + java.util.Base64.getEncoder.encodeToString(denied.getBytes))
+      else reread(path)
+    val blocked = refusalBeside(Os.Mac, settings("live,bpf"), "none", "vol-other", elsewhere, Vector(fuseLive), unread)
+    assert(blocked.exists(_.startsWith("error: the machine could not inspect /Users/me/app, which ")), blocked)
+    assert(blocked.exists(reason => reason.contains(s"\n$denied\n") && !reason.contains("no longer names")), blocked)
+    assertEquals(
+      refusalBeside(Os.Mac, settings("live,fuse"), "none", "vol-other", elsewhere, Vector(fuseLive), unread),
+      None,
+    )
 
   test("the BPF backend needs a podman machine and --nesting=none, and its refusal names the FUSE backend"):
     assertEquals(placementRefusal(settings("live,bpf"), Os.Mac, "none"), None)
@@ -563,10 +789,13 @@ class KoAgentBpfTest extends munit.FunSuite:
     val readOnly = placementRefusal(settings("read-only,bpf,unix-socket"), Os.Windows, "same-uid")
     assert(readOnly.exists(_.contains("needs --nesting=none")), readOnly)
     // A unix-socket would hold over a bare fuse and refuse again, so the remedy turns it off.
-    assert(readOnly.exists(_.contains("--workspace=read-only,fuse,no-unix-socket,")), readOnly)
+    assert(readOnly.exists(_.contains("--workspace=read-only,fuse,no-unix-socket in place of")), readOnly)
     val linux = placementRefusal(settings("live"), Os.Linux, "none")
-    assert(linux.exists(_.contains("macOS and Windows alone")) && linux.exists(_.contains("--workspace=live,fuse,")),
-      linux)
+    assert(
+      linux.exists(_.contains("runs only on the podman machines of macOS and Windows")) &&
+        linux.exists(_.contains("--workspace=live,fuse,no-unix-socket in place of")),
+      linux,
+    )
     // Native Linux is refused first, whatever the nesting mode.
     assertEquals(placementRefusal(settings("live"), Os.Linux, "same-uid"), linux)
 

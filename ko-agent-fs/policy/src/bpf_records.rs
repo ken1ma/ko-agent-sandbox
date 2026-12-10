@@ -22,7 +22,7 @@
 //! refuses the file before it reads a record.
 
 use crate::guard::{GuardedKind, GuardedPath};
-use crate::policy::{FileRules, RuleContext, RuleWord};
+use crate::policy::{FileRules, RuleContext, RuleLine, RuleWord};
 
 /// Rule lines the policy holds; the rules map's size.
 pub const RULE_LINES: usize = 128;
@@ -116,21 +116,39 @@ pub fn layout() -> u32 {
 pub fn compile(rules: &FileRules, guarded: &[GuardedPath]) -> Result<Records, String> {
     let lines = rules.lines();
     if lines.len() > RULE_LINES {
+        // The guard's lines are the anchored ones, after the launcher's.
+        let added = lines.iter().filter(|line| line.anchored).count();
+        // The rule file may hold too few lines to make room for the guard's, which no edit of it
+        // removes; the FUSE backend keeps its rules in memory, without this bound.
+        let fuse = if added == 0 {
+            ""
+        } else {
+            " If the rule file holds too few lines to make room, start the session under the FUSE \
+             backend, which has no such bound."
+        };
         return Err(format!(
-            "the resolved file rules hold {} lines and the BPF backend holds at most \
-             {RULE_LINES}. Remove lines from .ko-agent-sandbox/file/rule, or hook directories and \
-             symlinks the workspace policy records as paths.",
+            "the resolved file rules hold {} lines, and the BPF backend holds at most {RULE_LINES}. \
+             {} lines come from the launcher's defaults and .ko-agent-sandbox/file/rule, and the \
+             workspace policy added {added} for hook directories and symlinks. Remove lines from \
+             .ko-agent-sandbox/file/rule on the host, then relaunch.{fuse}",
             lines.len(),
+            lines.len() - added,
         ));
     }
     let mut alias_of_line = vec![0u8; lines.len()];
     let mut aliases = Vec::new();
     for (line, context) in rules.aliases() {
         if aliases.len() >= ALIASES {
+            let ends: Vec<String> = rules
+                .aliases()
+                .iter()
+                .map(|(line, _)| spelled(&lines[*line as usize]))
+                .collect();
             return Err(format!(
-                "the file rules reach more than {ALIASES} symlinks whose ends the workspace policy \
-                 records as aliases, and the BPF backend holds at most {ALIASES}. Replace some of \
-                 the symlinks the rule lines name with directories.",
+                "the file rules reach more than {ALIASES} symlinks into the workspace, and the BPF \
+                 backend holds at most {ALIASES}. They lead to {}. Replace some of these symlinks \
+                 with the files or directories they name, on the host, then relaunch.",
+                ends.join(", "),
             ));
         }
         aliases.push(alias_record(context, lines.len())?);
@@ -138,29 +156,29 @@ pub fn compile(rules: &FileRules, guarded: &[GuardedPath]) -> Result<Records, St
     }
     let mut records = Vec::with_capacity(lines.len());
     for (index, line) in lines.iter().enumerate() {
-        let spelled = || {
-            line.components
-                .iter()
-                .map(|component| String::from_utf8_lossy(component).into_owned())
-                .collect::<Vec<_>>()
-                .join("/")
-        };
         if line.components.is_empty() || line.components.len() > RULE_COMPS {
             return Err(format!(
                 "the file rule line {:?} has {} components and the BPF backend holds at most \
-                 {RULE_COMPS}. Name a shorter path.",
-                spelled(),
+                 {RULE_COMPS}. {}",
+                spelled(line),
                 line.components.len(),
+                shorten(
+                    line,
+                    "rewrite it with fewer components",
+                    "nearer the workspace root",
+                ),
             ));
         }
         for component in &line.components {
             if component.is_empty() || component.len() >= COMP_BYTES || component.contains(&0) {
                 return Err(format!(
-                    "the file rule line {:?} has a component of {} bytes and the BPF backend holds \
-                     at most {}. Rename it on the host, then relaunch.",
-                    spelled(),
+                    "the file rule line {:?} has the component {:?} of {} bytes and the BPF backend \
+                     holds at most {}. {}",
+                    spelled(line),
+                    String::from_utf8_lossy(component),
                     component.len(),
                     COMP_BYTES - 1,
+                    shorten(line, "rewrite it with shorter names", "with shorter names",),
                 ));
             }
         }
@@ -177,9 +195,12 @@ pub fn compile(rules: &FileRules, guarded: &[GuardedPath]) -> Result<Records, St
     }
     if guarded.len() > GUARDED_PATHS {
         return Err(format!(
-            "the workspace holds {} guarded objects, gitdirs under .git/modules among them, and \
-             the BPF backend records at most {GUARDED_PATHS}. Deinitialize submodules you do not \
-             work on.",
+            "the workspace holds {} guarded objects, and the BPF backend records at most \
+             {GUARDED_PATHS}. They are the root, its .git and .ko-agent-sandbox entries, and each \
+             submodule's gitdir under .git/modules with its worktree's .git file; the FUSE backend \
+             has no such bound. On the host, run `git submodule deinit` on submodules you do not \
+             work on, which removes their worktrees' .git files, or launch from a checkout with \
+             fewer initialized submodules, then relaunch.",
             guarded.len(),
         ));
     }
@@ -189,7 +210,8 @@ pub fn compile(rules: &FileRules, guarded: &[GuardedPath]) -> Result<Records, St
             if object.path.len() >= PATH_BYTES || object.path.contains(&0) {
                 return Err(format!(
                     "the guarded object {:?} has a path of {} bytes and the BPF backend records at \
-                     most {}. Move it nearer the workspace root.",
+                     most {}. On the host, give the submodule it belongs to a shorter path or name, \
+                     then relaunch.",
                     String::from_utf8_lossy(&object.path),
                     object.path.len(),
                     PATH_BYTES - 1,
@@ -211,6 +233,33 @@ pub fn compile(rules: &FileRules, guarded: &[GuardedPath]) -> Result<Records, St
         aliases,
         guarded,
     })
+}
+
+/// A rule line's components joined with `/`, as a refusal names the line.
+fn spelled(line: &RuleLine) -> String {
+    line.components
+        .iter()
+        .map(|component| String::from_utf8_lossy(component).into_owned())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// What shortens `line`. The guard adds the anchored lines for the paths that a hook setting or a
+/// symlink names, whether or not they exist, so the user points the reference elsewhere; the
+/// launcher's lines come from its defaults and the workspace's rule file, where the user edits them.
+fn shorten(line: &RuleLine, in_rule_file: &str, shorter_path: &str) -> String {
+    if line.anchored {
+        format!(
+            "The workspace policy added this line for a path that a hook setting or a symlink \
+             names. Point that setting or symlink at a path {shorter_path}, and move what it names \
+             there if it exists, on the host, then relaunch."
+        )
+    } else {
+        format!(
+            "Remove the line from .ko-agent-sandbox/file/rule, or {in_rule_file}, on the host, then \
+             relaunch."
+        )
+    }
 }
 
 fn alias_record(context: &RuleContext, line_count: usize) -> Result<AliasContextRecord, String> {
@@ -607,19 +656,62 @@ mod tests {
         let lines: Vec<RuleLine> = (0..=RULE_LINES)
             .map(|i| floating(RuleWord::ReadOnly, &format!("f{i}")))
             .collect();
+        let mut errors = Vec::new();
         let err = compile(&FileRules::new(lines), &[]).unwrap_err();
         assert!(
-            err.contains("129 lines") && err.contains("Remove lines"),
+            err.contains("129 lines")
+                && err.contains("129 lines come from")
+                && err.contains("Remove lines")
+                && !err.contains("FUSE"),
+            "{err}"
+        );
+        errors.push(err);
+        // Lines the guard added, which no edit of the rule file removes, add the FUSE backend.
+        let guarded: Vec<RuleLine> = (0..=RULE_LINES)
+            .map(|i| anchored(RuleWord::ReadOnly, &format!("h{i}")))
+            .collect();
+        let err = compile(&FileRules::new(guarded), &[]).unwrap_err();
+        assert!(
+            err.contains("added 129 for hook directories") && err.contains("FUSE backend"),
             "{err}"
         );
 
+        // A line the launcher passed is edited in the rule file; a line the guard added names a
+        // path on disk, which the user moves or renames instead.
         let rules = FileRules::new(vec![floating(RuleWord::ReadOnly, "a/b/c/d/e/f/g/h")]);
         let err = compile(&rules, &[]).unwrap_err();
         assert!(err.contains("8 components"), "{err}");
+        assert!(
+            err.contains("Remove the line from .ko-agent-sandbox/file/rule"),
+            "{err}"
+        );
+        errors.push(err);
+        let rules = FileRules::new(vec![anchored(RuleWord::ReadOnly, "a/b/c/d/e/f/g/h")]);
+        let err = compile(&rules, &[]).unwrap_err();
+        assert!(
+            err.contains("8 components")
+                && err
+                    .contains("Point that setting or symlink at a path nearer the workspace root"),
+            "{err}"
+        );
+        assert!(!err.contains(".ko-agent-sandbox/file/rule"), "{err}");
+        errors.push(err);
 
         let rules = FileRules::new(vec![floating(RuleWord::ReadOnly, &"x".repeat(COMP_BYTES))]);
         let err = compile(&rules, &[]).unwrap_err();
         assert!(err.contains("64 bytes"), "{err}");
+        assert!(err.contains("rewrite it with shorter names"), "{err}");
+        errors.push(err);
+        let rules = FileRules::new(vec![anchored(
+            RuleWord::Immovable,
+            &format!("tools/{}", "x".repeat(COMP_BYTES)),
+        )]);
+        let err = compile(&rules, &[]).unwrap_err();
+        assert!(
+            err.contains("64 bytes") && err.contains("at a path with shorter names"),
+            "{err}"
+        );
+        errors.push(err);
 
         let mut rules = FileRules::new(vec![floating(RuleWord::ReadOnly, ".claude/settings.json")]);
         let claude = rule_context_of_path(&rules, &[b".claude"]).unwrap();
@@ -628,6 +720,11 @@ mod tests {
         }
         let err = compile(&rules, &[]).unwrap_err();
         assert!(err.contains("more than 16 symlinks"), "{err}");
+        assert!(
+            err.contains("They lead to end0, end1,") && err.contains(", end16."),
+            "{err}"
+        );
+        errors.push(err);
 
         let guarded: Vec<GuardedPath> = (0..=GUARDED_PATHS)
             .map(|i| GuardedPath {
@@ -637,6 +734,12 @@ mod tests {
             .collect();
         let err = compile(&FileRules::default(), &guarded).unwrap_err();
         assert!(err.contains("63 guarded objects"), "{err}");
+        // Deleting a submodule's gitdir could lose hooks and config kept only there.
+        assert!(
+            err.contains("FUSE backend") && !err.contains("remove their gitdirs"),
+            "{err}"
+        );
+        errors.push(err);
 
         let long = vec![GuardedPath {
             kind: GuardedKind::GitEntry,
@@ -644,6 +747,11 @@ mod tests {
         }];
         let err = compile(&FileRules::default(), &long).unwrap_err();
         assert!(err.contains("4096 bytes"), "{err}");
+        errors.push(err);
+
+        for err in errors {
+            assert!(err.ends_with(", then relaunch."), "{err}");
+        }
     }
 
     #[test]

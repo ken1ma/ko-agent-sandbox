@@ -56,7 +56,7 @@ object RulesetHelper:
     // A WebSocket handshake at the line's path, and the stream after a checked 101 (relayInspected). `websocket` is
     // the only value: cleartext HTTP/2 would turn the one request into requests that the proxy does not read.
     val WebSocket = "upgrade=websocket"
-    val Forms = "read, git-fetch, method=M,..., upgrade=websocket, tunnel"
+    val Forms = "read, git-fetch, method=<method>,..., upgrade=websocket, tunnel"
 
     def isInspected(grants: Set[String]): Boolean = grants.exists(_ != Tunnel)
 
@@ -153,9 +153,9 @@ object RulesetHelper:
   // ---------------------------------------------------------------------------
 
   private val GrammarForms =
-    "deny defaults; allow https://HOST/PATH GRANT...; allow https://HOST/ tunnel; " +
-      "allow preset NAME; deny https://HOST/ [GRANT...]; deny https://**.DOMAIN/ [GRANT...]; " +
-      "deny preset NAME"
+    "deny defaults; allow https://<host>/<path> <grant>...; allow https://<host>/ tunnel; " +
+      "allow preset <name>; deny https://<host>/ [<grant>...]; deny https://**.<domain>/ [<grant>...]; " +
+      "deny preset <name>"
 
   /**
    * A file's lines as rules, in order.
@@ -210,31 +210,30 @@ object RulesetHelper:
       case "allow" +: url +: words if url.startsWith("https://") =>
         val (authority, path) = splitUrl(refuse, url)
         if authority.startsWith("**.") then refuse("names a pattern; an allow names an exact host")
-        val host = ruleHost(file, authority)
+        val host = ruleHost(refuse, authority)
         val grants = parseGrants(refuse, words)
         if grants.isEmpty then refuse(s"names no grant; an allow line says what it grants: ${Grant.Forms}")
         if grants(Grant.Tunnel) && grants.size > 1 then
-          refuse("puts tunnel beside another word; a tunnel has no path and no method to grant, so the word is " +
-            "alone on its line")
+          refuse("puts tunnel beside another word; a tunnel has no path and no method to grant, so tunnel is " +
+            "the only word after its URL")
         if grants(Grant.Tunnel) && path != RulePath.Root then refuse("gives a tunnel a path; a tunnel's URL ends at /")
         Rule.Allow(host, path, grants)
       case "deny" +: url +: words if url.startsWith("https://") =>
         val (authority, path) = splitUrl(refuse, url)
         if path != RulePath.Root then
-          refuse("denies a path; a deny names a host or a subtree whole, and its URL ends at / (SECURITY.md, " +
-            "\"Adding hosts, not patterns\")")
+          refuse("denies a path; a deny names a host or a subtree whole, and its URL ends at /")
         val pattern =
-          if authority.startsWith("**.") then HostPattern.Subtree(ruleHost(file, authority.drop(3)))
-          else HostPattern.Exact(ruleHost(file, authority))
+          if authority.startsWith("**.") then HostPattern.Subtree(ruleHost(refuse, authority.drop(3)))
+          else HostPattern.Exact(ruleHost(refuse, authority))
         Rule.Deny(pattern, parseGrants(refuse, words))
-      case _ => refuse(s"is no line of the rule grammar: $GrammarForms")
+      case _ => refuse(s"is not a line of the rule grammar: $GrammarForms")
 
   /** The URL's host part and path, with the scheme literal `https://` already seen. The refusals name what a rule
     * cannot name (a port, userinfo, a query) and a path outside canonical form (RulePath.literalPathProblem). */
   private def splitUrl(refuse: String => Nothing, url: String): (String, String) =
     val rest = url.drop("https://".length)
     val slash = rest.indexOf('/')
-    if slash < 0 then refuse("has no / after its host; a path begins at /, the root being https://HOST/")
+    if slash < 0 then refuse("has no / after its host; a path begins at /, the root being https://<host>/")
     val authority = rest.take(slash)
     val path = rest.drop(slash)
     if authority.isEmpty then refuse("names no host")
@@ -242,7 +241,8 @@ object RulesetHelper:
       if authority.contains(ch) then refuse(s"carries $what in its host; a rule names an exact hostname on port 443")
     if path.contains('?') then refuse("has a query; a rule names a path, never a query")
     RulePath.literalPathProblem(path).foreach: problem =>
-      refuse(s"has $problem in its path; a path is written in canonical form, as doc/egress-proxy.md gives it")
+      refuse(s"has $problem in its path; a path is written in canonical form, as " +
+        s"${RepositoryDocument.at("doc/egress-proxy.md")} gives it")
     (authority, path)
 
   private def parseGrants(refuse: String => Nothing, words: Vector[String]): Set[String] =
@@ -259,7 +259,7 @@ object RulesetHelper:
               refuse(s"names the method '$method'; the methods are ${Grant.Methods.mkString(", ")}")
           methods.diff(methods.distinct).headOption.foreach(twice => refuse(s"names $twice twice"))
           methods
-        case _ => refuse(s"has the word '$word', which is no grant; the grants are ${Grant.Forms}")
+        case _ => refuse(s"has the word '$word', which is not a grant; the grants are ${Grant.Forms}")
       named.find(grants).foreach(twice => refuse(s"names $twice twice"))
       grants ++ named
 
@@ -271,14 +271,11 @@ object RulesetHelper:
       )
     name
 
-  private def ruleHost(file: String, spelled: String): String =
+  private def ruleHost(refuse: String => Nothing, spelled: String): String =
     val host =
       try normalizeHost(spelled)
-      catch
-        case ex: BadRequest =>
-          throw IllegalArgumentException(s"$file contains an invalid hostname '$spelled': ${ex.getMessage}")
-    if isIpLiteral(host) then
-      throw IllegalArgumentException(s"$file contains an IP literal '$spelled'; only hostnames are allowed")
+      catch case ex: BadRequest => refuse(s"names '$spelled', which is not a hostname: ${ex.getMessage}")
+    if isIpLiteral(host) then refuse(s"names the IP literal '$spelled'; a rule names a hostname")
     host
 
   // ---------------------------------------------------------------------------
@@ -629,8 +626,8 @@ object RulesetHelper:
         case Rule.Allow(host, _, grants)
             if grants(Grant.Tunnel) && !clearsDefaults && DefaultHosts.get(host).exists(_ != Treatment.Tunnel) =>
           throw IllegalArgumentException(
-            s"${line.spelled} makes $host an opaque tunnel, which the defaults inspect; a tunnel there takes " +
-              "deny defaults as the first line and the whole ruleset after it",
+            s"${line.spelled} makes $host an opaque tunnel, which the defaults inspect; to tunnel it, start the " +
+              "rule file with deny defaults and list every host the workspace needs after it",
           )
         case _ => ()
 

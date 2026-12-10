@@ -39,9 +39,12 @@ class AwsCredentialTest extends munit.FunSuite:
     assertEquals(parseCommandLine(List("--env-aws-cred=", "claude")).map(_.awsCredential), Right(None))
     assert(parseCommandLine(List("--env-aws-cred", "--env-aws-cred=team")).swap.exists(_.contains("twice")))
     // The option owns the names it forwards: a second route for one of those names is refused, not raced.
-    assert(
-      parseCommandLine(List("--env-aws-cred", "--env=AWS_SESSION_TOKEN")).swap
-        .exists(_.contains("--env=AWS_SESSION_TOKEN and --env-aws-cred")),
+    assertEquals(
+      parseCommandLine(List("--env-aws-cred", "--env=AWS_SESSION_TOKEN")),
+      Left(
+        "error: --env=AWS_SESSION_TOKEN and --env-aws-cred; --env-aws-cred forwards AWS_SESSION_TOKEN itself, so " +
+          "remove --env=AWS_SESSION_TOKEN",
+      ),
     )
     assert(
       parseCommandLine(List("--egress-cred=AWS_ACCESS_KEY_ID@a.example", "--env-aws-cred=team")).swap
@@ -116,12 +119,13 @@ class AwsCredentialTest extends munit.FunSuite:
     val expired = refusal(Request(Some("team")), Map.empty, _ => Some(aws), host(255, "", "Error loading SSO Token"))
     assert(expired.contains("Error loading SSO Token"), expired)
     assert(expired.contains("aws sso login --profile team"), expired)
-    // A static key has no expiration line. A static key is not a login's credential, and this option never forwards it.
+    // A static key has no expiration line, nor does a session token in the shared-credentials file. The option
+    // forwards only credentials that state their expiration.
     val static = refusal(
       Request(Some("team")), Map.empty, _ => Some(aws),
       host(0, "AWS_ACCESS_KEY_ID=AKIAEXAMPLE\nAWS_SECRET_ACCESS_KEY=secret\n"),
     )
-    assert(static.contains("static key"), static)
+    assert(static.contains("printed no AWS_CREDENTIAL_EXPIRATION, so the launcher cannot tell"), static)
     assert(static.contains("--env=<name>"), static)
     val past = refusal(
       Request(Some("team")), Map.empty, _ => Some(aws),

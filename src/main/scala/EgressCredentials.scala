@@ -114,7 +114,7 @@ object EgressCredentials:
    *     - Each other character is replaced at random within its class: a digit for a digit, and a letter
    *       of the same case for a letter.
    *     - Other punctuation becomes a letter or a digit, because `&`, `=`, `#` and `%` would split or
-   *       re-parse the query that a `?PARAM` placeholder is composed into.
+   *       re-parse the query that a `?<param>` placeholder is composed into.
    *   - Any other value gets UnformattedPlaceholderLength letters and digits.
    *     - A placeholder in the value's format shows the sandbox the value's length, where its separators
    *       are, and each other character's class. For a password that a person chose, this narrows the
@@ -141,12 +141,16 @@ object EgressCredentials:
    * `sessionInspected`, and a host proxy inspects each host of its program's rules. A tunnel host that
    * no proxy inspects gets a refusal that names the tunnel, because no substitution can happen inside a
    * tunnel.
+   * - The session's `profile` decides whether the workspace's allow line can help: deny-unless-selected and
+   *   deny-all ignore it (egress-proxy.md, "Choosing an egress profile"), and a program's rule file applies under
+   *   every profile.
    */
   def checkHosts(
     bindings: Vector[CredentialBinding],
     sessionInspected: Set[String],
     sessionTunnels: Set[String],
     programHosts: Map[String, Set[String]],
+    profile: String,
   ): Either[String, Unit] =
     bindings.collectFirst(Function.unlift(binding =>
       val host = binding.host
@@ -157,13 +161,18 @@ object EgressCredentials:
             s"bind to an inspected host or forward the value itself with --env=${binding.name}",
         )
       else
-        val programFiles = programHosts.keys.toVector.sorted
-          .map(program => s" or to ${RunOnHostPrereqs.programRuleFileShown(program)}")
-          .mkString
-        Some(
-          s"error: --egress-cred=${binding.spelled}; no proxy of this launch allows $host; add " +
-            s"`${RulesetHelper.hostReadLine(host)}` to ${RulesetHelper.WorkspaceRuleFile}$programFiles",
-        ),
+        val line = s"`${RulesetHelper.hostReadLine(host)}`"
+        val programFiles = programHosts.keys.toVector.sorted.map(RunOnHostPrereqs.programRuleFileShown)
+        val subject = s"error: --egress-cred=${binding.spelled}; no proxy of this launch allows $host"
+        if profile == RulesetHelper.DenyUnlessAllowed then
+          Some(s"$subject; add $line to ${(RulesetHelper.WorkspaceRuleFile +: programFiles).mkString(" or to ")}")
+        else
+          val toProgram = programFiles.headOption.fold("")(_ => s"add $line to ${programFiles.mkString(" or to ")}, ")
+          Some(
+            s"$subject, and --egress=$profile ignores the workspace's allow lines; ${toProgram}launch under " +
+              s"--egress=${RulesetHelper.DenyUnlessAllowed} with $line in ${RulesetHelper.WorkspaceRuleFile}, or " +
+              "drop the binding",
+          )
     )).toLeft(())
 
   /** What a proxy inspecting `inspected` is given: the bindings for those hosts, and no other. */
@@ -224,9 +233,11 @@ object EgressCredentials:
 
   /** Why `withhold` cannot withhold one of `names`, if it cannot. Java's ProcessImpl puts its own SystemRoot into
     * every Windows child whose environment a ProcessBuilder edits. */
-  def withholdingRefusal(names: Seq[String], os: HostCommands.Os): Option[String] =
-    names.find(name => os == HostCommands.Os.Windows && name.equalsIgnoreCase("SystemRoot")).map: name =>
-      s"error: --egress-cred=$name@...; Windows children always get SystemRoot; export the value under another name"
+  def withholdingRefusal(bindings: Seq[CredentialBinding], os: HostCommands.Os): Option[String] =
+    bindings.find(binding => os == HostCommands.Os.Windows && binding.name.equalsIgnoreCase("SystemRoot")).map:
+      binding =>
+        s"error: --egress-cred=${binding.spelled}; Windows children always get SystemRoot; export the value under " +
+          "another name"
 
   @volatile private var withheldNames: Set[String] = Set.empty
 

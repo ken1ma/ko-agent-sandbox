@@ -261,6 +261,14 @@ object FileHelper:
           case _              => Some(false)
     catch case _: (IOException | UnsupportedOperationException | IllegalArgumentException) => None
 
+  /** What the user does about an exception that inspecting an entry threw, as an imperative without its final
+    * period. A permission change repairs only an AccessDeniedException; a file where a directory belongs on the path,
+    * or an I/O error, needs what the exception names fixed. */
+  def inspectionRemedy(ex: IOException): String =
+    ex match
+      case _: java.nio.file.AccessDeniedException => "Make the directories above it searchable by your user"
+      case _                                      => "Fix what the exception names"
+
   def directoryEntries(path: Path): Vector[Path] =
     Using.resource(Files.list(path)): entries =>
       entries.iterator().asScala.toVector

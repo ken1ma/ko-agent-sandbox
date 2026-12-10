@@ -28,7 +28,7 @@ class FileRulesTest extends munit.FunSuite:
     )
 
   test("every ambiguity refuses, saying what a line may hold"):
-    refused("allow .vscode\n", "not a word")
+    refused("allow .vscode\n", "neither read-only nor writable")
     refused("read-only\n", "one word and one name")
     refused("read-only .vscode .idea\n", "one word and one name")
     refused("read-only /.vscode\n", "leading, trailing or doubled")

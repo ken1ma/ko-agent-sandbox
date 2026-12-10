@@ -32,6 +32,10 @@ class RunOnHostSandboxTest extends UnixHostSuite:
       Files.writeString(file, resolved.text)
       assertEquals(fileRulesOf(Seq(s"$FileRulesOption$file", "--other"), workspace), Right(resolved))
       assertEquals(fileRulesOf(Seq("--other"), workspace), FileRules.ofWorkspace(workspace))
+      // The callers put their own prefix before a refusal, so the refusal carries no `error: ` of its own.
+      val absent = workspace.resolve("absent")
+      val refused = fileRulesOf(Seq(s"$FileRulesOption$absent"), workspace)
+      assert(refused.swap.exists(_.startsWith(s"cannot read the file rules $absent")), refused.toString)
     finally FileHelper.deleteRecursively(workspace)
 
   test("the command's environment is a closed set: the supervisor's settings, three pass-throughs, and --env"):
@@ -724,13 +728,13 @@ class RunOnHostSandboxTest extends UnixHostSuite:
 
   test("awaitProxyPort is a bounded Left with what the proxy said"):
     val log = Files.createTempDirectory("proxy").resolve("proxy.log")
-    Files.writeString(log, "rule: '+junk' is no line of the rule grammar\n", UTF_8)
+    Files.writeString(log, "rule: '+junk' is not a line of the rule grammar\n", UTF_8)
     val refused = awaitProxyPort(log, deadlineMillis = 300)
     assert(refused.swap.exists(_.contains("+junk")), refused.toString)
 
   test("awaitProxyPort reports a proxy that ended at once, before or after its ready line"):
     val log = Files.createTempDirectory("proxy").resolve("proxy.log")
-    Files.writeString(log, "rule: '+junk' is no line of the rule grammar\n", UTF_8)
+    Files.writeString(log, "rule: '+junk' is not a line of the rule grammar\n", UTF_8)
     val started = System.nanoTime()
     val refused = awaitProxyPort(log, deadlineMillis = 10_000, ended = () => Some("exit 2"))
     assert((System.nanoTime() - started) / 1_000_000 < 5_000, "waited for the deadline")

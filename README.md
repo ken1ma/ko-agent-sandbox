@@ -505,7 +505,10 @@ restore permission prompts and set the Claude Code status line.
                          --nesting=none seccomp profile from podman's default,
                          always pulling remote base images. If the BPF backend
                          cannot be built, the build fails. --no-bpf builds without
-                         it; then only --workspace=...,fuse sessions can start
+                         it, keeping a backend that an earlier --build of this
+                         launcher installed. Without that backend, a live session
+                         needs --workspace=fuse, and a read-only one runs under only
+                         podman's read-only bind
       --update           update the agents: rebuild only the sandbox container
                          image, without cache, on the base images --build built, and
                          derive the seccomp profile again
@@ -626,9 +629,9 @@ command line:
        `--proxy-image`, and prints the ruleset a launch would enforce.
     1. `--egress-check` reads the same options except `--egress-cred`, because it sends no
        credential.
-1. Forward a secret as `--env=NAME`, with the value in the launcher's environment. A value in the
-   file, as `--env=NAME=VALUE` or `--env=NAME=${SECRET}`, ends up in podman's arguments and in the
-   create command that podman records for the container.
+1. Forward a secret as `--env=<name>`, with the value in the launcher's environment. A value in the
+   file, as `--env=<name>=<value>` or `--env=<name>=${SECRET}`, ends up in podman's arguments
+   and in the create command that podman records for the container.
 
 The file's format:
 

@@ -4,9 +4,10 @@
 package agentsandbox.launcher
 
 import java.nio.file.{Files, Paths}
+import agentsandbox.egress.AgentEgressProxy
 
 import EgressRules.*
-import HostCommands.ValueSource
+import HostCommands.{Run, ValueSource}
 
 class EgressRulesTest extends munit.FunSuite:
 
@@ -48,16 +49,18 @@ class EgressRulesTest extends munit.FunSuite:
     assertEquals(transportLineOf(s"2026-08-26T11:59:38Z $line\n$ready"), Some(line))
     assertEquals(transportLineOf(ready), None)
 
-  test("the transport line is read after the proxy's start, which writes the line late, and a failed start wins"):
+  test("the transport line comes from the log that showed the proxy ready, and a failed start wins"):
     val line = "egress transport: upstream proxy http://proxy.corp.example:3128 -> 10.1.2.3 (HTTPS_PROXY)"
-    var log = ""
-    def started(): Either[String, String] =
-      log = s"2026-08-26T11:59:38Z $line\n2026-08-26T11:59:38Z ko-agent-egress-proxy listening on :3128\n"
-      Right("networks")
-    assertEquals(upstreamTransportLine(() => started(), () => log), Right(line))
+    val log = s"2026-08-26T11:59:38Z $line\n2026-08-26T11:59:38Z ko-agent-egress-proxy listening on :3128\n"
+    assertEquals(upstreamTransportLine(() => Right(log), proxyImageOverridden = false), Right(line))
     val exited = Left("the egress proxy exited")
-    assertEquals(upstreamTransportLine(() => exited, () => log), exited)
-    assert(upstreamTransportLine(() => Right("networks"), () => "").left.exists(_.contains("no transport line")))
+    assertEquals(upstreamTransportLine(() => exited, proxyImageOverridden = false), exited)
+    val ready = "2026-08-26T11:59:38Z ko-agent-egress-proxy listening on :3128\n"
+    val default = upstreamTransportLine(() => Right(ready), proxyImageOverridden = false)
+    assert(default.left.exists(reason => reason.contains("no transport line") && reason.contains("--build")), default)
+    // --build refuses --proxy-image, so an image that --proxy-image chose is not sent to --build.
+    val chosen = upstreamTransportLine(() => Right(ready), proxyImageOverridden = true)
+    assert(chosen.left.exists(reason => reason.contains("Drop --proxy-image") && !reason.contains("--build")), chosen)
 
   test("an egress action's rule file line joins the file's lines on one line"):
     assertEquals(
@@ -153,6 +156,15 @@ class EgressRulesTest extends munit.FunSuite:
         s"$head\n" + summary(0, 0), presetSource = " (from G)", color = false, profileFrom = ValueSource.CommandLine,
       )
       assert(clue(refused).swap.exists(_.contains("names no preset under the deny-unless")))
+    // --build rebuilds only the launcher's own image, so an image that --proxy-image chose gets no --build step.
+    val built = egressBanner(summary(1, 0), color = false, profileFrom = ValueSource.CommandLine)
+    assert(clue(built).swap.exists(_.contains("--build")))
+    val chosen = egressBanner(
+      summary(1, 0), color = false, profileFrom = ValueSource.CommandLine, proxyImageOverridden = true,
+    )
+    assert(clue(chosen).swap.exists(reason => reason.contains("Drop --proxy-image") && !reason.contains("--build")))
+    val hosts = inspectedHostsOf("another form entirely", proxyImageOverridden = true)
+    assert(clue(hosts).swap.exists(reason => reason.contains("Drop --proxy-image") && !reason.contains("--build")))
 
   test("the launch banner reads the proxy's summary across profiles and preset selections"):
     import agentsandbox.egress.RulesetHelper.{Profiles, metadataLines, resolveRuleset, rulesetLines}
@@ -286,6 +298,12 @@ class EgressRulesTest extends munit.FunSuite:
     assert(readRuleFiles(asFile).swap.exists(_.contains("is a file")))
     Files.delete(asFile)
 
+    // A FIFO in the directory's place is no file whose lines could move.
+    if !scala.util.Properties.isWin && ProcessBuilder("mkfifo", asFile.toString).start().waitFor() == 0 then
+      val fifo = readRuleFiles(asFile)
+      assert(fifo.swap.exists(reason => reason.contains("is not a directory") && !reason.contains("is a file")), fifo)
+      Files.delete(asFile)
+
     val dir = Files.createDirectory(parent.resolve("egress"))
     Files.writeString(dir.resolve("rules"), "allow https://ghcr.io/ read\n")
     assert(readRuleFiles(dir).swap.exists(_.contains("not a rule file")))
@@ -316,10 +334,21 @@ class EgressRulesTest extends munit.FunSuite:
     assertEquals(readRuleFiles(dir), Right(Vector.empty))
 
   test("a dry run's refusal names the option when the proxy refused its variable, else the workspace's rules"):
-    val refused = rulesetRefusal("EGRESS_PRESET is 'meta'; ...")
+    def failed(exit: Int, err: String) = Run(exit, Array.emptyByteArray, err)
+    val refused = rulesetRefusal(failed(AgentEgressProxy.RefusedExit, "EGRESS_PRESET is 'meta'; ..."))
     assert(refused.startsWith("error: --egress-preset is not valid\n"), refused)
-    val rules = rulesetRefusal("rule: allow https://x/ frob has the word ...")
+    val rules = rulesetRefusal(failed(AgentEgressProxy.RefusedExit, "rule: allow https://x/ frob has the word ..."))
     assert(rules.startsWith("error: this workspace's egress rules"), rules)
+    // A rule line that names the variable is still the rule file's.
+    val named = rulesetRefusal(failed(AgentEgressProxy.RefusedExit, "rule: 'allow https://EGRESS_PRESET/ x' ..."))
+    assert(named.startsWith("error: this workspace's egress rules"), named)
+    // An exit 2 that is no recognized refusal, such as another image's usage error, blames neither.
+    val usage = rulesetRefusal(failed(AgentEgressProxy.RefusedExit, "ko-agent-egress-proxy takes no arguments, ..."))
+    assert(usage.startsWith("error: the egress proxy's dry run of the ruleset failed\n"), usage)
+    // A container that podman could not start blames neither the rules nor the preset.
+    val unstarted = rulesetRefusal(failed(125, "Error: crun: cannot allocate memory"))
+    assert(unstarted.startsWith("error: the egress proxy's dry run of the ruleset failed\nError: crun"), unstarted)
+    assert(unstarted.endsWith("then run the same command again."), unstarted)
 
   test("the ruleset env args pass the selected profile, preset and each file's variable"):
     assertEquals(

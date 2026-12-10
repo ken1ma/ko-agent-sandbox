@@ -134,9 +134,9 @@ static void fill_policy(const struct fill_maps *maps, const struct policy *polic
 	for (int i = 0; i < policy->root_count; i++) {
 		if (bpf_map_update_elem(maps->roots, &policy->idents[i], &policy->roots[i], BPF_ANY))
 			die("roots update: %s", strerror(errno));
-		printf("root kind=%s path=%s mkdev=%llu ino=%llu\n", root_kinds[policy->roots[i].kind],
-		       policy->root_paths[i], (unsigned long long)policy->idents[i].s_dev,
-		       (unsigned long long)policy->idents[i].i_ino);
+		print_escaped_line("root kind=%s path=%s mkdev=%llu ino=%llu", root_kinds[policy->roots[i].kind],
+				   policy->root_paths[i], (unsigned long long)policy->idents[i].s_dev,
+				   (unsigned long long)policy->idents[i].i_ino);
 	}
 	for (__u32 i = 0; i < policy->cfg.rule_count; i++)
 		if (bpf_map_update_elem(maps->rules, &i, &policy->rec.rules[i], BPF_ANY))

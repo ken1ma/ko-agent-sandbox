@@ -9,6 +9,7 @@ import java.io.IOException
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.{FileAlreadyExistsException, FileVisitResult, Files, LinkOption, Path, SimpleFileVisitor}
 import scala.jdk.CollectionConverters.*
+import agentsandbox.egress.RepositoryDocument
 
 import HostCommands.Os
 
@@ -165,7 +166,8 @@ object SbtBuildVolumes:
     Option.when(skipped.nonEmpty):
       val lines = skipped.map((root, reason) => s"  ${HostCommands.pathInline(root, os)}: $reason")
       val heading = "sbt in the session shares project/target with the host in these builds, so a host sbt may then " +
-        "need `sbt shutdownall` (doc/limitations.md, \"sbt in a build made during a session\"):"
+        s"need `sbt shutdownall` (${RepositoryDocument.at("doc/limitations.md")}, \"sbt in a build made during a " +
+        "session\"):"
       (heading +: lines).mkString("\n")
 
   /** The components of `path` below `workspaceRoot`, as the file rules name an entry. */

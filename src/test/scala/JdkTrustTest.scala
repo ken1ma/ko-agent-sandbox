@@ -49,7 +49,8 @@ class JdkTrustTest extends munit.FunSuite:
       builder.environment.put("PATH", s"$bin:${System.getenv("PATH")}")
       builder.redirectErrorStream(true).start().waitFor()
     val existing = Files.createDirectories(work.resolve("existing"))
-    assertNotEquals(prepare(stubExit = 1, existing), 0)
+    // The status tells the image's failure from podman's own.
+    assertEquals(prepare(stubExit = 1, existing), PreparationFailed)
     assertEquals(FileHelper.directoryEntries(existing), Vector.empty)
     val fresh = work.resolve("fresh")
     assertEquals(prepare(stubExit = 0, fresh), 0)

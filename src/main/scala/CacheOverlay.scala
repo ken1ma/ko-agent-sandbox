@@ -38,7 +38,7 @@ object CacheOverlay:
     val (name, rest) = value.span(_ != '=')
     Kind.values.find(_.name == name) match
       case None =>
-        Left(s"error: $OptionName=$value; the kinds are ${Kind.values.map(_.name).mkString(", ")}, exactly")
+        Left(s"error: $OptionName=$value; the kind ${CommandLine.isOneOf(Kind.values.map(_.name).toSeq)}")
       case Some(kind) if rest.isEmpty => Right(Request(kind, None))
       case Some(kind) =>
         val directory = rest.drop(1)
@@ -102,7 +102,10 @@ object CacheOverlay:
     else if homeOrHolder(cache, homes) then
       Some("it is a home directory, or holds one, whose credentials it would expose")
     else if os == Os.Linux && rootMount(mounts).isEmpty then
-      Some("/proc/self/mountinfo lists no root mount, so the directory behind the path cannot be checked")
+      Some(
+        "/proc/self/mountinfo lists no root mount, so the directory behind the path cannot be checked; launch " +
+          s"without $OptionName",
+      )
     else if homeThroughMount(cache, homes, mounts) then
       Some("a mount shows it as a home directory, or as a directory that holds one, whose credentials it would expose")
     else if mountPathOf(os, cache).isLeft then
@@ -232,7 +235,8 @@ object CacheOverlay:
         realPath(path) match
           case None =>
             refuse(s"there is no directory ${pathInline(path, os)}, and the launcher creates no cache; $nameIt")
-          case Some(directory) if !Files.isDirectory(directory) => refuse(s"${pathInline(directory, os)} is a file")
+          case Some(directory) if !Files.isDirectory(directory) =>
+            refuse(s"${pathInline(directory, os)} is not a directory; $nameIt")
           case Some(directory) =>
             refusal(directory, homes, roots, os, mounts) match
               case Some(reason) => refuse(s"${pathInline(directory, os)}: $reason")

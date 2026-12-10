@@ -21,7 +21,7 @@
 //   ClaudePlugins.scala         --claude-plugin-dir: host plugin directories run as Claude Code's managed plugins
 //   LaunchMessages.scala        the weakened-boundary lines and the agent instructions' appended section
 //   KoAgentFs.scala             the FUSE backend: build, install, identity, mount lifecycle
-//   KoAgentBpf.scala            the BPF cgroup-LSM backend of --workspace=...,bpf: build, install, the
+//   KoAgentBpf.scala            the BPF cgroup-LSM backend of --workspace=<mode>,bpf: build, install, the
 //                               probe, the launch's attach and proof, the teardown and the reconcile
 //   SandboxWorkspace.scala      the workspace root: real path, refusals, identity, mount guards
 //   InspectionCa.scala          the CAs the launcher creates; the proxy's CertificateHelper checks them
@@ -112,7 +112,9 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths, StandardCopyOption}
 import java.time.{Instant, ZoneId, ZoneOffset}
 import java.time.format.DateTimeFormatter
-import agentsandbox.egress.{AgentEgressProxy, BrokeredCredential, CredentialBinding, CredentialGrammar, X509Helper}
+import agentsandbox.egress.{
+  AgentEgressProxy, BrokeredCredential, CredentialBinding, CredentialGrammar, RepositoryDocument, X509Helper,
+}
 import agentsandbox.egress.LogHelper.sha256Hex
 
 import CommandLine.*
@@ -215,7 +217,13 @@ object AgentSandboxLauncher:
 
   /** The reason of a proxy start in which a podman call gave no answer: it outlasted its bound, or its output could
     * not be read (runWithin). */
-  val PodmanStalled = "podman did not answer about the egress proxy"
+  val PodmanStalled =
+    "podman did not answer about the egress proxy; launch again once `podman ps` answers within seconds"
+
+  /** The next step of a proxy start that failed with the proxy's own output, which may name a cause the user can fix,
+    * such as a rule, or none. */
+  private val ProxyOutputStep =
+    "fix what the lines below report, then launch again; report them if they name no cause you can fix"
 
   /**
    * Waits for the proxy to report ready, or fails with what the proxy wrote.
@@ -228,66 +236,138 @@ object AgentSandboxLauncher:
    * - The method reads the file rather than `podman logs`, because the container is `--rm`. A proxy that refuses at
    *   once is gone, with its output, before a follower attaches, and the file outlives the container.
    *
-   * When the proxy is ready, the method gives the proxy's networks as ProxyNetworksFormat prints them, from an
-   * inspect that found the proxy running, so the launch need not ask podman for the networks again.
+   * - A log that cannot be read ends the wait: the log is the only sign of readiness, so the launch cannot tell
+   *   whether the proxy is ready. A missing log is one too, since the launch creates the log before the proxy's
+   *   container and the proxy writes through that file's bind.
+   *
+   * When the proxy is ready, the method gives ProxyReady: the proxy's networks as ProxyNetworksFormat prints them, from
+   * an inspect that found the proxy running, so the launch need not ask podman for the networks again, and the log
+   * text that held the ready line.
    */
-  def awaitProxyReady(podman: String, container: String, log: Path, bound: java.time.Duration): Either[String, String] =
+  def awaitProxyReady(
+    podman: String,
+    container: String,
+    log: Path,
+    bound: java.time.Duration,
+  ): Either[String, ProxyReady] =
     val deadline = System.nanoTime() + bound.toNanos
-    def said: String = readIfReadable(log).getOrElse("")
-    def ready: Boolean = said.linesIterator.exists(isProxyReadyLine)
-    var networks: Option[String] = None
-    // A podman that does not answer an inspect within the bound ends the wait with its own reason.
-    var stalled: Option[String] = None
-    def inspected: Boolean =
+    // A direct read, since a type check first would answer false for a log it cannot inspect.
+    def written: Either[String, String] =
+      try Right(Files.readString(log))
+      catch
+        case _: java.nio.file.NoSuchFileException => Left(s"$log is missing")
+        case ex: IOException                      => Left(s"$log could not be read ($ex)")
+    def holdsReady(text: String): Boolean = text.linesIterator.exists(isProxyReadyLine)
+    def unobserved(reason: String): Either[String, ProxyReady] =
+      Left(
+        s"the launcher cannot tell whether the egress proxy is ready, because $reason; keep the log in place and " +
+          "readable by your user, then launch again",
+      )
+    def gone: Boolean = containerGone(podman, container, bound)
+    def inspect(): ProxyState =
       val state = runWithin(
         bound, podman, "container", "inspect", "--format", s"{{.State.Running}}{{println}}$ProxyNetworksFormat",
         container,
       )
-      if state.exit == UnansweredExit then stalled = Some(state.err)
       val lines = state.text.linesIterator
-      val running = state.ok && lines.nextOption().exists(_.trim == "true")
-      if running then networks = Some(lines.mkString("\n"))
-      running
+      if state.exit == UnansweredExit then ProxyState.Unknown(s"$PodmanStalled\n${state.err}")
+      else if state.ok && lines.nextOption().exists(_.trim == "true") then ProxyState.Running(lines.mkString("\n"))
+      else if !state.ok && !gone then
+        ProxyState.Unknown(failedStep("could not ask podman whether the egress proxy runs", state.err))
+      else ProxyState.Stopped
     // The ready line must come from a proxy that is still running. A proxy that is gone after writing the line is a
     // failure with its log, not an address that the launch cannot find.
-    def exitedAfterReady: Either[String, String] = Left(s"the egress proxy exited after reporting ready\n$said")
-    def readied: Either[String, String] =
-      if networks.isEmpty && !inspected then stalledOr(exitedAfterReady)
-      else Right(networks.getOrElse(""))
-    def stalledOr(answer: => Either[String, String]): Either[String, String] =
-      stalled.fold(answer)(reason => Left(s"$PodmanStalled\n$reason"))
-    var outcome: Option[Either[String, String]] = None
+    def exitedAfterReady(text: String): Either[String, ProxyReady] =
+      Left(s"$ProxyExitedAfterReady; $ProxyOutputStep\n$text")
+    // A ready line pairs with the latest inspect that found the proxy running, or, before any, with a new inspect.
+    def readied(text: String, latest: Option[ProxyState]): Either[String, ProxyReady] =
+      latest.orElse(Some(inspect())) match
+        case Some(ProxyState.Running(networks)) => Right(ProxyReady(networks, text))
+        case Some(ProxyState.Unknown(reason))   => Left(reason)
+        case _                                  => exitedAfterReady(text)
+    // The last write may arrive after the liveness answer, so the method reads once more to name which exit this is.
+    // - If the proxy could not open its log, the refusal may appear only in podman's logs. `--rm` may also have
+    //   removed the container, and the refusal with it, before this read. A log that is missing or cannot be read says
+    //   nothing of what the proxy wrote.
+    // - A log without the ready line does not show that the proxy exited before listening either: the proxy binds its
+    //   socket before it writes its startup lines, and an audit-log failure ends it between the two
+    //   (AgentEgressProxy.serve).
+    // - The heading and the text shown under it come from this one read.
+    def exited(): Either[String, ProxyReady] =
+      val last = written
+      val (heading, reason) = last match
+        case Right(text) if holdsReady(text) => (ProxyExitedAfterReady, text)
+        case Right(text) if text.nonEmpty    => (ProxyExitedStarting, text)
+        case _ =>
+          val logState = last.fold(identity, _ => s"nothing was written to $log")
+          val relayed = runWithin(bound, podman, "logs", container)
+          // The proxy writes to stderr, and podman's logs relay both streams.
+          val relayedText = Vector(relayed.text, relayed.err).map(_.strip).filter(_.nonEmpty).mkString("\n")
+          val heading =
+            if relayed.ok && relayedText.linesIterator.exists(isProxyReadyLine) then ProxyExitedAfterReady
+            else ProxyExitedStarting
+          heading -> (
+            if relayed.exit == UnansweredExit then s"$PodmanStalled\n${relayed.err}"
+            else if relayed.ok && relayedText.nonEmpty then relayedText
+            else if relayed.ok then s"$logState, and podman's logs of $container hold nothing"
+            else if gone then s"$logState, and podman had already removed the container and its logs"
+            else s"$logState, and podman's logs of $container failed:\n${relayed.err}"
+          )
+      Left(s"$heading; $ProxyOutputStep\n$reason")
+    var latest: Option[ProxyState] = None
+    var outcome: Option[Either[String, ProxyReady]] = None
     while outcome.isEmpty do
-      if ready then outcome = Some(readied)
-      else if !inspected then
-        // The last write may arrive after the liveness answer, so the loop reads once more to name which exit this is.
-        // The loop does not call `readied`, which would answer with the networks of an earlier inspect.
-        if stalled.nonEmpty then outcome = Some(stalledOr(exitedAfterReady))
-        else if ready then outcome = Some(exitedAfterReady)
-        else
-          val written = said
-          // If the proxy could not open its log, the refusal may appear only in podman's logs. `--rm` may also have
-          // removed the container, and the refusal with it, before this read.
-          val reason =
-            if written.nonEmpty then written
-            else
-              val relayed = runWithin(bound, podman, "logs", container)
-              if relayed.exit == UnansweredExit then s"$PodmanStalled\n${relayed.err}"
-              else if relayed.ok && relayed.err.nonEmpty then relayed.err
-              else if relayed.ok then s"nothing was written to $log or to podman's logs of $container"
-              else
-                s"nothing was written to $log and podman had already removed the container: the " +
-                  "proxy exited before opening its log, which is that file's mount"
-          outcome = Some(Left(s"the egress proxy exited before listening\n$reason"))
-      else if System.nanoTime() >= deadline then
-        outcome = Some(Left(s"the egress proxy did not report ready within ${bound.toSeconds}s\n$said"))
-      // Each pass asks podman once, and the pause bounds how late the launch notices a proxy that is ready.
-      // - The loop reads the log only between inspects, and pairs a ready line with the latest completed inspect's
-      //   answer, about this pause older than the read.
-      // - A line read during an inspect would pair with an answer a whole inspect older, or wait for the inspect in
-      //   flight and gain no more than this pause.
-      else Thread.sleep(50)
+      val read = written
+      if read.exists(holdsReady) then outcome = Some(readied(read.merge, latest))
+      else
+        val state = inspect()
+        latest = Some(state)
+        state match
+          case ProxyState.Unknown(reason) => outcome = Some(Left(reason))
+          case ProxyState.Stopped         => outcome = Some(exited())
+          case ProxyState.Running(networks) =>
+            if read.isLeft then outcome = Some(unobserved(read.merge))
+            else if System.nanoTime() >= deadline then
+              // The ready line may have arrived during this inspect, so the timeout reads again.
+              val last = written
+              outcome = Some(
+                if last.exists(holdsReady) then Right(ProxyReady(networks, last.merge))
+                else if last.isLeft then unobserved(last.merge)
+                else
+                  Left(
+                    s"the egress proxy did not report ready within ${bound.toSeconds}s; launch again, and report the " +
+                      s"lines below if it recurs\n${last.merge}",
+                  ),
+              )
+            // Each pass asks podman once, and the pause bounds how late the launch notices a proxy that is ready.
+            // - The loop reads the log only between inspects, and pairs a ready line with the latest completed
+            //   inspect's answer, about this pause older than the read.
+            // - A line read during an inspect would pair with an answer a whole inspect older, or wait for the inspect
+            //   in flight and gain no more than this pause.
+            else Thread.sleep(50)
     outcome.get
+
+  /** One inspect of the proxy's container. */
+  private enum ProxyState:
+    case Running(networks: String)
+    case Stopped
+    /** podman did not answer within the bound, or an inspect failed for a container that podman does not report gone:
+      * neither says whether the proxy runs, so the wait ends with this reason. */
+    case Unknown(reason: String)
+
+  /** A running proxy's networks as ProxyNetworksFormat prints them, and its log text that held the ready line. */
+  case class ProxyReady(networks: String, log: String)
+
+  private val ProxyStartFailed = "could not start the egress proxy container"
+
+  private val ProxyExitedStarting = "the egress proxy exited during startup"
+
+  private val ProxyExitedAfterReady = "the egress proxy exited after reporting ready"
+
+  /** Whether podman reports the container missing. `container exists` answers 1 for a missing container, and 125 when
+    * podman could not tell, which says nothing about the container. */
+  private def containerGone(podman: String, container: String, bound: java.time.Duration): Boolean =
+    runWithin(bound, podman, "container", "exists", container).exit == 1
 
   /**
    * Starts the proxy container and waits for the proxy (`awaitReady`).
@@ -301,14 +381,14 @@ object AgentSandboxLauncher:
    * - Each podman call has EgressProxyReadyBound (runWithin), as awaitProxyReady's own are, since the launch joins the
    *   start under the launch lock (createUnderLaunchLock).
    */
-  def startProxyContainer(
+  def startProxyContainer[Ready](
     podman: String,
     container: String,
     credentials: Seq[BrokeredCredential],
-  )(awaitReady: => Either[String, String]): Either[String, String] =
+  )(awaitReady: => Either[String, Ready]): Either[String, Ready] =
     if credentials.isEmpty then
       val started = runWithin(EgressProxyReadyBound, podman, "start", container)
-      if !started.ok then Left(s"could not start the egress proxy container\n${started.err}")
+      if !started.ok then Left(failedStep(ProxyStartFailed, started.err))
       else awaitReady
     else
       val client =
@@ -318,7 +398,7 @@ object AgentSandboxLauncher:
               .redirectOutput(ProcessBuilder.Redirect.DISCARD)
               .start(),
           )
-        catch case ex: IOException => Left(s"could not start the egress proxy container: ${ex.getMessage}")
+        catch case ex: IOException => Left(failedStep(ProxyStartFailed, ex.toString))
       client.flatMap: process =>
         val bindings = CredentialGrammar.bindingBytes(credentials)
         // The write runs on its own thread, because a client that never reads would hold the write, and the wait is
@@ -347,7 +427,8 @@ object AgentSandboxLauncher:
    * Waits until the attached start moves the container out of `created`. The client runs on its own, and
    * awaitProxyReady takes a container that is not running for an exited proxy, so awaitProxyReady would misread a
    * container that is still `created`. A container that already exited has run, and awaitProxyReady reports why from
-   * its log.
+   * its log; so has a container that podman reports gone, since `--rm` removes it after its run. A failed inspect of a
+   * container still present ends the wait, since it says nothing about the start.
    */
   private def awaitStarted(
     podman: String,
@@ -361,11 +442,21 @@ object AgentSandboxLauncher:
       val state =
         runWithin(EgressProxyReadyBound, podman, "container", "inspect", "--format", "{{.State.Status}}", container)
       if state.exit == UnansweredExit then outcome = Some(Left(s"$PodmanStalled\n${state.err}"))
-      else if !(state.ok && state.text.trim == "created") then outcome = Some(Right(()))
+      else if !state.ok then
+        outcome = Some(
+          if containerGone(podman, container, EgressProxyReadyBound) then Right(())
+          else Left(failedStep("could not ask podman whether the egress proxy container started", state.err)),
+        )
+      else if state.text.trim != "created" then outcome = Some(Right(()))
       else if !client.isAlive then
-        outcome = Some(Left(s"could not start the egress proxy container\n${said()}"))
+        outcome = Some(Left(failedStep(ProxyStartFailed, said())))
       else if System.nanoTime() >= deadline then
-        outcome = Some(Left(s"the egress proxy container did not start within ${EgressProxyReadyBound.toSeconds}s"))
+        outcome = Some(
+          Left(
+            s"the egress proxy container did not start within ${EgressProxyReadyBound.toSeconds}s; launch again, " +
+              "and report it if it recurs",
+          ),
+        )
       else Thread.sleep(50)
     outcome.get
 
@@ -761,9 +852,10 @@ object AgentSandboxLauncher:
     beside: BesideInfo = BesideInfo.Nothing,
   ): Option[Long] =
     val podman = unannouncedPodman
-    if !podmanRuns then
+    podmanProbeFailure.foreach: probe =>
       fail(
         s"""error: $podman does not run
+           |$probe
            |
            |Reinstall it: https://podman.io/docs/installation""".stripMargin,
         127,
@@ -779,26 +871,30 @@ object AgentSandboxLauncher:
           case Os.Linux =>
             announcePodman(None)
             fail(
-              "error: podman is not usable.\nOn Linux, run rootless podman as your normal user, without sudo.",
+              "error: " + failedStep(
+                "podman is not usable: `podman info` failed",
+                answered.err,
+                "Fix what the error reports, then check that `podman info` succeeds when run as your normal user, " +
+                  "without sudo.",
+              ),
             )
           case _ =>
             // The probe's answer is discarded, since a stopped machine gives no answer. The probe is settled first, so
             // the probe does not run into the start. The caller's reads go the same way.
             awaitAvailable()
             beside.discard()
-            System.err.println("the podman machine is not running; starting it")
+            System.err.println("podman info failed; starting the podman machine in case it is stopped")
             val started = run(podman, "machine", "start")
             if !started.ok then
               announcePodman(None)
-              fail(
-                s"""error: podman machine could not be started.
-                   |${started.err}
-                   |
-                   |Initialize it once, for example:
-                   |  podman machine init""".stripMargin,
-              )
+              fail(machineStartRefusal(answered.err, started.err))
             beside.start()
-            (run(podman, "info", "--format", PodmanInfoFormat), probedMachineAvailable(os, podman))
+            val again = run(podman, "info", "--format", PodmanInfoFormat)
+            // A failed answer has no fields, and reading them would blame rootful podman for a connection error.
+            if !again.ok then
+              announcePodman(None)
+              fail(machineStartedRefusal(again.err))
+            (again, probedMachineAvailable(os, podman))
     val kernel = podmanInfoField(info, 2)
     announcePodman(machineKernel(os, kernel))
     // The WSL provider's kernel release ends in `-microsoft-standard-WSL2`; the Hyper-V provider runs no WSL.
@@ -809,6 +905,31 @@ object AgentSandboxLauncher:
     val total = memoryTotal(podmanInfoField(info, 1))
     machineMemoryLine(os, total, available, scale = memoryScale).foreach(System.err.println)
     total
+
+  /** The refusal when `podman info` failed and `podman machine start` could not repair it. The start names no
+    * machine, so podman starts its default machine, and says `<name>: VM does not exist` when that one is absent
+    * (ErrVMDoesNotExist in podman's pkg/machine/define/errors.go). Another machine may exist, but the launcher's
+    * `podman machine ssh` names none either, so only the default machine serves. Any other start error, such as a
+    * machine that already runs, leaves the info error as the cause. */
+  def machineStartRefusal(infoError: String, startError: String): String =
+    if startError.contains("VM does not exist") then
+      s"""error: podman machine could not be started: the default machine does not exist
+         |$startError
+         |
+         |The launcher runs in podman's default machine. Create it:
+         |  podman machine init""".stripMargin
+    else
+      val printed = Vector("podman info" -> infoError, "podman machine start" -> startError)
+        .collect { case (command, error) if error.strip.nonEmpty => s"$command: ${error.strip}" }
+      "error: " + failedStep(
+        "podman is not usable, and podman machine start did not make it usable",
+        printed.mkString("\n"),
+        "Fix what the errors above report, then run the launcher again.",
+      )
+
+  /** The refusal when `podman machine start` succeeded and `podman info` still failed. */
+  def machineStartedRefusal(infoError: String): String =
+    stepFailure("podman is not usable: `podman info` failed after `podman machine start` succeeded", infoError)
 
   /** README.md's prerequisite for the WSL provider. */
   val MinimumWsl = "3.0.5"
@@ -821,7 +942,7 @@ object AgentSandboxLauncher:
         Some(s"could not read the WSL version, which must be $MinimumWsl or later: $reason. To see it: `wsl --version`")
       case Right(read) =>
         Option.when(olderVersion(read, MinimumWsl))(
-          s"WSL $read is older than $MinimumWsl. Once no sandbox session runs, ${KoAgentBpf.upgradeRemedy(Os.Windows)}",
+          s"WSL $read is older than $MinimumWsl. Once no sandbox session runs, ${KoAgentBpf.WslUpgrade}",
         )
 
   /**
@@ -880,7 +1001,7 @@ object AgentSandboxLauncher:
         case _ =>
           "Switch the machine to rootless; what root's podman holds stays in its separate store:\n" +
             "  podman machine set --rootful=false"
-      s"error: $what\nThe sandbox needs rootless podman (SECURITY.md). $fix"
+      s"error: $what\nThe sandbox needs rootless podman. $fix"
 
   /**
    * A launch's refusal of a podman machine on Windows whose answer lists no `memory` or `pids` controller, which the
@@ -900,7 +1021,9 @@ object AgentSandboxLauncher:
     val missing = controllers.toVector.flatMap(present => Vector("memory", "pids").filterNot(present))
     Option.when(os == Os.Windows && missing.nonEmpty):
       s"error: the podman machine has no ${missing.mkString(" or ")} cgroup controller, so podman cannot apply the " +
-        s"session's memory and PID limits." + (if wsl then s"\n$OldWslMachineRemedy" else "")
+        s"session's memory and PID limits.\n" +
+        (if wsl then OldWslMachineRemedy
+         else "No fix is known for a machine outside WSL; report it with the output of `podman info`.")
 
   /** The WSL setting that gives rootless podman in the machine its cgroup controllers ("Environment evidence"). */
   val WslCgroupSetting: String =
@@ -929,6 +1052,25 @@ object AgentSandboxLauncher:
   def proxyImageChoice(chosen: Option[String]): (String, Boolean) = imageChoice(chosen, ProxyImage)
   private def imageChoice(chosen: Option[String], default: String): (String, Boolean) =
     chosen.fold((default, false))(image => (image, true))
+
+  /** The next step for an image that podman does not have. `--build` builds only the default images and refuses
+    * `--image` and `--proxy-image`, so an image that `option` chose needs its own pull or build. */
+  def missingImageStep(image: String, option: String, overridden: Boolean): String =
+    if overridden then s"Pull or build $image, or drop $option to run the image this launcher builds."
+    else "Build it first: run this launcher with --build."
+
+  /** The refusal after an inspect of `image` failed. The image is missing only when `podman image exists` exits 1; any
+    * other answer leaves the inspect's error, such as a storage or connection failure, as the cause. `absentStep`
+    * follows the not-found heading. */
+  def imageInspectRefusal(podman: String, subject: String, image: String, inspected: Run, absentStep: String): String =
+    if run(podman, "image", "exists", image).exit == 1 then
+      s"error: $subject not found: $image\n${inspected.err}\n\n$absentStep"
+    else stepFailure(s"could not inspect $subject $image", inspected.err)
+
+  /** The next step for an image whose answer this launcher cannot read, as an image of another build gives. */
+  def otherBuildImageStep(option: String, overridden: Boolean): String =
+    if overridden then s"Drop $option to run the image this launcher builds."
+    else "Rebuild the image with --build."
 
   /** The proxy image's Id, then its bundle label: the answer that proxyImageLock reads. */
   def inspectProxyImage(proxyImage: String, podman: String = Podman.podman): Run =
@@ -1050,7 +1192,7 @@ object AgentSandboxLauncher:
     val created =
       if internal then run(podman, "network", "create", "--internal", network)
       else run(podman, "network", "create", network)
-    Option.when(!created.ok)(s"error: could not create the network $network\n${created.err}")
+    Option.when(!created.ok)(stepFailure(s"could not create the network $network", created.err))
 
   /**
    * The question that a run of the image answers about the workspace's mount path (mountPathRefusal):
@@ -1080,56 +1222,33 @@ object AgentSandboxLauncher:
       |echo absent""".stripMargin
 
   /** The command passes `--entrypoint=` and `--network=none`, because the image's own program and egress are not the
-    * question (readImageFiles has the same form). */
+    * question (readImageFile has the same form). */
   def mountPathProbeCommand(podman: String, image: String, mountPath: String): Vector[String] =
     Vector(podman, "run", "--rm", "--pull=never", "--network=none", "--entrypoint=", image) ++
       quoteFreeSh(MountPathProbeScript, mountPath)
 
-  /**
-   * Each path's size in bytes on a line of its own and then the path's content, or `missing` on that line for a path
-   * that is not a readable file. One run of the image thus reads several files.
-   */
-  val ImageFilesScript: String =
-    """for p; do
-      |  if [ -f "$p" ] && [ -r "$p" ]; then wc -c < "$p"; cat "$p"; else echo missing; fi
-      |done""".stripMargin
+  /** A status that podman does not give (125 to 127, "podman run", "Exit Status"). */
+  val ImageFileMissing = 3
+
+  /** The file at `$1`, or the status ImageFileMissing when the image has no readable file there. A failed read exits
+    * 1, since the image's `cat` may exit with any status, ImageFileMissing included. */
+  val ImageFileScript: String =
+    s"""if [ -f "$$1" ] && [ -r "$$1" ]; then cat "$$1" || exit 1; else exit $ImageFileMissing; fi"""
 
   /**
-   * The files at `paths`, read out of `imageId` in one run, by path, beside the reason any file is missing: the run's
-   * stderr, or the paths at which the image has no readable file.
-   * - When no path is asked for, nothing runs.
+   * The file at `path` in `imageId`, None when the image has no readable file there, or Left the run's stderr when the
+   * run or the read failed.
    * - The run passes `--entrypoint=`, because the answer must be the script's stdout alone, whatever ENTRYPOINT the
    *   image declares (JdkTrust.jdkMounts has the argument).
    */
-  def readImageFiles(podman: String, imageId: String, paths: Vector[String]): (Map[String, Array[Byte]], String) =
-    if paths.isEmpty then (Map.empty, "")
-    else
-      val read = run(
-        Vector(podman, "run", "--rm", "--pull=never", "--network=none", "--entrypoint=", imageId)
-          ++ quoteFreeSh(ImageFilesScript, paths*)*
-      )
-      if !read.ok then (Map.empty, read.err)
-      else
-        val found = imageFilesOf(read.out, paths)
-        (found, paths.filterNot(found.contains).map(path => s"no readable file at $path").mkString("\n"))
-
-  /** The files that an ImageFilesScript answer holds, by path. A path answered `missing` has no file, and neither has
-    * every path after an answer cut short. */
-  def imageFilesOf(out: Array[Byte], paths: Vector[String]): Map[String, Array[Byte]] =
-    @scala.annotation.tailrec
-    def from(at: Int, remaining: Vector[String], found: Map[String, Array[Byte]]): Map[String, Array[Byte]] =
-      val lineEnd = out.indexOf('\n'.toByte, at)
-      remaining.headOption.filter(_ => lineEnd >= 0) match
-        case None => found
-        case Some(path) =>
-          val header = String(out.slice(at, lineEnd), StandardCharsets.US_ASCII).trim
-          val start = lineEnd + 1
-          header.toIntOption match
-            case Some(size) if size >= 0 && start + size <= out.length =>
-              from(start + size, remaining.tail, found + (path -> out.slice(start, start + size)))
-            case None if header == "missing" => from(start, remaining.tail, found)
-            case _ => found
-    from(0, paths, Map.empty)
+  def readImageFile(podman: String, imageId: String, path: String): Either[String, Option[Array[Byte]]] =
+    val read = run(
+      Vector(podman, "run", "--rm", "--pull=never", "--network=none", "--entrypoint=", imageId)
+        ++ quoteFreeSh(ImageFileScript, path)*
+    )
+    if read.ok then Right(Some(read.out))
+    else if read.exit == ImageFileMissing then Right(None)
+    else Left(Option(read.err.strip).filter(_.nonEmpty).getOrElse(s"podman run exited ${read.exit}"))
 
   /**
    * The stamp under which an image's answer about `mountPath` is cached. The probe reads only the image, so the answer
@@ -1164,7 +1283,12 @@ object AgentSandboxLauncher:
       writeStamped(file, mountPathProbeStamp(imageId, mountPath), "absent")
 
   /** Why the image cannot take the workspace root at `mountPath`, read from the probe's answer, or None. */
-  def mountPathRefusal(answer: String, workspaceRoot: Path, mountPath: String): Option[String] =
+  def mountPathRefusal(
+    answer: String,
+    workspaceRoot: Path,
+    mountPath: String,
+    imageOverridden: Boolean,
+  ): Option[String] =
     val refusing = s"error: refusing to mount $workspaceRoot at $mountPath\n\n"
     answer.trim match
       case "absent" => None
@@ -1190,7 +1314,7 @@ object AgentSandboxLauncher:
       case other =>
         Some(
           s"error: the sandbox image gave no answer about $mountPath\n$other\n" +
-            "Rebuild the image with --build; if the answer stays, report it.",
+            s"${otherBuildImageStep("--image", imageOverridden)} If the answer stays, report it.",
         )
 
   // -------------------------------------------------------------------------
@@ -1345,7 +1469,7 @@ object AgentSandboxLauncher:
       case Some(("--egress-check", operands)) =>
         refuseGiven("--egress-check", EgressCheckReads)
         val host = operands.headOption.filter(_.nonEmpty).getOrElse(
-          fail("error: --egress-check=<host> names the host to check"),
+          fail("error: --egress-check names no host; pass the host to check as --egress-check=<host>"),
         )
         val options = inForce(EgressCheckReads)
         options.fileLines().foreach(System.err.println)
@@ -1636,8 +1760,8 @@ object AgentSandboxLauncher:
       val checks = timings.timed("waited for the BPF backend's probe")(awaitChecks())
       if !checks.ok then
         fail(
-          s"error: the BPF backend's probe did not run in the podman machine:\n${checks.err}\nFix the error above, " +
-            s"then launch again. ${KoAgentBpf.fuseRemedy(workspaceSettings)}",
+          stepFailure("the BPF backend's probe did not run in the podman machine", checks.err) + " " +
+            KoAgentBpf.fuseRemedy(workspaceSettings, os),
         )
       val facts = KoAgentBpf.parseFacts(checks.text)
       val missing = KoAgentBpf.requirementFailures(facts, os, KoAgentBpf.bundledSourceId(), bundledKoAgentFsSourceId())
@@ -1645,10 +1769,10 @@ object AgentSandboxLauncher:
       else if workspaceSettings.live then
         val heading = s"error: --workspace=${workspaceSettings.spelled} cannot run on this podman machine:"
         val reasons = missing.map(line => s"  - $line")
-        fail(((heading +: reasons) :+ KoAgentBpf.fuseRemedy(workspaceSettings)).mkString("\n"))
+        fail(((heading +: reasons) :+ KoAgentBpf.fuseRemedy(workspaceSettings, os)).mkString("\n"))
       else
         System.err.println(
-          ("note: the read-only session runs under podman's `ro` bind alone; the BPF backend needs:" +:
+          ("note: the read-only session runs under only podman's `ro` bind; the BPF backend needs:" +:
             missing.map(line => s"  - $line")).mkString("\n"),
         )
         None
@@ -1819,8 +1943,8 @@ object AgentSandboxLauncher:
     // prompt (doc/design.md, "What may move across the start prompt"). That launch alone waits for the start here.
     val transportLine = Option.when(upstreamProxyArgs(env).nonEmpty):
       upstreamTransportLine(
-        () => timings.timed("waited for the egress proxy's transport line")(startingProxy()),
-        () => readIfReadable(hostLogFile).getOrElse(""),
+        () => timings.timed("waited for the egress proxy's transport line")(startingProxy()).map(_.log),
+        settings.proxyImageOverridden,
       ).fold(reason => fail(s"error: $reason"), identity)
     printLaunchLines(parsed, settings, workspace, rules, mount, git, cacheOverlays, transportLine, os)
     sbtVolumes.flatMap(planned => SbtBuildVolumes.skippedWarning(planned.skipped, os)).foreach(warn)
@@ -1881,7 +2005,7 @@ object AgentSandboxLauncher:
     // from podman, so no subnet is reserved.
     val proxyHostArgument = () =>
       val proxyNetworks = timings.timed("waited for the egress proxy")(startingProxy())
-        .fold(reason => fail(s"error: $reason"), identity)
+        .fold(reason => fail(s"error: $reason"), _.networks)
       val proxyIp = addressOn(proxyNetworks, sandboxNetwork)
         .getOrElse(
           fail(
@@ -1986,7 +2110,7 @@ object AgentSandboxLauncher:
     // (EgressCredentials.withhold).
     val credentials =
       EgressCredentials.resolve(parsed.credentialBindings, name => Option(System.getenv(name))).fold(fail(_), identity)
-    EgressCredentials.withholdingRefusal(credentials.map(_.binding.name), os).foreach(fail(_))
+    EgressCredentials.withholdingRefusal(credentials.map(_.binding), os).foreach(fail(_))
     EgressCredentials.withhold(credentials.map(_.binding.name), os)
 
     val (image, imageOverridden) = sandboxImageChoice(parsed.image)
@@ -2080,7 +2204,7 @@ object AgentSandboxLauncher:
     // The container has the workspace at the same path, so nothing on either side translates
     // (SandboxWorkspace.mountPathOf). Once the image is known, below, the launch asks what the image has at that path,
     // or reads the cache of an earlier answer, still before any per-workspace resource exists.
-    val mountPath = mountPathOf(os, workspaceRoot).fold(fail(_), identity)
+    val mountPath = mountPathOf(os, workspaceRoot, MountedPath.WorkspaceRoot).fold(fail(_), identity)
     // The label says workspace while the path is the root: the root is the whole workspace until `--add-dir`
     // (TODO.md) adds directories beside it.
     System.err.println(
@@ -2123,13 +2247,14 @@ object AgentSandboxLauncher:
     // withholds. The launch refuses rather than relabels, unless the tree already has a shared container-accessible
     // context, where a plain read-only bind needs no host write.
     if workspaceMode == "read-only" && selinuxEnforcing && !selinuxContainerReadable(workspaceRoot) then
+      val shownRoot = pathInline(workspaceRoot, os)
       fail(
-        s"""error: --workspace=read-only cannot mount $workspaceRoot on this SELinux-enforcing host
+        s"""error: --workspace=read-only cannot mount $shownRoot on this SELinux-enforcing host
            |Reading a plain bind mount here requires relabeling the workspace (:Z), a recursive
            |host-metadata write that --workspace=read-only never makes. Use --workspace=live,fuse, whose FUSE
-           |mount needs no relabel, or relabel the workspace yourself
-           |(chcon -R -t container_file_t -l s0 <dir>; the level clears any categories a
-           |previous :Z assigned to one container) and relaunch.""".stripMargin,
+           |mount needs no relabel, or relabel the workspace yourself and launch again:
+           |  chcon -R -t container_file_t -l s0 $shownRoot
+           |The level s0 clears any categories that a previous :Z assigned to one container.""".stripMargin,
       )
 
     // -----------------------------------------------------------------------
@@ -2192,12 +2317,16 @@ object AgentSandboxLauncher:
       val podmanRoots =
         if os != Os.Linux then Vector.empty
         else
+          val needs = s"error: ${CacheOverlay.OptionName} needs podman's storage roots"
           val answer = run(podman, "info", "--format", PodmanStorageFormat)
-          (if answer.ok then podmanStorageRoots(answer.text) else Left(answer.err)).fold(
+          if !answer.ok then
+            fail(failedStep(s"$needs, and `podman info` failed", answer.err))
+          podmanStorageRoots(answer.text).fold(
             reason =>
               fail(
-                s"error: ${CacheOverlay.OptionName} needs podman's storage roots, which podman info did not give\n" +
-                  reason,
+                s"$needs, which this launcher cannot read from `podman info --format '$PodmanStorageFormat'`: " +
+                  s"$reason\nLaunch without ${CacheOverlay.OptionName}, and report the answer with the output of " +
+                  "`podman --version`.",
               ),
             identity,
           )
@@ -2328,9 +2457,8 @@ object AgentSandboxLauncher:
     val imageInspected = awaitImage()
     if !imageInspected.ok then
       fail(
-        s"""error: sandbox image not found: $image
-           |
-           |Build it first: run this launcher with --build.""".stripMargin,
+        imageInspectRefusal(podman, "sandbox image", image, imageInspected, missingImageStep(image, "--image",
+          imageOverridden)),
       )
     val imageInspect = imageInspected.text
     // Every later run of the image names this Id rather than `image`. A build or a retag can move the name after this
@@ -2366,17 +2494,14 @@ object AgentSandboxLauncher:
 
     val mountPathProbe = awaitMountPathProbe()
     if !mountPathProbe.ok then
-      fail(s"error: could not ask $image about $mountPath\n${mountPathProbe.err}")
-    mountPathRefusal(mountPathProbe.text, workspaceRoot, mountPath).foreach(fail(_))
+      fail(stepFailure(s"could not ask $image about $mountPath", mountPathProbe.err))
+    mountPathRefusal(mountPathProbe.text, workspaceRoot, mountPath, imageOverridden).foreach(fail(_))
 
     if !proxyInspected.ok then
-      fail(
-        s"""error: egress proxy image not found: $proxyImage
-           |
-           |The sandbox has no route to the Internet of its own; this proxy is
-           |what it reaches instead. Build it first: run this launcher with
-           |--build.""".stripMargin,
-      )
+      val step =
+        "The sandbox has no route to the Internet of its own; this proxy is\nwhat it reaches instead.\n" +
+          missingImageStep(proxyImage, ProxyImageOption, proxyImageOverridden)
+      fail(imageInspectRefusal(podman, "egress proxy image", proxyImage, proxyInspected, step))
     val proxyImageId = versionLockedProxyImageId(proxyImage, proxyImageOverridden, proxyInspected.text)
     LaunchImages(imageId, imageEnv, proxyImageId, mountPathAnswerFile, cachedMountPath, mountPathProbe)
 
@@ -2455,7 +2580,7 @@ object AgentSandboxLauncher:
         case _ =>
           val resolved = resolvedRuleset(podman, proxyImageId, egressProfile, presets, ruleFiles)
           if !resolved.ok then
-            fail(rulesetRefusal(resolved.err))
+            fail(rulesetRefusal(resolved))
           val warnings = resolved.err.linesIterator.filter(_.startsWith("warning:")).mkString("\n")
           writeStamped(resolvedHostsFile, rulesetStamp, resolved.text)
           writeStamped(resolvedWarningsFile, rulesetStamp, warnings)
@@ -2463,7 +2588,7 @@ object AgentSandboxLauncher:
 
     // The leaf's names, from the dry run (inspectedHostsOf). A ruleset change reissues the leaf (prepareRunFiles). An
     // empty list means no leaf and no inspection material.
-    val inspectedHosts = inspectedHostsOf(rulesetText).fold(fail(_), identity)
+    val inspectedHosts = inspectedHostsOf(rulesetText, settings.proxyImageOverridden).fold(fail(_), identity)
     // The launch builds the banner now, so a dry run that the banner cannot state fails the launch before its proxy
     // starts.
     val egressLine = egressBanner(
@@ -2471,6 +2596,7 @@ object AgentSandboxLauncher:
       settings.options.presetsFrom(presets.toVector.flatMap(_.split(",")), os),
       presetsFromFile = settings.options.fileValues(PresetOption).toSet,
       profileFrom = settings.options.egressProfileSource,
+      proxyImageOverridden = settings.proxyImageOverridden,
     ).fold(fail(_), identity)
 
     // Each binding must reach a proxy that inspects the binding's host: the session's proxy, or a selected program's
@@ -2478,6 +2604,7 @@ object AgentSandboxLauncher:
     EgressCredentials.checkHosts(
       parsed.credentialBindings, inspectedHosts.toSet, tunnelHostsOf(rulesetText).toSet,
       programRules.map((program, hosts) => program.name -> RunOnHostSandbox.credentialHosts(program, hosts)).toMap,
+      egressProfile,
     ).fold(fail(_), identity)
     val sessionCredentials = EgressCredentials.bindingsFor(credentials, inspectedHosts.toSet)
     LaunchRules(
@@ -2629,14 +2756,19 @@ object AgentSandboxLauncher:
         val bundleStale =
           readIfPresent(imageBundleFile).forall(_.isEmpty) || firstLine(imageBundleStampFile) != imageId
         val imageBundlePath = "/etc/ssl/certs/ca-certificates.crt"
-        val (imageFiles, imageFilesMissing) =
-          readImageFiles(podman, imageId, Vector(imageBundlePath).filter(_ => bundleStale))
-
         if bundleStale then
-          val imageBundle = imageFiles.get(imageBundlePath).filter(_.nonEmpty)
-            .getOrElse(
-              fail(s"error: could not read the CA bundle out of $image\n$imageFilesMissing\nRebuild it with --build."),
-            )
+          val imageFile = readImageFile(podman, imageId, imageBundlePath)
+            .fold(failed => fail(stepFailure(s"reading the CA bundle out of $image failed", failed)), identity)
+          val imageBundle = imageFile.filter(_.nonEmpty)
+            .getOrElse:
+              val why =
+                if imageFile.isEmpty then s"no readable file at $imageBundlePath" else s"$imageBundlePath is empty"
+              val step =
+                if settings.imageOverridden then
+                  s"Use an image with a CA bundle at $imageBundlePath, or drop --image to run the image this " +
+                    "launcher builds."
+                else "Rebuild it with --build."
+              fail(s"error: could not read the CA bundle out of $image\n$why\n$step")
           rewriteStampedCache(imageBundleStampFile, imageId):
             writeReadable(imageBundleFile, String(imageBundle, StandardCharsets.US_ASCII).stripLineEnd + "\n")
         val bundleFile = runFiles.resolve("sandbox-ca-bundle.crt")
@@ -2749,7 +2881,7 @@ object AgentSandboxLauncher:
             ++ proxyTls ++ proxyLogArgs(hostLogFile, selinuxEnforcing) ++ Vector(proxyImageId)*
         )
         if !proxyCreated.ok then
-          fail(s"error: could not create the egress proxy container\n${proxyCreated.err}")
+          fail(stepFailure("could not create the egress proxy container", proxyCreated.err))
 
         preparedSandboxFiles
       pruning().foreach(System.err.println)
@@ -2883,7 +3015,7 @@ object AgentSandboxLauncher:
       val leftOut = sbtVolumes.drop(fittingVolumes(more).size)
       Option.when(leftOut.nonEmpty):
         val heading = s"the podman command line has no room for these ${leftOut.size} sbt builds' project/target " +
-          "volumes (doc/limitations.md, \"sbt in a build made during a session\"):"
+          s"volumes (${RepositoryDocument.at("doc/limitations.md")}, \"sbt in a build made during a session\"):"
         (heading +: leftOut.map(path => s"  $path")).mkString("\n")
 
   /** The sandbox container's `podman create`. The method prints each loosening that the command carries. */
@@ -3101,6 +3233,7 @@ object AgentSandboxLauncher:
     sbtVolumeMounts: FileRules.Resolved => Vector[String],
     proxyHostArgument: () => String,
     settings: CommandLine.WorkspaceSettings,
+    nesting: String,
     persistentVolume: String,
     mountPaths: Vector[String],
     prepare: () => Option[KoAgentBpf.Launched],
@@ -3128,11 +3261,21 @@ object AgentSandboxLauncher:
       val paths = (mountPaths ++ live.flatMap(_.mounts.map(_.path))).distinct
       val known = timings.timed("read the mounts' identities")(identities(launched)(paths))
       val mine = mountPaths.map: path =>
-        val identity = known.getOrElse(path, fail(s"error: the machine answered no identity for $path"))
-        if identity == "gone" then
+        val identity = known.getOrElse(
+          path,
+          fail(s"error: the machine answered no identity for $path; launch again, and report this if it recurs"),
+        )
+        if identity == KoAgentBpf.IdentityGone then
           fail(s"error: the machine finds nothing at $path, which this launch mounts; restore it, then launch again")
+        KoAgentBpf.identityError(identity).foreach: error =>
+          fail(
+            s"error: the machine could not inspect $path, which this launch mounts:\n${error.strip}\n" +
+              "Fix what the error names, then launch again.",
+          )
         KoAgentBpf.RawMount(path, identity)
-      KoAgentBpf.refusalBeside(settings, persistentVolume, mine, live, path => known.get(path).filter(_ != "gone"))
+      KoAgentBpf.refusalBeside(
+        os, settings, nesting, persistentVolume, mine, live, known.get,
+      )
         .foreach(reason => fail(reason))
       val command = createCommand.copy(
         sbtVolumes = sbtVolumeMounts(launched.map(_.resolved).getOrElse(FileRules.Resolved.Empty)),
@@ -3157,7 +3300,8 @@ object AgentSandboxLauncher:
     val listed = System.nanoTime()
     val sessions =
       listedNames(podman, "ps", "--all", "--filter", "name=ko-agent-sandbox-run-", "--format", "{{.Names}}")
-        .left.map(err => s"error: could not list the live sessions, which the backend's launch compares with\n$err")
+        .left.map: err =>
+          stepFailure("could not list the live sessions to check them against this launch's backend", err)
         .flatMap: names =>
           names.foldLeft[Either[String, Vector[KoAgentBpf.LiveSession]]](Right(Vector.empty)): (found, name) =>
             found.flatMap: sessions =>
@@ -3165,7 +3309,7 @@ object AgentSandboxLauncher:
               if inspected.ok then Right(sessions :+ KoAgentBpf.liveSessionOf(name, inspected.text))
               // `container exists` answers 1 for a missing container, and 125 when podman could not tell.
               else if run(podman, "container", "exists", name).exit == 1 then Right(sessions)
-              else Left(s"error: could not read the labels of the live session $name\n${inspected.err}")
+              else Left(stepFailure(s"could not read the labels of the live session $name", inspected.err))
     timings.since(s"listed and inspected ${sessions.fold(_ => 0, _.size)} live sessions", listed)
     sessions
 
@@ -3210,7 +3354,7 @@ object AgentSandboxLauncher:
     import names.{egressNetwork, proxyContainer, sandboxContainer, sandboxNetwork}
     import mount.{bpf, fuseWorkspace, sessionRulesText}
     val workspaceSettings = mount.settings
-    // The AWS values go into the create's own environment, where the create's value-less `--env=NAME` reads them. The
+    // The AWS values go into the create's own environment, where the create's value-less `--env=<name>` reads them. The
     // launch checks the values again here, since the hold above may have outlasted them.
     awsCredential.flatMap(AwsCredential.expiredSince(_, Instant.now())).foreach(message => fail(message))
 
@@ -3221,12 +3365,13 @@ object AgentSandboxLauncher:
     // - The script runs under the image-build lock, as the FUSE backend's mount does, so a --build that replaces the
     //   binaries waits.
     // The gitdir bind's source is spelled as the machine spells it, as the workspace root is (mountPathOf).
-    val gitdirSource = git.mountedGitdir.map(bind => mountPathOf(os, bind.source).fold(fail(_), identity))
+    val gitdirSource =
+      git.mountedGitdir.map(bind => mountPathOf(os, bind.source, MountedPath.MainGitdir).fold(fail(_), identity))
     val mountPaths = mountPath +: gitdirSource.toVector
     def backendSteps(facts: KoAgentBpf.Facts): KoAgentBpf.Launched =
-      val fixture = mountPathOf(os, KoAgentBpf.fixtureRoot(stateRoot(os), workspaceId)).fold(fail(_), identity)
-      val placement =
-        mountPathOf(os, KoAgentBpf.placementFile(stateRoot(os), sandboxContainer)).fold(fail(_), identity)
+      def stateMountPath(path: Path): String = mountPathOf(os, path, MountedPath.StateEntry).fold(fail(_), identity)
+      val fixture = stateMountPath(KoAgentBpf.fixtureRoot(stateRoot(os), workspaceId))
+      val placement = stateMountPath(KoAgentBpf.placementFile(stateRoot(os), sandboxContainer))
       val script = KoAgentBpf.launchScript(
         sandboxContainer, workspaceSettings, facts, mountPath, fixture, placement, sessionRulesText, persistentVolume,
         gitdirSource, Vector.empty, bundledKoAgentFsSourceId(), KoAgentBpf.bundledSourceId(), os,
@@ -3235,28 +3380,31 @@ object AgentSandboxLauncher:
       val ran = withFileLock(ImageBuilds.imageBuildLockFile(os)):
         timings.since("waited for the image-build lock", asked)
         timings.timed("ran the launch script")(machineShell.run(script))
-      if !ran.ok then
-        fail(
-          s"error: the BPF backend's launch failed at its ${KoAgentBpf.stepReached(ran.text)} step; nothing is bound " +
-            s"writable\n${ran.text.linesIterator.filter(_.contains("mismatch")).mkString("\n")}${ran.err}",
-          ran.exit,
-        )
-      KoAgentBpf.parseLaunched(ran.text).fold(reason => fail(s"error: $reason\n${ran.text}"), identity)
+      if !ran.ok then fail(KoAgentBpf.launchFailure(workspaceSettings, os, ran.text, ran.err), ran.exit)
+      // A reason that FileRules.parseResolved gives carries its own prefix and step; the others are answers this
+      // launcher did not expect.
+      KoAgentBpf.parseLaunched(ran.text).fold(
+        reason =>
+          if reason.startsWith("error: ") then fail(s"$reason\n${ran.text}")
+          else fail(s"error: $reason; launch again, and report the output below if it recurs\n${ran.text}"),
+        identity,
+      )
     // The identities that the labels record: the launch script's identities where the backend ran, else identities
     // read now.
     val identities: Option[KoAgentBpf.Launched] => Vector[String] => Map[String, String] = launched =>
       paths =>
         launched.map(_.identities).filter(known => paths.forall(known.contains)).getOrElse:
           val asked = machineShell.run(KoAgentBpf.identScript(paths))
-          if !asked.ok then fail(s"error: the machine did not answer the mounts' identities\n${asked.err}")
+          if !asked.ok then fail(stepFailure("the machine did not answer the mounts' identities", asked.err))
           KoAgentBpf.parseIdentities(asked.text)
     val (launched, created) = createUnderLaunchLock(
-      createCommand, sbtVolumeMounts, proxyHostArgument, workspaceSettings, persistentVolume, mountPaths,
+      createCommand, sbtVolumeMounts, proxyHostArgument, workspaceSettings, settings.nesting, persistentVolume,
+      mountPaths,
       () => bpf.map(backendSteps), identities, awsCredential.map(_.environment).getOrElse(Map.empty), timings, os,
     )
     if !created.ok then
       fail(
-        s"error: could not create the sandbox container\n${created.err}" +
+        stepFailure("could not create the sandbox container", created.err) +
           KoAgentBpf.createFailureNote(os, created.err).filter(_ => bpf.isDefined).fold("")(note => s"\n$note"),
       )
     launched.foreach: done =>
@@ -3372,7 +3520,7 @@ object AgentSandboxLauncher:
               s"${(System.nanoTime() - waiting) / 1_000_000}ms of waiting",
           )
         case Left(reason) =>
-          fail(s"error: $reason; the container has not started. ${KoAgentBpf.fuseRemedy(workspaceSettings)}")
+          fail(s"error: $reason; the container has not started. ${KoAgentBpf.fuseRemedy(workspaceSettings, os)}")
 
     // Separate the launch diagnostics from the agent's terminal UI.
     System.err.println()

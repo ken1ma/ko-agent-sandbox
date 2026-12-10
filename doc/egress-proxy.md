@@ -76,18 +76,19 @@ whitespace, and blank lines are ignored.
 
 ```text
 deny defaults
-allow https://HOST/PREFIX/ GRANT...                       tree
-allow https://HOST/PATH    GRANT...                       one path
-allow https://HOST/        tunnel                         alone, at the root
-allow preset NAME
-deny  https://HOST/        [GRANT...]                     never a path
-deny  https://**.DOMAIN/   [GRANT...]
-deny  preset NAME
+allow https://<host>/<prefix>/ <grant>...                 tree
+allow https://<host>/<path>    <grant>...                 one path
+allow https://<host>/          tunnel                     alone, at the root
+allow preset <name>
+deny  https://<host>/          [<grant>...]               never a path
+deny  https://**.<domain>/     [<grant>...]
+deny  preset <name>
 
-GRANT: read | git-fetch | method=M,... | upgrade=websocket | tunnel     at least one; each once
+<grant>: read | git-fetch | method=<method>,... | upgrade=websocket | tunnel
+         at least one; each once
 ```
 
-- `HOST` is an exact hostname — IDN mapped, lowercased, one trailing dot removed — never an IP
+- `<host>` is an exact hostname — IDN mapped, lowercased, one trailing dot removed — never an IP
   literal, a port, userinfo, a query or a fragment.
 - `**.` is the deny side's only pattern, and matches the apex and everything under it
   (`**.foo.com` covers `foo.com` and `api.foo.com`, never `barfoo.com`).
@@ -103,8 +104,8 @@ GRANT: read | git-fetch | method=M,... | upgrade=websocket | tunnel     at least
     escaped text may not gain `/`, `\`, `.`, `;`, `%`, `?` or `#` under Unicode normalization
     (NFKC), as the fullwidth `／` (`%EF%BC%8F`) and U+037E (`%CD%BE`, `;` under NFC already) do.
 - A trailing `/` names the tree under the path, and a path without one names that one path.
-  `https://HOST/` is the root: the whole host. `https://HOST` without its slash is refused, never
-  read as the root.
+  `https://<host>/` is the root: the whole host. `https://<host>` without its slash is refused,
+  never read as the root.
 - Case is the origin's: the proxy folds nothing.
 
 What a line grants is its words, and nothing is implied:
@@ -189,8 +190,8 @@ The `defaults` and `preset` lines:
 
 - Under `deny-unless-allowed`, `deny defaults` removes the built-in rules from the starting
   ruleset. It must be the first line.
-- `allow preset NAME` expands to the preset's rules at that position.
-- `deny preset NAME` expands to a whole-host denial for every host listed in those rules,
+- `allow preset <name>` expands to the preset's rules at that position.
+- `deny preset <name>` expands to a whole-host denial for every host listed in those rules,
   regardless of their paths or grants. The denial removes all earlier grants on those hosts,
   including grants from the catalog or the workspace's rules. A later allow grants only what it
   names.
@@ -231,7 +232,7 @@ The launch fails on every ambiguity, and prints the reason and the line:
   accepts `egress`, `file` and `run-on-host`. Dot-prefixed metadata entries are ignored;
 - a token outside the grammar, an unknown profile, preset, grant word or method, a `#` inside a
   token, a host that is an IP literal or is not a hostname;
-- a path outside canonical form; a `deny` or a `tunnel` with a path; `https://HOST` without its
+- a path outside canonical form; a `deny` or a `tunnel` with a path; `https://<host>` without its
   slash; an `allow https://` line naming no grant, or a word twice; `tunnel` beside another word;
 - a line above `deny defaults`;
 - a resolved host holding `tunnel` beside an inspected grant, from the file's lines or the
@@ -379,23 +380,23 @@ Each launch creates the CA that its sandbox trusts, and never writes the CA's ke
 
 ## Brokered credentials
 
-`--egress-cred=NAME@HOST` gives environment variable `NAME` to the proxy that inspects `HOST`. The
-sandbox and `--run-on-host` commands see `NAME` set to a placeholder, and that proxy puts the value
-in its place in requests to `HOST`.
+`--egress-cred=<name>@<host>` gives environment variable `<name>` to the proxy that inspects
+`<host>`. The sandbox and `--run-on-host` commands see `<name>` set to a placeholder, and that proxy
+puts the value in its place in requests to `<host>`.
 
     GH_TOKEN=$(gh auth token) <launcher> --egress-cred=GH_TOKEN@api.github.com claude
 
-- `HOST` must be inspected by the session's rules or by a `--run-on-host` program's rule file
+- `<host>` must be inspected by the session's rules or by a `--run-on-host` program's rule file
   (`.ko-agent-sandbox/run-on-host/<program>/egress/rule`).
   - The launch refuses a binding to a host that no rule allows, and names the `allow` line to add.
   - The launch refuses a binding to a tunnel host, and names the alternatives.
-- The value comes from the launcher's environment alone: `NAME=VALUE@HOST` is refused. design.md
-  says why (`design.md`, "Credential brokering at the egress proxy").
-- The launch refuses `--env=NAME` beside a binding of `NAME`: the forward would put the value in
+- The value comes from the launcher's environment alone: `<name>=<value>@<host>` is refused.
+  design.md says why (`design.md`, "Credential brokering at the egress proxy").
+- The launch refuses `--env=<name>` beside a binding of `<name>`: the forward would put the value in
   the sandbox, where the binding puts the placeholder.
 - The launch prints each binding with its placeholder. `--egress-effective` prints where each
   binding's value would go under the ruleset, and the agent instructions name the bindings.
-- The audit line of a request that carried a value holds `inject=NAME` (`../SECURITY.md`, "The
+- The audit line of a request that carried a value holds `inject=<name>` (`../SECURITY.md`, "The
   audit line grammar").
 - Measured against GitHub (2026-10-04, `gh` 2.102.0 installed in the sandbox), one token bound as
   `GH_TOKEN@api.github.com` and as `GIT_TOKEN@github.com`:
@@ -416,17 +417,17 @@ in its place in requests to `HOST`.
 The binding names one place, and the value goes there only when the whole token in it equals the
 placeholder:
 
-- `NAME@HOST`: `Authorization`, the token of `Bearer` or `token`, or the password half of `Basic`.
-  Git sends `Basic` for an `https://` remote with a credential helper, and git and curl turn
-  `https://user:token@host/` into `Basic` too. So the proxy rewrites the URL form as well.
-- `NAME@HOST:HEADER`: the whole value of `HEADER`, such as `x-api-key`. Bind the header the service
-  authenticates with: a header the service stores as metadata or echoes back hands the value to the
-  sandbox.
-- `NAME@HOST?PARAM`: the percent-decoded value of query parameter `PARAM`. The proxy writes the
-  value percent-encoded, since the value grammar admits `&`, `=`, `#` and `%`. The value fills the
-  parameter alone: the sandbox composes an Azure SAS token around it, as in
+- `<name>@<host>`: `Authorization`, the token of `Bearer` or `token`, or the password half of
+  `Basic`. Git sends `Basic` for an `https://` remote with a credential helper, and git and curl
+  turn `https://user:token@host/` into `Basic` too. So the proxy rewrites the URL form as well.
+- `<name>@<host>:<header>`: the whole value of `<header>`, such as `x-api-key`. Bind the header the
+  service authenticates with: a header the service stores as metadata or echoes back hands the value
+  to the sandbox.
+- `<name>@<host>?<param>`: the percent-decoded value of query parameter `<param>`. The proxy writes
+  the value percent-encoded, since the value grammar admits `&`, `=`, `#` and `%`. The value fills
+  the parameter alone: the sandbox composes an Azure SAS token around it, as in
   `"sv=…&sp=rl&sig=$AZURE_SAS_SIG"`.
-- `NAME@HOST/PREFIX/` with any of the above: only requests whose path is under `/PREFIX/`.
+- `<name>@<host>/<prefix>/` with any of the above: only requests whose path is under `/<prefix>/`.
 
 A header or parameter sent more than once is rewritten in each occurrence holding the placeholder,
 so whichever occurrence the origin reads means what the client sent there.
@@ -445,9 +446,9 @@ The proxy rewrites a request before it authorizes and frames the request, so the
 what the origin receives. For example, the proxy decides a bound `service` parameter on a Git host
 as the value the parameter becomes.
 
-- `PREFIX` is written in canonical form, as a rule's path is ("The rule file"). So non-ASCII text
+- `<prefix>` is written in canonical form, as a rule's path is ("The rule file"). So non-ASCII text
   is escaped, and the launch refuses anything else spelled two ways.
-- A request under `PREFIX` must have that form too, or the binding does not cover the request: the
+- A request under `<prefix>` must have that form too, or the binding does not cover the request: the
   origin could decode another spelling to a path outside the prefix.
 - The rules' own paths decide first. A prefix narrows where the value goes, never what may be
   requested.
@@ -490,7 +491,7 @@ token's syntax before sending the token still sends the placeholder. The placeho
 - `-`, `.`, `_` and `~` in place, which separate the parts of GitHub's `ghs_APPID_JWT` installation
   tokens;
 - a digit for each digit and a letter of the same case for each letter. Other punctuation becomes
-  a letter or a digit: `&`, `=`, `#` and `%` would split or re-parse the query that a `?PARAM`
+  a letter or a digit: `&`, `=`, `#` and `%` would split or re-parse the query that a `?<param>`
   placeholder is composed into.
 
 Any other value gets a placeholder of 22 random letters and digits, the fewest that hold 128 bits.

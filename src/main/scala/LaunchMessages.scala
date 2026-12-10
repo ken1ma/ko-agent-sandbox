@@ -130,7 +130,7 @@ object LaunchMessages:
    * session's options, so the agent need not infer the options from failing commands.
    * - The section is directive by design: the section says what to do, never how to probe.
    * - The section states the *grant* vocabulary, and the proxy owns that vocabulary. An agent told a grant word that
-   *   the proxy does not define writes a rule file, and the next launch fails on that file with "which is no grant".
+   *   the proxy does not define writes a rule file, and the next launch fails on that file with "which is not a grant".
    *   That failure is a confusing way to learn that these instructions drifted. AgentSandboxLauncherTest holds the
    *   instruction vocabulary to the proxy source.
    */

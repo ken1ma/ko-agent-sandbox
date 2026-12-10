@@ -97,39 +97,68 @@ is inside it. Read the logs on the host, then quit the session and launch again:
 
 ## The launch refuses to start
 
-- `the installed ko-agent-fs-fuse is not this launcher's build`, or the same for `ko-agent-fs` —
-  the binary and the jar disagree. Run `--build`.
-- `not applied` after the `user_allow_other` diff — run the printed script via
-  `podman machine ssh`, or launch again from a terminal and answer `y`. A recreated machine asks
-  again. On native Linux, run the `sudo` command that the refusal names.
+Each item quotes a message up to where its own remedy begins. `<name>` marks a value that the
+launcher fills in, and `…` marks left-out text.
+
+- The binary and the jar disagree: run `--build`.
+  - `the installed ko-agent-fs-fuse is not this launcher's build`
+  - `the installed ko-agent-fs-fuse changed during this launch and is not this launcher's build`
+  - `the installed ko-agent-fs is not this launcher's build`
+  - `the installed ko-agent-fs, whose guard compiles the policy's records, is not this launcher's
+    build`
+- A version check that did not run says nothing of the build: run `--build` if the error says the
+  program is missing; otherwise fix the error, then launch again.
+  - `could not run the installed ko-agent-fs-fuse --version`
+  - `<program> --version failed as shown above` or
+    `ko-agent-fs --version exited with status <status>`
+- A check cut short, such as by a dropped `podman machine ssh`: fix the error under it, then launch
+  again; where it shows none, launch again, and report it if it recurs.
+  - `the FUSE backend's checks stopped before they finished`
+  - `the FUSE backend's checks sent no complete copy of /etc/fuse.conf`
+- `not applied` or `not applied: no terminal to ask on, or --session-start=immediate`, after the
+  `user_allow_other` diff — run the printed script via `podman machine ssh`, or launch again from a
+  terminal and answer `y`. A recreated machine asks again.
   [architecture.md](architecture.md#user_allow_other-in-the-machines-etcfuseconf) says when the
   launcher asks.
-- `ko-agent-fs-fuse self-test failed` — read the message that comes with it.
+- `the FUSE backend mounts the workspace with allow_other, which fusermount3 refuses until
+  /etc/fuse.conf has the line user_allow_other`, on native Linux — run the `sudo` command that the
+  message names.
+- `ko-agent-fs-fuse self-test failed; not launching:` — read the message under it.
   - A setup failure can mean a missing `fusermount3`.
   - To reproduce: `podman machine ssh .local/share/ko-agent-sandbox/ko-agent-fs-fuse --self-test`.
   - If the setup succeeds but a check fails, report that failure. More mount privileges will not
     fix it.
-- `refusing to serve ...` — follow the message's remedy on the host (`guard.rs`).
-  - If it names a path `inside the workspace`, or says a symlink `leads into the workspace`: a
-    protected Git path resolves through writable workspace files.
-  - If it names a `bare repository`: the workspace root has a layout the workspace policy cannot
-    protect.
-- `refusing to serve ...` naming a path `outside the directories the podman machine shares` — a Git
-  setting or a symlink below a listed entry leads where the machine cannot see the host's files. On
-  Windows, that is another drive than the workspace's. Replace the link or the setting with a real
-  file or directory inside the workspace or under a shared directory.
-- `refusing to serve ...` saying something `resolves to the workspace root itself`, or to a
-  directory that `holds the workspace` — a hook setting such as `core.hooksPath = .`, or a listed
-  entry's symlink such as `.vscode -> ..`, points at the workspace root or above it. The workspace
-  policy cannot hold that read-only. Point it at a directory of its own.
-- `this workspace's concurrent sessions (...) run under other file rules` — someone edited
-  `.ko-agent-sandbox/file/rule` while the named sessions run, and no start prompt asked to join them
-  under their rules. Launch from a terminal, where the prompt appears, or after they end.
-- `this workspace is mounted for sessions under other file rules` — the running mount's rules
-  changed between the start prompt and the mount. Launch again.
-- `mountpoint ... is not empty; refusing` — something created an entry in the mountpoint directory
-  while no FUSE backend was mounted. Inspect it in the machine before you delete it: nothing
-  legitimate writes there.
+- `ko-agent-fs: refusing to serve "<path>"` or `ko-agent-fs-fuse: refusing to serve "<path>"`,
+  followed by the reason and the remedy — follow the remedy on the host (`guard.rs`). The reasons
+  below need more context.
+  - `<subject> resolves through <path>, inside the workspace and writable by the sandbox` or
+    `<subject>, a symlink or below one, leads into the workspace, to <path>`: a protected Git path
+    resolves through writable workspace files.
+  - `<path> is itself laid out as a gitdir (a bare repository): …`: the workspace root has a
+    layout the workspace policy cannot protect.
+  - `<subject> resolves through <path>, outside the workspace and outside the directories the
+    podman machine shares with the host`: a Git setting or a symlink below a listed entry leads
+    where the machine cannot see the host's files. On Windows, that is another drive than the
+    workspace's. The remedy lists the shared directories.
+    - A hook directory, a hook, or a listed entry's symlink may point inside the workspace or under
+      a shared directory.
+    - A gitdir, a common gitdir, a `config` or `commondir` file, or an object store must move under
+      a shared directory outside the workspace, or its link inside `.git` must be replaced with what
+      it names.
+  - `<subject> resolves to the workspace root itself` or
+    `<subject> resolves to <path>, which holds the workspace`: a hook setting such as
+    `core.hooksPath = .`, or a listed entry's symlink such as `.vscode -> ..`, points at the
+    workspace root or above it. The workspace policy cannot hold that read-only. Point it at a
+    directory of its own.
+- `this workspace's concurrent sessions (<sessions>) run under other file rules than
+  .ko-agent-sandbox/file/rule gives, and joining them needs the start prompt's consent` — someone
+  edited `.ko-agent-sandbox/file/rule` while the named sessions run. Launch from a terminal without
+  `--session-start=immediate`, where the prompt appears, or after they end.
+- `this workspace is mounted for sessions under other file rules: <sessions>` — the running mount's
+  rules changed between the start prompt and the mount. Launch again.
+- `mountpoint <path> is not empty; refusing` — something created an entry in the mountpoint
+  directory while no FUSE backend was mounted. Inspect it in the machine before you delete it:
+  nothing legitimate writes there.
 
 ## The workspace mount is empty inside the container
 

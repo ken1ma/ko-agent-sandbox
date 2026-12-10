@@ -12,7 +12,7 @@ import java.security.MessageDigest
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
 
-import HostCommands.{echoCommand, fail, run, runOk, Run}
+import HostCommands.{echoCommand, fail, run, stepFailure, Run}
 import Podman.podman
 import FileHelper.{readIfPresent, writePrivate}
 
@@ -135,7 +135,8 @@ object LauncherImages:
       fail(
         s"""error: the launcher jar has no bundled build-context entry '$name'
            |
-           |Rebuild the launcher: sbt dist, from the repository root""".stripMargin,
+           |Rebuild the launcher with `sbt dist` in the repository root, then run
+           |dist/ko-agent-sandbox.jar.""".stripMargin,
       )
     try stream.readAllBytes()
     finally stream.close()
@@ -220,10 +221,14 @@ object LauncherImages:
    * package repositories hold on the day of the build.
    */
   def requireBaseFromBundledSources(podman: String, baseImage: String, expected: String): Unit =
-    if !runOk(podman, "image", "exists", baseImage) then
+    // `image exists` exits 1 for a missing image; another failure says nothing of the image.
+    val exists = run(podman, "image", "exists", baseImage)
+    if exists.exit == 1 then
       fail(s"error: base container image not found: $baseImage\n\nBuild it first: run this launcher with --build.")
+    if !exists.ok then
+      fail(stepFailure(s"could not ask podman whether $baseImage exists", exists.err))
     val inspected = imageLabel(podman, baseImage, BaseBundleLabel)
-    if !inspected.ok then fail(s"error: could not inspect $baseImage\n${inspected.err}")
+    if !inspected.ok then fail(stepFailure(s"could not inspect $baseImage", inspected.err))
     bundleMismatch(baseImage, expected, inspected.text).foreach: mismatch =>
       fail(s"error: $mismatch")
 
@@ -238,7 +243,7 @@ object LauncherImages:
     expected.foreach: (image, id) =>
       val inspected = imageLabel(podman, image, labelName)
       if !inspected.ok then
-        fail(s"error: could not inspect the just-built image $image\n${inspected.err}")
+        fail(stepFailure(s"could not inspect the just-built image $image", inspected.err))
       if inspected.text.trim != id then
         fail(
           s"""error: the image build committed $image with a stale bundle label
@@ -265,7 +270,7 @@ object LauncherImages:
 
   def existingImageTags(podman: String, failure: String = "build did not start"): Vector[TaggedImage] =
     val listed = run(imageListCommand(podman)*)
-    if !listed.ok then fail(s"error: $failure; could not list images\n${listed.err}")
+    if !listed.ok then fail(stepFailure(s"$failure; could not list images", listed.err))
     listed.text.linesIterator.flatMap: line =>
       line.split('\t') match
         case Array(tag, id) if tag.nonEmpty && id.nonEmpty => Some(TaggedImage(tag, id))
@@ -320,7 +325,7 @@ object LauncherImages:
   ): Vector[TaggedImage] =
     selfTestCleanupOrder(existing).filter: image =>
       val inspected = imageLabel(podman, image.id, BundleLabel)
-      if !inspected.ok then fail(s"error: could not inspect ${image.tag} before the build\n${inspected.err}")
+      if !inspected.ok then fail(stepFailure(s"could not inspect ${image.tag} before the build", inspected.err))
       inspected.text.trim != expectedBundleId
 
   private val FullImageId = "(?:sha256:)?[0-9a-f]{64}".r

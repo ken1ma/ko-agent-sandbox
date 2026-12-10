@@ -179,12 +179,13 @@ Alternatively, on the host: copy the worktree
 
 #### In the VM
 
-1. Append `user_allow_other` to `/etc/fuse.conf`
+1. Append `user_allow_other` to `/etc/fuse.conf`, on a line of its own; the leading newline ends
+   a last line that lacks one, and fusermount3 ignores the blank line it may leave
 
-       sudo sh -c 'echo user_allow_other >> /etc/fuse.conf'
+       sudo sh -c 'printf "\nuser_allow_other\n" >> /etc/fuse.conf'
 
-   Without this, `--build` skips the FUSE backend's self-test, and a launch is refused with the
-   command above.
+   Without this, `--build` skips the FUSE backend's self-test, and a launch is refused with a
+   command that appends the line.
 
 1. Build the container images
 

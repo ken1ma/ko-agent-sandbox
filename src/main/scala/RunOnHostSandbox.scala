@@ -315,6 +315,10 @@ object RunOnHostSandbox:
   private def context[A](step: String)(value: Either[Refusal | String, A]): Either[StepRefusal, A] =
     value.left.map(StepRefusal(step, _))
 
+  /** Why a directory that `variables`, or else HOME, locate is unknown. */
+  private def unlocated(what: String, variables: String*): String =
+    s"no $what: ${variables.mkString(", ")} and HOME are all unset, empty or not paths; set HOME to your home directory"
+
   /** The executable that a `mill`, `gradle` or `mvn` command from `buildDirectory` would be granted, or the step that
     * refuses it.
     *
@@ -354,7 +358,9 @@ object RunOnHostSandbox:
       version <- context("mill version")(millVersion(buildDirectory, readLines))
       launcher <- context("mill version")(millLauncherVersion(version))
       _ <- context("mill jvm")(millUnsetJvmAccepted(jvm, launcher))
-      downloads <- context("mill executable")(millDownloadDir(env).toRight("no mill download folder"))
+      downloads <- context("mill executable")(
+        millDownloadDir(env).toRight(unlocated("mill download folder", "MILL_FINAL_DOWNLOAD_FOLDER", "XDG_CACHE_HOME")),
+      )
       provisioned <- context("mill executable")(millExecutable(downloads, launcher, isExecutableFile))
       real <- context("mill executable")(realPath(provisioned).toRight(s"$provisioned vanished"))
       jdk <- jvm match
@@ -372,7 +378,9 @@ object RunOnHostSandbox:
       url <- context("gradle wrapper")(
         gradleDistributionUrl(text, properties.getParent, readLatin1(buildDirectory.resolve("gradle.properties"))),
       )
-      userHome <- context("gradle distribution")(gradleUserHome(env).toRight("no Gradle user home"))
+      userHome <- context("gradle distribution")(
+        gradleUserHome(env).toRight(unlocated("Gradle user home", "GRADLE_USER_HOME")),
+      )
       home <- context("gradle distribution")(
         gradleDistributionHome(gradleDistributionDir(userHome, url), url, directories, isExecutableFile),
       )
@@ -389,7 +397,7 @@ object RunOnHostSandbox:
         readText(properties).toRight(Refusal.PrereqMvnWrapperUnreadable(s"$properties is absent"))
           .flatMap(mvnDistributionUrl(_, env("MVNW_REPOURL"))),
       )
-      userHome <- context("mvn distribution")(mvnUserHome(env).toRight("no Maven user home"))
+      userHome <- context("mvn distribution")(mvnUserHome(env).toRight(unlocated("Maven user home", "MAVEN_USER_HOME")))
       home <- context("mvn distribution")(mvnDistributionHome(mvnDistributionDir(userHome, url), url, isExecutableFile))
       real <- context("mvn distribution")(realPath(home).toRight(s"$home vanished"))
     yield real
@@ -405,7 +413,7 @@ object RunOnHostSandbox:
         case Program.Sbt =>
           for
             installDir <- context("sbt executable")(
-              coursierInstallDir(os, env).toRight("no Coursier install directory"),
+              coursierInstallDir(os, env).toRight(unlocated("Coursier install directory", "COURSIER_BIN_DIR")),
             )
             sbt <- context("sbt executable")(
               validateSbtExecutable(installDir.resolve("sbt"), installDir, realPath, isExecutableFile),
@@ -722,9 +730,11 @@ object RunOnHostSandbox:
   /** The file rules whose files a command's or runtime's profile denies writes to. The rules are the launch's
     * resolved set when the runner handed one on, or else the workspace's lines alone (FileRules.ofWorkspace). */
   def fileRulesOf(options: Seq[String], workspaceRoot: Path): Either[String, FileRules.Resolved] =
-    options.find(_.startsWith(FileRulesOption)) match
+    val resolved = options.find(_.startsWith(FileRulesOption)) match
       case Some(option) => FileRules.readResolved(Path.of(option.stripPrefix(FileRulesOption)))
       case None         => FileRules.ofWorkspace(workspaceRoot)
+    // FileRules words its refusals for a launch's `fail`, and both callers put their own prefix before the reason.
+    resolved.left.map(_.stripPrefix("error: "))
 
   /** The runner's runtime as the supervisor's options. The first three come together or not at all. For a mill
     * runtime, the daemon's port and pid come with them. */
@@ -825,8 +835,8 @@ object RunOnHostSandbox:
   /** The name under which a forwarded value is carried from the launcher to the confined command. Nothing reads this
     * name by accident.
     *
-    *   - The runner and the supervisor are unconfined JVMs of the launcher's own code. An explicit `--env=NAME=VALUE`
-    *     installed under its own name, such as a loader variable, would be read by them first.
+    *   - The runner and the supervisor are unconfined JVMs of the launcher's own code. An explicit
+    *     `--env=<name>=<value>` installed under its own name, such as a loader variable, would be read by them first.
     *   - The requested name is restored inside the command's environment alone, where the supervisor's own settings
     *     still win over it. */
   def carrierName(name: String): String = s"KO_AGENT_RUN_ON_HOST_ENV_$name"

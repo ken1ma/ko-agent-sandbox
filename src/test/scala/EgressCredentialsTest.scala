@@ -29,33 +29,28 @@ class EgressCredentialsTest extends munit.FunSuite:
     val refusals = Vector(
       List("--egress-cred=GH_TOKEN") ->
         ("error: --egress-cred=GH_TOKEN; a credential needs a host; to set the value itself in the sandbox, " +
-          "use --env=NAME"),
+          "use --env=<name>"),
       List("--egress-cred=GH_TOKEN@a.example", "--egress-cred=GH_TOKEN@b.example") ->
-        "error: --egress-cred=GH_TOKEN@b.example:Authorization; GH_TOKEN is bound twice; one name, one host",
+        ("error: --egress-cred=GH_TOKEN@b.example:Authorization; GH_TOKEN is bound twice; bind each variable to " +
+          "one host"),
       List("--egress-cred=GH_TOKEN@a.example", "--env=GH_TOKEN") ->
-        "error: --env=GH_TOKEN and --egress-cred=GH_TOKEN@...; pass GH_TOKEN to one of them",
+        "error: --env=GH_TOKEN and --egress-cred=GH_TOKEN@a.example:Authorization; pass GH_TOKEN to one of them",
       List("--env=GH_TOKEN=x", "--egress-cred=GH_TOKEN@a.example") ->
-        "error: --env=GH_TOKEN and --egress-cred=GH_TOKEN@...; pass GH_TOKEN to one of them",
+        "error: --env=GH_TOKEN and --egress-cred=GH_TOKEN@a.example:Authorization; pass GH_TOKEN to one of them",
       List("--egress-cred=KO_AGENT_SANDBOX_X@a.example") ->
         "error: --egress-cred=KO_AGENT_SANDBOX_X@a.example; the launcher sets KO_AGENT_SANDBOX_* itself",
       List("--egress-cred=X@a.example:Host") ->
-        ("error: --egress-cred=X@a.example:Host; Host is read or removed by the proxy; bind the header the service " +
+        ("error: --egress-cred=X@a.example:Host; the proxy reads or removes Host; bind the header the service " +
           "authenticates with"),
       List("--egress-cred=X@a.example:Authorization?sig") ->
-        "error: --egress-cred=X@a.example:Authorization?sig; a binding names one place: :HEADER or ?PARAM, not both",
+        ("error: --egress-cred=X@a.example:Authorization?sig; a binding names one place: :<header> or ?<param>, " +
+          "not both"),
       List("--egress-cred=X@a.example?a&b") ->
         "error: --egress-cred=X@a.example?a&b; 'a&b' is not a query parameter name: visible ASCII without &, =, # or +",
       List.tabulate(CredentialGrammar.MaxBindings + 1)(index => s"--egress-cred=X$index@a.example") ->
         "error: 257 --egress-cred options; a launch takes at most 256",
       List("--egress-cred", "X@a.example") ->
-        ("error: the launch options are spelled " +
-          "--workspace=read-only|live|bpf|fuse|unix-socket|no-unix-socket[,...], --egress=<profile>, " +
-          "--egress-preset=<names>, " +
-          "--clipboard=<mode>, --audio=off|<devices>, --nesting=none|user-namespace|same-uid, " +
-          "--session-start=pause|immediate, " +
-          "--memory=<size>, --persistent-volume=<name>, --image=<reference>, --proxy-image=<reference>, " +
-          "--env=<name>[=<value>], --env-aws-cred[=<profile>], --egress-cred=<name>@<host>, " +
-          "--run-on-host=<programs>, --cache-overlay=<kind>[=<directory>] and --claude-plugin-dir=<dir>"),
+        "error: --egress-cred takes its value after an =; spell it --egress-cred=<name>@<host>",
     )
     refusals.foreach: (args, refusal) =>
       assertEquals(parseCommandLine(args), Left(refusal), args.take(2).mkString(" "))
@@ -76,7 +71,7 @@ class EgressCredentialsTest extends munit.FunSuite:
       refused,
       Left(
         "error: --egress-cred=GH_TOKEN=...; a credential's value is not given on the command line; set the variable " +
-          "for the launch and pass NAME@HOST",
+          "for the launch and pass <name>@<host>",
       ),
     )
 
@@ -93,7 +88,7 @@ class EgressCredentialsTest extends munit.FunSuite:
     )
     for value <- Vector("ghp_se cret", "ghp_se\ncret", "ghp_seécret") do
       val refusal = resolved(Some(value)).swap.getOrElse(fail(value))
-      assert(refusal.contains("contains a byte a header cannot carry, at offset 6"), refusal)
+      assert(refusal.contains("contains a character outside visible ASCII, at offset 6"), refusal)
       assert(!refusal.contains("cret"), refusal)
     assertEquals(resolved(Some(ghValue)).map(_.map(_.value)), Right(Vector(ghValue)))
 
@@ -164,7 +159,7 @@ class EgressCredentialsTest extends munit.FunSuite:
     val tunnels = Set("q.us-east-1.amazonaws.com")
     val programs = Map("sbt" -> Set("repo1.maven.org", "maven.pkg.github.com"))
     def checked(spelled: String) =
-      EgressCredentials.checkHosts(Vector(binding(spelled)), sessionInspected, tunnels, programs)
+      EgressCredentials.checkHosts(Vector(binding(spelled)), sessionInspected, tunnels, programs, "deny-unless-allowed")
     assertEquals(checked("GH_TOKEN@api.github.com"), Right(()))
     assertEquals(checked("GH_TOKEN@maven.pkg.github.com"), Right(()))
     assertEquals(checked("ANTHROPIC_API_KEY@api.anthropic.com:x-api-key"), Right(()))
@@ -183,6 +178,19 @@ class EgressCredentialsTest extends munit.FunSuite:
         "error: --egress-cred=T@gitlab.com:PRIVATE-TOKEN; no proxy of this launch allows gitlab.com; add " +
           "`allow https://gitlab.com/ read` to .ko-agent-sandbox/egress/rule or to " +
           ".ko-agent-sandbox/run-on-host/sbt/egress/rule",
+      ),
+    )
+    // Under the profiles that ignore the workspace's allow lines, that line alone would get the same refusal.
+    val selected = EgressCredentials.checkHosts(
+      Vector(binding("T@gitlab.com:PRIVATE-TOKEN")), Set.empty, Set.empty, Map.empty, "deny-unless-selected",
+    )
+    assertEquals(
+      selected,
+      Left(
+        "error: --egress-cred=T@gitlab.com:PRIVATE-TOKEN; no proxy of this launch allows gitlab.com, and " +
+          "--egress=deny-unless-selected ignores the workspace's allow lines; launch under " +
+          "--egress=deny-unless-allowed with `allow https://gitlab.com/ read` in .ko-agent-sandbox/egress/rule, or " +
+          "drop the binding",
       ),
     )
 
@@ -215,7 +223,7 @@ class EgressCredentialsTest extends munit.FunSuite:
       val bound = credentials.filter(_.binding.name == name)
       assertEquals(RunOnHostSandbox.credentialsFor(Sbt, Vector(fileHost), credentials), bound, fileHost)
       val programs = Map("sbt" -> RunOnHostSandbox.credentialHosts(Sbt, Vector(fileHost)))
-      val checked = EgressCredentials.checkHosts(bound.map(_.binding), Set.empty, Set.empty, programs)
+      val checked = EgressCredentials.checkHosts(bound.map(_.binding), Set.empty, Set.empty, programs, "deny-all")
       assertEquals(checked, Right(()), fileHost)
     // The proxy refuses rules that name an IP literal, so the proxy substitutes credentials for no such host.
     assertEquals(RunOnHostSandbox.credentialHosts(Sbt, Vector("192.0.2.1", "maven.pkg.github.com")), Set.empty)
@@ -278,7 +286,7 @@ class EgressCredentialsTest extends munit.FunSuite:
         )
         val set: Int = setenv.invokeExact(arena.allocateFrom(name), arena.allocateFrom("held"), 1)
         assertEquals(set, 0)
-    // Each platform's command prints its environment as NAME=value lines.
+    // Each platform's command prints its environment as <name>=<value> lines.
     val printEnvironment = if windows then Seq("cmd.exe", "/c", "set") else Seq("/usr/bin/env")
     def inherited(): String =
       String(ProcessBuilder(printEnvironment*).start().getInputStream.readAllBytes(), UTF_8)
@@ -302,13 +310,19 @@ class EgressCredentialsTest extends munit.FunSuite:
 
   test("Windows cannot withhold SystemRoot, which Java gives every child whose environment it edits"):
     assertEquals(
-      EgressCredentials.withholdingRefusal(Vector("GH_TOKEN", "SYSTEMROOT"), HostCommands.Os.Windows),
+      EgressCredentials.withholdingRefusal(
+        Vector(binding("GH_TOKEN@a.example"), binding("SYSTEMROOT@a.example")),
+        HostCommands.Os.Windows,
+      ),
       Some(
-        "error: --egress-cred=SYSTEMROOT@...; Windows children always get SystemRoot; export the value under another " +
-          "name",
+        "error: --egress-cred=SYSTEMROOT@a.example:Authorization; Windows children always get SystemRoot; export the " +
+          "value under another name",
       ),
     )
-    assertEquals(EgressCredentials.withholdingRefusal(Vector("SYSTEMROOT"), HostCommands.Os.Linux), None)
+    assertEquals(
+      EgressCredentials.withholdingRefusal(Vector(binding("SYSTEMROOT@a.example")), HostCommands.Os.Linux),
+      None,
+    )
 
   test("a host proxy's audit log is named after its session's log, in the channel log's directory"):
     val channelLog = Path.of("/s/log/p/run-20261004T120000Z-abcd1234/run-on-host.log")

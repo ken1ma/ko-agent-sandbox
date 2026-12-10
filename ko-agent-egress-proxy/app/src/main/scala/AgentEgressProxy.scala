@@ -93,6 +93,9 @@ object AgentEgressProxy:
   val connectionSlots = Semaphore(MaxConcurrentConnections)
 
   val PrintRulesetFlag = "--print-ruleset"
+
+  /** The exit status of a refused configuration, such as --print-ruleset's refusal of a rule or a preset. */
+  val RefusedExit = 2
   val ProvenanceFlag = "--provenance"
   val CheckHostFlag = "--check-host"
 
@@ -131,7 +134,7 @@ object AgentEgressProxy:
     catch
       case ex: IllegalArgumentException =>
         System.err.println(ex.getMessage)
-        sys.exit(2)
+        sys.exit(RefusedExit)
 
   /*
    * One host's decision under the resolved ruleset, plus the current DNS resolution as evidence. The two are

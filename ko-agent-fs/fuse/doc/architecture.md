@@ -371,7 +371,7 @@ to the podman machine's file only after you answer `y` or `yes`, upper- or lower
   `--update` does not install the FUSE backend.
 - To undo, remove the `user_allow_other` line. The script saves the original to
   `/etc/fuse.conf.ko-agent-sandbox.orig` before the first addition only, so restoring that copy
-  also discards any later edits.
+  also discards any later edits. When the script cannot save the copy, it adds nothing.
 - The line persists until the machine is recreated (`podman machine rm` and `init`), which asks
   again.
 

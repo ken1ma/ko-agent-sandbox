@@ -127,8 +127,8 @@ The filesystem rules define what a host command can access:
   - If the profile rendered the lift as a later allow, the lift would also apply under the target's
     own name. With
     `.claude -> .vscode/claude`, the lift would open part of `read-only .vscode`.
-- **The `.git` and `.ko-agent-sandbox` denials cover link creation, not only writes.** Without
-  them, a command could create `link(WORKSPACE/.git/config, WORKSPACE/x)` and write through `x` to
+- **The `.git` and `.ko-agent-sandbox` denials cover link creation, not only writes.** Without them,
+  a command could create `link(<workspace>/.git/config, <workspace>/x)` and write through `x` to
   modify `.git/config`.
   - Both paths are on the workspace's host filesystem, so a filesystem boundary does not prevent
     this.

@@ -58,8 +58,8 @@ and filesystem versions.
 
 The deciding question is not "what do our name-matching rules cover", but the property itself:
 
-> After the sandbox creates a name `N` through the mount, does host `git` — `lstat("<dir>/.git")`
-> on the real backing filesystem — find a repository?
+> After the sandbox creates a name `<name>` through the mount, does host `git` —
+> `lstat("<dir>/.git")` on the real backing filesystem — find a repository?
 
 Reasoning cannot settle this:
 
@@ -441,8 +441,8 @@ Expected gain:
     and the sessions. It never silently gives a looser or stricter mount than asked.
 - [ ] The sweep: 0 / 10 / 100 / 1000ms against `git status` on the real tree, recorded in
   `verification-log.md`. Only then a persisted value.
-- [ ] `.ko-agent-sandbox/fuse.conf` (`ttl-ms = N`, `#` comments), overridden by the flag, allowed by
-  the unknown-filename rule (doc/egress-proxy.md, "The rule file").
+- [ ] `.ko-agent-sandbox/fuse.conf` (`ttl-ms = <n>`, `#` comments), overridden by the flag, allowed
+  by the unknown-filename rule (doc/egress-proxy.md, "The rule file").
   - A workspace sets its own coherency window, and a session cannot edit the file.
   - Deferred until the sweep has a value worth persisting.
 - [ ] Docs:

@@ -28,10 +28,42 @@ object HostCommands:
     * launch; a change that adds or rewords one updates its entry there. */
   def fail(message: String, code: Int = 1): Nothing =
     if shuttingDown then
-      val interrupted = "the launch was interrupted; the failure below is its consequence, not a fault of its own"
+      val interrupted = "the launcher was interrupted, and the failure below comes from the interruption"
       System.err.println(emphasized(s"$ErrorLabel $interrupted"))
     System.err.println(emphasized(message))
     sys.exit(code)
+
+  /** The refusal after a podman or machine step failed with `error`: failedStep, as `fail` prints it. */
+  def stepFailure(step: String, error: String): String = s"error: ${failedStep(step, error)}"
+
+  /** The step that failed, then its error and `next`, since the error alone may not say what to do. A step that printed
+    * no error leaves nothing to fix, so the message says so and asks for another run and a report. */
+  def failedStep(step: String, error: String, next: String = FixAndRunAgain): String =
+    Option(error.strip).filter(_.nonEmpty) match
+      case Some(printed) => s"$step\n$printed\n$next"
+      case None => s"$step; the step printed no error\nRun the same command again, and report this if it recurs."
+
+  val FixAndRunAgain = "Fix the error above, then run the same command again."
+
+  /** A script's check that the program `command` runs is the build `sourceId` names. A `--version` that fails prints
+    * its exit status and output, then versionUnrun, since a failed run says nothing of the build; any other version
+    * prints its output, then `stale`. Either exits 1. */
+  def versionCheck(command: String, name: String, sourceId: String, stale: String): String =
+    s"""if version="$$($command --version 2>&1)"; then :; else
+       |  status=$$?
+       |  echo "$name --version exited with status $$status" >&2
+       |  [ -z "$$version" ] || printf '%s\\n' "$$version" >&2
+       |  echo "${versionUnrun(name)}" >&2
+       |  exit 1
+       |fi
+       |case "$$version" in
+       |  *" source $sourceId") ;;
+       |  *) printf '%s\\n' "$$version" >&2; echo "$stale" >&2; exit 1 ;;
+       |esac""".stripMargin
+
+  /** versionCheck's last line for a `--version` of `name` that failed. */
+  def versionUnrun(name: String): String =
+    s"$name --version failed as shown above; run --build if the program is missing, otherwise fix that error"
 
   /**
    * Whether this JVM's shutdown has begun.
@@ -462,6 +494,19 @@ object HostCommands:
   def printingCommand(text: String): String =
     s"printf %s ${java.util.Base64.getEncoder.encodeToString(text.getBytes(StandardCharsets.UTF_8))} | base64 -d"
 
+  /** A shell command that prints `label`, then the shell word `value` on the same line with its CRs and LFs as spaces,
+    * for a script whose output the launcher splits into lines, which end at either. The format is fixed, since `echo`
+    * expands a backslash sequence such as `\n` under dash. `label` holds no single quote. */
+  def oneLineCommand(label: String, value: String): String =
+    s"""printf '%s%s\\n' '$label' "$$(printf '%s' $value | tr '\\r\\n' '  ')""""
+
+  /** A shell assignment of `text` to `variable`, byte for byte. A plain command substitution drops trailing newlines,
+    * so the substitution ends with an `x`, printed only after a decode that succeeded, which the second assignment
+    * removes. A decode that fails stops the script. */
+  def assigningCommand(variable: String, text: String): String =
+    s"""$variable="$$(${printingCommand(text)} && printf x)" && $variable="$${$variable%x}" """ +
+      s"""|| { echo "base64 could not decode $variable" >&2; exit 1; }"""
+
   /** The ProcessBuilder for every process the launcher starts. On Windows, the child finds Windows OpenSSH's `ssh`
     * before any other on PATH (design-win.md, "Every process the launcher starts finds Windows OpenSSH first"). */
   def hostProcess(command: Seq[String], os: Os = currentOs): ProcessBuilder =
@@ -497,7 +542,7 @@ object HostCommands:
     val listing = run(command*)
     Either.cond(listing.ok, listing.text.linesIterator.map(_.trim).filter(_.nonEmpty).toVector, listing.err)
 
-  /** `run`, with `environment` set in the child's own environment. A value-less `--env=NAME` of `podman create` reads
+  /** `run`, with `environment` set in the child's own environment. A value-less `--env=<name>` of `podman create` reads
     * from there. */
   def runWithEnvironment(environment: Map[String, String], command: String*): Run =
     // Scrubbed, because an edited environment starts from the JVM's copy, which still holds the withheld names.
@@ -522,7 +567,7 @@ object HostCommands:
   def runWithin(bound: java.time.Duration, command: String*): Run =
     val process = hostProcess(command).start()
     process.getOutputStream.close()
-    collectWithin(process, bound, command.mkString(" "))
+    collectWithin(process, bound, shownCommand(command))
 
   /** runWithin's wait for a started `process`, which `described` names in a timeout. */
   private[launcher] def collectWithin(process: Process, bound: java.time.Duration, described: String): Run =

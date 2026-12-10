@@ -13,7 +13,15 @@ package agentsandbox.launcher
 
 import java.io.IOException
 import java.nio.charset.StandardCharsets
-import java.nio.file.{Files, InvalidPathException, Path, Paths}
+import java.nio.file.{
+  Files,
+  InvalidPathException,
+  LinkOption,
+  NoSuchFileException,
+  Path,
+  Paths,
+}
+import java.nio.file.attribute.BasicFileAttributes
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
 
@@ -86,16 +94,23 @@ object SandboxWorkspace:
    * A POSIX path with a `:` refuses the launch too. podman reads `:` in a `--volume` value as the
    * field separator, and the launcher binds the workspace root and its gitdir with that
    * option. A Windows path has only the drive's `:`, which podman's own client translates.
+   *
+   * The same spelling serves the other host paths that reach the machine, and `mounted` says what
+   * the path is, which decides the refusal's next step.
    */
-  def mountPathOf(os: Os, workspaceRoot: Path): Either[String, String] =
-    val text = workspaceRoot.toString
+  def mountPathOf(
+    os: Os,
+    path: Path,
+    mounted: MountedPath = MountedPath.WorkspaceRoot,
+  ): Either[String, String] =
+    val text = path.toString
     os match
       case Os.Linux | Os.Mac =>
         if text.contains(':') then
           Left(
-            s"error: cannot mount $text\n" +
-              "podman reads a `:` in a --volume value as the field separator, so a workspace root's path may not " +
-              "contain one. Launch from a directory whose path has no `:`.",
+            s"error: cannot mount $text, ${mounted.named}\n" +
+              "podman reads a `:` in a --volume value as the field separator, so the path may not contain " +
+              s"one. ${mounted.colonStep}",
           )
         else Right(text)
       case Os.Windows =>
@@ -104,10 +119,32 @@ object SandboxWorkspace:
         then Right(s"/mnt/${text(0).toLower}/${text.drop(3).replace('\\', '/')}")
         else
           Left(
-            s"error: cannot map $text into the podman machine\n" +
-              "The sandbox mounts the workspace root at the path the machine has it at, /mnt/<drive>/..., " +
-              "which only drive-letter paths (C:\\...) have. Launch from a directory on a fixed drive.",
+            s"error: cannot map $text, ${mounted.named}, into the podman machine\n" +
+              "The machine reaches host paths at /mnt/<drive>/..., which only drive-letter paths (C:\\...) have. " +
+              mounted.driveStep,
           )
+
+  /** What a path that mountPathOf spells is, and the next steps of its refusals: for a POSIX path
+    * with a `:` and for a Windows path without a drive letter. */
+  enum MountedPath(val named: String, val colonStep: String, val driveStep: String):
+    case WorkspaceRoot extends MountedPath(
+      "the workspace root",
+      "Launch from a directory whose path has no `:`.",
+      "Launch from a directory on a fixed drive.",
+    )
+    // linkedGitdirBind binds no gitdir that mountPathOf refuses, so a launch shows this refusal only through a
+    // launcher defect.
+    case MainGitdir extends MountedPath(
+      "the main worktree's gitdir",
+      "Move the main worktree to a path without `:`.",
+      "Move the main worktree to a fixed drive.",
+    )
+    // unbindableStateRootReason refuses a POSIX state root with a `:` before the launch spells a path under it.
+    case StateEntry extends MountedPath(
+      "a path under the launcher's state root",
+      "Point XDG_STATE_HOME at a directory whose path has no `:`.",
+      "Point LOCALAPPDATA at a directory on a fixed drive.",
+    )
 
   /** The container user's home. The anonymous home volume, the persistent volume and the agents'
     * state are mounted there (AgentSandboxLauncher's create command), so no workspace root may lie
@@ -838,29 +875,63 @@ object SandboxWorkspace:
         "Refusing to read this workspace's boundary configuration through one.\n" +
         "Replace the symlink with the directory or file it names, then launch again."
 
-    val linkedEntry = BoundaryDirEntries.toVector.sorted.map(boundaryDir.resolve).find(Files.isSymbolicLink)
-    if Files.isSymbolicLink(boundaryDir) then Some(symlinkRefusal(boundaryDir))
-    else if linkedEntry.isDefined then linkedEntry.map(symlinkRefusal)
-    else if Files.exists(boundaryDir) && !Files.isDirectory(boundaryDir) then
-      Some(
-        s"error: ${shown(boundaryDir.toString)} must be a directory\n" +
-          "Remove what is in its place; the directory holds this workspace's boundary configuration.",
-      )
-    else if !Files.exists(boundaryDir) then None
-    else
-      strayBoundaryEntries(boundaryDir) match
-        case Vector() => None
-        case stray =>
-          val named = shown(stray.mkString(", "))
-          Some(
-            s"""error: ${shown(boundaryDir.toString)} contains $named, which this launcher does not read
-               |The directory is boundary configuration and holds only:
-               |${BoundaryDirEntries.toVector.sorted.mkString(", ")}. A stray name must fail the
-               |launch, never remain as ignored config: it is either a typo or a boundary file a
-               |newer launcher reads, so check the spelling or update the launcher and image.""".stripMargin,
-          )
+    def entryRefusal(listed: Set[Path])(entry: Path): Option[String] =
+      inspectedEntry(entry) match
+        case Left(refusal)                                       => Some(refusal)
+        case Right(Some(attributes)) if attributes.isSymbolicLink => Some(symlinkRefusal(entry))
+        case Right(None) if listed(entry)                        => Some(listedThenMissing(entry))
+        case Right(_)                                            => None
+
+    inspectedEntry(boundaryDir) match
+      case Left(refusal)                                       => Some(refusal)
+      case Right(None)                                         => None
+      case Right(Some(attributes)) if attributes.isSymbolicLink => Some(symlinkRefusal(boundaryDir))
+      case Right(Some(attributes)) if !attributes.isDirectory =>
+        Some(
+          s"error: ${shown(boundaryDir.toString)} must be a directory\n" +
+            "Remove what is in its place; the directory holds this workspace's boundary configuration.",
+        )
+      case Right(Some(_)) =>
+        listedBoundaryDir(boundaryDir) match
+          case Left(refusal) => Some(refusal)
+          case Right(listed) =>
+            BoundaryDirEntries.toVector.sorted.map(boundaryDir.resolve).view.flatMap(entryRefusal(listed.toSet))
+              .headOption
+              .orElse:
+                val stray = strayBoundaryEntries(listed)
+                Option.when(stray.nonEmpty):
+                  val named = shown(stray.mkString(", "))
+                  s"""error: ${shown(boundaryDir.toString)} contains $named, which this launcher does not read
+                     |The directory is boundary configuration and holds only:
+                     |${BoundaryDirEntries.toVector.sorted.mkString(", ")}. A stray name must fail the
+                     |launch, never remain as ignored config: it is either a typo or a boundary file a
+                     |newer launcher reads, so check the spelling or update the launcher and image.""".stripMargin
 
   val BoundaryDirEntries: Set[String] = Set("egress", "file", "run-on-host")
+
+  /** The entry's attributes, read without following a symlink; None when nothing is at `path`; Left the refusal when
+    * the entry cannot be inspected. Files.exists and Files.isRegularFile answer false for such an entry, and a
+    * directory that its owner can list but not search would then read configuration it holds as absent. */
+  def inspectedEntry(path: Path): Either[String, Option[BasicFileAttributes]] =
+    try Right(Some(Files.readAttributes(path, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)))
+    catch
+      case _: NoSuchFileException => Right(None)
+      case ex: IOException =>
+        Left(
+          s"error: cannot inspect ${shown(path.toString)}: ${shown(ex.toString)}\n${inspectionRemedy(ex)}, then " +
+            "launch again.",
+        )
+
+  /** The entries of a directory of the boundary configuration, or the refusal when it cannot be listed: a directory
+    * that its owner made unreadable passes the directory checks and fails only at the listing. */
+  def listedBoundaryDir(dir: Path): Either[String, Vector[Path]] =
+    try Right(directoryEntries(dir))
+    catch
+      case ex: (IOException | java.io.UncheckedIOException) =>
+        Left(
+          s"error: cannot list ${shown(dir.toString)}: ${shown(ex.toString)}\n" +
+            "Make the directory readable and searchable by your user, then launch again.",
+        )
 
   /** The workspace's boundary configuration directory, whose entries are BoundaryDirEntries. */
   def boundaryDirOf(workspaceRoot: Path): Path = workspaceRoot.resolve(BoundaryDirName)
@@ -873,13 +944,15 @@ object SandboxWorkspace:
    * run-on-host program's egress/ (RunOnHostPrereqs.readProgramRules). A file with no rule line,
    * empty or comments only, reads as absent. Refused forms, each of which could hide or misread
    * configuration:
-   * - A file in the directory's place would leave its rules unread because the reader expects a
-   *   directory.
+   * - A file, or any other entry that is not a directory, in the directory's place would leave its
+   *   rules unread because the reader expects a directory.
    * - An unknown filename could be a typo that leaves intended rules unread.
    * - A symlink at the directory or a rule file could redirect the host read. Podman resolves
    *   mount sources on the host, so this read must see the bytes the mounted directory would show.
    * - An entry with a rule filename that is not a regular file would be skipped by the reader,
    *   and a FIFO would block the read forever.
+   * - A directory that cannot be listed, or an entry that cannot be inspected, would read as absent
+   *   (listedBoundaryDir, inspectedEntry).
    * Entries follow isMetadataEntry's metadata exemption. `grammar` is where the refusal sends the
    * reader. A file that cannot be read, or is not UTF-8, is refused by name. Every path in a
    * refusal is shown as `shown` spells it: the repository chose its names.
@@ -890,45 +963,84 @@ object SandboxWorkspace:
     grammar: String,
     normalize: String => String,
   ): Either[String, Vector[(String, String)]] =
-    ruleDirectoryRefusal(dir, names, grammar).toLeft(()).flatMap: _ =>
-      names.foldLeft(Right(Vector.empty): Either[String, Vector[(String, String)]]): (read, name) =>
-        read.flatMap: files =>
-          val file = dir.resolve(name)
-          try Right(files ++ readIfPresent(file).map(normalize).filter(_.nonEmpty).map(name -> _))
-          catch
-            case _: java.nio.charset.CharacterCodingException =>
-              Left(s"error: ${shown(file.toString)} is not UTF-8 text")
-            case ex: IOException => Left(s"error: cannot read ${shown(file.toString)}: ${shown(ex.toString)}")
+    validatedRuleFiles(dir, names, grammar).flatMap: validated =>
+      names.flatMap(name => validated.find(_.getFileName.toString == name))
+        .foldLeft(Right(Vector.empty): Either[String, Vector[(String, String)]]): (read, file) =>
+          read.flatMap: files =>
+            // The validated entry is read without a second type check, which would answer false for an entry that
+            // became uninspectable, and so drop its rules; a file gone since the listing fails the read.
+            try
+              val text = normalize(Files.readString(file))
+              Right(if text.isEmpty then files else files :+ (file.getFileName.toString -> text))
+            catch
+              case _: java.nio.charset.CharacterCodingException =>
+                Left(s"error: ${shown(file.toString)} is not UTF-8 text; save it as UTF-8")
+              case ex: IOException =>
+                val remedy = ex match
+                  case _: java.nio.file.AccessDeniedException =>
+                    "Make the file readable, and its directory searchable, by your user"
+                  case _ => "Fix what the exception names"
+                Left(s"error: cannot read ${shown(file.toString)}: ${shown(ex.toString)}\n$remedy, then launch again.")
 
   /** Why `dir` cannot be read as a boundary rule directory holding `names`, or None; the forms
     * readBoundaryRuleFiles lists, checked without reading a rule file. */
   def ruleDirectoryRefusal(dir: Path, names: Vector[String], grammar: String): Option[String] =
+    validatedRuleFiles(dir, names, grammar).left.toOption
+
+  /** The rule files that `dir` holds, each a regular file named in `names`, or the refusal ruleDirectoryRefusal
+    * gives. */
+  private def validatedRuleFiles(dir: Path, names: Vector[String], grammar: String): Either[String, Vector[Path]] =
     val kind = dir.getFileName.toString
     def symlinkRefusal(path: Path): String =
       s"error: ${shown(path.toString)} must not be a symlink\n" +
         s"Refusing to read this workspace's $kind rules through one.\n" +
         "Replace the symlink with the directory or file it names, then launch again."
 
-    if Files.isSymbolicLink(dir) then Some(symlinkRefusal(dir))
-    else if !Files.exists(dir) then None
-    else if !Files.isDirectory(dir) then
-      Some(
-        s"""error: ${shown(dir.toString)} is a file
-           |$kind is a directory holding the rule file ${names.mkString(", ")}. Move the
-           |lines there and remove the file; $grammar has the grammar.""".stripMargin,
-      )
-    else
-      val entries = directoryEntries(dir)
-        .filterNot(entry => isMetadataEntry(entry.getFileName.toString))
-        .sortBy(_.getFileName.toString)
-      entries.collectFirst:
-        case entry if !names.contains(entry.getFileName.toString) =>
-          s"error: ${shown(entry.toString)} is not a rule file\n$kind/ holds only " +
-            s"${names.mkString(", ")}; a stray name would be ignored config."
-        case entry if Files.isSymbolicLink(entry) => symlinkRefusal(entry)
-        case entry if !Files.isRegularFile(entry) =>
-          s"error: ${shown(entry.toString)} is not a regular file\n$kind/ holds a text file per rule file; " +
-            "anything else would leave this file silently unread."
+    inspectedEntry(dir) match
+      case Left(refusal)                                       => Left(refusal)
+      case Right(None)                                         => Right(Vector.empty)
+      case Right(Some(attributes)) if attributes.isSymbolicLink => Left(symlinkRefusal(dir))
+      case Right(Some(attributes)) if attributes.isRegularFile =>
+        Left(
+          s"""error: ${shown(dir.toString)} is a file
+             |$kind is a directory holding the rule file ${names.mkString(", ")}. Move the
+             |lines there and remove the file; $grammar has the grammar.""".stripMargin,
+        )
+      case Right(Some(attributes)) if !attributes.isDirectory =>
+        Left(
+          s"""error: ${shown(dir.toString)} is not a directory
+             |$kind is a directory holding the rule file ${names.mkString(", ")}. Remove what
+             |is in its place.""".stripMargin,
+        )
+      case Right(Some(_)) =>
+        listedBoundaryDir(dir).flatMap: listed =>
+          listed.filterNot(entry => isMetadataEntry(entry.getFileName.toString)).sortBy(_.getFileName.toString)
+            .foldLeft[Either[String, Vector[Path]]](Right(Vector.empty)): (found, entry) =>
+              found.flatMap: files =>
+                if !names.contains(entry.getFileName.toString) then
+                  Left(
+                    s"error: ${shown(entry.toString)} is not a rule file\n$kind/ holds only " +
+                      s"${names.mkString(", ")}; a stray name would be ignored config. Rename the entry to the " +
+                      "rule file it was meant to be, or remove it.",
+                  )
+                else
+                  inspectedEntry(entry) match
+                    case Left(refusal)                                       => Left(refusal)
+                    case Right(Some(attributes)) if attributes.isSymbolicLink => Left(symlinkRefusal(entry))
+                    case Right(Some(attributes)) if !attributes.isRegularFile =>
+                      Left(
+                        s"error: ${shown(entry.toString)} is not a regular file\n$kind/ holds a text file per " +
+                          "rule file; anything else would leave this file silently unread.",
+                      )
+                    case Right(Some(_)) => Right(files :+ entry)
+                    // Accepted, the listed rule would be dropped from this launch.
+                    case Right(None) => Left(listedThenMissing(entry))
+
+  /** The refusal for an entry of boundary configuration that a directory listing named and the inspection after it
+    * found missing. Accepted as absent, the entry's rules would be dropped from the launch. */
+  def listedThenMissing(entry: Path): String =
+    s"error: ${shown(entry.toString)} was listed, then missing when inspected\n" +
+      "Launch again once nothing changes the directory during the launch."
 
   /**
    * Dot-named entries are reserved for editor and OS metadata (.DS_Store, .gitkeep), never
@@ -937,8 +1049,8 @@ object SandboxWorkspace:
    */
   def isMetadataEntry(name: String): Boolean = name.startsWith(".")
 
-  private def strayBoundaryEntries(boundaryDir: Path): Vector[String] =
-    directoryEntries(boundaryDir)
+  private def strayBoundaryEntries(entries: Vector[Path]): Vector[String] =
+    entries
       .map(_.getFileName.toString)
       .filterNot(isMetadataEntry)
       .filterNot(BoundaryDirEntries)

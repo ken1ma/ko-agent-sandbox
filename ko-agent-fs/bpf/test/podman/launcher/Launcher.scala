@@ -784,7 +784,8 @@ object Launcher:
             beside.started.foreach(end)
             check(s"$description, $firstSettings then $secondSettings: refused: ${beside.describe}",
               beside match
-                case Outcome.Ended(status, output) => status != 0 && output.toLowerCase.contains("end it first")
+                case Outcome.Ended(status, output) =>
+                  status != 0 && output.toLowerCase.contains("end that session first")
                 case Outcome.Started(_) => false)
             end(live)
 
@@ -856,7 +857,7 @@ object Launcher:
         val outcomes = Seq(begin(workspace, "live,fuse"), begin(workspace, "live,bpf")).map(await)
         // The other must be the sharing refusal, not a timeout or a failure of its own.
         val refused = outcomes.count:
-          case Outcome.Ended(status, output) => status > 0 && output.toLowerCase.contains("end it first")
+          case Outcome.Ended(status, output) => status > 0 && output.toLowerCase.contains("end that session first")
           case Outcome.Started(_) => false
         check(s"of two launches of one workspace under the two backends racing, one runs and one is refused: " +
           outcomes.map(_.describe).mkString("; "), outcomes.count(_.started.nonEmpty) == 1 && refused == 1)

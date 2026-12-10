@@ -432,12 +432,12 @@ An undeclared launch does neither ("What an undeclared launch leaves open").
 
 ## Declaring the account
 
-`--egress-login=LOGIN:IDENTITY`, such as `--egress-login=codex:me@example.com`, names the account
-that the launch trusts for a login. The refusal covers a login only in a launch that declares it
-("Selection and the refusal"). The option is not required: a required declaration would ask every
-user for each client's exact identity before the client first starts.
+`--egress-login=<login>:<identity>`, such as `--egress-login=codex:me@example.com`, names the
+account that the launch trusts for a login. The refusal covers a login only in a launch that
+declares it ("Selection and the refusal"). The option is not required: a required declaration would
+ask every user for each client's exact identity before the client first starts.
 
-- `LOGIN` names a catalog login, `claude` or `codex`, and `IDENTITY` the user's email address at
+- `<login>` names a catalog login, `claude` or `codex`, and `<identity>` the user's email address at
   its provider. Each entry declares the response field or claim that carries the address, and
   cites the provider's evidence that it verifies the address and keeps it on one account. The
   launch refuses a declaration for a login whose entry lacks either.

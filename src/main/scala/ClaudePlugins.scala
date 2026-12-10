@@ -114,14 +114,18 @@ object ClaudePlugins:
       if !EntryName.matches(name) then
         refuse(spelling, s"the directory's name, $name, is not a plugin id: letters, digits, '.', '_' and '-'")
       else if ImagePluginNames.contains(name) then
-        refuse(spelling, s"$name is a plugin of the image's, and a host plugin of that name would displace it")
+        refuse(
+          spelling,
+          s"$name is a plugin of the image's, and a host plugin of that name would keep the image's copy from " +
+            "loading; rename the host plugin's directory",
+        )
       else manifestName(directory, name) match
         case Left(reason) => refuse(spelling, reason)
         case Right(manifestNamed) if ImagePluginNames.contains(manifestNamed) =>
           refuse(
             spelling,
-            s"its $ManifestFile names it $manifestNamed, a plugin of the image's, which a host plugin of that name " +
-              "would displace",
+            s"its $ManifestFile names it $manifestNamed, a plugin of the image's, and a host plugin of that name " +
+              s"would keep the image's copy from loading; give the plugin another name in its $ManifestFile",
           )
         case Right(manifestNamed) =>
           notItsOwn(directory) match
@@ -150,14 +154,19 @@ object ClaudePlugins:
           val name = resolved.plugin.name
           plugins.find(_.plugin.name == name) match
             case Some(other) =>
-              refuse(spelling, s"a second plugin named $name; the first is ${other.plugin.directory}")
+              refuse(
+                spelling,
+                s"a second plugin named $name; the first is ${other.plugin.directory}; rename one of the two " +
+                  s"directories, or drop one $OptionName",
+              )
             case None =>
               plugins.find(_.manifestName == resolved.manifestName) match
                 case Some(other) =>
                   refuse(
                     spelling,
                     s"a second plugin whose $ManifestFile names it ${resolved.manifestName}; the first is " +
-                      s"${other.plugin.directory}, and Claude Code would load one hooks module of the two",
+                      s"${other.plugin.directory}, and Claude Code would load only one of the two hooks modules; " +
+                      s"give one plugin another name in its $ManifestFile, or drop one $OptionName",
                   )
                 case None => Right(plugins :+ resolved)
     .map(_.map(_.plugin))
@@ -190,7 +199,8 @@ object ClaudePlugins:
             Some(s"$entry is a symlink, and a plugin the session runs must not lead outside its directory")
           else if Files.readAttributes(entry, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS).isOther then
             Some(
-              s"$entry is a junction, device or pipe, and a plugin the session runs holds files and directories alone",
+              s"$entry is a junction, device or pipe, and a plugin the session runs holds only files and " +
+                "directories; remove it from the plugin",
             )
           else
             hasSecondName(entry) match

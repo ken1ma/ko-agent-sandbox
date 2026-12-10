@@ -150,7 +150,7 @@ object SelfTestShare:
     * indistinguishable from the FUSE backend's mounts. */
   def machineViewScript(backing: String): String =
     withScriptPath(
-      s"""backing="$$(${printingCommand(backing)})"
+      s"""${assigningCommand("backing", backing)}
          |printf 'kernel %s, share %s' "$$(uname -r)" \\
          |  "$$(findmnt -no FSTYPE --target "$$backing" 2>/dev/null || echo unknown)"""".stripMargin,
     )
