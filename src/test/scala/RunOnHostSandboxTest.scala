@@ -94,6 +94,9 @@ class RunOnHostSandboxTest extends UnixHostSuite:
     assert(!environment("_JAVA_OPTIONS").contains("sbt.global.localcache"))
     assert(environment("_JAVA_OPTIONS").contains("-Dsbt.ivy.home=\"/cache/ivy\""))
     assert(environment("_JAVA_OPTIONS").contains("-Dmaven.repo.local=\"/cache/m2\""))
+    // Maven 3.9's resolver and Maven 3.10's each take the JVM proxy properties only under their own key.
+    assert(environment("_JAVA_OPTIONS").contains("-Daether.connector.http.useSystemProperties=true"))
+    assert(environment("_JAVA_OPTIONS").contains("-Daether.transport.apache.useSystemProperties=true"))
     // A forward reaches the command. A forward that names a variable the supervisor sets loses to the supervisor.
     assertEquals(environment("TOKEN"), "t0ken")
     assertEquals(environment("HTTPS_PROXY"), "http://127.0.0.1:4711")

@@ -3,8 +3,9 @@
   By default Maven takes its proxy from this file alone:
   - Maven's resolver reads no HTTPS_PROXY.
   - The resolver reads the JVM's https.proxyHost, from conf/net.properties or a -D option, only under
-    -Daether.connector.http.useSystemProperties=true. The run-on-host runner passes that option, and a
-    project's `./mvnw` does not.
+    -Daether.connector.http.useSystemProperties=true in Maven 3.9, and
+    -Daether.transport.apache.useSystemProperties=true in Maven 3.10. The run-on-host runner passes both
+    options, and a project's `./mvnw` does not.
   A build without this entry fails resolving its first plugin with "Temporary failure in name resolution".
 
   The address is literal because Maven refuses a property in <port> ("must be an integer").

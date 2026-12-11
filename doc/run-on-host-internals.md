@@ -677,8 +677,13 @@ records, under the same checks.
     built-in id otherwise (read in their source). No file records which of the two a run took.
 - Mill's launcher resolves an unset version to the id built into it, through the call that
   resolves a named id (`MillProcessLauncher.javaHome`, `BuildInfo.defaultJvmVersion`).
-  - The id is `zulu:21` in Mill 1.1.0, 1.1.5 and 1.1.10, and `zulu:25` in 1.3.0 and 1.4.0, read
-    in their source and the 1.1.0 changelog. An unset version is not measured under the profile.
+  - The id is `zulu:21` in Mill 1.1.0, 1.1.5 and 1.1.10, read in their source and the 1.1.0
+    changelog.
+  - The id is `zulu:25` in 1.3.0, 1.3.1, 1.4.0 and 1.4.1, read in
+    `mill/constants/BuildInfo.buildinfo.properties` of their `mill-core-constants` jars.
+  - `BuildsCheck` measures an unset version under the profile for Mill 1.4.1 and 1.1.10: with no
+    `java-home` file the supervisor refuses, naming the host run, and with a file under the
+    built-in id's key the command runs on the JDK the file records.
 - The supervisor does not read that id, so it accepts the `java-home` file under any key.
   - A file that an earlier id or another Mill version wrote passes the check. Mill then resolves
     its built-in id again, and the command fails at Mill's fetch. The host run rewrites the file.
@@ -801,13 +806,20 @@ How Maven behaves under the profile:
 
 - Maven runs once and exits, with no daemon and no server. Surefire's forked test JVMs talk to
   Maven over pipes by default, so `mvn test` works under the network rule as it is.
-- Maven's resolver ignores the JVM proxy properties unless
-  `aether.connector.http.useSystemProperties` is set. With the property set, the resolver warns at
-  every download that it uses the JVM properties. That property belongs to resolver 1.9, which
-  Maven 3.9 ships.
-- Both behaviors are measured on Maven 3.9.16, the latest release, by building
-  `src/test/run-on-host/fixtures/mvn` through a proxy inside the container. The run-on-host
-  checks' mvn rows measure them under the profile.
+- Maven's resolver ignores the JVM proxy properties unless its own key is set, so the supervisor
+  sets both keys:
+  - `aether.connector.http.useSystemProperties` for resolver 1.9, which Maven 3.9 ships;
+  - `aether.transport.apache.useSystemProperties` for resolver 2, which Maven 3.10 ships. Resolver
+    2 ignores the 1.9 key.
+- With its key set, either resolver warns that it uses the JVM properties each time it builds an
+  Apache HttpClient transport: 119 times in Maven 3.9.16's build of the fixture, 114 in 3.10.3's.
+- The resolver behaviors are measured by building `src/test/run-on-host/fixtures/mvn` inside the
+  container, through the container's proxy, with empty user settings (2026-12-11):
+  - Maven 3.9.16 builds with the 1.9 key and fails without it.
+  - Maven 3.10.3 with the 1.9 key alone connects directly, and fails resolving the repository's
+    host at its first plugin. Maven 3.10.3 builds with the resolver 2 key.
+  - Both build with both keys set.
+- The run-on-host checks' mvn rows measure Maven under the profile.
 - `.mvn/maven.config`, `jvm.config` and `extensions.xml` are workspace files that the agent already
   controls, like `sbt 'set …'`.
 
@@ -900,7 +912,8 @@ The `java -D` properties:
 | `sbt.global.base` | `<run-on-host cache>/sbt-global` |
 | `sbt.ivy.home` | `<run-on-host cache>/ivy-home` |
 | `maven.repo.local` | `<run-on-host cache>/m2/repository` |
-| `aether.connector.http.useSystemProperties` | `true`, else Maven's resolver ignores the proxy |
+| `aether.connector.http.useSystemProperties` | `true`, else Maven 3.9's resolver ignores the proxy |
+| `aether.transport.apache.useSystemProperties` | `true`, else Maven 3.10's resolver ignores the proxy |
 
 - HotSpot reads `_JAVA_OPTIONS` directly, though OpenJDK calls the variable an undocumented
   feature. HotSpot applies these properties after command-line options.
@@ -1433,5 +1446,7 @@ How each program reaches its cache:
   - https://docs.gradle.org/current/userguide/build_environment.html
 - Surefire fork communication — process pipes by default, TCP by configuration:
   - https://maven.apache.org/surefire/maven-surefire-plugin/examples/process-communication.html
-- Maven Resolver configuration — `useSystemProperties`:
+- Maven Resolver configuration — `aether.transport.apache.useSystemProperties` in resolver 2,
+  `aether.connector.http.useSystemProperties` in resolver 1.9:
   - https://maven.apache.org/resolver/configuration.html
+  - https://maven.apache.org/resolver-archives/resolver-1.9.27/configuration.html

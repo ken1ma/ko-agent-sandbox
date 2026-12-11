@@ -6,16 +6,16 @@ mechanism depends on beside that mechanism.
 
 ## The run-on-host checks
 
-The four checks under `src/test/run-on-host/` measure the exit criteria. On macOS 27.2 arm64 with
-Temurin 25.0.4, sbt 2.1.2, Mill 1.4.0 and 1.1.10, Gradle 9.8.2 and 8.14.6, Maven 3.9.16 and podman
+The four checks under `src/test/run-on-host/` measure the exit criteria. On macOS 27.2.1 arm64 with
+Temurin 25.0.5.1, sbt 2.1.2, Mill 1.4.1 and 1.1.10, Gradle 9.9.4 and 8.14.9, Maven 3.10.3 and podman
 6.2.1 on libkrun, every row passes and none is skipped:
 
 | Check | Rows | Time | Date |
 |---|---|---|---|
-| `SeatbeltCheck.scala` | 382 | 24s | 2026-11-30 |
-| `BuildsCheck.scala` | 41 | 64s | 2026-11-30 |
-| `CommandLifecycleCheck.scala` | 6 | 52s | 2026-11-30 |
-| `ChannelCheck.scala` | 45 | 6min 33s | 2026-11-30 |
+| `SeatbeltCheck.scala` | 382 | 25s | 2026-12-11 |
+| `BuildsCheck.scala` | 41 | 59s | 2026-12-11 |
+| `CommandLifecycleCheck.scala` | 6 | 58s | 2026-12-11 |
+| `ChannelCheck.scala` | 45 | 6min 21s | 2026-12-11 |
 
 - Each time runs from the machine block to the totals, the setup's emitting included. Scala CLI's
   compile of the driver comes before it.
@@ -88,8 +88,8 @@ and a `__.compile` with nothing to compile 5.8s. A warm daemon's times are unmea
 
 ## Gradle releases
 
-The Gradle wrapper of `src/test/run-on-host/fixtures/gradle` names Gradle 9.8.2. The run-on-host
-checks also run the Gradle rows on a copy whose wrapper names the last Gradle 8 release, 8.14.6.
+The Gradle wrapper of `src/test/run-on-host/fixtures/gradle` names Gradle 9.9.4. The run-on-host
+checks also run the Gradle rows on a copy whose wrapper names the last Gradle 8 release, 8.14.9.
 "The run-on-host checks" above has the totals.
 
 - Gradle 8.14 through 8.14.3 fail on JDK 25, the JDK the launcher requires. Each fails compiling

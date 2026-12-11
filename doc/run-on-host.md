@@ -247,7 +247,7 @@ result you run outside the sandbox.
     built in a new server.
   - Under sbt 1, only `sbt --client` reaches the launch's server: a plain `sbt` runs a JVM of its
     own, and builds from your caches.
-  - `KoAgentSandboxHelperTest` checks the refusal under sbt 2.1.2 and 1.13.1, in a build of its
+  - `KoAgentSandboxHelperTest` checks the refusal under sbt 2.1.2 and 1.13.2, in a build of its
     own, with the refused task beside a slower one.
 - A task whose result you run outside the sandbox, such as a launcher jar, needs the refusal
   because the launch's server builds from the run-on-host caches, which the agent's commands write
@@ -526,9 +526,10 @@ operability, since the caller is not interactive. A quoted section name in this 
 - **The local repository is the workspace's own, and the resolver uses the proxy —
   confinement.**
   - `maven.repo.local` is under the run-on-host cache, where stock Maven uses `~/.m2/repository`.
-  - `aether.connector.http.useSystemProperties` is set. Without it, Maven's resolver ignores the
-    proxy, which the profile leaves as the one route out ("The command's lifetime and
-    environment").
+  - `aether.connector.http.useSystemProperties`, which Maven 3.9 reads, and
+    `aether.transport.apache.useSystemProperties`, which Maven 3.10 reads, are set. Without them,
+    Maven's resolver ignores the proxy, which the profile leaves as the one route out ("The
+    command's lifetime and environment").
 
 Two behaviors come from the stock program, not from the runner:
 

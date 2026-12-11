@@ -44,7 +44,7 @@ object RunOnHostChecks:
 
   /** The last Gradle 8 release (run-on-host-evidence.md, "Gradle releases"). The gradle rows run on the fixture's
     * Gradle and again on a copy whose wrapper names this release. */
-  val OlderGradle = "8.14.6"
+  val OlderGradle = "8.14.9"
 
   /** A check's options: the programs whose rows a run selects, `--program sbt|mill|gradle|mvn|all`, all by default;
     * and how many groups of rows run at once, `--jobs N`, the check's own default when absent. */
@@ -519,7 +519,7 @@ object RunOnHostChecks:
         s"-Djava.io.tmpdir=\"$tmp\"", s"-Djava.util.prefs.userRoot=\"$tmp\"",
         s"-Dsbt.global.base=\"${emitted.sbtGlobal}\"", s"-Dsbt.ivy.home=\"${emitted.ivyHome}\"",
         s"-Dmaven.repo.local=\"${emitted.m2Repository}\"", "-Daether.connector.http.useSystemProperties=true",
-        "-Djava.net.preferIPv4Stack=true",
+        "-Daether.transport.apache.useSystemProperties=true", "-Djava.net.preferIPv4Stack=true",
       ).mkString(" ")
       Map(
         "PATH" -> s"${host.javaHome}/bin:/usr/bin:/bin:/usr/sbin:/sbin",

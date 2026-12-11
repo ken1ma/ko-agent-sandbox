@@ -1486,8 +1486,10 @@ object RunOnHostSandbox:
       jvmProperty("sbt.global.base", sbtGlobal.toString),
       jvmProperty("sbt.ivy.home", ivyHome.toString),
       jvmProperty("maven.repo.local", m2Repository.toString),
-      // Maven's resolver ignores the JVM proxy properties unless told to use them (run-on-host-internals.md, "Maven").
+      // Maven's resolver ignores the JVM proxy properties unless told to use them, and resolver 1.9 (Maven 3.9) and
+      // resolver 2 (Maven 3.10) each read only their own key (run-on-host-internals.md, "Maven").
       "-Daether.connector.http.useSystemProperties=true",
+      "-Daether.transport.apache.useSystemProperties=true",
     ) ++ JdkTrust.proxyProperties("127.0.0.1", proxyPort).map((name, value) => s"-D$name=$value") ++ Vector(
       // The proxy answers for every host it allows under a leaf of its own CA, so that CA is the whole store. The
       // JDK's own roots would verify nothing the command can reach.

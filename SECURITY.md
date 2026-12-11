@@ -1339,7 +1339,8 @@ Programs not covered by the launcher's prepared trust stores need separate handl
   - The image ships a `~/.m2/settings.xml` that names the proxy
     (`container/ko-agent-sandbox/m2/settings.xml`).
   - On the host the supervisor passes the resolver's `aether.connector.http.useSystemProperties`
-    instead (`doc/run-on-host-internals.md`, "Maven").
+    and `aether.transport.apache.useSystemProperties` instead (`doc/run-on-host-internals.md`,
+    "Maven").
 - A GraalVM native image, such as the `cs` and `scala` launchers, has no `conf/` and reads no
   variable. So the proxy and CA settings travel as `-D` options in `KO_AGENT_SANDBOX_JAVA_OPTS`,
   which the agent passes by hand.
