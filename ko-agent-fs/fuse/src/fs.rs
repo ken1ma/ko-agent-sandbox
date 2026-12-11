@@ -20,9 +20,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use fuser::{
     BsdFileFlags, Config, Errno, FileAttr, FileHandle, FileType, Filesystem, FopenFlags,
-    Generation, INodeNo, InitFlags, KernelConfig, LockOwner, MountOption, OpenFlags, ReplyAttr,
-    ReplyCreate, ReplyData, ReplyDirectory, ReplyEmpty, ReplyEntry, ReplyOpen, ReplyWrite, Request,
-    SessionACL, TimeOrNow, WriteFlags,
+    Generation, INodeNo, InitFlags, KernelConfig, LockOwner, MountOption, OpenFlags, Owner,
+    ReplyAttr, ReplyCreate, ReplyData, ReplyDirectory, ReplyEmpty, ReplyEntry, ReplyOpen,
+    ReplyWrite, Request, SessionACL, TimeOrNow, WriteFlags,
 };
 use nix::dir::Dir;
 use nix::errno::Errno as NixErrno;
@@ -1194,11 +1194,11 @@ fn entry_kind(
 // accounted for one of two ways:
 //
 //   - implemented below and checked by `policy` before it touches the backing store, or
-//   - left unimplemented, so it fails closed with ENOSYS — setxattr, removexattr, fallocate,
-//     copy_file_range, ioctl. (fuser's default for an unimplemented op is an error, not success,
-//     so an op we forgot cannot silently succeed. For the xattr family the kernel rewrites that
-//     ENOSYS to ENOTSUP and stops sending the op, which changes what a caller sees but not what
-//     reaches the backing store: nothing.)
+//   - left unimplemented, so it fails closed with fuser's default ENOSYS — setxattr, removexattr,
+//     fallocate, copy_file_range, ioctl, tmpfile. (Not every fuser default fails: its `open`
+//     default succeeds. So check the default of each op a fuser upgrade adds. For the xattr family
+//     the kernel rewrites that ENOSYS to ENOTSUP, and for tmpfile to EOPNOTSUPP, and stops sending
+//     the op, which changes what a caller sees but not what reaches the backing store: nothing.)
 //
 // The implemented ops and what each checks:
 //
@@ -1225,6 +1225,9 @@ impl Filesystem for KoAgentFs {
         let _trace = self.trace(|| "op=init".to_string());
         // Refused rather than degraded: `doc/architecture.md`, "Coherency". Why this rather than
         // `FOPEN_DIRECT_IO`: `doc/TODO.md`, "Non-TODOs".
+        //
+        // Not `FUSE_HANDLE_KILLPRIV_V2`: it would make the daemon clear suid, sgid and
+        // `security.capability`, and `open`, `create` and `setattr` ignore `kill_suid_gid`.
         if config
             .add_capabilities(InitFlags::FUSE_AUTO_INVAL_DATA)
             .is_err()
@@ -1342,7 +1345,14 @@ impl Filesystem for KoAgentFs {
         }
     }
 
-    fn open(&self, _req: &Request, ino: INodeNo, flags: OpenFlags, reply: ReplyOpen) {
+    fn open(
+        &self,
+        _req: &Request,
+        ino: INodeNo,
+        flags: OpenFlags,
+        _kill_suid_gid: bool,
+        reply: ReplyOpen,
+    ) {
         let _trace = self.trace(|| {
             format!(
                 "op=open ino={} flags={:#o}",
@@ -1543,6 +1553,8 @@ impl Filesystem for KoAgentFs {
         mode: u32,
         umask: u32,
         flags: i32,
+        _kill_suid_gid: bool,
+        _owner: Owner,
         reply: ReplyCreate,
     ) {
         let _trace = self.trace(|| {
@@ -1620,6 +1632,7 @@ impl Filesystem for KoAgentFs {
         name: &OsStr,
         mode: u32,
         umask: u32,
+        _owner: Owner,
         reply: ReplyEntry,
     ) {
         let _trace = self.trace(|| {
@@ -1653,6 +1666,7 @@ impl Filesystem for KoAgentFs {
         mode: u32,
         umask: u32,
         rdev: u32,
+        _owner: Owner,
         reply: ReplyEntry,
     ) {
         let _trace = self.trace(|| {
@@ -1690,6 +1704,7 @@ impl Filesystem for KoAgentFs {
         parent: INodeNo,
         link_name: &OsStr,
         target: &Path,
+        _owner: Owner,
         reply: ReplyEntry,
     ) {
         let _trace = self.trace(|| {
@@ -1847,6 +1862,7 @@ impl Filesystem for KoAgentFs {
         newparent: INodeNo,
         newname: &OsStr,
         flags: fuser::RenameFlags,
+        _owner: Option<Owner>,
         reply: ReplyEmpty,
     ) {
         let _trace = self.trace(|| {
@@ -1930,6 +1946,7 @@ impl Filesystem for KoAgentFs {
         _chgtime: Option<SystemTime>,
         _bkuptime: Option<SystemTime>,
         _flags: Option<BsdFileFlags>,
+        _kill_suid_gid: bool,
         reply: ReplyAttr,
     ) {
         let _trace = self.trace(|| {

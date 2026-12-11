@@ -507,7 +507,8 @@ pub fn authorize_create(parent_ctx: &GitContext, new_name: &[u8], is_mkdir: bool
 /// fires.
 pub fn authorize(ctx: &GitContext, op: Mutation) -> Decision {
     if classify(ctx) != GitPathClass::Protected {
-        if is_immovable_within_gitdir(ctx) && matches!(op, Mutation::Unlink | Mutation::RenameFrom) {
+        if is_immovable_within_gitdir(ctx) && matches!(op, Mutation::Unlink | Mutation::RenameFrom)
+        {
             return Decision::Deny(
                 "immovable-git-component: refusing to rename or unlink a Git object directory",
             );
@@ -684,7 +685,9 @@ impl RuleContext {
     /// Otherwise renaming `.claude` to `saved`, writing `saved/settings.json` and renaming it back
     /// would defeat `read-only .claude/settings.json`.
     pub fn immovable(&self) -> bool {
-        self.immovable_path || !self.partial.is_empty() || self.also.iter().any(RuleContext::immovable)
+        self.immovable_path
+            || !self.partial.is_empty()
+            || self.also.iter().any(RuleContext::immovable)
     }
 
     /// Whether the context can still make the entry or one below it read-only or immovable.

@@ -18,6 +18,7 @@ use common::{TestMount, allowed, denied, denied_nix};
 use ko_agent_fs::policy::FileRules;
 use ko_agent_fs::rulefile;
 use nix::errno::Errno;
+use nix::fcntl::{OFlag, open};
 use nix::sys::stat::{Mode, SFlag, mknodat};
 
 const HOOK: &str = ".git/hooks/pre-commit";
@@ -263,6 +264,31 @@ fn creating_a_dotgit_entry_is_refused_for_every_entry_type() {
             0,
         ),
     );
+}
+
+/// `tmpfile`, the creation behind `O_TMPFILE`, stays unimplemented (`fs.rs`, the mutation coverage
+/// above `impl Filesystem`), so no policy check is needed for it.
+///
+/// Each directory gets its own mount: after the first `ENOSYS` the kernel answers `O_TMPFILE` on the
+/// connection itself, so a second attempt on one mount would not reach the daemon.
+#[test]
+#[ignore = "needs /dev/fuse and CAP_SYS_ADMIN; run in the privileged dev rig"]
+fn an_unnamed_file_cannot_be_made_through_the_mount() {
+    for directory in [".git/hooks", "src"] {
+        let mount = TestMount::new(repository);
+        match open(
+            &mount.at(directory),
+            OFlag::O_TMPFILE | OFlag::O_RDWR,
+            Mode::from_bits_truncate(0o600),
+        ) {
+            Ok(_) => panic!("SECURITY: O_TMPFILE in {directory} was ALLOWED"),
+            Err(errno) => assert_eq!(
+                errno,
+                Errno::EOPNOTSUPP,
+                "O_TMPFILE in {directory} failed, but not as the unimplemented op"
+            ),
+        }
+    }
 }
 
 #[test]

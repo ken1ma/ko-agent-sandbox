@@ -8,11 +8,12 @@ publish.workspace = true
 
 # fuser for the FUSE protocol, nix/libc for the fd-relative syscalls. fuser without its libfuse
 # feature has no C linkage and mounts unprivileged (`doc/architecture.md`, "Build and install").
+# Cargo.lock holds a second nix, 0.31, until fuser requires 0.32: fuser 0.19 requires ^0.31.
 [dependencies]
 ko-agent-fs = { path = "../policy" }
-fuser = { version = "0.18", default-features = false }
+fuser = { version = "0.19", default-features = false }
 libc = "0.2"
-nix = { version = "0.31", default-features = false, features = ["fs", "dir", "uio"] }
+nix = { version = "0.32", default-features = false, features = ["fs", "dir", "uio", "user"] }
 
 [lib]
 name = "ko_agent_fs_fuse"

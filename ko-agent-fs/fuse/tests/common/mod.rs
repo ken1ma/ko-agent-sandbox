@@ -21,7 +21,8 @@ use nix::sys::statfs::{FUSE_SUPER_MAGIC, statfs};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
-/// A FUSE backend mount over a throwaway backing tree; unmounted and removed on drop.
+/// A FUSE backend mount over a throwaway backing tree. Dropping it unmounts and removes the tree. A
+/// failed unmount keeps the tree and fails the test.
 pub struct TestMount {
     base: PathBuf,
     pub backing: PathBuf,
@@ -114,10 +115,27 @@ impl TestMount {
 
 impl Drop for TestMount {
     fn drop(&mut self) {
-        if let Some(session) = self.session.take() {
-            let _ = session.umount_and_join();
+        match self.session.take().map(BackgroundSession::umount_and_join) {
+            None | Some(Ok(())) => {
+                let _ = fs::remove_dir_all(&self.base);
+            }
+            // The tree stays: removing it could walk into a mount that is still attached and served.
+            Some(Err(err)) => {
+                let report = format!(
+                    "unmounting {} failed: {err}; EBUSY means the test still holds a descriptor or a \
+                     working directory there. {} is kept",
+                    self.mount.display(),
+                    self.base.display(),
+                );
+                // A second panic while the test already panics would abort the binary and hide the
+                // first.
+                if std::thread::panicking() {
+                    eprintln!("{report}");
+                } else {
+                    panic!("{report}");
+                }
+            }
         }
-        let _ = fs::remove_dir_all(&self.base);
     }
 }
 

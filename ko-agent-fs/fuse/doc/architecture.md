@@ -155,7 +155,7 @@ operation:
 The daemon serves reads and writes from userspace. **`FUSE_PASSTHROUGH`** could take over once the
 mediation is proven:
 
-- It exists in Linux 6.9, and in fuser 0.18 as `FUSE_DEV_IOC_BACKING_OPEN` /
+- It exists in Linux 6.9, and in fuser 0.19 as `FUSE_DEV_IOC_BACKING_OPEN` /
   `ReplyOpen::opened_passthrough`, in pure Rust with no libfuse.
 - At `open`, it registers an *allowed* file's backing fd with the kernel. Bulk reads and writes
   then bypass the daemon at native speed.
