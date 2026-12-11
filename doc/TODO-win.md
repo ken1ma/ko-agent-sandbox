@@ -4,26 +4,51 @@ This file lists the remaining work that only a Windows host has (`design-win.md`
 criteria that `TODO.md` states for its own items. The Windows rows of a section that covers every
 host stay in `TODO.md`.
 
-## The clipboard relay's PowerShell commands, unrun
+## The clipboard relay's Windows checks
 
 `ClipboardRelay`'s Windows commands pass as `-EncodedCommand`, and `Png` reads the registered
-`PNG` format as raw clipboard bytes through Win32 calls declared with `Add-Type`. No Windows host
-has run either.
+`PNG` format as raw clipboard bytes through Win32 calls declared with `Add-Type`.
 
-- [ ] Run these on a Windows host, with a PNG on the clipboard, a bitmap only, and nothing:
-  1. Under `paste` and `bidirectional`, `types` answers `image/png` for a PNG and for a bitmap,
-     and nothing for an empty clipboard.
-  2. Under both modes, `get image/png` returns the PNG's bytes as stored, and a bitmap encoded as
-     PNG. A PNG over `ClipboardRelay.MaxPasteBytes` with no bitmap beside it, and a bitmap whose
-     PNG would pass that limit, each read as no image.
-  3. When another program holds the clipboard open and releases it half a second after the
-     request, `get image/png` still returns a PNG that the relay wrote.
-  4. Under `bidirectional`, `xclip -selection clipboard -t image/png -i <file>` in the sandbox
-     puts the PNG on the host clipboard, a browser pastes it, and the agent's paste reads it
-     back. A body that does not start with the PNG signature fails the copy.
-  5. Under `bidirectional`, a text copy, `wl-copy`, reaches the host clipboard. Under `paste`, the
-     same copy succeeds and leaves the host clipboard as it was. Under `off`, the shim fails at
-     once.
+`ClipboardRelayWindowsCheck` runs the relay's own commands against the host's clipboard, and its
+header says how to run it. It checks that:
+
+1. `types` answers `image/png` for a PNG and for a bitmap only, and nothing for an empty
+   clipboard.
+2. `get image/png` returns the PNG's bytes as stored, and a bitmap only encoded as PNG. A PNG over
+   `ClipboardRelay.MaxPasteBytes` with no bitmap beside it, and a bitmap whose PNG would pass that
+   limit, each read as no image.
+3. When another program holds the clipboard open, refuses `Png` an open attempt, and releases it
+   while `Png` is still retrying, `get image/png` still returns a PNG that the relay wrote.
+4. `CopyPng` stores a PNG that `Png` reads back.
+5. `Copy` puts UTF-8 text on the clipboard.
+
+`serveOnce` runs `types` and `get` alike under `paste` and `bidirectional`, so the run covers both
+modes.
+
+Recorded Windows results (2026-12-12): every check passed. In check 3, holds released 757 and
+1057 ms after the request each refused an open attempt, and `get image/png` returned the PNG.
+
+Recorded session results (2026-12-12):
+
+- Under `bidirectional`, `xclip -selection clipboard -t image/png -i <file>` in the sandbox put the
+  PNG on the host clipboard. The shim's `types` listed `image/png`, and `get image/png` read the
+  PNG back unchanged.
+  - A body without the PNG signature failed the copy and left the host clipboard as it was.
+  - Edge pasted nothing.
+- Under `paste`, `wl-copy` exited 0 and left the host clipboard as it was.
+- Under `off`, `wl-copy` exited 1 within 4 ms.
+
+- [ ] Find which Windows programs paste the PNG that `CopyPng` stores as the registered `PNG`
+  format alone.
+  - Before each try, paste a bitmap copied from another program into the same field, which shows
+    that the field takes a pasted image.
+  - Candidate: Word. Chromium writes the `PNG` format first because Word needs it
+    (`ClipboardWin::WriteBitmap` in `ui/base/clipboard/clipboard_win.cc`).
+  - Expected, unmeasured: Paint and Chromium-based browsers paste nothing, since they read a bitmap
+    format. Chromium offers a page an image only when `CF_DIB` is on the clipboard
+    (`GetStandardFormatsInternal` in Chromium's `ui/base/clipboard/clipboard_win.cc`).
+- [ ] On a Windows host under `bidirectional`, check that a text copy, `wl-copy`, reaches the host
+  clipboard: a paste into Notepad shows the copied text.
 
 ## Deferred — a linked worktree's absolute pointer on Windows
 

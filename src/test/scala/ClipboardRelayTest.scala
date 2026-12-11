@@ -384,6 +384,20 @@ class ClipboardRelayTest extends munit.FunSuite:
       assertEquals((cut.length, cutStatus), (0, -1))
     finally deleteRecursively(dir)
 
+  test("the Windows relay answers types with the POSIX relay's line, whatever line ending PowerShell prints"):
+    assume(onPath("sh"), "the stand-in for PowerShell is a shell script")
+    val dir = Files.createTempDirectory("powershell")
+    def printing(output: String): Path =
+      val script = dir.resolve(s"powershell-${output.length}")
+      Files.writeString(script, s"#!/bin/sh\nprintf '$output'\n")
+      script.toFile.setExecutable(true)
+      script
+    try
+      for output <- Seq("image/png\\r\\n", "image/png\\n") do
+        assertEquals(String(ClipboardRelay.types(printing(output)), UTF_8), "image/png\n", output)
+      assertEquals(ClipboardRelay.types(printing("")).toVector, Vector.empty[Byte])
+    finally deleteRecursively(dir)
+
   test("the Windows relay's stream grammar is the POSIX relay's"):
     import ClipboardRelay.{MaxRequestBytes, Request, requests}
     def stream(text: String): Array[Byte] = text.getBytes(UTF_8)

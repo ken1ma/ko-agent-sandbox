@@ -219,6 +219,20 @@ Five probes in `src/probe/` are shell scripts. Four run on the macOS host, and
   that cite its path: `jvm-proxy-rule.sh`, `loopback-rule.sh`, `podman-attach-stdin.sh`,
   `seatbelt-semantics.sh` and `session-recovery.sh`.
 
+## A failed clipboard copy that names no cause
+
+On every host, `ko-sandbox-clipboard` exits 1 without a message when a copy fails. The relays
+answer a refused body and a failed host copy alike, with no `ok`. A request that the relays stop
+reading, such as a count past `ClipboardRelay.MaxRequestBytes`, gets no answer at all.
+
+- [ ] Make the shim print on stderr why a copy failed and what to do next.
+  - Both relays answer a failed host clipboard program with a word of their own. The Windows
+    relay also answers a body that is not a PNG (`startsAsPng`) with another word; the POSIX relay
+    copies such a body, and `ClipboardRelayTest` relies on that.
+  - Open question: whether the shim refuses a count past the relays' limit before it sends, which
+    needs the limit in the shim as well as in `ClipboardRelay`.
+  - Both relays and the shim change together, and `ClipboardRelayTest` covers each answer.
+
 ## The image's two shims as Rust programs
 
 `design.md`, "The image's programs: shell while simple, Rust otherwise", puts both shims past
@@ -1011,6 +1025,13 @@ back to its path; the run-on-host caches.
 - [ ] Examine the rest for state to drop, derive or move into its owner's lifetime: the FUSE
   backend's state, the BPF proof fixture, the install directory in the podman machine, the seccomp
   profile file (`SeccompProfile.profileFile`) and ko-review's state.
+
+## Text not yet swept for professional knowledge
+
+- [ ] Read every document, comment and launcher message in the repository, and cut each passage
+  that tells an experienced developer what professional knowledge supplies (AGENTS.md, "Writing
+  style"), such as "Chromium-based browsers, Edge among them". Judge each passage by reading it:
+  such passages share no wording that a search could find.
 
 ## The flat log files' cleanup
 

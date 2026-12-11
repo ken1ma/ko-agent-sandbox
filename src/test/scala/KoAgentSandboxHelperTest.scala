@@ -40,6 +40,11 @@ class KoAgentSandboxHelperTest extends munit.FunSuite:
   // client already. Both take --client.
   for sbtVersion <- Seq("2.1.2", "1.13.2") do
     test(s"under sbt $sbtVersion, a refused task beside a slower one reaches the client before the server ends"):
+      // The lookup above finds neither Windows' `Path` nor `sbt.bat`, and the refusal guards nothing there.
+      assume(
+        HostCommands.currentOs != HostCommands.Os.Windows,
+        "--run-on-host is macOS only, so a Windows host has no run-on-host sbt server for this refusal to stop",
+      )
       assume(sbt.isDefined, "needs sbt on PATH")
       // A server started from a host command would be confined as the launch's own, which refuses another server.
       assume(!sys.env.contains(KoAgentSandboxHelperTest.HostCommandVariable), "runs outside a run-on-host command")

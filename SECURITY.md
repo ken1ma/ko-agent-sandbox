@@ -1600,8 +1600,8 @@ The enabled channel has these properties:
   select this mode.
   - The relay stores a PNG's bytes as the host's PNG type and decodes nothing on the host. The
     program that the user pastes into decodes the image.
-  - On Windows that type is the registered `PNG` format, which browsers and Office read and Paint
-    does not.
+  - On Windows that type is the registered `PNG` format. Edge pastes nothing from it, and which
+    programs paste it is an open question (`doc/TODO-win.md`).
 - **The channel lasts for the session.**
   - The FIFOs are in the container's own home, which is removed with the container, and the relay
     ends with the sandbox. The shim holds a copy's text or PNG in a file under the container's

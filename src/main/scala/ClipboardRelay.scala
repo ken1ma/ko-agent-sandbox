@@ -196,6 +196,10 @@ object ClipboardRelay:
   // escape a double quote inside an argument, and Png's declarations hold double quotes.
   private val PowerShellArgs = Vector("-NoProfile", "-NonInteractive", "-Sta", "-EncodedCommand")
 
+  private[launcher] def powershellCommand(powershell: Path, command: String): Vector[String] =
+    val encoded = java.util.Base64.getEncoder.encodeToString(command.getBytes(UTF_16LE))
+    (powershell.toString +: PowerShellArgs) :+ encoded
+
   /**
    * What the host runs for the mode: PowerShell for the Windows relay, or the programs that the POSIX
    * relay calls.
@@ -288,7 +292,7 @@ object ClipboardRelay:
   // bytes go out only once the encoding succeeds. OpenClipboard fails while another window holds the clipboard
   // (Microsoft's OpenClipboard remarks), and the bitmap fallback cannot recover a PNG that CopyPng wrote, which has no
   // bitmap format, so the open gets ten attempts 100 ms apart.
-  private val ClipboardDeclarations =
+  private[launcher] val ClipboardDeclarations =
     Seq(
       """[DllImport("user32.dll")] public static extern bool OpenClipboard(IntPtr owner);""",
       """[DllImport("user32.dll")] public static extern bool CloseClipboard();""",
@@ -301,7 +305,7 @@ object ClipboardRelay:
       """[DllImport("kernel32.dll")] public static extern UIntPtr GlobalSize(IntPtr handle);""",
     ).mkString(" ")
 
-  private val Png =
+  private[launcher] val Png =
     "Add-Type -AssemblyName System.Windows.Forms; " +
       s"Add-Type -Namespace KoSandbox -Name Clip -MemberDefinition '$ClipboardDeclarations'; " +
       "$o = [System.Console]::OpenStandardOutput(); $b = $null; " +
@@ -326,21 +330,28 @@ object ClipboardRelay:
 
   // `Stop` turns a Set-Clipboard failure into a nonzero exit, which the caller reads as a copy that did
   // not reach the host. Without `Stop`, the cmdlet's error is non-terminating, and PowerShell still exits 0.
-  private val Copy =
+  private[launcher] val Copy =
     "$ErrorActionPreference = 'Stop'; " +
       "[System.Console]::InputEncoding = [System.Text.Encoding]::UTF8; " +
       "try { Set-Clipboard -Value ([System.Console]::In.ReadToEnd()) } catch { exit 1 }"
 
-  // The PNG goes on the clipboard as the registered "PNG" format, the format that browsers and Office read, and is
-  // not decoded here: Clipboard.SetImage would decode sandbox-supplied bytes in a host process. Programs that read
-  // only a bitmap format, such as Paint, therefore paste nothing.
-  private val CopyPng =
+  // The PNG goes on the clipboard as the registered "PNG" format, and is not decoded here: Clipboard.SetImage would
+  // decode sandbox-supplied bytes in a host process. Edge pastes nothing from that format (doc/TODO-win.md).
+  private[launcher] val CopyPng =
     "$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.Windows.Forms; " +
       "try { $m = New-Object System.IO.MemoryStream; [System.Console]::OpenStandardInput().CopyTo($m); " +
       "$m.Position = 0; $d = New-Object System.Windows.Forms.DataObject; $d.SetData('PNG', $m); " +
       "[System.Windows.Forms.Clipboard]::SetDataObject($d, $true) } catch { exit 1 }"
 
   private val Ok = "ok".getBytes(UTF_8)
+
+  private val ImagePng = "image/png\n".getBytes(UTF_8)
+
+  /** The `types` response, the POSIX relay's `image/png` line or nothing. PowerShell ends the line that HasImage
+    * prints with CRLF, which the shim would pass on to the agent. */
+  private[launcher] def types(powershell: Path): Array[Byte] =
+    if String(host(powershell, HasImage, Array.empty)._1, UTF_8).trim == "image/png" then ImagePng
+    else Array.empty
 
   private val PngSignature = Array[Byte](0x89.toByte, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n')
 
@@ -422,7 +433,7 @@ object ClipboardRelay:
       case Request.SetPng(body) =>
         val copied = mode != "bidirectional" || startsAsPng(body) && host(powershell, CopyPng, body)._2 == 0
         respond(podman, sandboxContainer, if copied then Ok else Array.empty[Byte])
-      case Request.Types => respond(podman, sandboxContainer, host(powershell, HasImage, Array.empty)._1)
+      case Request.Types => respond(podman, sandboxContainer, types(powershell))
       case Request.Get(mime) =>
         val png = if mime == "image/png" then host(powershell, Png, Array.empty)._1 else Array.empty[Byte]
         respond(podman, sandboxContainer, png)
@@ -431,8 +442,7 @@ object ClipboardRelay:
   /** The command's stdout and its exit status: Types and Get read the bytes, Set and SetPng the status. Output past
     * [[MaxPasteBytes]] ends the command, and the result is no bytes and status -1. */
   private[launcher] def host(powershell: Path, command: String, stdin: Array[Byte]): (Array[Byte], Int) =
-    val encoded = java.util.Base64.getEncoder.encodeToString(command.getBytes(UTF_16LE))
-    val process = hostProcess(powershell.toString +: PowerShellArgs :+ encoded)
+    val process = hostProcess(powershellCommand(powershell, command))
       .redirectError(ProcessBuilder.Redirect.DISCARD)
       .start()
     val feeder = Thread(() =>
