@@ -579,6 +579,22 @@ main worktree's FUSE mount at the gitdir's target, so the FUSE backend governs t
   the FUSE backend's mountpoint needs no relabel.
 
 
+## Dependency upgrades
+
+- [ ] Move to fuser 0.19.0; `Cargo.toml` requires 0.18. Its `CHANGELOG.md` lists breaking changes
+  that reach this backend:
+  - `open`, `create` and `setattr` gain a `kill_suid_gid` argument, for `FUSE_HANDLE_KILLPRIV_V2`.
+  - `create`, `mkdir`, `mknod` and `symlink` gain an `Owner` argument, and `rename` an
+    `Option<Owner>`.
+  - `umount_and_join()` unmounts lazily as root on Linux and returns `EBUSY` while the filesystem
+    is in use. The self-test in `src/main.rs` reports its error. `TestMount`'s `Drop` in
+    `tests/common/mod.rs` discards it, so a passing mounted suite does not show that teardown
+    succeeded.
+  - The mounted suites (`../../doc/testing.md`) need a host or rig that can mount FUSE.
+- [ ] Move to nix 0.32 together with or after fuser: fuser 0.19.0 still requires nix `^0.31`, so a
+  direct nix 0.32 builds both.
+
+
 ## Deferred research
 
 Timed to the work that needs it, so the findings are fresh when they are used.

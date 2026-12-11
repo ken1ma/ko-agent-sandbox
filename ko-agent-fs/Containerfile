@@ -24,7 +24,7 @@
 # only the binaries, so the extraction step takes nothing else.
 
 # Debian 13 (trixie), matching the rest of this project's images.
-ARG RUST_VERSION=1.100.0
+ARG RUST_VERSION=1.100.1
 FROM docker.io/library/rust:${RUST_VERSION}-slim-trixie AS build
 
 RUN set -eux; \
@@ -39,7 +39,7 @@ RUN set -eux; \
     rustup target add "$(uname -m)-unknown-linux-musl"
 
 # The license check (`deny.toml`).
-ARG CARGO_DENY_VERSION=0.22.2
+ARG CARGO_DENY_VERSION=0.22.3
 RUN set -eux; \
     cargo install cargo-deny --version "${CARGO_DENY_VERSION}" --locked
 
