@@ -1561,9 +1561,17 @@ Clipboard access is off by default because the host clipboard may contain sensit
 
 - `--clipboard=` accepts `off`, `paste` or `bidirectional`. Without the option the mode is `off`,
   and any other value fails the launch.
+- The option keeps all three modes so that a user can grant the session no clipboard access,
+  reads of copied images alone, or those reads and also writes of text and PNGs.
+  - On a terminal that honors OSC 52 writes, a session under `off` or `paste` can still set the
+    clipboard's text, until the user turns the terminal's setting off ("Terminal clipboard
+    requests (OSC 52)").
 - The launcher reads the mode from no variable, so a shell profile cannot grant the clipboard to
-  every process that the shell starts. The options file may set the mode, and the launch prints the
-  mode (`doc/design.md`, "Host resources are granted by launch options, not variables").
+  every process that the shell starts. The options file may set the mode, and a launch under
+  `paste` or `bidirectional` prints its mode (`doc/design.md`, "Host resources are granted by
+  launch options, not variables").
+- Under `off`, the launcher starts no clipboard relay and runs no host clipboard program, so
+  nothing on the host answers the image's `ko-sandbox-clipboard` shim.
 
 The enabled channel has these properties:
 
