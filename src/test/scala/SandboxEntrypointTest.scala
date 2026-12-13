@@ -5,7 +5,8 @@
 //   two sessions open at once;
 // - the agents' instruction file that the entrypoint writes from the image's text and the session's section;
 // - the trust entry that the entrypoint records for the workspace, which is the working directory, in
-//   each agent's own file.
+//   each agent's own file;
+// - Claude Code's own updater, which the entrypoint turns off under a WSL kernel only, keeping its plugins' updates.
 
 package agentsandbox.launcher
 
@@ -73,12 +74,15 @@ class SandboxEntrypointTest extends munit.FunSuite:
     // answers it, unless a test says that the container creates user namespaces.
     userNamespaces: Boolean = false,
     environment: Map[String, String] = Map.empty,
+    // The command that the entrypoint execs, after the script's path.
+    command: Vector[String] = Vector("sh", "-c", "printf '%s ' \"$0\" \"$@\"", "a", "b c"),
   ): Process =
-    val builder =
-      ProcessBuilder(sh.toString, script.toString, "sh", "-c", "printf '%s ' \"$0\" \"$@\"", "a", "b c")
+    val builder = ProcessBuilder((Vector(sh.toString, script.toString) ++ command)*)
     builder.directory(workspace.toFile)
     builder.environment.put("KO_SANDBOX_VOLUME_SEED", seed.toString)
     builder.environment.put("HOME", home.toString)
+    // The image's CLAUDE_CONFIG_DIR, ~/.claude, links into the volume.
+    builder.environment.put("CLAUDE_CONFIG_DIR", home.resolve("persistent-volume").resolve("claude").toString)
     builder.environment.put("KO_SANDBOX_PROC", proc.toString)
     builder.environment.put("KO_SANDBOX_AGENT_DOCS", agentDocs(home, session = None).toString)
     nesting.fold(builder.environment.remove("KO_AGENT_SANDBOX_NESTING"))(
@@ -89,6 +93,14 @@ class SandboxEntrypointTest extends munit.FunSuite:
     // A suite run inside a --audio=mic session inherits the session's microphone variables, so this
     // method removes them; a test gives its own.
     MicRelay.sandboxEnvironment().foreach((name, _) => builder.environment.remove(name))
+    // A suite run inside a session under a WSL kernel inherits the variables that the entrypoint sets there,
+    // and a session's user may have set the opt-outs that the entrypoint honours.
+    Vector(
+      "DISABLE_AUTOUPDATER",
+      "FORCE_AUTOUPDATE_PLUGINS",
+      "DISABLE_UPDATES",
+      "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+    ).foreach(builder.environment.remove)
     environment.foreach(builder.environment.put(_, _))
     builder.redirectErrorStream(true)
     builder.start()
@@ -97,14 +109,15 @@ class SandboxEntrypointTest extends munit.FunSuite:
     * no-new-privileges and no capabilities. */
   private val ConfinedStatus = Map("Seccomp" -> "2", "NoNewPrivs" -> "1", "CapEff" -> "0000000000000000")
 
-  /** A `/proc` in kB, as the kernel writes it, with the pressure file present or absent, and
-    * `self/status` holding `status`'s fields between lines the entrypoint does not read. */
+  /** A `/proc` in kB, as the kernel writes it, with the pressure and `version` files present or absent,
+    * and `self/status` holding `status`'s fields between lines the entrypoint does not read. */
   private def proc(
     available: Long,
     total: Long = 16L << 20,
     swapUsed: Long = 0,
     pressure: Option[String] = None,
     status: Map[String, String] = ConfinedStatus,
+    version: Option[String] = None,
   ): Path =
     val root = temporaryDirectory("proc")
     Files.createDirectory(root.resolve("self"))
@@ -128,10 +141,15 @@ class SandboxEntrypointTest extends munit.FunSuite:
         root.resolve("pressure").resolve("memory"),
         line + "\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
       )
+    version.foreach(line => Files.writeString(root.resolve("version"), line + "\n"))
     root
 
-  private def healthyProc(): Path =
-    proc(available = 8L << 20, pressure = Some("some avg10=0.00 avg60=0.00 avg300=0.00 total=0"))
+  /** The kernel of a WSL2 host, as it writes /proc/version. */
+  private val WslKernel =
+    "Linux version 6.18.58.1-microsoft-standard-WSL2 (root@6869314ecc53) (gcc (GCC) 13.2.0) #1 SMP"
+
+  private def healthyProc(version: Option[String] = None): Path =
+    proc(available = 8L << 20, pressure = Some("some avg10=0.00 avg60=0.00 avg300=0.00 total=0"), version = version)
 
   /** A `df` that answers with the given free kB, on a PATH entry to put before the real one. */
   private def fakeDf(availableKb: Long): Path =
@@ -162,6 +180,26 @@ class SandboxEntrypointTest extends munit.FunSuite:
   private def finish(process: Process): (Int, String) =
     val output = String(process.getInputStream.readAllBytes())
     (process.waitFor(), output)
+
+  /** Like `finish`, but fails a test whose entrypoint still runs after 20s: a FIFO it opens blocks it. On that failure
+    * the helper ends the blocked reader before the shell, since the reader outlives the shell. */
+  private def finishWithin20s(process: Process): (Int, String) =
+    val finished = process.waitFor(20, java.util.concurrent.TimeUnit.SECONDS)
+    if !finished then
+      val descendants = process.descendants().toList.asScala
+      descendants.foreach(_.destroyForcibly())
+      process.destroyForcibly()
+      (process.toHandle +: descendants.toVector).foreach(_.onExit().get(10, java.util.concurrent.TimeUnit.SECONDS))
+    assert(finished, "the entrypoint still runs after 20s")
+    finish(process)
+
+  private def mkfifo(path: Path): Unit =
+    Files.createDirectories(path.getParent)
+    assertEquals(ProcessBuilder("mkfifo", path.toString).start().waitFor(), 0)
+
+  private def isFifo(path: Path): Boolean =
+    val mode = Files.getAttribute(path, "unix:mode", java.nio.file.LinkOption.NOFOLLOW_LINKS).asInstanceOf[Int]
+    (mode & 0xf000) == 0x1000
 
   private def run(seed: Path, home: Path, workspace: Path = Workspace): (Int, String) =
     finish(start(seed, home, workspace = workspace))
@@ -511,6 +549,12 @@ class SandboxEntrypointTest extends munit.FunSuite:
     assertEquals(kept, 0, keptOutput)
     assertEquals(Files.readString(codex), s"[projects.\"$simple\"]\ntrust_level = \"untrusted\"\n")
     assert(keptOutput.contains(s"marks $simple untrusted"), keptOutput)
+    // A level that spells one of the entrypoint's own states is still reported as the level.
+    Files.writeString(codex, s"[projects.\"$simple\"]\ntrust_level = \"irregular\"\n")
+    val (spelled, spelledOutput) = run(seed, home, simple)
+    assertEquals(spelled, 0, spelledOutput)
+    assert(spelledOutput.contains(s"marks $simple irregular"), spelledOutput)
+    assert(!spelledOutput.contains("not a regular file"), spelledOutput)
     // An inline `projects` table cannot take a table outside its braces. The entrypoint first parses
     // the document that the append would make, and leaves the file as written, with a warning. The
     // cases are an empty inline table and an inline table that holds another workspace's entry.
@@ -586,6 +630,74 @@ class SandboxEntrypointTest extends munit.FunSuite:
     assertEquals(Files.readString(copilot), """{"trustedFolders":["/Users/me/other"]}""")
     assertEquals(entries(copilot.getParent), Set("config.json"))
 
+  test("a FIFO at an agent's trust file costs a warning, not the launch, and no write into it"):
+    val (seed, home) = fixture()
+    val (claude, codex, agy, copilot) = trustFiles(home)
+    Vector(claude, codex, agy, copilot).foreach(mkfifo)
+    val (status, output) = finishWithin20s(start(seed, home))
+    assertEquals(status, 0, output)
+    for (file, agent) <- Vector(claude -> "claude", codex -> "codex", agy -> "agy", copilot -> "copilot") do
+      assert(
+        output.contains(s"warning: $file is not a regular file; remove it, or $agent may ask to trust $Workspace"),
+        output,
+      )
+      assert(isFifo(file), file)
+    assert(output.endsWith("a b c "), output)
+
+  test("a trust file swapped for a FIFO after the entrypoint's check does not hold the launch"):
+    // `mkdir -p` of the file's directory is the entrypoint's first command after the check. The shim turns the file
+    // into a FIFO there, as another session could.
+    val bin = temporaryDirectory("fifo-bin")
+    val shim = bin.resolve("mkdir")
+    Files.writeString(
+      shim,
+      """#!/bin/sh
+        |if [ "$1" = -p ] && [ "$2" = "${FIFO_TARGET%/*}" ] && [ ! -p "$FIFO_TARGET" ]; then
+        |    rm -f "$FIFO_TARGET"
+        |    mkfifo "$FIFO_TARGET"
+        |fi
+        |exec /usr/bin/mkdir "$@"
+        |""".stripMargin,
+    )
+    shim.toFile.setExecutable(true)
+    // Absent or holding JSON at the check: the swapped file reads as empty, the merge starts from `{}`, and the
+    // rename replaces the FIFO with the entry.
+    for before <- Vector(None, Some("{}")) do
+      val (seed, home) = fixture()
+      val (claude, _, _, _) = trustFiles(home)
+      before.foreach: json =>
+        Files.createDirectories(claude.getParent)
+        Files.writeString(claude, json)
+      val process = start(seed, home, path = Some(bin), environment = Map("FIFO_TARGET" -> claude.toString))
+      val (status, output) = finishWithin20s(process)
+      assertEquals(status, 0, output)
+      assert(Files.isRegularFile(claude), before)
+      assertEquals(parsed(claude, "[.projects[]] | map(.hasTrustDialogAccepted)"), "[true]", before)
+
+  test("a trust file whose read stalls after the entrypoint's check costs the entry, not the launch"):
+    // A `sed` shim stalls on Claude's trust file, as a FIFO swapped in after the size check would.
+    val bin = temporaryDirectory("stall-bin")
+    val shim = bin.resolve("sed")
+    Files.writeString(
+      shim,
+      """#!/bin/sh
+        |for argument do last=$argument; done
+        |[ "$last" = "$STALL_TARGET" ] && exec sleep 60
+        |exec /usr/bin/sed "$@"
+        |""".stripMargin,
+    )
+    shim.toFile.setExecutable(true)
+    val (seed, home) = fixture()
+    val (claude, _, _, _) = trustFiles(home)
+    Files.createDirectories(claude.getParent)
+    Files.writeString(claude, "{}")
+    val process = start(seed, home, path = Some(bin), environment = Map("STALL_TARGET" -> claude.toString))
+    val (status, output) = finishWithin20s(process)
+    assertEquals(status, 0, output)
+    assert(output.contains(s"warning: could not record $Workspace as trusted in $claude"), output)
+    assert(output.endsWith("a b c "), output)
+    assertEquals(Files.readString(claude), "{}")
+
   test("a container run by hand, at /, records no workspace"):
     val (seed, home) = fixture()
     val (status, output) = run(seed, home, Path.of("/"))
@@ -651,3 +763,79 @@ class SandboxEntrypointTest extends munit.FunSuite:
     assertEquals(status, 0, output)
     Thread.sleep(300)
     assert(!Files.exists(started), Files.readString(started))
+
+  test("Claude Code's own updater is off under a WSL kernel, its plugins' stays on, and the user's opt-outs win"):
+    val (seed, home) = fixture()
+    val workspace = temporaryDirectory("updater-workspace")
+    // The kernel of a macOS podman machine, as it writes /proc/version.
+    val podmanMachine = "Linux version 7.2.11-300.fc45.aarch64 (mockbuild@fedora) (gcc (GCC) 16.1.1) #1 SMP"
+    def updater(version: Option[String], environment: Map[String, String] = Map.empty): String =
+      val (status, output) = finish(
+        start(
+          seed,
+          home,
+          proc = healthyProc(version),
+          workspace = workspace,
+          environment = environment,
+          command = Vector(
+            "sh",
+            "-c",
+            "printf '%s %s' \"${DISABLE_AUTOUPDATER-unset}\" \"${FORCE_AUTOUPDATE_PLUGINS-unset}\"",
+          ),
+        ),
+      )
+      assertEquals(status, 0, output)
+      output
+    assertEquals(updater(Some(WslKernel)), "1 1")
+    assertEquals(updater(Some(WslKernel), Map("FORCE_AUTOUPDATE_PLUGINS" -> "0")), "1 0")
+    assertEquals(updater(Some(podmanMachine)), "unset unset")
+    assertEquals(updater(None), "unset unset")
+    // Each opt-out, non-empty in the environment, covers the plugins' pass as well, whatever its value.
+    assertEquals(updater(Some(WslKernel), Map("DISABLE_AUTOUPDATER" -> "0")), "0 unset")
+    assertEquals(updater(Some(WslKernel), Map("DISABLE_AUTOUPDATER" -> "1")), "1 unset")
+    assertEquals(updater(Some(WslKernel), Map("DISABLE_UPDATES" -> "1")), "unset unset")
+    assertEquals(updater(Some(WslKernel), Map("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" -> "1")), "unset unset")
+    // An empty one leaves Claude Code's updater on.
+    assertEquals(updater(Some(WslKernel), Map("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" -> "")), "1 1")
+    val optOuts = Vector("DISABLE_AUTOUPDATER", "DISABLE_UPDATES", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")
+    val user = home.resolve("persistent-volume/claude/settings.json")
+    val project = workspace.resolve(".claude/settings.json")
+    val local = workspace.resolve(".claude/settings.local.json")
+    def settings(entries: (Path, String)*)(check: => Unit): Unit =
+      entries.foreach: (file, json) =>
+        Files.createDirectories(file.getParent)
+        Files.writeString(file, json)
+      try check
+      finally entries.foreach((file, _) => Files.delete(file))
+    // Each opt-out, in the `env` key of each settings file.
+    for file <- Vector(user, project, local); name <- optOuts do
+      settings(file -> s"""{"env": {"$name": "1"}, "model": "opus"}"""):
+        assertEquals(updater(Some(WslKernel)), "unset unset", s"$name in $file")
+    // An empty value cancels no opt-out from another source here, and opts out of nothing alone.
+    settings(project -> """{"env": {"DISABLE_UPDATES": ""}}"""):
+      assertEquals(updater(Some(WslKernel), Map("DISABLE_UPDATES" -> "1")), "unset unset")
+      assertEquals(updater(Some(WslKernel)), "1 1")
+    settings(user -> """{"env": {"DISABLE_UPDATES": "1"}}""", local -> """{"env": {"DISABLE_UPDATES": ""}}"""):
+      assertEquals(updater(Some(WslKernel)), "unset unset")
+    // An opt-out in a file whose other keys Claude Code would reject still counts.
+    settings(project -> """{"model": {}, "env": {"DISABLE_UPDATES": "1"}}"""):
+      assertEquals(updater(Some(WslKernel)), "unset unset")
+    // The user's settings are the ones under the session's CLAUDE_CONFIG_DIR.
+    val profile = temporaryDirectory("profile")
+    settings(profile.resolve("settings.json") -> """{"env": {"DISABLE_UPDATES": "1"}}"""):
+      assertEquals(updater(Some(WslKernel), Map("CLAUDE_CONFIG_DIR" -> profile.toString)), "unset unset")
+    settings(user -> """{"env": {"DISABLE_UPDATES": "1"}}"""):
+      assertEquals(updater(Some(WslKernel), Map("CLAUDE_CONFIG_DIR" -> profile.toString)), "1 1")
+    // A settings file whose `env` names none of them, or is no object, or which is no JSON, opts out of nothing.
+    for json <- Vector("""{"env": {"FORCE_AUTOUPDATE_PLUGINS": "0"}}""", """{"env": "1"}""", "{") do
+      settings(project -> json):
+        assertEquals(updater(Some(WslKernel)), "1 1", json)
+    // A file that is not one settings object, an empty one included, opts out of nothing.
+    for json <- Vector("", " \n", "[]", """{"env": {"DISABLE_UPDATES": "1"}} {}""") do
+      settings(project -> json):
+        assertEquals(updater(Some(WslKernel)), "1 1", json)
+
+  test("a FIFO at a Claude settings path under a WSL kernel does not hold the launch"):
+    val (seed, home) = fixture()
+    mkfifo(home.resolve("persistent-volume/claude/settings.json"))
+    assertEquals(finishWithin20s(start(seed, home, proc = healthyProc(Some(WslKernel)))), (0, "a b c "))

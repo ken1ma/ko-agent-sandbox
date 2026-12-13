@@ -175,12 +175,21 @@ have none (measured on macOS). A bare `/voice` toggles: with voice on in the set
 `/voice` answers "Voice mode disabled." before any check.
 
 - Recording through `rec`: `rec -q --buffer 1024 -t raw -r 16000 -e signed -b 16 -c 1 -` (read
-  from 2.1.296 on 2026-10-14).
+  from 2.1.296 on 2026-10-14, measured with 2.1.346 on 2026-12-13).
   - `rec` records from the default device. The CLI reads `rec`'s stdout as audio, and stops `rec`
     with `SIGTERM`.
   - The CLI appends a SoX `silence` effect when silence detection is on.
-  - `ko_sandbox_mic_test.py`'s `ClaudeCodeRecorderContractTest` fails when a release changes the
-    order or these arguments.
+- Measured with 2.1.346: turning voice mode on runs a microphone check, and holding space runs a
+  dictation. Each runs the availability check above, then `rec` with these arguments.
+  - The check ends its `rec` about 2ms after starting it.
+  - Dictation's `rec` keeps running while space is held, and its stdout is a socket that the CLI
+    reads. The CLI reported "No audio detected from microphone" for a `rec` that wrote silence.
+- `ko_sandbox_mic_test.py`'s `ClaudeCodeRecorderContractTest` fails when a release changes the
+  order, these arguments, or what dictation's `rec` writes to: a socket or FIFO. The test drives
+  `/voice` and a held space in the image's CLI, and records the recorders it runs with strace.
+  - `SandboxMicTest` reports the test as skipped, with the reason, without strace or the test's
+    own claude.ai sign-in. Install strace with `ko-sandbox-apt-get install strace`. Sign in once
+    per volume: `CLAUDE_CONFIG_DIR=~/.claude/ko-sandbox-mic-test claude`, then `/login`.
 - Recording through `arecord` would be `arecord -f S16_LE -r 16000 -c 1 -t raw -q -`, with no
   silence detection.
 - The stream: a WebSocket to `wss://api.anthropic.com/api/ws/speech_to_text/voice_stream`
@@ -682,6 +691,8 @@ Measured on 2026-10-11 on an Apple silicon Mac (Homebrew's `arm64_tahoe` bottles
 - https://code.claude.com/docs/en/settings-reference.md (`voice`, `voiceEnabled`)
 - The image's `/usr/bin/claude` 2.1.295, and 2.1.296 for `rec`'s arguments: the recorder
   selection, the `arecord` and `rec` command lines, and the stream URL
+- The image's `/usr/bin/claude` 2.1.346 under `ClaudeCodeRecorderContractTest`: the recorder
+  order, `rec`'s arguments, and dictation's stdout
 - The image's `/opt/codex/bin/codex` 0.162.0 and `codex-resources/voice/`, `/usr/local/bin/agy`,
   `kiro-cli`, `copilot` and `opencode`: the other agents' voice paths
 - https://github.com/openai/codex/issues/47370

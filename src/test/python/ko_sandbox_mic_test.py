@@ -9,6 +9,7 @@ import fcntl
 import importlib.machinery
 import importlib.util
 import itertools
+import json
 import os
 from pathlib import Path
 import re
@@ -710,39 +711,324 @@ class DaemonTest(ReapingTest):
 
 
 CLAUDE = Path("/usr/bin/claude")
+# The test's own claude.ai sign-in, in the persistent volume. The session's sign-in would serve as well, but a refresh
+# that the test's CLI makes, after a 401 for one, rotates the refresh token that the session holds.
+RECORDER_CONFIG = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude")) / "ko-sandbox-mic-test"
+# The arguments with which `/voice` records through SoX: raw signed 16-bit mono at 16 kHz from the default device, in
+# 1024-byte buffers (doc/mic.md, "Claude Code").
+REC_RECORDING = ["-q", "--buffer", "1024", "-t", "raw", "-r", "16000", "-e", "signed", "-b", "16", "-c", "1", "-"]
 
 
-@unittest.skipUnless(CLAUDE.exists() and Path("/etc/ko-agent-sandbox/mic.pa").exists(), "needs the image")
+def screen_text(screen):
+    """A pseudo-terminal's bytes without the escape sequences, its words separated by single spaces."""
+    text = re.sub(r"\x1b\[[0-9;?<>=]*[A-Za-z~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][A-Z0-9]|\x1b[=>]", "",
+                  screen.decode("utf-8", "replace"))
+    return " ".join(text.split())
+
+
+class Terminal:
+    """A command in a pseudo-terminal, read until a condition holds. Each read names the stage it waits for, and fails
+    with that stage and the screen's end when the command ends or the stage times out."""
+
+    def __init__(self, command, cwd, env):
+        self.leader, follower = os.openpty()
+        self.process = subprocess.Popen(
+            command, cwd=cwd, env=env, stdin=follower, stdout=follower, stderr=follower, start_new_session=True,
+        )
+        os.close(follower)
+        self.screen = bytearray()
+
+    def read(self, stage, seconds):
+        """Reads what the command printed within `seconds`."""
+        if select.select([self.leader], [], [], seconds)[0]:
+            try:
+                chunk = os.read(self.leader, 65536)
+            except OSError:
+                chunk = b""
+            if not chunk:
+                raise AssertionError(f"{stage}: the CLI ended first; the screen ends: {self.tail()}")
+            self.screen.extend(chunk)
+
+    def wait(self, stage, done, seconds, key=None):
+        """Reads until `done()` holds; with `key`, types it meanwhile at a held key's repeat rate."""
+        deadline = time.monotonic() + seconds
+        while not done():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise AssertionError(f"{stage}: not seen after {seconds}s; the screen ends: {self.tail()}")
+            if key is None:
+                self.read(stage, min(remaining, 0.2))
+            else:
+                self.type(key)
+                time.sleep(0.03)
+                self.read(stage, 0)
+
+    def pause(self, stage, seconds):
+        """Reads for `seconds` while the CLI settles."""
+        deadline = time.monotonic() + seconds
+        while (remaining := deadline - time.monotonic()) > 0:
+            self.read(stage, min(remaining, 0.2))
+
+    def type(self, text):
+        """Types `text`, and gives the screen's length before it, from which `shows` searches."""
+        since = len(self.screen)
+        os.write(self.leader, text.encode())
+        return since
+
+    def shows(self, text, since=0):
+        """Whether the screen printed `text` from byte `since` on. The CLI's redraws drop spaces between words, so the
+        match ignores spaces."""
+        return text.replace(" ", "") in screen_text(bytes(self.screen[since:])).replace(" ", "")
+
+    def tail(self):
+        return screen_text(bytes(self.screen))[-600:]
+
+    def close(self):
+        try:
+            os.killpg(self.process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        self.process.wait()
+        os.close(self.leader)
+
+
+def recorder_execs(trace, stand_ins):
+    """The argument lists of the stand-ins that a strace log shows executed, in order."""
+    names = {f"{stand_ins}/{name}" for name in ("arecord", "sox", "rec")}
+    execs = []
+    for line in trace.read_text().splitlines() if trace.exists() else []:
+        match = re.search(r'execve\("([^"]+)", \[(.*?)\]', line)
+        if match and match.group(1) in names:
+            execs.append([json.loads(word) for word in re.findall(r'"(?:[^"\\]|\\.)*"', match.group(2))])
+    return execs
+
+
+def is_recording(argv):
+    return argv[0] == "rec" and argv[1:] != ["--version"]
+
+
+# The variables that would make the test's CLI a child of the session's, or select a provider or credential other
+# than the test's own claude.ai sign-in. Every other variable, the proxy and the user's network opt-outs among them,
+# reaches the CLI.
+SESSION_VARIABLES = {"CLAUDECODE", "CLAUDE_PID", "AI_AGENT", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH"}
+SESSION_PREFIXES = ("CLAUDE_CODE_SESSION", "CLAUDE_CODE_CHILD", "CLAUDE_CODE_MESSAGING")
+PROVIDER_VARIABLES = {"CLAUDE_CODE_OAUTH_TOKEN"}
+PROVIDER_PREFIXES = ("ANTHROPIC_", "CLAUDE_CODE_USE_")
+
+
+def recorder_environment(environ, stand_ins, rec_log):
+    """The environment of the test's CLI: `environ` without the session's and the provider's variables, with the
+    stand-ins first on PATH and the test's own configuration."""
+    env = {
+        name: value for name, value in environ.items()
+        if name not in SESSION_VARIABLES | PROVIDER_VARIABLES
+        and not name.startswith(SESSION_PREFIXES + PROVIDER_PREFIXES)
+    }
+    env.update(
+        PATH=f"{stand_ins}:{environ['PATH']}",
+        CLAUDE_CONFIG_DIR=str(RECORDER_CONFIG),
+        DISABLE_AUTOUPDATER="1",
+        TERM="xterm-256color",
+        KO_SANDBOX_MIC_REC_LOG=str(rec_log),
+    )
+    return env
+
+
+class RecorderEnvironmentTest(unittest.TestCase):
+    def test_the_cli_keeps_the_users_network_settings_and_loses_the_sessions_and_other_credentials(self):
+        kept = {
+            "HTTPS_PROXY": "http://egress-proxy:3128",
+            "NODE_EXTRA_CA_CERTS": "/etc/ssl/certs/ca-certificates.crt",
+            "CLAUDE_CODE_DISABLE_FEATURE_FLAGS": "1",
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+            "CLAUDE_CODE_CLIENT_CERT": "/certs/client.pem",
+            "CLAUDE_CODE_CLIENT_KEY": "/certs/client.key",
+            "CLAUDE_CODE_PLUGIN_DIRS": "/etc/claude-code/plugins",
+        }
+        dropped = {
+            "CLAUDECODE": "1",
+            "CLAUDE_PID": "2",
+            "AI_AGENT": "claude-code",
+            "CLAUDE_CODE_ENTRYPOINT": "cli",
+            "CLAUDE_CODE_EXECPATH": "/usr/bin/claude",
+            "CLAUDE_CODE_SESSION_ID": "session",
+            "CLAUDE_CODE_SESSION_ATTENDED": "1",
+            "CLAUDE_CODE_CHILD_SESSION": "1",
+            "CLAUDE_CODE_CHILD_NOTES_DIR": "/tmp/notes",
+            "CLAUDE_CODE_MESSAGING_SOCKET": "/tmp/socket",
+            "CLAUDE_CODE_MESSAGING_TOKEN": "token",
+            "CLAUDE_CODE_OAUTH_TOKEN": "token",
+            "CLAUDE_CODE_USE_BEDROCK": "1",
+            "ANTHROPIC_API_KEY": "key",
+            "ANTHROPIC_AUTH_TOKEN": "token",
+            "ANTHROPIC_BASE_URL": "https://example.invalid",
+        }
+        env = recorder_environment({"PATH": "/usr/bin", "CLAUDE_CONFIG_DIR": "/session", **kept, **dropped},
+                                   Path("/stand-ins"), Path("/log"))
+        self.assertEqual({name: env.get(name) for name in kept}, kept)
+        self.assertEqual(set(dropped) & set(env), set())
+        self.assertEqual(env["PATH"], "/stand-ins:/usr/bin")
+        self.assertEqual(env["CLAUDE_CONFIG_DIR"], str(RECORDER_CONFIG))
+
+
 class ClaudeCodeRecorderContractTest(unittest.TestCase):
-    """What the daemon serves of Claude Code's `/voice` on Linux, read from the image's CLI (doc/mic.md,
-    "Claude Code"). A release that changes that behavior fails here. The CLI's minified names change with every
-    build, so the patterns name none of them."""
+    """What the daemon serves of Claude Code's `/voice` on Linux, measured from the image's CLI (doc/mic.md, "Claude
+    Code"): the test turns voice mode on with `/voice` in a pseudo-terminal, then holds space to dictate, and records
+    the recorders that the CLI runs. A release that changes the order of the recorders, SoX's arguments, or what
+    dictation's `rec` writes to fails here.
+    - The CLI 2.1.346 holds none of the recorders' names or arguments as text. The microphone check that the CLI runs
+      on turning voice mode on ends its `rec` within milliseconds, before a stand-in could write, so strace records
+      every exec's arguments. Dictation's `rec` lives, and the stand-in records what its stdout is.
+    - Stand-ins on PATH answer `--version`: `arecord` fails, so the CLI turns to SoX as where `arecord` is absent,
+      and `sox` and `rec` succeed without a daemon.
+    - `/voice` needs a claude.ai sign-in, which the test keeps in a configuration directory of its own. A lock on that
+      directory keeps a second run from toggling voice mode or rewriting its state meanwhile.
+    - `SandboxMicTest` runs this class on its own, and reads a skip's reason from KO_SANDBOX_MIC_SKIP_FILE: a passing
+      Python run does not tell sbt what it skipped."""
+
+    @classmethod
+    def skip(cls, reason):
+        if skip_file := os.environ.get("KO_SANDBOX_MIC_SKIP_FILE"):
+            Path(skip_file).write_text(reason)
+        raise unittest.SkipTest(reason)
 
     @classmethod
     def setUpClass(cls):
-        cls.cli = CLAUDE.read_bytes()
-
-    def found(self, pattern, what):
-        self.assertIsNotNone(re.search(pattern, self.cli, re.S), what)
-
-    def test_the_cli_records_through_sox_rec_when_arecord_is_absent(self):
-        self.found(
-            rb'if\(await \w+\("arecord"\)\)\{let \w+=await \w+\(\w+\);if\(\w+\.ok\)return\{available:!0,reason:null\};'
-            rb'.{0,80}?\}let (\w+)=await \w+\("sox"\);if\(\1&&await \w+\("rec"\)\)return\{available:!0',
-            "arecord before SoX, and SoX available when `sox --version` and `rec --version` succeed",
+        if os.environ.get("KO_SANDBOX_MIC_SUITE") == "without-claude":
+            raise unittest.SkipTest("SandboxMicTest runs it on its own")
+        if not (CLAUDE.exists() and Path("/etc/ko-agent-sandbox/mic.pa").exists()):
+            cls.skip("needs the image")
+        if not shutil.which("strace"):
+            cls.skip("needs strace: run `ko-sandbox-apt-get update && ko-sandbox-apt-get install strace`")
+        sign_in = (
+            "needs a claude.ai sign-in of its own: "
+            f"run `CLAUDE_CONFIG_DIR={shlex.quote(str(RECORDER_CONFIG))} claude`, then /login"
         )
-        self.found(
-            rb'async function \w+\(\w+\)\{return\(await \w+\(\w+,\["--version"\],\{timeout:3000',
-            "the availability check runs each program's --version",
+        if not RECORDER_CONFIG.is_dir():
+            cls.skip(sign_in)
+        lock = os.open(RECORDER_CONFIG, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            status = cls.sign_in_status()
+            if status != ("claude.ai", "firstParty"):
+                reported = "no sign-in" if status is None else "authMethod {}, apiProvider {}".format(*status)
+                cls.skip(f"{sign_in} (`claude auth status` reports {reported})")
+            with tempfile.TemporaryDirectory(prefix="ko-sandbox-mic-claude-") as root:
+                cls.check_execs, cls.dictation_execs, cls.dictations = cls.recorders_run(Path(root))
+        finally:
+            os.close(lock)
+
+    @staticmethod
+    def sign_in_status():
+        """The authentication method and API provider of the test's configuration, as the CLI reports them in the
+        environment the test runs it with, or None when it reports no sign-in."""
+        result = subprocess.run(
+            [str(CLAUDE), "auth", "status"], capture_output=True, text=True, timeout=60,
+            env=recorder_environment(os.environ, Path("/nonexistent"), Path("/nonexistent")),
         )
+        try:
+            status = json.loads(result.stdout)
+        except ValueError:
+            return None
+        return (status.get("authMethod"), status.get("apiProvider")) if status.get("loggedIn") is True else None
+
+    @staticmethod
+    def prepared_config():
+        """The test's configuration with voice mode off, onboarding done, and its workspace trusted. `/voice` toggles
+        voice mode in the settings, so each run starts from none."""
+        workspace = RECORDER_CONFIG / "workspace"
+        workspace.mkdir(exist_ok=True)
+        # The CLI keys trust by the real path, and ~/.claude links into the persistent volume.
+        workspace = workspace.resolve()
+        (RECORDER_CONFIG / "settings.json").write_text("{}\n")
+        state_file = RECORDER_CONFIG / ".claude.json"
+        state = json.loads(state_file.read_text()) if state_file.exists() else {}
+        state["hasCompletedOnboarding"] = True
+        state.setdefault("projects", {}).setdefault(str(workspace), {})["hasTrustDialogAccepted"] = True
+        # The rename replaces the file whole, so a run killed mid-write leaves the previous state for the next one.
+        staging = state_file.with_name(state_file.name + ".staging")
+        staging.write_text(json.dumps(state))
+        os.replace(staging, state_file)
+        return workspace
+
+    @classmethod
+    def recorders_run(cls, root):
+        """The argument lists of the recorders that the CLI runs from `/voice` up to voice mode being on, and from
+        then through a dictation, and the lines that dictation's `rec` logs: the file type of its stdout, then its
+        arguments."""
+        stand_ins = root / "bin"
+        stand_ins.mkdir()
+        dictation_log = root / "dictation"
+        scripts = {
+            "arecord": "exit 1",
+            "sox": '[ "$1" = --version ] && { echo "sox:      SoX v14.4.2"; exit 0; }\nexit 1',
+            # Silence until the CLI stops it, as a microphone that hears nothing.
+            "rec": '[ "$1" = --version ] && { echo "rec:      SoX v14.4.2"; exit 0; }\n'
+                   'printf "%s %s\\n" "$(stat -L -c %F /proc/$$/fd/1 | tr " " _)" "$*" >> "$KO_SANDBOX_MIC_REC_LOG"\n'
+                   "trap 'exit 0' TERM\nwhile :; do head -c 3200 /dev/zero; sleep 0.1; done",
+        }
+        for name, body in scripts.items():
+            (stand_ins / name).write_text(f"#!/bin/sh\n{body}\n")
+            (stand_ins / name).chmod(0o755)
+        workspace = cls.prepared_config()
+        trace = root / "trace"
+        env = recorder_environment(os.environ, stand_ins, dictation_log)
+
+        def logged():
+            return dictation_log.read_text().splitlines() if dictation_log.exists() else []
+
+        def recordings():
+            return sum(map(is_recording, recorder_execs(trace, stand_ins)))
+
+        terminal = Terminal(
+            ["strace", "-f", "-qq", "-s", "200", "-e", "trace=execve", "-o", str(trace), str(CLAUDE)], workspace, env,
+        )
+        try:
+            terminal.wait("the prompt", lambda: "❯".encode() in terminal.screen, 60)
+            terminal.pause("the prompt", 2)
+            typed = terminal.type("/voice")
+            terminal.wait("the /voice command in the menu", lambda: terminal.shows("Toggle voice mode", typed), 10)
+            entered = terminal.type("\r")
+            terminal.wait("the microphone check's rec", lambda: recordings() > 0, 30)
+            terminal.wait("voice mode on", lambda: terminal.shows("Hold space to record", entered), 30)
+            # What ran before the hold is the microphone check's; dictation has to add a recording and a log line.
+            before_hold = len(recorder_execs(trace, stand_ins))
+            logged_before_hold = len(logged())
+            terminal.wait(
+                "dictation's rec",
+                lambda: len(logged()) > logged_before_hold
+                and sum(map(is_recording, recorder_execs(trace, stand_ins)[before_hold:])) > 0,
+                15,
+                key=" ",
+            )
+        finally:
+            terminal.close()
+        execs = recorder_execs(trace, stand_ins)
+        return execs[:before_hold], execs[before_hold:], logged()[logged_before_hold:]
+
+    def first(self, execs, argv):
+        self.assertIn(argv, execs, f"the CLI ran {execs}")
+        return execs.index(argv)
+
+    def test_the_cli_records_through_sox_rec_when_arecord_fails(self):
+        for phase in (self.check_execs, self.dictation_execs):
+            self.assertLess(self.first(phase, ["arecord", "--version"]), self.first(phase, ["sox", "--version"]))
+            self.assertLess(self.first(phase, ["sox", "--version"]), self.first(phase, ["rec", "--version"]))
+            self.assertLess(self.first(phase, ["rec", "--version"]), self.first(phase, ["rec", *REC_RECORDING]))
 
     def test_rec_records_the_default_device_as_the_daemon_serves_it(self):
-        self.found(rb'var \w+=16000,\w+=1,', "16000 Hz, one channel")
-        self.found(
-            rb'\["-q","--buffer","1024","-t","raw","-r",String\(\w+\),"-e","signed","-b","16","-c",String\(\w+\),"-"\]',
-            "rec's arguments: raw signed 16-bit from the default device, in 1024-byte buffers",
-        )
-        self.found(rb'=\w+\("rec",\w+,\{stdio:\["pipe","pipe","pipe"\]', "rec spawned with those arguments")
+        for phase in (self.check_execs, self.dictation_execs):
+            recordings = [argv for argv in phase if is_recording(argv)]
+            self.assertTrue(recordings, f"the CLI ran {phase}")
+            self.assertEqual(recordings, [["rec", *REC_RECORDING]] * len(recordings))
+
+    def test_dictations_rec_writes_to_a_socket_or_fifo(self):
+        # The CLI's runtime connects a child's piped stdio through a socket pair.
+        self.assertTrue(self.dictations, "dictation's rec logged nothing")
+        for line in self.dictations:
+            kind, arguments = line.split(" ", 1)
+            self.assertIn(kind, ("socket", "fifo"), line)
+            self.assertEqual(arguments.split(), REC_RECORDING)
 
 
 if __name__ == "__main__":

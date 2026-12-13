@@ -31,9 +31,11 @@
 #      the dialog returns once per session, on the first file edited in a language that Claude Code has a plugin
 #      for, since Claude Code records "No, not now" nowhere. A user who set the key to false keeps the dialog.
 #
-# 5. Under --audio=mic, the script starts the microphone's daemon and controller (described below).
+# 5. Under a WSL kernel, the script turns Claude Code's updater off (described below).
 #
-# 6. The script reads memory and disk health here rather than in the launcher: /proc/meminfo and /proc/pressure
+# 6. Under --audio=mic, the script starts the microphone's daemon and controller (described below).
+#
+# 7. The script reads memory and disk health here rather than in the launcher: /proc/meminfo and /proc/pressure
 #    describe the podman machine or the Linux host, not the container, and the same read serves both.
 #    - A problem shows as a warning at the last moment the terminal still belongs to this script. The script holds
 #      the warning on screen, because the agent's TUI clears the screen.
@@ -109,6 +111,9 @@ fi
 # A container run by hand starts at /, which is no workspace.
 workspace=$PWD
 trust_warning() { echo "warning: could not record $workspace as trusted in $1; $2 may ask" >&2; }
+# A FIFO that an earlier session left at an agent's path would hold the launch on its open, so the script reads and
+# writes only a regular file there.
+irregular_warning() { echo "warning: $1 is not a regular file; remove it, or $2 may ask to trust $workspace" >&2; }
 # Rewrites a JSON file through a jq filter over $workspace, and creates an empty object where the agent has written
 # none yet.
 # - A rename replaces the file whole, so a session or agent reading the file sees one version or the other.
@@ -117,18 +122,27 @@ trust_warning() { echo "warning: could not record $workspace as trusted in $1; $
 # - Any failure costs the entry, never the session: a directory that cannot be written, or a file that cannot be
 #   read or is not JSON. Each step stands alone, since jq answers an empty input with no output and no error, which
 #   a pipeline would take for a merge.
+# - The timeout bounds a read whose file another session replaced after the check. A missing or empty file gives the
+#   merge `{}` through the stripped copy, so no write opens the agent's path: only the rename replaces it.
 merge_json() {
     file=$1
     filter=$2
     agent=$3
+    if [ -e "$file" ] && [ ! -f "$file" ]; then
+        irregular_warning "$file" "$agent"
+        return 0
+    fi
     stripped=
     staging=
     {
         mkdir -p "${file%/*}" \
-            && { [ -s "$file" ] || printf '{}\n' > "$file"; } \
             && stripped=$(mktemp "$file.XXXXXX") \
             && staging=$(mktemp "$file.XXXXXX") \
-            && sed '/^[[:space:]]*\/\//d' "$file" > "$stripped" \
+            && if [ -s "$file" ]; then
+                timeout 5 sed '/^[[:space:]]*\/\//d' "$file" > "$stripped"
+            else
+                printf '{}\n' > "$stripped"
+            fi \
             && jq --arg workspace "$workspace" "$filter" "$stripped" > "$staging" \
             && [ -s "$staging" ] \
             && mv -f "$staging" "$file"
@@ -144,19 +158,30 @@ merge_json() {
 # - A table that Codex or the user wrote with another trust level stays as it is.
 # - The function appends the table only after the document it would make has parsed. An inline `projects = {…}`
 #   cannot take a table outside its braces, so the function leaves it as written.
+# - The function opens the file without blocking and checks its type on the open descriptor, so a FIFO that another
+#   session puts there after any earlier check cannot hold the launch either.
 record_codex() {
     config=$volume/codex/config.toml
     state=$(mkdir -p "$volume/codex" && python3 - "$config" "$workspace" 2>/dev/null <<'PY'
-import sys, tomllib
+import os, stat, sys, tomllib
 path, workspace = sys.argv[1], sys.argv[2]
+
+def opened(flags):
+    descriptor = os.open(path, flags | os.O_NONBLOCK, 0o666)
+    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        print("irregular")
+        sys.exit()
+    return os.fdopen(descriptor, "rb" if flags == os.O_RDONLY else "ab")
+
 try:
-    with open(path, "rb") as file:
+    with opened(os.O_RDONLY) as file:
         text = file.read().decode()
 except FileNotFoundError:
     text = ""
 entry = tomllib.loads(text).get("projects", {}).get(workspace)
 if entry is not None:
-    print(entry.get("trust_level", "unset"))
+    # The prefix keeps a configured level apart from the function's own states.
+    print("level:" + str(entry.get("trust_level", "unset")))
     sys.exit()
 key = workspace.replace("\\", "\\\\").replace('"', '\\"')
 table = f'\n[projects."{key}"]\ntrust_level = "trusted"\n'
@@ -165,18 +190,20 @@ try:
 except tomllib.TOMLDecodeError:
     print("unextendable")
     sys.exit()
-with open(path, "a") as file:
-    file.write(table)
+with opened(os.O_WRONLY | os.O_APPEND | os.O_CREAT) as file:
+    file.write(table.encode())
 print("recorded")
 PY
     ) || state=unreadable
     case "$state" in
-        trusted | recorded) ;;
+        level:trusted | recorded) ;;
         unreadable) trust_warning "$config" codex ;;
+        irregular) irregular_warning "$config" codex ;;
         unextendable)
             echo "warning: $config defines projects as an inline table, which cannot take" \
                 "$workspace; codex may ask" >&2 ;;
-        *) echo "warning: $config marks $workspace $state; codex may ask" >&2 ;;
+        level:*) echo "warning: $config marks $workspace ${state#level:}; codex may ask" >&2 ;;
+        *) trust_warning "$config" codex ;;
     esac
 }
 # The script writes the trust entries under a lock on the volume. Launches of one workspace, and of several
@@ -201,6 +228,45 @@ if [ -d "$volume" ] && [ "$workspace" != / ]; then
     else
         echo "warning: could not lock $volume to record $workspace as trusted; the agents may ask" >&2
     fi
+fi
+
+# Under a WSL kernel, which Claude Code 2.1.346 recognizes from /proc/version, Claude Code never asks dpkg who owns its
+# binary, and takes the apt package for its own native install (anthropics/claude-code#95575).
+# - Its updater then fetches from downloads.claude.ai, which the egress presets refuse, and the TUI shows "Auto-update
+#   failed". DISABLE_AUTOUPDATER turns that updater off, so Claude Code updates on rebuild like the other agents.
+# - DISABLE_AUTOUPDATER also stops the plugins' auto-update pass and hides its per-marketplace toggle.
+#   FORCE_AUTOUPDATE_PLUGINS restores both (https://code.claude.com/docs/en/plugins/loading#when-auto-update-runs).
+# - Elsewhere, Claude Code recognizes the package and shows an "Update available!" banner, the user's cue to run the
+#   launcher's --update. The script sets neither variable there.
+# - FORCE_AUTOUPDATE_PLUGINS also overrides a user's own DISABLE_AUTOUPDATER, DISABLE_UPDATES and
+#   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC. The script sets neither variable when one of the three is non-empty in
+#   the environment or in the `env` key of the user's, the workspace's or the workspace's local Claude settings.
+# - An empty value in a later file does not cancel an earlier opt-out here, though Claude Code applies the later
+#   value. Claude Code may also skip a file that fails its schema, or a launch may leave a file out, so the script
+#   counts any opt-out it finds rather than reproduce which value Claude Code ends with. Counting one too many costs
+#   at most the "Auto-update failed" message; forcing plugin updates against an opt-out would override the user.
+# - The script reads only a regular file holding one JSON object, under a timeout: a FIFO at a settings path would
+#   otherwise hold the launch.
+# - doc/TODO-win.md, "Claude Code's updater under a WSL kernel", lists the opt-outs that the script does not read.
+claude_updates_chosen() {
+    for name in DISABLE_AUTOUPDATER DISABLE_UPDATES CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC; do
+        [ -n "$(printenv "$name")" ] && return 0
+    done
+    for settings in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" "$workspace/.claude/settings.json" \
+        "$workspace/.claude/settings.local.json"; do
+        [ -f "$settings" ] || continue
+        timeout 5 jq -es '
+            length == 1 and (.[0] | type) == "object"
+            and ([.[0].env | objects | to_entries[]
+                | select(.key | IN("DISABLE_AUTOUPDATER", "DISABLE_UPDATES",
+                    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"))
+                | .value | tostring | select(. != "")] | length > 0)' "$settings" >/dev/null 2>&1 && return 0
+    done
+    return 1
+}
+if grep -qi microsoft "$proc/version" 2>/dev/null && ! claude_updates_chosen; then
+    export DISABLE_AUTOUPDATER=1
+    [ -n "${FORCE_AUTOUPDATE_PLUGINS+set}" ] || export FORCE_AUTOUPDATE_PLUGINS=1
 fi
 
 # Under --audio=mic, the script starts the PulseAudio daemon whose microphone the host relay feeds, and the controller
