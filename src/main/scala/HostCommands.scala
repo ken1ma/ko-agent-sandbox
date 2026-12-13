@@ -33,7 +33,8 @@ object HostCommands:
     System.err.println(emphasized(message))
     sys.exit(code)
 
-  /** The refusal after a podman or machine step failed with `error`: failedStep, as `fail` prints it. */
+  /** The refusal after a step of podman or of the podman machine failed with `error`: failedStep, as `fail` prints
+    * it. */
   def stepFailure(step: String, error: String): String = s"error: ${failedStep(step, error)}"
 
   /** The step that failed, then its error and `next`, since the error alone may not say what to do. A step that printed
@@ -371,9 +372,9 @@ object HostCommands:
   /**
    * `memory: 58% (4.2G) available` or `storage: 58% (937G) free`.
    *
-   *   - The share comes first, for a reader who knows the machine's size. Beside it comes the figure that the limits
+   *   - The share comes first, for a reader who knows the total. Beside it comes the figure that the limits
    *     and the `--reset-run-on-host` flag act on. `tint` applies to just those two.
-   *   - `whole` is positive. A machine that cannot say its size gets no line.
+   *   - `whole` is positive. An unknown total gets no line.
    */
   def shareLine(label: String, part: Long, whole: Long, state: String, tint: String => String = identity): String =
     val figure = f"${part * 100.0 / whole}%.0f%% (${humanBytes(part)})"

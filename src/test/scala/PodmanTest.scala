@@ -75,7 +75,7 @@ class PodmanTest extends munit.FunSuite:
     // The extension is Windows's: elsewhere a dot belongs to the name.
     assertEquals(podmanUsingLine("podman.v6", None, os = Os.Linux, color = true), "using: podman.v6")
 
-  test("the announcement, the availability check and the machine record share one version probe"):
+  test("the announcement, the availability check and the self-test's record share one version probe"):
     assume(!isWindows, "the fake executable is a POSIX shell script")
     val directory = Files.createTempDirectory("podman-version").toRealPath()
     val executable = directory.resolve("podman")

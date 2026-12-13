@@ -38,7 +38,8 @@ Preserve scope, ownership and how work is separated for review.
   the thing it describes, so that deleting the thing deletes the state, and write it only when the
   event that needs it happens.
 - Investigate a problem or improvement found beyond the task as one inside it: a boundary limits
-  what you change, not what you read, run or report.
+  what you change, not what you read, run or report. Report such a finding as a recommendation to
+  do the work or to leave it, with what the work gains and costs.
 
 Read the relevant official documentation, source, issues and workspace documents, including earlier
 decisions on the subject, before reasoning, designing, experimenting or editing. Existing usage

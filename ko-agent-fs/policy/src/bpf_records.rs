@@ -8,7 +8,7 @@
 //!   include. [`c_header`] generates it, `--bpf-records-header` prints it, and a test compares the
 //!   committed file with it.
 //!
-//! One file, in native byte order since the guard and the controller run on one machine:
+//! One file, in native byte order since the guard and the controller run on one kernel:
 //!
 //! ```text
 //! records_header               "KOFSBPF1", the layout stamp and the three counts

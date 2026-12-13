@@ -1,5 +1,5 @@
 // The lifecycle suite of ko-agent-fs/bpf/doc/evidence.md: a write from user space to each record map
-// of an attached session, as a stray tool the machine's root runs would make. It also writes to
+// of an attached session, as a stray tool the podman machine's root runs would make. It also writes to
 // `stats`, which stays writable, as the control. Each map's first entry is read and written back
 // unchanged, so even a write the kernel allows changes no decision.
 //

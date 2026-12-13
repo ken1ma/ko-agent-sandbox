@@ -6,7 +6,7 @@ trust. The open security gap comes first.
 - Items under **P1 — platform verification** *cannot* be settled by reasoning at all. Only the
   backing filesystem answers them, and until a row runs, the claim it would confirm is an
   assumption.
-- Which machine settles a row depends on the backing: the dev rig already reaches ext4 and the two
+- Which host settles a row depends on the backing: the dev rig already reaches ext4 and the two
   Linux architectures; APFS and NTFS need a real macOS or Windows host.
 - Everything below them is ordinary work.
 
@@ -48,10 +48,10 @@ can put a second name of a guarded entry there first (`../../policy/doc/security
 
 ## P1 — Platform verification (needs real filesystems)
 
-Record every run in `verification-log.md` with the machine that produced it: OS, podman, kernel
-and filesystem versions.
+Record every run in `verification-log.md` with the host and podman machine that produced it: OS,
+podman, kernel and filesystem versions.
 
-- A pass with no machine recorded is not evidence for the next release.
+- A pass with no host recorded is not evidence for the next release.
 - Only running again notices a platform default changing underneath a row.
 
 ### The `.git` name rule per backing filesystem
@@ -124,8 +124,7 @@ TTL 0 covers our layer only. End to end, the host share beneath must also show h
 promptly (`architecture.md`).
 
 - The launcher's `--self-test` share rows measure both paths a write can take, `read()` and an
-  established `mmap`, across the whole stack. The launcher drives them, and the machine is
-  recorded.
+  established `mmap`, across the whole stack. The launcher drives them, and the host is recorded.
 - `verification-log.md` has the macOS and Windows runs, and why the premise is about behavior, not
   about what a setting declares. On Windows, a file the session holds refuses some host writers and
   not others.
@@ -163,11 +162,11 @@ not an occasional one.
 
 ### What the staged lower can do, per share
 
-A stage's lower is the workspace root as it arrives inside the machine. The stage reads its
+A stage's lower is the workspace root as it arrives inside the podman machine. The stage reads its
 baseline there, checks it again there, and applies back onto it.
 
 - Each row below decides a representation choice, so the rows run before the stage format is
-  fixed, not after. The root `doc/plan-staged.md` has which machine settles which part of the
+  fixed, not after. The root `doc/plan-staged.md` has which place settles which part of the
   contract.
 - Every row has two parties: `probe/lower-probe.py` runs in a session, and
   `probe/lower-probe-host.py` on the host beside it. The pair reports all five rows in one run.
@@ -222,7 +221,7 @@ privileged rig included.
 The FUSE backend enforces every `--workspace=live,fuse` session, which native Linux and the
 nesting modes need, so its cost is those sessions' own.
 
-- `../../bench/entry-cost.py` builds its own corpus, so two runs compare across machines. It
+- `../../bench/entry-cost.py` builds its own corpus, so two runs compare across hosts. It
   reports the time per entry for each workload.
 - Run it once in a FUSE backend session and once under `../../bench/plain-bind.sh`
   (`plain-bind.ps1` beside it on Windows). The ratio between the columns is the answer; the control
@@ -393,8 +392,8 @@ explicit, opt-in and off by default:
 A per-workspace TTL for the kernel's cache of *directory names and attributes*, default 0.
 
 - It was chosen over an always-on value because the break-even point moves with the host. A
-  component costs ~0.9ms over virtiofs and far less on native Linux, so the right T is measured
-  per machine, not designed.
+  component costs ~0.9ms over virtiofs and far less on native Linux, so the right T is measured per
+  host, not designed.
 
 What it caches, and why exactly that:
 
@@ -487,7 +486,7 @@ defended"). That leaves:
     - refuse a target through a host-made symlink whose own target is absolute or climbs. One
       lookup per component at creation.
 
-### ko-agent-fs-fuse's mount, unseen by containers on a WSL machine under systemd
+### ko-agent-fs-fuse's mount, unseen by containers on a WSL podman machine under systemd
 
 The launcher's mount script starts ko-agent-fs-fuse through `podman machine ssh`
 (`KoAgentFs.koAgentFsScriptCommand`), whose shell runs in PID 1's mount namespace. Rootless podman
@@ -497,43 +496,43 @@ mountpoint gets the bare directory beneath it.
 
 - [ ] On every OS, run the prepare, mount, reap and unmount scripts inside rootless podman's mount
   namespace with `podman unshare`, `--reset-all`'s sweep and the self-test's unmount included.
-  Until then, an agent in a `--workspace=live,fuse` session on such a machine works in an empty
-  directory of the machine, not the workspace.
+  Until then, an agent in a `--workspace=live,fuse` session on such a podman machine works in an
+  empty directory of that machine, not the workspace.
   - The prepare script's `mountpoint -q` decides whether a launch joins a running mount under its
-    file rules (`KoAgentFs.koAgentFsPrepareScript`). In PID 1's namespace, a second launch on such
-    a machine would not see the first session's mount.
-  - On macOS and Windows, `podman unshare` runs inside the machine: the remote client does not
-    support it (https://docs.podman.io/en/latest/markdown/podman-unshare.1.html).
+    file rules (`KoAgentFs.koAgentFsPrepareScript`). In PID 1's namespace, a second launch on such a
+    podman machine would not see the first session's mount.
+  - On macOS and Windows, `podman unshare` runs inside the podman machine: the remote client does
+    not support it (https://docs.podman.io/en/latest/markdown/podman-unshare.1.html).
   - The mount script's `stat -f` check then looks where the containers look, and refuses a
     session whose workspace is not the mount.
   - `--reset-all` also unmounts a ko-agent-fs-fuse that an earlier build started in PID 1's
     namespace.
   - Rerun `--self-test` on macOS and Windows, and record the share rows in `verification-log.md`.
-  - Measured on 2026-11-30 on such a machine, under systemd, kernel 6.18.58.1:
+  - Measured on 2026-11-30 on such a podman machine, under systemd, kernel 6.18.58.1:
     - `/` is `private` in PID 1's namespace and in the namespace that `podman unshare` enters.
-      The machine saw a ko-agent-fs-fuse mount as `fuse`; podman's namespace saw the bare
+      The podman machine saw a ko-agent-fs-fuse mount as `fuse`; podman's namespace saw the bare
       directory as `ext2/ext3`.
-    - In a `--workspace=live,fuse` session, `findmnt -T "$PWD"` showed the bare mountpoint
-      directory on the machine's ext4. That directory held only the mountpoints podman made for
-      the sbt build volumes, and the next launch refused it as not empty.
+    - In a `--workspace=live,fuse` session, `findmnt -T "$PWD"` showed the bare mountpoint directory
+      on the podman machine's ext4. That directory held only the mountpoints podman made for the sbt
+      build volumes, and the next launch refused it as not empty.
     - `--self-test`'s first share row failed with "mkdir .git succeeded", and the probe found no
       seed file.
     - The mount script's `stat -f` check passed, because it runs in PID 1's namespace.
   - systemd makes `/` shared at boot only outside a container (`mount_setup()`), and it reads a
-    kernel release containing "WSL" as the container `wsl` (`detect_container()`). On this
+    kernel release containing "WSL" as the container `wsl` (`detect_container()`). On this podman
     machine, `systemd-detect-virt -c` prints `wsl`.
     - https://github.com/systemd/systemd/blob/main/src/shared/mount-setup.c
     - https://github.com/systemd/systemd/blob/main/src/basic/virt.c
   - A ko-agent-fs-fuse started inside podman's namespace with `podman unshare` serves containers
-    there, on the same machine and day:
+    there, on the same podman machine and day:
     - A container under the session's uid/gid mapping lists the files as 65532, writes, and is
-      refused `mkdir .git`. A file it writes is the machine user's.
+      refused `mkdir .git`. A file it writes is the podman machine user's.
     - `mountpoint -q` and `stat -f` answer there, `fusermount3 -uz` unmounts there and the
       process exits, and `podman` runs there, as the reap script needs.
-  - The share rows passed on 2026-11-09 on the machine that podman 6.1 had created, under the
+  - The share rows passed on 2026-11-09 on the podman machine that podman 6.1 had created, under the
     cgroupfs manager (`verification-log.md`; `../../bpf/doc/evidence.md`, "Environment
     evidence"). Why the mount reached the containers there is open.
-  - Whether `/` is shared on the macOS machine is unmeasured.
+  - Whether `/` is shared on the macOS podman machine is unmeasured.
 
 
 ## Deferred — `--self-test`'s remaining share rows
@@ -542,7 +541,7 @@ mountpoint gets the bare directory beneath it.
 `../../doc/testing.md`):
 
 - the share is what the container suites cannot reach;
-- the coherency rows cross the share launcher-driven and machine-recorded;
+- the coherency rows cross the share launcher-driven, with the host recorded;
 - the scratch is gone on success and kept on failure. The scratch's files tell a row that measured a
   refusal apart from a row where the probe broke;
 - a killed run leaves nothing outside the mounts/ sweep, `--reset-all`'s container sweep and the
@@ -552,7 +551,7 @@ Still to fold, to that same standard:
 
 - [ ] The `probe/lower-probe.py` rows (hard-link identity, rename flags, symlink creation, case
   folding, open-file holds), with the launcher in place of `lower-probe-host.py`. Delete both probe
-  halves when their rows are added. The rows' machine record adds the upper volume's filesystem,
+  halves when their rows are added. The rows' record of the host adds the upper volume's filesystem,
   which the staged design needs the answers for (the root `doc/plan-staged.md`).
 - [ ] The row that needs `--run-on-host`: a command through the channel, then `target/` read back
   from the container. A host-native build turns host writes from an occasional human edit into

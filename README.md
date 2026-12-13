@@ -403,8 +403,8 @@ restore permission prompts and set the Claude Code status line.
                          without starting; from a Git linked worktree, it first asks whether to
                          share the main worktree's agent state. immediate starts the agent at
                          once
-      --memory=<size>    container memory limit, e.g. 8g. Default: the podman machine's memory
-                         (on Linux, the host's) minus 1 GiB, and on Linux no more than was
+      --memory=<size>    container memory limit, e.g. 8g. Default: the memory of the podman
+                         machine, or of a Linux host, minus 1 GiB, and on Linux no more than was
                          available at launch; at least 1 GiB, or all memory if less than 1 GiB.
                          The sandbox never swaps
       --persistent-volume=<name>
@@ -513,7 +513,7 @@ restore permission prompts and set the Claude Code status line.
                          image, without cache, on the base images --build built, and
                          derive the seccomp profile again
 
-      --stats            show the resource use of the machine, the live sessions and each workspace.
+      --stats            show memory and disk use, the live sessions and each workspace.
                          Flags caches worth clearing with --reset-run-on-host
 
       --reset-run-on-host
@@ -546,7 +546,7 @@ restore permission prompts and set the Claude Code status line.
                          --tail 50), run podman logs on the running session proxies instead
 
       --self-test [--no-bpf]
-                         test the file protections on this machine; --no-bpf skips
+                         test the file protections on this host; --no-bpf skips
                          the BPF backend's corpus. Removes replaced self-test images
                          (ko-agent-fs/doc/testing.md)
 
@@ -687,8 +687,7 @@ Run the commands below from the repository root.
 
 ### Tests
 
-[doc/development.md](doc/development.md#tests) gives the test commands and the machines we run
-them on.
+[doc/development.md](doc/development.md#tests) gives the test commands and the hosts we run them on.
 
 
 ## Uninstall

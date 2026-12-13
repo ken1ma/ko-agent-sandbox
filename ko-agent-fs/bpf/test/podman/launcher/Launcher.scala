@@ -257,7 +257,7 @@ object Launcher:
     val out = options.out.getOrElse(suiteDir / platform.outDir)
     Files.createDirectories(out)
     val transcript = Transcript(out / "transcript.log")
-    // Every machine command of this driver is short, so each is bounded.
+    // Every podman machine command of this driver is short, so each is bounded.
     val vm = Vm(transcript, Some(PodmanSeconds))
     val registry = Registry()
     val scratchRoot = Path.of(sys.props("user.home"), s"ko-agent-bpftest-launcher.${ProcessHandle.current().pid()}")
@@ -292,7 +292,7 @@ object Launcher:
           _ <- installed(facts)
           found = foreign()
           _ <- transcript.refuse(found == Right(Seq()),
-            s"not alone on the machine: ${found.fold(identity, _.mkString(", "))}; end them first")
+            s"not alone on the podman machine: ${found.fold(identity, _.mkString(", "))}; end them first")
         yield
           Rows(facts).run()
           if transcript.failed == 0 then 0 else 1
@@ -324,19 +324,19 @@ object Launcher:
       // The evidence document's sections name the installed object by its hash.
       for
         _ <- transcript.refuse(vm(s"test -x $dir/controller && test -r $dir/source-id").ok,
-          s"no BPF backend installed in the machine; run java -jar $jar --build")
+          s"no BPF backend installed in the podman machine; run java -jar $jar --build")
         sha = machineSha(s"$dir/policy.bpf.o")
         _ <- transcript.refuse(sha.nonEmpty,
-          s"the machine gave no SHA-256 of $dir/policy.bpf.o; run java -jar $jar --build")
+          s"the podman machine gave no SHA-256 of $dir/policy.bpf.o; run java -jar $jar --build")
       yield sha.foreach(digest => info(s"installed policy.bpf.o sha256=$digest"))
 
-    /** The SHA-256 of a file in the machine, or None when `sha256sum` failed. The machine's answer merges stderr into
-      * stdout, so an unchecked answer could carry an error message as the digest. */
+    /** The SHA-256 of a file in the podman machine, or None when `sha256sum` failed. The machine's answer merges stderr
+      * into stdout, so an unchecked answer could carry an error message as the digest. */
     def machineSha(file: String): Option[String] =
       val summed = vm(s"sha256sum $file")
       Option.when(summed.ok)(summed.text.trim.takeWhile(!_.isWhitespace)).filter(Sha256Digest.matches)
 
-    /** What the machine holds that this run did not make: sandbox containers, session pins and session
+    /** What the podman machine holds that this run did not make: sandbox containers, session pins and session
       * records, each named. Left when a listing failed, since a failed listing tells nothing. A record
       * whose session has neither a container nor pins is stale: no row measures it, and the reconcile at
       * the next launch removes it. It is reported, not counted. */
@@ -362,13 +362,13 @@ object Launcher:
         s"the listing of ${failed.mkString(" and ")} failed",
       )
 
-    /** Whether the machine holds nothing foreign; otherwise a FAIL naming what it holds. */
+    /** Whether the podman machine holds nothing foreign; otherwise a FAIL naming what it holds. */
     def alone(when: String): Boolean = foreign() match
       case Right(Seq()) => true
-      case Right(found) => check(s"alone on the machine $when: ${found.mkString(", ")}", false)
-      case Left(reason) => check(s"alone on the machine $when: $reason", false)
+      case Right(found) => check(s"alone on the podman machine $when: ${found.mkString(", ")}", false)
+      case Left(reason) => check(s"alone on the podman machine $when: $reason", false)
 
-    /** The rows, over the machine's facts. */
+    /** The rows, over the podman machine's facts. */
     class Rows(facts: VmFacts):
       private val dir = s"${registry.home}/$InstallDir"
       private val controller = s"$dir/controller"
@@ -386,7 +386,7 @@ object Launcher:
         hostFifo()
         if alone("before the refusals") then refusals()
         if alone("before the memory row") then memory()
-        step("alone on the machine at the end")
+        step("alone on the podman machine at the end")
         if alone("at the end") then transcript.pass("nothing foreign appeared during the run")
 
       // --- Workspaces and launches -----------------------------------------------------------------------
@@ -412,7 +412,7 @@ object Launcher:
         * process. */
       private def begin(workspace: Path, settings: String, extra: Seq[String] = Seq.empty,
           command: Seq[String] = Seq("sleep", Linger)): Pending =
-        // Running out of space ends the run, cleanup included, before the machine's storage fails.
+        // Running out of space ends the run, cleanup included, before the podman machine's storage fails.
         val free = freeSpace(vm)
         if !free.enough then throw IllegalStateException(s"before launch ${launches + 1}: ${free.shortfall}")
         launches += 1
@@ -489,10 +489,10 @@ object Launcher:
         podman(transcript, Seq("cp", file.toString, s"${session.container}:/tmp/$name"))
         s"/tmp/$name"
 
-      /** Where the session sees a host path: the workspace's own path, as the machine serves it. */
+      /** Where the session sees a host path: the workspace's own path, as the podman machine serves it. */
       private def seen(path: Path): String = vmPath(platform, path.toString)
 
-      // --- The machine's view of a session ---------------------------------------------------------------
+      // --- The podman machine's view of a session ---------------------------------------------------------------
 
       /** The launch's steps line (KoAgentBpf.stepsLogLine) in its run's ko-agent-bpf.log. */
       private def stepsLog(session: Session): String =
@@ -612,7 +612,7 @@ object Launcher:
       def replacedBuild(): Unit =
         step("a preloaded set of an earlier build, discarded by its tags")
         if !vm(s"test -r $OtherBuild").ok then
-          info(s"skipped: no $OtherBuild in the machine; run the lifecycle suite first, whose build leaves it")
+          info(s"skipped: no $OtherBuild in the podman machine; run the lifecycle suite first, whose build leaves it")
         else
           ensurePreloaded()
           val installedSha = machineSha(s"$dir/policy.bpf.o")
@@ -666,7 +666,7 @@ object Launcher:
           launched.started.foreach(end)
 
       def noPreloadedSet(): Unit =
-        step("a launch finding no preloaded set, as the first after a machine boot")
+        step("a launch finding no preloaded set, as the first after a podman machine boot")
         vm(s"sudo -n $controller unpin $Preloaded")
         val launched = launch(repository("no-set"), "live,bpf")
         check(s"the launch ran: ${launched.describe}", launched.started.nonEmpty)

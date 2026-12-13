@@ -19,11 +19,12 @@ Measured on the machine `podman-machine-default` (2026-11-21):
   `XDG_RUNTIME_DIR` set to the session's `/run/user/<uid>`.
 - A podman started under wsl.exe, with the session's `XDG_RUNTIME_DIR`, judged the live pause
   process of the session's podman not to be one, and removed its `pause.pid`.
-- A machine under podman's Hyper-V provider has no WSL distribution.
+- A podman machine under the Hyper-V provider has no WSL distribution.
 
 What serves instead: `KoAgentFs.MachineShell` starts the connections of the BPF backend's
-reconcile and of the first machine script after the start prompt ahead of their scripts. The
-BPF backend's launch script then spends 0.11 to 0.23s outside its steps in the machine.
+reconcile and of the first script in the podman machine after the start prompt ahead of their
+scripts. The BPF backend's launch script then spends 0.11 to 0.23s outside its steps in the podman
+machine.
 
 ### The launcher's text is ASCII
 

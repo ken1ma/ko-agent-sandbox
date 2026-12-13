@@ -115,6 +115,26 @@ outlives the volume or needs a record of it. `plan-login-brokering.md` keeps its
   - `--ignore` covers only podman's first lookup: a create that loses the race still fails with
     "already exists" (podman 6.1.4, `libpod/runtime_volume_common.go`, `newVolume`). The launch
     goes on with the volume on that error; any other failure ends the launch.
+- The launch refuses a podman client before 5.4.0 before its layout container runs, and says to
+  upgrade podman. In that release `--mount type=volume` gained `subpath=`
+  (https://github.com/containers/podman/blob/v5.4.0/RELEASE_NOTES.md). Before 6.2.0 the launch
+  warns (`Podman.MinimumPodman`).
+  - The launch refuses a client whose version it cannot read too, and says so: it cannot then tell
+    whether the client parses `subpath=`. The upgrade warning skips such a version
+    (`Podman.podmanUpgradeWarning`).
+  - Otherwise the layout container would move the volume's entries, and podman would then refuse
+    the sandbox's mount: 4.9.3 refuses a mount option that it does not know
+    (`pkg/specgenutil/volumes.go`, `parseMountOptions`). No launcher could then start a session on
+    that volume: one with the layout fails at the mount, and one from before the layout ends at
+    its entrypoint (below).
+  - The launch checks the client's version alone (`Podman.podmanResolution`). On macOS and
+    Windows the podman server in the podman machine mounts what the client parses, and
+    `podman version` reports the server's version apart from the client's.
+    - podman supports only a server of the client's version: "A configuration where the Podman
+      host and machine mismatch is unsupported" (podman-machine-init(1)).
+    - A 4.4.0 server already applies a named volume's subpath, which `podman kube play` gained in
+      that release, by joining the path. A 5.3.0 server resolves it through `safeMountSubPath`
+      (`libpod/container_internal_common.go`).
 - Each launch settles the layout in a short-lived container of the proxy image, which mounts the
   volume whole and holds an exclusive lock on the volume's root. The serving proxy mounts only
   `store`, with `subpath`, so it never sees `home` (`TODO.md`, "The layout container").
@@ -165,9 +185,9 @@ outlives the volume or needs a record of it. `plan-login-brokering.md` keeps its
     only what was written since: the user removes the root's, or moves over what they want from
     it. It checks at every launch, so no proxy starts on the volume, and the store holds no
     login, while such an entry remains.
-  - Open, until step 2 measures it: whether podman changes the root's mode when a container
-    mounts the volume's root. Where the session still starts, the user accepts that it reads the
-    store.
+  - Podman 6.2.1 left the root's mode when the container of a launcher from before the layout
+    mounted the volume's root, on macOS, Windows and native Linux (Delivery order, step 2). Where
+    such a session still starts, the user accepts that it reads the store.
 - Podman removes no volume that a container uses unless `--force` removes the containers first
   (`podman volume rm`). So a running proxy's volume is never removed or created again under it.
 - The store keeps its lock on a file that it never replaces, and writes each change to a new file
@@ -449,12 +469,29 @@ alone (`RunOnHostPrereqs.egressRuleText`).
        entrypoint.
      - macOS, podman 6.1.4, 2026-11-21: a second container's `flock -n` exited 1 while the holder
        held the lock and 0 after the holder was killed.
-     - Windows, podman 6.2.0, 2026-11-22: the same results. Linux remains.
+     - Windows, podman 6.2.0, 2026-11-22: the same results.
+     - Native Linux, Fedora 45, podman 6.2.1, 2026-12-13: the same results.
      - macOS, 2026-11-23: a `subpath` mount of a missing subdirectory failed the container's start
        with `securejoin.OpenInRoot home: openat2 …/_data/home: no such file or directory`. A
        subdirectory created by uid 65532 under the sandbox's `--userns=keep-id:uid=65532,gid=65532`,
        and one created by a container's root without it, both mounted as owned by 65532 under that
        mapping, and uid 65532 wrote into each.
+     - Windows, podman 6.2.1 on WSL2, 2026-12-13: the same results.
+     - Native Linux, 2026-12-13: the same results, with the volume under
+       `~/.local/share/containers/storage/volumes`.
+       - After a container's root set the volume's root to mode `0555`, a container that mounted
+         the root as uid 65532 under that mapping found mode `555` and could not `mktemp -d` there.
+         The host showed `555` at the volume's mountpoint.
+       - Four concurrent `podman volume create --ignore` of one name all exited 0.
+       - A `subpath` mount of a volume that did not exist failed as a missing subdirectory does,
+         and left the volume that podman had created for the mount.
+       - A launch of a build from before the layout, under `--workspace=live,fuse`, on a volume
+         settled by hand ended at its entrypoint with status 1, before its command: `mktemp` could
+         not create `.seeding-anthropic.XXXXXX` in the root. The root kept mode `555`, and `store`
+         kept its file.
+     - macOS, podman 6.2.1, 2026-12-13: the same launch under `--workspace=live,bpf` ended the same
+       way, with the root at mode `555` and `store`'s file kept.
+     - Windows, podman 6.2.1 on WSL2, 2026-12-13: the same as on macOS.
    - The launcher sends each proxy that has a recipient one record per selected `<name>@<preset>`,
      with its value, and to a run-on-host proxy also the placeholder that the launch's proxy
      reported. The proxy expands the entry's targets from its own catalog ("Run-on-host
@@ -532,6 +569,9 @@ alone (`RunOnHostPrereqs.egressRuleText`).
     moved or removed. The store holds no login meanwhile.
   - A container without the layout's label on the volume refuses the launch and is named; so does
     a layout version that the launcher does not know.
+  - A podman client before 5.4.0, or one whose version the launcher cannot read, refuses the
+    launch before the layout container runs, and a legacy volume keeps its root entries. A client
+    from 5.4.0 and before 6.2.0 warns and launches.
 - While a launch waits at its start prompt, `podman volume rm` of its volume is refused, and
   `--force` ends the launch before its sandbox container starts.
 - `ProxyContainerTest` finds no selected value in the sandbox's environment or persistent volume

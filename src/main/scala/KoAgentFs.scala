@@ -93,7 +93,7 @@ object KoAgentFs:
    *   missing, the launch shows the change *as a diff of the actual file* plus the exact script, and asks;
    * - only a "y" runs the script. Every other path, declined or with no prompt to ask on, refuses the launch
    *   with the same script for the user to run;
-   * - the change lasts until the machine is recreated, so the question comes once per machine;
+   * - the change lasts until the podman machine is recreated, so the question comes once per machine;
    * - a native Linux *host* is never offered the change: there, the refusal names the command;
    * - `--build` does not ask, since the default BPF backend mounts nothing with `allow_other`.
    *
@@ -157,7 +157,7 @@ object KoAgentFs:
    * - The script refuses a file other than the one shown: one whose checksum changed, or one that appeared where the
    *   launch found none and lacks the line. A file it cannot read refuses too.
    * - A missing file is created under `umask 022`: sudo keeps a stricter umask of the caller, and the next checks read
-   *   the file as the machine's user.
+   *   the file as the podman machine's user.
    * - For a shown file, the script saves the original first (SaveFuseConf). It refuses where the backup path holds
    *   anything but a regular file apart from fuse.conf, and where it cannot save the copy.
    * - The checks read fuse.conf by its path. A root process in the machine that writes the file in the moment between
@@ -217,7 +217,7 @@ object KoAgentFs:
     (context :+ "+ user_allow_other").mkString("\n")
 
   /**
-   * Adds `user_allow_other` to the machine's /etc/fuse.conf once the user consents, or refuses the launch.
+   * Adds `user_allow_other` to the podman machine's /etc/fuse.conf once the user consents, or refuses the launch.
    * `current` is the file as the checks read it, None for a missing file. `ask` is None where the launch asks nothing.
    */
   def enableUserAllowOther(
@@ -235,7 +235,7 @@ object KoAgentFs:
          |
          |${fuseConfDiff(current.map(_.content))}
          |
-         |applied inside the machine by (${current.fold("it creates the file, and refuses a file that has " +
+         |applied inside the podman machine by (${current.fold("it creates the file, and refuses a file that has " +
            "appeared without the line")(
            _ => s"the original is saved to $KoAgentFsFuseConfBackup first")}):
          |
@@ -320,7 +320,7 @@ object KoAgentFs:
     // The self-test proves the whole stack where it will run: an unprivileged mount over a scratch
     // tree, with the policy shown to refuse. The self-test's failure text names the environment fix.
     // The mount needs user_allow_other, which a launch under the FUSE backend asks for (enableUserAllowOther).
-    // Any status but 0 and 1 is a check that could not read the file, or a machine that did not run the check.
+    // Any status but 0 and 1 is a check that could not read the file, or a podman machine that did not run the check.
     val userAllowOther = run(koAgentFsScriptCommand(podman, os, userAllowOtherProbe(FuseConf))*)
     if !userAllowOther.ok then
       val why =
@@ -375,14 +375,14 @@ object KoAgentFs:
     val done = result.toVector.flatMap(_.text.linesIterator).map(line => s"$label: $line")
     if result.exists(_.ok) then done
     else if done.isEmpty then
-      Vector("note: FUSE backend unmount skipped (no machine running, or the unmount script failed)")
+      Vector("note: FUSE backend unmount skipped: the unmount script reported no action")
     else done :+ "note: the FUSE backend's unmount script failed after the actions above"
 
   def koAgentFsMountDir(workspaceId: String): String = s"$KoAgentFsInstallDir/mounts/$workspaceId"
 
   /** The mount script's error when the installed daemon is another build's, which prepareKoAgentFs checked earlier in
     * the launch. A --build can replace the binary in between, and only this launcher's --build installs this build. */
-  /** The installed ko-agent-fs-fuse, as the machine's scripts name it. */
+  /** The installed ko-agent-fs-fuse, as the podman machine's scripts name it. */
   private val installedFuseBinary = s"\"$$HOME/$KoAgentFsFuseBinary\""
 
   val installedFsBinary = s"\"$$HOME/$KoAgentFsBinary\""
@@ -506,8 +506,8 @@ object KoAgentFs:
    *   runs under that launch. Serialized, that launch either takes the lock first and is counted, or
    *   finds the mount gone and starts a fresh daemon.
    *
-   * A machine without flock degrades to the orderings, which is why the marker is written first and
-   * outside the lock.
+   * A podman machine or Linux host without flock degrades to the orderings, which is why the marker is written first
+   * and outside the lock.
    *
    * The caller decides which podman the script calls: koAgentFsReapPodman.
    */
@@ -540,9 +540,9 @@ object KoAgentFs:
 
   /**
    * The podman the reap script calls.
-   * - Inside the VM, the bare name is the only right answer. The name resolves to the machine's own
-   *   podman, which owns those containers, and the host cannot know that podman's path. ScriptPath
-   *   puts the machine's podman in reach.
+   * - Inside the podman machine, the bare name is the only right answer. The name resolves to the podman
+   *   installed there, which owns those containers, and the host cannot know that podman's path.
+   *   ScriptPath puts that podman in reach.
    * - On native Linux, the script runs on this host, and a host's podman need not be in ScriptPath's
    *   system directories at all (/opt/podman/bin is a real layout). The path findOnPath resolved is
    *   the one this run created those containers with, so that podman can answer for them.
@@ -657,7 +657,7 @@ object KoAgentFs:
   private val EarlyShellRunning = "ko-agent-sandbox: running the script"
 
   /**
-   * The machine side of a MachineShell. The command contains no double quote, for the reason
+   * The podman machine's side of a MachineShell. The command contains no double quote, for the reason
    * koAgentFsScriptCommand states.
    * - The script runs only once all of it has arrived. A launcher killed during the write leaves a
    *   short read, and a script cut at a line break would otherwise run its first lines.
@@ -689,7 +689,7 @@ object KoAgentFs:
 
     def alive: Boolean = process.isAlive
 
-    /** The script's run, or None when the machine side refused the script before `sh` started, so a
+    /** The script's run, or None when the podman machine side refused the script before `sh` started, so a
       * cold run cannot run it twice. */
     def send(script: String): Option[Run] =
       val encoded = java.util.Base64.getEncoder.encodeToString(script.getBytes(StandardCharsets.UTF_8))
@@ -792,7 +792,7 @@ object KoAgentFs:
       s"(${running.sessions.mkString(", ")}); this session runs under the file rules they started with"
 
   /**
-   * prepareKoAgentFs's read-only checks as one script. Where the daemon runs in the machine, the
+   * prepareKoAgentFs's read-only checks as one script. Where the daemon runs in the podman machine, the
    * checks cost one `podman machine ssh`, and the launch can start the script before its own checks
    * finish. The script prints:
    *
@@ -920,8 +920,8 @@ object KoAgentFs:
       case KoAgentFsChecked.Refused(message, exit) => fail(message, exit)
       case KoAgentFsChecked.LacksUserAllowOther(_) =>
         fail(
-          s"error: the machine's $FuseConf still lacks the line user_allow_other after the script added it; add the " +
-            "line through `podman machine ssh`, then launch again",
+          s"error: the podman machine's $FuseConf still lacks the line user_allow_other after the script added it; " +
+            "add the line through `podman machine ssh`, then launch again",
         )
     val prepared = run(koAgentFsScriptCommand(podman, os, koAgentFsPrepareScript(workspaceId, expected))*)
     if !prepared.ok then

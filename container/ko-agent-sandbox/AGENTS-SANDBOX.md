@@ -128,10 +128,10 @@ to mount or copy credentials in, or look for another route.
 Clone and build under `~`, not `/tmp`: `/tmp` is RAM, and a large clone or build there can
 take the whole podman machine down.
 
-When every command turns slow, check `/proc/pressure/memory`: `some avg60` above 10 means the
-machine, not this container, is short on memory. In `/sys/fs/cgroup/memory.events`, non-zero
-`oom_kill` means this container reached its memory limit. For either condition, run fewer things
-in parallel and report which occurred.
+When every command turns slow, check `/proc/pressure/memory`: `some avg60` above 10 means the podman
+machine or the Linux host, not this container, is short on memory. In
+`/sys/fs/cgroup/memory.events`, non-zero `oom_kill` means this container reached its memory limit.
+For either condition, run fewer things in parallel and report which occurred.
 
 LFS files check out as pointer stubs: the image's git-lfs skips the smudge, so a clone or checkout
 needs no egress. `git lfs pull` fetches the files once the egress rules allow its two requests:

@@ -14,7 +14,7 @@
       src/test/run-on-host/SeatbeltCheck.scala [--program sbt|mill|gradle|mvn|all] [--jobs N]
 
   - The profiles' rows run in parallel. The console shows every row as it runs, prefixed with its profile. The files
-    go to src/test/run-on-host/out-macos/seatbelt/, which each run empties first: transcript.log holds the machine,
+    go to src/test/run-on-host/out-macos/seatbelt/, which each run empties first: transcript.log holds the host,
     the setup, the proxy's rows and the totals, and <profile>.log each profile's rows with its commands' output.
   - Before the first run, provision each fixture once on the host. The setup names every missing host run at once:
     in fixtures/mill, `MILL_VERSION=<v>-jvm ./mill --no-daemon version` for the bootstrap's DEFAULT_MILL_VERSION and
@@ -70,7 +70,7 @@ object SeatbeltCheck:
         for
           _ <- checkRun.preflight(Seq(root) ++ targets.map(_.workspace))
           _ <- checkRun.makeOlderCopies()
-          folding = checkRun.machine()
+          folding = checkRun.hostBlock()
           emitted <- checkRun.setup(targets)
         yield SeatbeltRows(checkRun, folding, options.jobs).measure(targets.flatMap(target => emitted.get(target.id)))
       measured.fold(identity, identity)

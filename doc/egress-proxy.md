@@ -409,6 +409,10 @@ puts the value in its place in requests to `<host>`.
     token`);
   - `GH_TOKEN`'s placeholder sent to `gitlab.com` gets a 401, and its line carries no `inject`;
   - `git push --dry-run` is refused at ref discovery.
+- The value travels to the proxy by pipe, through the proxy's attached `podman start`.
+  `ProxyContainerTest` passes on macOS (podman 6.1.4, fdf1d04, 2026-11-02), on Windows (f3d413d)
+  and on native Linux (Fedora 45, podman 6.2.1, 2026-12-13), where
+  `src/probe/podman-attach-stdin.sh` passes its four rows too.
 - SECURITY.md says where the value is held and what stays open (`../SECURITY.md`, "Who holds a
   brokered value").
 

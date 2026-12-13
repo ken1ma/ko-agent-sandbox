@@ -87,7 +87,7 @@ RUN set -eux; \
     /suite/exercise groups > /dev/null
 
 
-# The base is the sandbox image for two reasons beyond convenience: it is already on the user's machine, so verifying
+# The base is the sandbox image for two reasons beyond convenience: it is already on the user's host, so verifying
 # pulls nothing, and it carries `git`, which fuse/tests/mounted_git.rs needs and a podman machine lacks. The sandbox
 # image's `nonroot` user is the third reason; see the fuse3 step below.
 FROM ko-agent-sandbox:latest
@@ -98,7 +98,7 @@ USER root
 # - An unprivileged uid holds no effective CAP_SYS_ADMIN and so cannot mount(2). The mount takes the setuid helper
 #   instead, which is the route a real session takes, and one that the dev rig running as root never reaches.
 # - Podman keeps SYS_ADMIN in the bounding set for a non-root USER, so the helper can reach it
-#   (ko-agent-fs/fuse/doc/verification-log.md). The launcher retries as root if some machine ever does not keep it.
+#   (ko-agent-fs/fuse/doc/verification-log.md). The launcher retries as root if some host ever does not keep it.
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends fuse3; \

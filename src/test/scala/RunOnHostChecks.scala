@@ -5,7 +5,7 @@
 // It holds:
 //
 // - the options, the worktree's fixtures and the copies on older releases;
-// - the machine block, the preflight and the setup that emits the profiles (EmitRunOnHostProfile's checks form);
+// - the host block, the preflight and the setup that emits the profiles (EmitRunOnHostProfile's checks form);
 // - the command's environment, and running a command under a profile;
 // - finding the servers and daemons that the rows start, and ending them;
 // - the rows' report and the run's cleanup.
@@ -344,12 +344,12 @@ object RunOnHostChecks:
     def check(label: String, ok: Boolean, detail: String = ""): Unit = if ok then pass(label, detail)
       else fail(label, detail)
 
-    // --- The machine and the preflight -------------------------------------------------------------------------
+    // --- The host and the preflight ----------------------------------------------------------------------------
 
-    /** Prints the machine before any row, because a run with no machine recorded is not evidence for the next
+    /** Prints the host before any row, because a run with no host recorded is not evidence for the next
       * release. Returns whether the workspace volume folds case, which the .GIT rows need. */
-    def machine(): Boolean =
-      transcript.step("machine")
+    def hostBlock(): Boolean =
+      transcript.step("host")
       def line(text: String): Unit = transcript.log("  " + text)
       line(s"macOS ${command("sw_vers", "-productVersion").trim}, ${command("uname", "-m").trim}")
       line(s"${command((host.javaHome / "bin" / "java").toString, "-version").linesIterator.nextOption()
@@ -371,7 +371,7 @@ object RunOnHostChecks:
             "apache-maven").getOrElse("unread")}")
       val podman = command("podman", "--version").trim
       if podman.isEmpty then line("podman: absent")
-      else line(s"$podman, machine provider: ${command("podman", "machine", "info", "--format",
+      else line(s"$podman, podman machine provider: ${command("podman", "machine", "info", "--format",
           "{{.Host.VMType}}").trim}")
       val probe = Files.createTempDirectory(out, "case")
       Files.writeString(probe / "a", "")
@@ -380,7 +380,7 @@ object RunOnHostChecks:
       line(s"workspace filesystem: ${if folding then "case-insensitive" else "case-sensitive"}")
       folding
 
-    /** The output of a host command that the machine block or a row reads, empty when it cannot run. */
+    /** The output of a host command that the host block or a row reads, empty when it cannot run. */
     def command(arguments: String*): String =
       try HostDriver.host(transcript, arguments, record = false, timeoutSeconds = Some(60)).text
       catch case _: java.io.IOException => ""

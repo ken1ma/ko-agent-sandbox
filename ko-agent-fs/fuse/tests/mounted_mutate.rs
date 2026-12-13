@@ -294,7 +294,7 @@ fn an_unnamed_file_cannot_be_made_through_the_mount() {
 #[test]
 #[ignore = "needs /dev/fuse and CAP_SYS_ADMIN; run in the privileged dev rig"]
 fn a_fifo_is_neither_made_nor_retimed_through_the_mount() {
-    // The one refusal here that is not about git: a FIFO on the macOS machine's share hangs the
+    // The one refusal here that is not about git: a FIFO on the macOS podman machine's share hangs the
     // machine once its times reach libkrun (`doc/upstream-issues.md`, "Setting a FIFO's times
     // blocks the macOS virtio-fs server"), so the FUSE backend makes none and retimes none, on
     // every platform (`fs.rs`, `mknod` and `setattr`). Other attribute changes stay allowed: the

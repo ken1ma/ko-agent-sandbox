@@ -17,7 +17,7 @@ Temurin 25.0.5.1, sbt 2.1.2, Mill 1.4.1 and 1.1.10, Gradle 9.9.4 and 8.14.9, Mav
 | `CommandLifecycleCheck.scala` | 6 | 58s | 2026-12-11 |
 | `ChannelCheck.scala` | 45 | 6min 21s | 2026-12-11 |
 
-- Each time runs from the machine block to the totals, the setup's emitting included. Scala CLI's
+- Each time runs from the host block to the totals, the setup's emitting included. Scala CLI's
   compile of the driver comes before it.
 - In `ChannelCheck`, the mill 1.1.10 group is the longest: Mill's bound for a busy daemon of
   yours (`RunOnHostMillDaemons.ForeignIdleDeadlineMillis`) holds one of its rows for two minutes.
@@ -27,20 +27,20 @@ Temurin 25.0.5.1, sbt 2.1.2, Mill 1.4.1 and 1.1.10, Gradle 9.9.4 and 8.14.9, Mav
 An `sbt test` of this project takes about 2 GB inside the podman machine. That measurement is why
 `--run-on-host` exists ([run-on-host.md](run-on-host.md), "Why use it").
 
-- The machine's total memory is fixed when the machine is created, and every other session on the
-  machine shares it.
-  - podman's built-in default for a macOS machine is 2 GiB. containers.conf (`[machine]`
+- The podman machine's total memory is fixed when the machine is created, and every other session on
+  the machine shares it.
+  - podman's built-in default for a macOS podman machine is 2 GiB. containers.conf (`[machine]`
     `memory`) or `--memory` changes it.
-  - A WSL machine has WSL's memory, half the host's by default.
-- A session gets the machine's memory minus 1 GiB (README, `--memory`): about 1 GiB on podman's
-  default, and 3 GiB on a 4 GiB machine. The agent, the build and the session's other processes
-  share that memory.
-- Whether the machine gives memory back to macOS depends on libkrun. From 1.19.0, libkrun frees
-  the pages the guest reports free with MADV_FREE, which macOS reclaims under memory pressure
+  - A WSL podman machine has WSL's memory, half the host's by default.
+- A session gets the podman machine's memory minus 1 GiB (README, `--memory`): about 1 GiB on
+  podman's default, and 3 GiB on a 4 GiB machine. The agent, the build and the session's other
+  processes share that memory.
+- Whether the podman machine gives memory back to macOS depends on libkrun. From 1.19.0, libkrun
+  frees the pages the guest reports free with MADV_FREE, which macOS reclaims under memory pressure
   (containers/libkrun pull 703).
 - A measurement with libkrun 1.19.0 (podman 6.1.4, macOS 26.4.1) on a freshly restarted 12 GiB
-  machine (`src/probe/PodmanMachineMemoryReclaim.scala`, 2026-11-02):
-  - The build grew the machine's process from 5.5 GiB to 13.7 GiB of resident memory. The
+  podman machine (`src/probe/PodmanMachineMemoryReclaim.scala`, 2026-11-02):
+  - The build grew the podman machine's process from 5.5 GiB to 13.7 GiB of resident memory. The
     process held 14.3 GiB at the end of the ten minutes after the build.
   - A minute of `memory_pressure -l warn` then lowered the resident size to 4.8 GiB. The process's
     compressed memory rose from 0 to 8.3 GiB of that 9.5 GiB decrease, and the remaining 1.2 GiB
@@ -48,13 +48,13 @@ An `sbt test` of this project takes about 2 GB inside the podman machine. That m
   - Swap stayed level at 1.4 GiB throughout.
   - In the guest, `Cached` grew from 2.2 GiB to 4.9 GiB and `MemFree` fell from 9.1 GiB to
     6.1 GiB, so the guest kept the build's page cache.
-- A measurement with podman 6.1.2 on the same machine size (2026-09-22) showed the same pattern:
-  6.8 GiB grown, 6.6 GiB compressed under pressure, and 1.7 GiB dropped.
+- A measurement with podman 6.1.2 on the same podman machine size (2026-09-22) showed the same
+  pattern: 6.8 GiB grown, 6.6 GiB compressed under pressure, and 1.7 GiB dropped.
 - So the process keeps what a build grew until macOS is short of memory. Under pressure, growth in
   the process's compressed memory matched most of its resident decrease, and the remainder is
   consistent with discarded pages.
 - A measurement with WSL 3.0.3.0 (kernel 6.18.54.1, podman 6.1.4, Windows Server 2025,
-  `autoMemoryReclaim` unset) on a freshly started machine
+  `autoMemoryReclaim` unset) on a freshly started podman machine
   (`src/probe/PodmanMachineMemoryReclaim.scala`, 2026-11-03):
   - The guest had 7.6 GiB, WSL's default, while `podman machine inspect` reported 2 GiB.
   - The build grew the VM process's working set from 1.0 GiB to a peak of 7.8 GiB, and the

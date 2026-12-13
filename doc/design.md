@@ -887,7 +887,8 @@ out.
 
 The same reason excludes a dedicated podman machine with narrower host shares, and a launch-time
 warning about broad shares. Both address container escape, which is outside the threat model.
-SECURITY.md has what an escape into the machine reaches ("Container, runtime and kernel escape").
+SECURITY.md has what an escape into the podman machine reaches ("Container, runtime and kernel
+escape").
 
 - https://gvisor.dev/
 - https://github.com/google/gvisor/issues/9918
@@ -943,8 +944,8 @@ answer:
 
 - today, the FUSE backend's own self-test before every launch under it
   (`KoAgentFs.prepareKoAgentFs`), which refuses the launch when it fails;
-- for the staged engine, the stamp that `plan-staged.md` specifies: source, machine, kernel and
-  backing filesystem. A missing or mismatched stamp refuses a staged launch.
+- for the staged engine, the stamp that `plan-staged.md` specifies: source, podman machine or Linux
+  host, kernel and backing filesystem. A missing or mismatched stamp refuses a staged launch.
 
 Both act at the moment the answer matters, rather than at some earlier one. Revisit if an
 unattended workflow needs a stale verification detected before its next attempted launch, and a
@@ -1042,9 +1043,9 @@ overlay, whose writes podman discards (SECURITY.md, "Cache overlay").
   behavior undefined then (SECURITY.md, "Cache overlay"). `plan-staged.md` rejects OverlayFS over a
   mutable lower tree for the workspace, whose contents must stay coherent. A cache's contents are
   disposable, and a miss downloads them again.
-- macOS refuses the option. podman 6's default machine, libkrun through krunkit, reports a shared
-  file's owner as the process that asks, and the overlay reads its lower layer as the container's
-  root, so the session cannot add a file to an existing directory of the cache.
+- macOS refuses the option. The default podman machine under podman 6, libkrun through krunkit,
+  reports a shared file's owner as the process that asks, and the overlay reads its lower layer as
+  the container's root, so the session cannot add a file to an existing directory of the cache.
   `upstream-issues.md`, containers/podman, has the evidence and the request; `TODO.md`, "Deferred —
   `--cache-overlay` on macOS", lists what allowing it takes.
   - Two other routes stay out: the Apple Virtualization.framework provider, since podman 6 made
@@ -1138,10 +1139,10 @@ Conflating these properties makes verification look larger than it is.
   Microsoft build on Windows. Native Linux runs the user's own kernel.
   - The FUSE mount already depends on what a kernel offers. The FUSE backend refuses to mount at all
     when `init` cannot negotiate `AUTO_INVAL_DATA` (`../ko-agent-fs/fuse/doc/architecture.md`).
-- **The share**, and the backing under it: the host's workspace as it arrives inside the machine,
-  over virtiofs on macOS and over the WSL share on Windows.
+- **The share**, and the backing under it: the host's workspace as it arrives inside the podman
+  machine, over virtiofs on macOS and over the WSL share on Windows.
   - On native Linux, the upper varies instead. The upper there is a named volume stored in the
-    host's container storage: btrfs, ZFS, XFS or overlay. Everywhere else, the upper is the
+    host's container storage: btrfs, ZFS, XFS or overlay. Everywhere else, the upper is the podman
     machine's own ext4.
 
 Every case asserts a premise behaviorally, at the layer the product uses it. A case never asserts a
@@ -1150,8 +1151,8 @@ version, a mount option or a declared feature.
 - The virtiofs premise is already recorded under this rule
   (`../ko-agent-fs/fuse/doc/verification-log.md`).
 - The rule keeps the suite indifferent to *why* an environment changed. A podman upgrade, a
-  recreated machine, a host OS update and a changed storage driver each appear to the suite as a
-  changed behavior, and no case has to anticipate which.
+  recreated podman machine, a host OS update and a changed storage driver each appear to the suite
+  as a changed behavior, and no case has to anticipate which.
 
 ## Prior-art references worth retaining
 

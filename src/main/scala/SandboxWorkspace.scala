@@ -216,7 +216,7 @@ object SandboxWorkspace:
    *   root stays protected when the current profile is on another drive.
    * - Without SystemDrive, the profiles root falls back to `C:`, which keeps the boundary
    *   SECURITY.md states.
-   * - The roots are canonicalized best-effort. A root absent on this machine is kept as spelled and
+   * - The roots are canonicalized best-effort. A root absent on this host is kept as spelled and
    *   protects nothing that exists.
    */
   private def wellKnownHomeRoots(os: Os, env: String => Option[String]): (Seq[Path], Seq[Path]) =
@@ -391,7 +391,7 @@ object SandboxWorkspace:
    * C:\Src\App and C:\src\app are one workspace and must produce one set of resources. POSIX paths
    * are hashed as spelled.
    *
-   * The fold uses Locale.ROOT, because the machine's locale must not decide identity. The Turkish
+   * The fold uses Locale.ROOT, because the host's locale must not decide identity. The Turkish
    * fold of I to dotless ı would hash the same path differently, and a locale change would orphan
    * every workspace's volume and the sign-ins it holds.
    */

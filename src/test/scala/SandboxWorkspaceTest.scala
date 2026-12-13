@@ -126,7 +126,7 @@ class SandboxWorkspaceTest extends munit.FunSuite:
     assert(forbiddenWorkspaceRootReason(Paths.get("/home/nonroot/src/deep"), homes).exists(_.contains("/home/nonroot")))
     assertEquals(forbiddenWorkspaceRootReason(Paths.get("/home/nonroot-2/app"), homes), None)
 
-  test("the mount path is the workspace root's own, spelled as the machine has it on Windows"):
+  test("the mount path is the workspace root's own, spelled as the podman machine has it on Windows"):
     def mount(os: Os, path: String): Either[String, String] = mountPathOf(os, Paths.get(path))
     assertEquals(mount(Os.Windows, """C:\work\ko-agent-sandbox"""), Right("/mnt/c/work/ko-agent-sandbox"))
     assertEquals(mount(Os.Windows, """D:\a b\proj"""), Right("/mnt/d/a b/proj"))
@@ -723,7 +723,7 @@ class SandboxWorkspaceTest extends munit.FunSuite:
     assert(instruction.contains(s"`$Mount/.git`") && instruction.contains(s"`$mainGitdir`"), instruction)
     assert(instruction.contains("`commit`") && instruction.contains("`clean`"), instruction)
 
-  test("on Windows, a linked worktree's relative pointer is bound at the machine's spelling, an absolute one is not"):
+  test("a Windows linked worktree's relative pointer is bound as the podman machine spells it, an absolute one is not"):
     assume(isWindows, "the case needs a temporary directory on a drive")
     val worktrees = Worktrees("gitdir-bind")
     import worktrees.*

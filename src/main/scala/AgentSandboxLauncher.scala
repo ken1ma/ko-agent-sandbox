@@ -631,10 +631,10 @@ object AgentSandboxLauncher:
       .map(_ * 1024)
 
   /**
-   * Warn before the image builds when the machine has less than this amount available.
-   * - The threshold lies below the cold-build peak that the warning quotes, on purpose. A 4 GiB machine, the size on
-   *   which the threshold was chosen, idles near 3.3–3.6 GiB available. A threshold of that size trips at idle, and
-   *   users learn to ignore such a warning.
+   * Warn before the image builds when the podman machine, or the host on Linux, has less than this amount available.
+   * - The threshold lies below the cold-build peak that the warning quotes, on purpose. A 4 GiB podman machine, the
+   *   size on which the threshold was chosen, idles near 3.3–3.6 GiB available. A threshold of that size trips at
+   *   idle, and users learn to ignore such a warning.
    * - 3 GiB tells the two machine states apart. The warning stays quiet on an idle 4 GiB machine and speaks once
    *   running sessions hold real memory, the state in which a build degrades every session on the machine.
    * - The user answers, not the launcher, through a `[y/N]` prompt rather than a refusal. The builder's own heap is
@@ -657,25 +657,35 @@ object AgentSandboxLauncher:
     else Headroom.Short
 
   /**
-   * Image builds and --stats share this scale, so the report helps the user decide whether the machine has room for
-   * an image build. BuildMemoryWarnThreshold explains the build threshold. Below MinimumMemoryLimit, even an agent
-   * session may exhaust available memory.
+   * Image builds and --stats share this scale, so the report helps the user decide whether the podman machine or Linux
+   * host has room for an image build. BuildMemoryWarnThreshold explains the build threshold. Below MinimumMemoryLimit,
+   * even an agent session may exhaust available memory.
    */
   def buildMemoryHeadroom(available: Long): Headroom =
     if available >= BuildMemoryWarnThreshold then Headroom.Ample
     else if available >= MinimumMemoryLimit then Headroom.Warned
     else Headroom.Short
 
-  def buildMemoryWarning(available: Option[Long]): Option[String] =
+  def buildMemoryWarning(os: Os, available: Option[Long]): Option[String] =
     available.filter(_ < BuildMemoryWarnThreshold).map: bytes =>
-      s"the machine has ${humanBytes(bytes)} of memory available; a cold image build peaks near 3.3G\n" +
-        "  exit running sandbox sessions, or raise it with `podman machine set --memory` (machine stopped)"
+      // podman refuses `machine set --memory` for a WSL podman machine, whose memory is WSL's own setting.
+      val (owner, remedy) = os match
+        case Os.Linux => ("the host", "exit running sandbox sessions and other programs")
+        case Os.Mac =>
+          ("the podman machine",
+            "exit running sandbox sessions, or raise it with `podman machine set --memory` (podman machine stopped)")
+        case Os.Windows =>
+          ("the podman machine",
+            "exit running sandbox sessions, or raise it: under WSL, `memory` in %UserProfile%\\.wslconfig, then " +
+              "`wsl --shutdown`,\n  which ends every WSL distribution and sandbox session; under Hyper-V, " +
+              "`podman machine set --memory`\n  (podman machine stopped)")
+      s"$owner has ${humanBytes(bytes)} of memory available; a cold image build peaks near 3.3G\n  $remedy"
 
-  /** After requirePodman's check, every podman action prints the machine's headroom once, below the `using:` line.
+  /** After requirePodman's check, every podman action prints the memory headroom once, below the `using:` line.
     * - The figure is what the memory limit and the build's memory check act on, and the line shows the figure before
     *   they act.
     * - The line tints the figure on the action's scale (launchMemoryHeadroom, buildMemoryHeadroom).
-    * - A figure that the machine cannot give prints nothing. */
+    * - A missing figure prints nothing. */
   def machineMemoryLine(
     os: Os,
     total: Option[Long],
@@ -714,7 +724,7 @@ object AgentSandboxLauncher:
   private val KernelReleaseSuffix = "[.-][A-Za-z].*$".r
 
   /**
-   * MemAvailable of the machine that the image builds run on: this host on native Linux, and elsewhere the VM through
+   * MemAvailable where the image builds run: this host on native Linux, and elsewhere the podman machine through
    * `podman machine ssh`.
    * - `podman machine ssh` is the one route to a machine figure, since `podman info` offers only MemFree
    *   (hostMemoryAvailable says why MemFree reads meaningless).
@@ -827,16 +837,16 @@ object AgentSandboxLauncher:
     name.startsWith(prefix) && name.drop(prefix.length).matches(RunSuffixPattern)
 
   /**
-   * The check that every podman-talking action runs first: a client that runs, and a service that answers and, where
-   * `refuseRootful`, runs rootless (rootfulRefusal). Where `requireLimits`, the service can also apply the session's
+   * The check that every podman-talking action runs first: a client that runs, and a podman that answers and, where
+   * `refuseRootful`, runs rootless (rootfulRefusal). Where `requireLimits`, that podman can also apply the session's
    * limits (limitControllerRefusal).
    *
-   *   - On macOS and Windows the service is the podman machine. This check starts a stopped machine but never creates
-   *     or resizes one, which is the boundary that SECURITY.md draws ("Silent changes to what you own"). `machine
-   *     init` therefore stays the one manual step of a fresh install, and the next action, usually --build, brings the
-   *     machine up itself.
-   *   - The check gives the machine's total memory, which the launch reuses. Changing the total
-   *     (`podman machine set --memory`) needs the machine stopped.
+   *   - On macOS and Windows the answer comes from the podman server in the podman machine. This check starts a
+   *     stopped podman machine but never creates or resizes one, which is the boundary that SECURITY.md draws
+   *     ("Silent changes to what you own"). `machine init` therefore stays the one manual step of a fresh install,
+   *     and the next action, usually --build, brings the podman machine up itself.
+   *   - The check gives the total memory, which the launch reuses: the podman machine's, or the host's on native
+   *     Linux. Changing a podman machine's total (`podman machine set --memory`) needs that machine stopped.
    *   - The check asks for the available memory beside `podman info`. On macOS and Windows the question goes through
    *     `podman machine ssh`, a second round trip to the machine. The check asks a machine that it starts again.
    *   - The check prints the `using:` line once `podman info` has said the kernel (machineKernel), and without the
@@ -860,7 +870,7 @@ object AgentSandboxLauncher:
            |Reinstall it: https://podman.io/docs/installation""".stripMargin,
         127,
       )
-    val awaitAvailable = inBackground("machine memory probe")(probedMachineAvailable(os, podman))
+    val awaitAvailable = inBackground("memory probe")(probedMachineAvailable(os, podman))
     val awaitWslVersion = Option.when(os == Os.Windows)(inBackground("WSL version probe")(Wsl.version()))
     beside.start()
     val answered = run(podman, "info", "--format", PodmanInfoFormat)
@@ -879,8 +889,8 @@ object AgentSandboxLauncher:
               ),
             )
           case _ =>
-            // The probe's answer is discarded, since a stopped machine gives no answer. The probe is settled first, so
-            // the probe does not run into the start. The caller's reads go the same way.
+            // The probe's answer is discarded, since a stopped podman machine gives no answer. The probe is settled
+            // first, so the probe does not run into the start. The caller's reads go the same way.
             awaitAvailable()
             beside.discard()
             System.err.println("podman info failed; starting the podman machine in case it is stopped")
@@ -934,7 +944,7 @@ object AgentSandboxLauncher:
   /** README.md's prerequisite for the WSL provider. */
   val MinimumWsl = "3.0.5"
 
-  /** The warning for a WSL older than MinimumWsl, or for a version that Wsl.version did not read. A WSL machine
+  /** The warning for a WSL older than MinimumWsl, or for a version that Wsl.version did not read. A WSL podman machine
     * runs, so its WSL is expected to name a version. */
   def wslUpgradeWarning(version: Either[String, String]): Option[String] =
     version match
@@ -946,7 +956,7 @@ object AgentSandboxLauncher:
         )
 
   /**
-   * Reads of the machine that a caller of requirePodman starts beside `podman info`, once podman resolves.
+   * Reads of the podman machine that a caller of requirePodman starts beside `podman info`, once podman resolves.
    * - `start` starts the reads in the background (inBackground), and must neither print nor touch `podman`, whose
    *   first use prints the `using:` line before requirePodman knows the kernel; the reads use `unannouncedPodman`.
    * - A stopped machine answers none of them. requirePodman then calls `discard`, which waits for the started reads
@@ -984,7 +994,7 @@ object AgentSandboxLauncher:
   /**
    * SECURITY.md's "The containers run rootless" as a condition of every podman action except the actions that only
    * read or remove.
-   * - A rootful service maps `--userns=keep-id` one to one onto the host's uids (podman's `GetKeepIDMapping`). The
+   * - A rootful podman maps `--userns=keep-id` one to one onto the host's uids (podman's `GetKeepIDMapping`). The
    *   agent's uid is then the host's 65532, and the container's root is the host's root.
    * - An answer other than `true` refuses too, because rootlessness is then unknown.
    */
@@ -999,7 +1009,7 @@ object AgentSandboxLauncher:
           "Run the launcher as your normal user, without sudo, and point CONTAINER_HOST or\n" +
             "`podman system connection default` at that user's podman."
         case _ =>
-          "Switch the machine to rootless; what root's podman holds stays in its separate store:\n" +
+          "Switch the podman machine to rootless; what root's podman holds stays in its separate store:\n" +
             "  podman machine set --rootful=false"
       s"error: $what\nThe sandbox needs rootless podman. $fix"
 
@@ -1023,16 +1033,18 @@ object AgentSandboxLauncher:
       s"error: the podman machine has no ${missing.mkString(" or ")} cgroup controller, so podman cannot apply the " +
         s"session's memory and PID limits.\n" +
         (if wsl then OldWslMachineRemedy
-         else "No fix is known for a machine outside WSL; report it with the output of `podman info`.")
+         else "No fix is known for a podman machine outside WSL; report it with the output of `podman info`.")
 
-  /** The WSL setting that gives rootless podman in the machine its cgroup controllers ("Environment evidence"). */
+  /** The WSL setting that gives rootless podman in the podman machine its cgroup controllers ("Environment
+    * evidence"). */
   val WslCgroupSetting: String =
     """Add `isolateDistroCgroup=false` under `[wsl2]` in %UserProfile%\.wslconfig, then run `wsl --shutdown`.
       |The setting applies to every WSL 2 distribution of the Windows user.""".stripMargin
 
-  /** The two ways to give a machine that podman older than 6.2.0 created its controllers ("Environment evidence"). */
+  /** The two ways to give a podman machine that podman older than 6.2.0 created its controllers ("Environment
+    * evidence"). */
   val OldWslMachineRemedy: String =
-    """A WSL machine that podman older than 6.2.0 created lacks them. If yours is one, fix it in one of two ways:
+    """A WSL podman machine that podman older than 6.2.0 created lacks them. If yours is one, fix it in one of two ways:
       |1. Recreate the machine with podman 6.2.0 or later: `podman machine stop`, `podman machine rm`, then
       |   `podman machine init`. This deletes the machine's images and volumes, the sandboxes' persistent
       |   volumes included.
@@ -1417,7 +1429,7 @@ object AgentSandboxLauncher:
         refuseGiven("--reset", ResetReads)
         val givenIds = workspaceIdOperands("--reset", rest).fold(fail(_), identity)
         val options = inForce(ResetReads)
-        // The resets only remove what carries this launcher's names, so the resets run against a rootful service too.
+        // The resets only remove what carries this launcher's names, so the resets run under a rootful podman too.
         requirePodman(currentOs, refuseRootful = false)
         resetWorkspace(currentOs, givenIds, options.parsed.persistentVolume, options.from(PersistentVolumeOption))
 
@@ -1437,7 +1449,7 @@ object AgentSandboxLauncher:
         resetAll(currentOs)
 
       // This action calls no requirePodman(). The report is read-only and reads host directories either way, and the
-      // live section degrades to a note when podman or its machine is not there to answer.
+      // live section degrades to a note when podman or the podman machine is not there to answer.
       case Some(("--stats", rest)) =>
         noSessionOptions("--stats")
         if rest.nonEmpty then fail("error: --stats takes no further arguments")
@@ -1706,10 +1718,11 @@ object AgentSandboxLauncher:
       () => startLaunchReads(settings, workspaceSettings, mountPath, koAgentFsSourceId, timings, os),
       _.settle(),
     )
-    val machineMemory = timings.timed("checked podman and the machine's memory"):
+    val memoryOwner = if os == Os.Linux then "host" else "podman machine"
+    val machineMemory = timings.timed(s"checked podman and the $memoryOwner's memory"):
       requirePodman(os, requireLimits = true, beside = reads)
     val LaunchReads(awaitImage, awaitProxyImage, startedBpfChecks, startedKoAgentFsChecks) = reads.started
-    // The reconcile's shell connects once the machine runs, and the reconcile starts about 0.7s later.
+    // The reconcile's shell connects once the podman machine runs, and the reconcile starts about 0.7s later.
     val reconcileShell = Option.when(workspaceSettings.bpf)(MachineShell.start(podman, os))
     val cacheOverlays = timings.timed("resolved the cache overlays"):
       resolveCacheOverlays(parsed, settings, workspace, os)
@@ -1751,7 +1764,7 @@ object AgentSandboxLauncher:
     import names.{egressNetwork, proxyContainer, sandboxContainer, sandboxNetwork}
 
     // The launch reads the BPF backend's probe now.
-    // - A live session that the backend cannot serve is refused with what the machine lacks, each line with its
+    // - A live session that the backend cannot serve is refused with what the podman machine lacks, each line with its
     //   remedy.
     // - A read-only session keeps the raw `ro` bind alone and says so. The no-root policy is the read-only mode's
     //   defence against a descriptor that a live session passes, and the bind refuses the session's own writes either
@@ -1963,8 +1976,9 @@ object AgentSandboxLauncher:
         terminalReader.filter(_ => sessionStartMode == "pause"),
       )
 
-    // The first machine script after the hold, the BPF backend's launch script or the mounts' identities, gets a shell
-    // that connects while the prompt waits. Under --session-start=immediate nothing waits, and the shell gains little.
+    // The first script in the podman machine after the hold, the BPF backend's launch script or the mounts' identities,
+    // gets a shell that connects while the prompt waits. Under --session-start=immediate nothing waits, and the shell
+    // gains little.
     val afterHoldShell = MachineShell.start(podman, os)
 
     // The hold comes first, then the create, the reaper, the mount, and the start.
@@ -2296,9 +2310,9 @@ object AgentSandboxLauncher:
    * The `--cache-overlay` caches, checked before any resource exists (CacheOverlay.resolve). The protected directories:
    * - the workspace and the directories that `--run-on-host` commands write, which the session changes;
    * - the launcher's state, which holds the inspection CA's key;
-   * - podman's storage: the client's `containers` directory, which holds a machine's disk images, and on native Linux
-   *   the roots that `podman info` reports. A machine keeps its own roots in the machine, where no host path names
-   *   them.
+   * - podman's storage: the client's `containers` directory, which holds a podman machine's disk images, and on native
+   *   Linux the roots that `podman info` reports. A machine keeps its own roots in the machine, where no host path
+   *   names them.
    *   - podman finds the client's directory under a non-empty `XDG_DATA_HOME`, else under the home that a non-empty
    *     `HOME` names (go.podman.io/storage's `homedir`), which can differ from the JVM's `user.home`. Each candidate
    *     is protected.
@@ -2394,7 +2408,7 @@ object AgentSandboxLauncher:
   private[launcher] def unlistedCachesRefusal(option: String, what: String, reason: String): String =
     s"error: $option: no $what can be shown to lie outside the run-on-host caches: $reason, then launch again"
 
-  /** The machine's answers that a launch reads beside `podman info` (requirePodman's `beside`). */
+  /** The podman machine's answers that a launch reads beside `podman info` (requirePodman's `beside`). */
   private final case class LaunchReads(
     image: () => Run,
     proxyImage: () => Run,
@@ -3068,7 +3082,7 @@ object AgentSandboxLauncher:
       //   mistake refusals for a broken environment in the meantime.
       s"--env=KO_AGENT_SANDBOX_EGRESS_RULESET=${rulesetLinesOf(rulesetText)}",
 
-      // The entrypoint holds its machine-health warning on screen under the same setting as confirmStart, for the same
+      // The entrypoint holds its memory and disk warning on screen under the same setting as confirmStart, for the same
       // reason: the TUI clears the warning otherwise.
       s"--env=$SessionStartVariable=$sessionStartMode",
     ) ++ sandboxFiles
@@ -3134,12 +3148,13 @@ object AgentSandboxLauncher:
     // -----------------------------------------------------------------------
     //
     // The Coursier OOM in container/debian-coursier/Containerfile demonstrates why memoryLimit
-    // reserves memory for Podman's service, which every session needs. For diagnosis, see
-    // "The whole machine degrades" in ko-agent-fs/fuse/doc/troubleshooting.md.
+    // leaves memory for podman and the kernel, which every session needs responsive. For diagnosis, see
+    // "The whole podman machine degrades" in ko-agent-fs/fuse/doc/troubleshooting.md.
     val explicitMemory = parsed.memory.map(_.trim).filter(_.nonEmpty)
     val availableMemory = hostMemoryAvailable(os, readIfPresent(Paths.get("/proc/meminfo")).getOrElse(""))
     if machineMemory.isEmpty && explicitMemory.isEmpty then
-      warn("podman info reports no machine memory; the sandbox runs without a memory limit")
+      val memoryOwner = if os == Os.Linux then "host" else "podman machine"
+      warn(s"podman info reports no $memoryOwner memory; the sandbox runs without a memory limit")
     val memoryArgs = memoryArguments(explicitMemory, machineMemory, availableMemory)
 
     // -----------------------------------------------------------------------
@@ -3217,7 +3232,7 @@ object AgentSandboxLauncher:
    * - `prepare` runs the backend's steps 1 to 3 where the backend serves this run, under the lock too. Another
    *   launcher's reconcile takes a session with pins and no container for an orphan
    *   (ko-agent-fs/bpf/doc/architecture.md, "Lifecycle", step 7).
-   * - `identities` gives each path's identity in the machine, as the labels record it.
+   * - `identities` gives each path's identity in the podman machine, as the labels record it.
    * - `sbtVolumeMounts` creates the sbt builds' mount points after `prepare`, given the guard's additions that the
    *   backend's steps resolved (SbtBuildVolumes.prepare).
    * - On native Linux no backend but the FUSE backend runs, so no identity is read, and no live session is compared.
@@ -3263,13 +3278,16 @@ object AgentSandboxLauncher:
       val mine = mountPaths.map: path =>
         val identity = known.getOrElse(
           path,
-          fail(s"error: the machine answered no identity for $path; launch again, and report this if it recurs"),
+          fail(s"error: the podman machine answered no identity for $path; launch again, and report this if it recurs"),
         )
         if identity == KoAgentBpf.IdentityGone then
-          fail(s"error: the machine finds nothing at $path, which this launch mounts; restore it, then launch again")
+          fail(
+            s"error: the podman machine finds nothing at $path, which this launch mounts; restore it, then launch " +
+              "again",
+          )
         KoAgentBpf.identityError(identity).foreach: error =>
           fail(
-            s"error: the machine could not inspect $path, which this launch mounts:\n${error.strip}\n" +
+            s"error: the podman machine could not inspect $path, which this launch mounts:\n${error.strip}\n" +
               "Fix what the error names, then launch again.",
           )
         KoAgentBpf.RawMount(path, identity)
@@ -3364,7 +3382,7 @@ object AgentSandboxLauncher:
     //   writable.
     // - The script runs under the image-build lock, as the FUSE backend's mount does, so a --build that replaces the
     //   binaries waits.
-    // The gitdir bind's source is spelled as the machine spells it, as the workspace root is (mountPathOf).
+    // The gitdir bind's source is spelled as the podman machine spells it, as the workspace root is (mountPathOf).
     val gitdirSource =
       git.mountedGitdir.map(bind => mountPathOf(os, bind.source, MountedPath.MainGitdir).fold(fail(_), identity))
     val mountPaths = mountPath +: gitdirSource.toVector
@@ -3395,7 +3413,7 @@ object AgentSandboxLauncher:
       paths =>
         launched.map(_.identities).filter(known => paths.forall(known.contains)).getOrElse:
           val asked = machineShell.run(KoAgentBpf.identScript(paths))
-          if !asked.ok then fail(stepFailure("the machine did not answer the mounts' identities", asked.err))
+          if !asked.ok then fail(stepFailure("the podman machine did not answer the mounts' identities", asked.err))
           KoAgentBpf.parseIdentities(asked.text)
     val (launched, created) = createUnderLaunchLock(
       createCommand, sbtVolumeMounts, proxyHostArgument, workspaceSettings, settings.nesting, persistentVolume,
@@ -3413,8 +3431,8 @@ object AgentSandboxLauncher:
         KoAgentBpf.appendLog(backendLogFile, "a program set for the next launch is being verified behind this one")
       KoAgentBpf.appendLog(backendLogFile, KoAgentBpf.machineStepsLogLine(done))
     // Step 4's placement check (ko-agent-fs/bpf/doc/architecture.md, "Lifecycle", step 4). `podman init` makes the
-    // container now, so the machine's watcher reads the container's cgroup while the launch goes on. The start below
-    // waits for the verdict.
+    // container now, so the podman machine's watcher reads the container's cgroup while the launch goes on. The start
+    // below waits for the verdict.
     val initializing = launched.map(_ => startInit(podman, sandboxContainer, timings))
 
     // The status file lies in this run's own directory, where the reaper's microphone job reports its probe.

@@ -894,7 +894,7 @@ object MicRelay:
    * The launcher runs this script only after sox_ng failed, because sox_ng's message names neither
    * cause. The script reads the capture endpoints that Windows shows this session, through
    * IMMDeviceEnumerator, and the three microphone permission values. A Remote Desktop session can see
-   * no endpoint while the device store still lists the machine's own, so the script does not read the
+   * no endpoint while the device store still lists the host's own, so the script does not read the
    * store.
    */
   val DiagnosticsScript: String =

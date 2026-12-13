@@ -24,7 +24,7 @@
 //   ko-agent-fs/bpf/. The shipped controller attaches each session's policy from records the fixture
 //   writes, and the read-back verifies it, so the corpus runs against maps filled as a launch fills
 //   them; inspect.c reads the program's own maps.
-// - It extracts /out into the machine under ~/.local/share/ko-agent-sandbox/bpftest-policy.
+// - It extracts /out into the podman machine under ~/.local/share/ko-agent-sandbox/bpftest-policy.
 // - It runs the suite's rows through `podman machine ssh` and the machine's sudo, and prints each as
 //   PASS, FAIL or INFO.
 // - It prints every line and appends it to OUTDIR/transcript.log (default: out-macos/ or out-wsl/
@@ -89,7 +89,7 @@ import PodmanTestHelper.*
 object Policy:
 
   /** Where a second host share of the share's type is found, when the host has one: another mount of
-    * the macOS machine, or the D: drive on Windows. */
+    * the macOS podman machine, or the D: drive on Windows. */
   def secondShareRoot(platform: Platform): Option[Path] =
     val root = platform match
       case Platform.Mac => Path.of("/private/tmp")
@@ -145,7 +145,7 @@ object Policy:
       s"walk-pair n=$n first=$first rdwr=$rdwr rdonly=$rdonly lstat=$lstat policy_rdwr=$policyRdwr " +
         s"bare_rdwr=$bareRdwr failed=$failed"
 
-  /** The profile that "Mounts" relies on, derived from the machine's default profile as the TODO item
+  /** The profile that "Mounts" relies on, derived from the podman machine's default profile as the TODO item
     * plans it:
     *
     *   - a user namespace is refused with EPERM, by the flag of clone and unshare;
@@ -225,7 +225,7 @@ object Policy:
 
   /** The fixture on the share:
     *
-    *   - the machine paths of the tree laid out as a workspace, of the tree whose `.git` is a pointer
+    *   - the podman machine paths of the tree laid out as a workspace, of the tree whose `.git` is a pointer
     *     file, of the clone of this repository, and of the scratch directory that holds them, which is
     *     the policies' workspace;
     *   - the records the fixture wrote: A and B over every root, under the two rule files; C over the
@@ -269,7 +269,8 @@ object Policy:
     Files.createDirectories(out)
     val transcript = Transcript(out / "transcript.log")
     val vm = Vm(transcript)
-    // Under the repository's ignored tmp/, on the share the machine mounts, as the benchmark suite keeps its fixtures.
+    // Under the repository's ignored tmp/, on the share the podman machine mounts, as the benchmark suite keeps its
+    // fixtures.
     val name = s"ko-agent-bpftest-policy.${ProcessHandle.current().pid()}"
     val scratchDir = repoDir / "tmp" / name
     val secondShare = secondShareRoot(platform).map(_ / name)
@@ -438,7 +439,7 @@ object Policy:
         host(transcript, Seq("podman", "volume", "create", HomeVolume))
         val volumeMountpoint = vm.line(s"podman volume inspect --format '{{.Mountpoint}}' $Volume")
         val volumeFsType = vm.line(s"findmnt -T ${quoted(volumeMountpoint)} -n -o FSTYPE")
-        info(s"the volume's mountpoint in the machine: $volumeMountpoint, on $volumeFsType")
+        info(s"the volume's mountpoint in the podman machine: $volumeMountpoint, on $volumeFsType")
         val tree = s"$scratchDirVm/${BpfCorpus.Tree}"
         val pointerTree = s"$scratchDirVm/${BpfCorpus.PointerTree}"
         val repoClone = s"$scratchDirVm/repo"
@@ -446,7 +447,7 @@ object Policy:
         val inodes = vm(s"stat -c %i ${quoted(s"$pointerTree/.git")} ${quoted(s"$pointerTree/GIT~1")}").text
           .linesIterator.filter(_.matches("\\d+")).toSeq
         check(
-          s"GIT~1 names the pointer file's inode in the machine: ${inodes.mkString(" ")}",
+          s"GIT~1 names the pointer file's inode in the podman machine: ${inodes.mkString(" ")}",
           inodes.length == 2 && inodes(0) == inodes(1),
         )
         // The clone is made in a container, with the suite image's git, from the repository mounted
@@ -621,7 +622,7 @@ object Policy:
       *   - With three marked, it runs in the fourth.
       *   - With all freed, it runs in the first again.
       *
-      * The container waits for a marker that the machine's user makes outside the attach cgroup. It waits
+      * The container waits for a marker that the podman machine's user makes outside the attach cgroup. It waits
       * with shell builtins alone, since an exec's opens would meet the taken slots before the write. */
     private def slots(fixture: Fixture): Unit =
       val go = quoted(s"${fixture.tree}/slot-go")

@@ -147,7 +147,7 @@ class SandboxStatsTest extends munit.FunSuite:
     assertEquals(decimalSize("1.2GiB"), None)
     assertEquals(decimalSize("12"), None)
 
-  test("the machine's df answers free and total bytes from its 1024-blocks"):
+  test("the podman machine's df answers free and total bytes from its 1024-blocks"):
     val df =
       """Filesystem     1024-blocks     Used Available Capacity Mounted on
         |/dev/vda4        100000000 20000000  75000000      22% /
@@ -156,7 +156,7 @@ class SandboxStatsTest extends munit.FunSuite:
     assertEquals(dfSpace(""), None)
     assertEquals(dfSpace("df: /nowhere: No such file or directory"), None)
 
-  test("storage says which machine holds each filesystem, and a root's path only when the host's are split"):
+  test("storage names each filesystem's holder, and a root's path only when the host's are split"):
     PosixPaths.assume()
     val state = HostRoot(Paths.get("/home/me/.local/state/x"), "/home (/dev/sda2)", 936L << 30, 1610L << 30)
     val cache = HostRoot(Paths.get("/home/me/.cache/x"), "/home (/dev/sda2)", 936L << 30, 1610L << 30)

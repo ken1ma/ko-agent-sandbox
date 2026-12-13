@@ -51,7 +51,8 @@ object SandboxStats:
    */
   val StatsFormat = "{{.Name}} {{.ContainerStats.MemUsage}} {{.MemLimit}} {{.CPU}}"
 
-  /** Only this launcher's containers, because another workload on the same machine does not belong in the report. */
+  /** Only this launcher's containers, because another workload on the same podman machine or host does not belong in
+    * the report. */
   def liveContainers(lines: Vector[String]): Vector[LiveContainer] =
     lines.flatMap: line =>
       line.trim.split("\\s+") match
@@ -67,7 +68,7 @@ object SandboxStats:
         case _ => None
 
   /**
-   * One row per session, largest combined memory first. A row shows the session's cost to the machine: the sandbox's
+   * One row per session, largest combined memory first. A row shows what the session costs: the sandbox's
    * memory, the proxy's memory, and the cpu that the two use together.
    * - The table names a workspace as the workspace table names it: by its recorded directory, or by its id where no
    *   directory is recorded.
@@ -193,9 +194,9 @@ object SandboxStats:
   final case class HostRoot(path: Path, filesystem: String, freeBytes: Long, totalBytes: Long)
 
   /**
-   * One line per filesystem, labelled by the machine that holds the filesystem. The mount point alone would not say
-   * whether `/home` is the host's or the VM's. The root's own path joins the label only when the host's roots are
-   * split, because that is the one case where the path tells the lines apart.
+   * One line per filesystem, labelled by whether the host or the podman machine holds the filesystem. The mount point
+   * alone would not say whether `/home` is the host's or the VM's. The root's own path joins the label only when the
+   * host's roots are split, because that is the one case where the path tells the lines apart.
    */
   def storageLines(os: Os, roots: Vector[HostRoot], machine: Option[(Long, Long)]): Vector[String] =
     val hostLabel = if os == Os.Linux then "storage" else "host storage"
@@ -343,7 +344,7 @@ object SandboxStats:
     val cacheDir = this.cacheDir(os)
 
     // The volumes are in podman's store. The store is a host path on native Linux. Elsewhere the store is on the VM's
-    // disk, which only the machine itself can size.
+    // disk, which only the podman machine itself can size.
     val graphRoot = service.toOption.flatMap: podman =>
       val answer = run(podman, "info", "--format", "{{.Store.GraphRoot}}")
       Option.when(answer.ok)(answer.text.trim).filter(_.nonEmpty)
@@ -376,8 +377,8 @@ object SandboxStats:
     System.out.print(workspaceTable(usages, cacheFreeBytes))
     sys.exit(0)
 
-  /** The podman to ask, or the reason the live figures are not queried. A missing podman or a stopped machine yields a
-    * note, never a start. */
+  /** The podman to ask, or the reason the live figures are not queried. A missing podman or a stopped podman machine
+    * yields a note, never a start. */
   private def podmanService(os: Os): Either[String, String] =
     findOnPath("podman", os).map(_.toString) match
       case None => Left("podman is not on PATH")

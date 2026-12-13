@@ -49,11 +49,11 @@ This document tells you how to set up and use host commands. Other documents cov
 On macOS, the podman machine limits a build's memory, and keeps the memory that the build used:
 
 - An `sbt test` of this project takes about 2 GB inside the podman machine.
-- A session gets the machine's memory minus 1 GiB (README, `--memory`). podman's default machine
-  has 2 GiB, which leaves the session about 1 GiB.
-- containers.conf (`[machine]` `memory`) or `--memory` sets the machine's memory when the machine
-  is created.
-- The machine keeps the memory that a build grew until macOS runs short of memory
+- A session gets the podman machine's memory minus 1 GiB (README, `--memory`). podman's default
+  machine has 2 GiB, which leaves the session about 1 GiB.
+- containers.conf (`[machine]` `memory`) or `--memory` sets the podman machine's memory when the
+  machine is created.
+- The podman machine keeps the memory that a build grew until macOS runs short of memory
   ([run-on-host-evidence.md](run-on-host-evidence.md), "Memory").
 
 On the host, the same build uses the host's memory, which macOS reclaims when the build exits. The

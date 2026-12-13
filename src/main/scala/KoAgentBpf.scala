@@ -25,7 +25,7 @@ import LauncherImages.{bundleIndex, bundleResource, bundleSourceId, KoAgentBpfBu
 
 object KoAgentBpf:
 
-  /** Where the backend is installed, relative to the machine user's home, beside the FUSE backend. */
+  /** Where the backend is installed, relative to the podman machine user's home, beside the FUSE backend. */
   val InstallDir = s"$KoAgentFsInstallDir/bpf"
 
   /** Where the sessions' links and programs are pinned, and where the preloaded set is pinned ("Lifecycle"). */
@@ -74,10 +74,10 @@ object KoAgentBpf:
       "command line, or put that option in the options file when the command line states no backend or socket " +
       s"setting.${fuseOnWsl(os, settings.mode)}"
 
-  /** The caution beside a live FUSE alternative on Windows: on a WSL machine under systemd, a container does not see
-    * the FUSE backend's mount, so a live session works in the empty mountpoint (ko-agent-fs/fuse/doc/TODO.md,
-    * "ko-agent-fs-fuse's mount, unseen by containers on a WSL machine under systemd"). A read-only FUSE session binds
-    * the workspace directly, and the Hyper-V machine is not measured. */
+  /** The caution beside a live FUSE alternative on Windows: on a WSL podman machine under systemd, a container does
+    * not see the FUSE backend's mount, so a live session works in the empty mountpoint (ko-agent-fs/fuse/doc/TODO.md,
+    * "ko-agent-fs-fuse's mount, unseen by containers on a WSL podman machine under systemd"). A read-only FUSE
+    * session binds the workspace directly, and the Hyper-V podman machine is not measured. */
   private def fuseOnWsl(
     os: Os,
     mode: String,
@@ -85,7 +85,7 @@ object KoAgentBpf:
   ): String =
     if os != Os.Windows || mode != CommandLine.DefaultWorkspaceMode then ""
     else
-      " On a WSL machine under systemd, where `podman machine ssh uname -r` contains WSL and " +
+      " On a WSL podman machine under systemd, where `podman machine ssh uname -r` contains WSL and " +
         "`podman machine ssh cat /proc/1/comm` prints systemd, a live FUSE session works in an empty directory of " +
         s"the machine instead of the workspace; there, $instead."
 
@@ -96,16 +96,16 @@ object KoAgentBpf:
     val socket = if unixSocket then CommandLine.UnixSocketValue else CommandLine.NoUnixSocketValue
     s"--workspace=$mode,$backend,$socket"
 
-  /** What a machine without the backend still starts, after the build's error below. */
+  /** What a podman machine without the backend still starts, after the build's error below. */
   private def fuseMeanwhile(os: Os): String =
     "Without this launcher's backend, a live session starts only with --workspace=fuse, and a read-only session " +
       s"runs under only podman's read-only bind.${fuseOnWsl(os, CommandLine.DefaultWorkspaceMode)}"
 
   /**
-   * The option of `--build` and `--self-test` by which the user accepts a machine without the BPF backend, for one
-   * run. Without it, a build that cannot build or install the backend fails, and the self-test fails without an
-   * installed backend: `bpf` is the default backend, and a run that left it out unasked would report success for
-   * a machine whose default launches are refused.
+   * The option of `--build` and `--self-test` by which the user accepts a podman machine without the BPF backend, for
+   * one run. Without it, a build that cannot build or install the backend fails, and the self-test fails without an
+   * installed backend: `bpf` is the default backend, and a run that left it out unasked would report success for a
+   * machine whose default launches are refused.
    */
   val NoBpfOption = "--no-bpf"
 
@@ -121,9 +121,9 @@ object KoAgentBpf:
   /** The persistent volume the container mounts. */
   val VolumeLabel = "ko-agent-sandbox.volume"
   /** The raw mounts: the workspace tree and a linked worktree's main gitdir, each as `identity:base64(path)`
-    * and separated by spaces. The identity is `stat -c %d:%i` in the machine (identScript). */
+    * and separated by spaces. The identity is `stat -c %d:%i` in the podman machine (identScript). */
   val MountsLabel = "ko-agent-sandbox.raw-mounts"
-  /** The attach cgroup's path in the machine, for the reconcile. A FUSE backend session has no such label. */
+  /** The attach cgroup's path in the podman machine, for the reconcile. A FUSE backend session has no such label. */
   val CgroupLabel = "ko-agent-sandbox.bpf-cgroup"
 
   final case class RawMount(path: String, identity: String):
@@ -180,7 +180,7 @@ object KoAgentBpf:
 
   /**
    * Why this launch is refused beside the live sessions, or None ("The hooks", `file_receive`).
-   * `reread` gives identLine's answer for each recorded path in the machine now, or None where it gave none.
+   * `reread` gives identLine's answer for each recorded path in the podman machine now, or None where it gave none.
    * - A live session under another backend or socket setting refuses the launch when the two sessions
    *   share. Two sessions share when their volumes are equal, when a raw mount of each has the same
    *   identity, or when a path of one is the other's path or lies below it.
@@ -232,8 +232,8 @@ object KoAgentBpf:
           val renamed = other.mounts.filter(mount => !reread(mount.path).contains(mount.identity))
           if differs && unread.nonEmpty then
             unread.map: (path, error) =>
-              s"error: the machine could not inspect $path, which ${other.name} mounts, so this launch cannot tell " +
-                s"whether that session shares this workspace's tree:\n${error.strip}\nFix what the error names, " +
+              s"error: the podman machine could not inspect $path, which ${other.name} mounts, so this launch cannot " +
+                s"tell whether that session shares this workspace's tree:\n${error.strip}\nFix what the error names, " +
                 "then launch again."
           else if renamed.nonEmpty && differs then
             Some(
@@ -277,7 +277,7 @@ object KoAgentBpf:
     bundleSourceId(own ++ SourcePaths.map(path => path -> bundleResource(path)))
 
   /** The build from the unpacked bundle's ko-agent-fs/ (ko-agent-fs/bpf/Containerfile explains why): the compile
-    * stage under its cache tag, then the image that the install extracts. `kernel` is the machine's kernel
+    * stage under its cache tag, then the image that the install extracts. `kernel` is the podman machine's kernel
     * release. */
   def buildCommands(podman: String, kernel: String, sourceId: String): Vector[Vector[String]] =
     Vector(
@@ -293,14 +293,14 @@ object KoAgentBpf:
       ),
     )
 
-  /** `podman info`'s kernel, which is the machine's kernel, since the server answers. */
+  /** `podman info`'s kernel, which is the podman machine's kernel, since the server answers. */
   def machineKernel(podman: String): String =
     val answered = run(podman, "info", "--format", "{{.Host.Kernel}}")
     if !answered.ok || answered.text.trim.isEmpty then
-      fail(stepFailure("podman info did not answer the machine's kernel release", answered.err))
+      fail(stepFailure("podman info did not answer the podman machine's kernel release", answered.err))
     answered.text.trim
 
-  /** The pseudo filesystems that the controller and the read-back need, mounted where the machine does not
+  /** The pseudo filesystems that the controller and the read-back need, mounted where the podman machine does not
     * mount them. The WSL machine mounts neither ("Environment evidence"). The command tries both mounts and fails
     * when either fails, so the facts keep a failed mount's error. */
   val MountPseudoFilesystems: String =
@@ -310,7 +310,7 @@ object KoAgentBpf:
       |  exit $failed'""".stripMargin
 
   /**
-   * The install, in the machine:
+   * The install, in the podman machine:
    * - the image's /out goes into the install directory, and the script checks the source id;
    * - the script records the installed object's tags under the running kernel ("Lifecycle", 3);
    * - the script writes a new `install-id`, so the launch script's proof marker (launchScript) names the install that
@@ -346,7 +346,7 @@ object KoAgentBpf:
       lines.find(_.startsWith("preloaded ")).map(line => field("load_ms", line).getOrElse("?")).getOrElse("?")
     s"BPF backend installed: $tags programs verified; a program set for the next launch loaded in ${preloaded}ms"
 
-  /** Installs the freshly built backend into the machine and preloads a program set. Linux has no machine
+  /** Installs the freshly built backend into the podman machine and preloads a program set. Linux has no machine
     * and has only the FUSE backend (doc/TODO.md, "The BPF backend's later versions"), so no caller calls this method
     * on Linux. */
   def installKoAgentBpf(podman: String, os: Os, sourceId: String): Either[String, Unit] =
@@ -366,10 +366,10 @@ object KoAgentBpf:
   // ---------------------------------------------------------------------------
 
   /** The unit those builds installed with the user's consent. The unit runs `controller prepare-spare`,
-    * a command the controller lacks, so the unit fails at every machine boot. */
+    * a command the controller lacks, so the unit fails at every podman machine boot. */
   val RetiredUnit = "ko-agent-bpf-spare.service"
   val RetiredUnitPath = s"/etc/systemd/system/$RetiredUnit"
-  /** The SHA-256 of the unit's text as those builds wrote it, the machine user's home as `@HOME@`. */
+  /** The SHA-256 of the unit's text as those builds wrote it, the podman machine user's home as `@HOME@`. */
   val RetiredUnitSha256 = "3eed605caf1ee3b8789331c809b715be3d350415194f09487830cba730b8df88"
 
   /** Disables and deletes the unit while its text is the one those builds wrote, which makes the unit the
@@ -389,26 +389,26 @@ object KoAgentBpf:
     val removal = s"podman machine ssh 'sudo systemctl disable --now $RetiredUnit && sudo rm $RetiredUnitPath'"
     val answered = run(koAgentFsScriptCommand(podman, os, retiredUnitScript())*)
     if !answered.ok then
-      warn(s"checking the machine for $RetiredUnitPath failed: ${answered.err.trim}")
+      warn(s"checking the podman machine for $RetiredUnitPath failed: ${answered.err.trim}")
     else answered.text.trim match
       case "removed" =>
         System.err.println(
-          s"removed the machine's $RetiredUnitPath, which an earlier --build installed: it runs a controller " +
+          s"removed the podman machine's $RetiredUnitPath, which an earlier --build installed: it runs a controller " +
             "command this build no longer has",
         )
       case "changed" =>
         System.err.println(
-          s"note: the machine's $RetiredUnitPath differs from what an earlier --build wrote, so it is " +
+          s"note: the podman machine's $RetiredUnitPath differs from what an earlier --build wrote, so it is " +
             s"left in place; it fails at every boot. To remove it: $removal",
         )
       case "" => ()
-      case _ => warn(s"removing the machine's $RetiredUnitPath failed. To remove it: $removal")
+      case _ => warn(s"removing the podman machine's $RetiredUnitPath failed. To remove it: $removal")
 
   // ---------------------------------------------------------------------------
   // The capability probe, at every launch
   // ---------------------------------------------------------------------------
 
-  /** What the probe reads in the machine, one `key=value` line each (parseFacts). */
+  /** What the probe reads in the podman machine, one `key=value` line each (parseFacts). */
   def checksScript(backing: String): String =
     withScriptPath(
       s"""set -u
@@ -453,9 +453,9 @@ object KoAgentBpf:
         case at => Some(line.take(at) -> line.drop(at + 1).trim)
     }.toMap)
 
-  /** The upgrade that brings the machine's kernel forward, per provider, which the machine's kernel release `kernel`
-    * tells on Windows: the WSL provider's kernel is WSL's and ends in `-microsoft-standard-WSL2`, which `wsl --update`
-    * replaces and the machine's `dnf upgrade` does not; the Hyper-V provider's is the machine OS's. */
+  /** The upgrade that brings the podman machine's kernel forward, per provider, which the machine's kernel release
+    * `kernel` tells on Windows: the WSL provider's kernel is WSL's and ends in `-microsoft-standard-WSL2`, which
+    * `wsl --update` replaces and the machine's `dnf upgrade` does not; the Hyper-V provider's is the machine OS's. */
   def upgradeRemedy(os: Os, kernel: String): String =
     if os == Os.Windows && kernel.contains("WSL") then WslUpgrade
     else if os == Os.Windows && kernel.isEmpty then
@@ -468,7 +468,7 @@ object KoAgentBpf:
   val MachineOsUpgrade = "podman machine os upgrade --restart"
 
   /**
-   * What the machine lacks for the backend, each with what to do, or nothing. `bpfSourceId` and
+   * What the podman machine lacks for the backend, each with what to do, or nothing. `bpfSourceId` and
    * `fsSourceId` name this launcher's bundled builds, which the installed backend and the guard must
    * match.
    */
@@ -485,8 +485,8 @@ object KoAgentBpf:
     val checks: Vector[(Boolean, String)] = kernelChecks(facts, os) ++ Vector(
       (
         Set("running", "degraded").contains(manager),
-        s"the machine user's systemd manager $managerState, and the BPF backend makes the attach cgroup under it; " +
-          managerRemedy,
+        s"the podman machine user's systemd manager $managerState, and the BPF backend makes the attach cgroup under " +
+          s"it; $managerRemedy",
       ),
       (
         MeasuredShareTypes.contains(facts.shareType),
@@ -498,7 +498,7 @@ object KoAgentBpf:
         !installed || tagsKernel == facts("kernel"),
         if tagsKernel.isEmpty then "the installed policy's tags name no kernel; run --build"
         else
-          s"the installed policy's tags were recorded under kernel $tagsKernel, the machine runs " +
+          s"the installed policy's tags were recorded under kernel $tagsKernel, the podman machine runs " +
             s"${facts("kernel")}; run --build",
       ),
       fsVersionCheck(facts, fsSourceId),
@@ -517,7 +517,7 @@ object KoAgentBpf:
       (reported.contains(fsSourceId), "the installed ko-agent-fs, whose guard compiles the policy's records, is not " +
         s"this launcher's build (${facts("fs_version")}); run --build")
 
-  /** The machine's own prerequisites, which the build needs as a launch does.
+  /** The podman machine's own prerequisites, which the build needs as a launch does.
     * - The probe mounts bpffs and securityfs and reads the LSM list through `sudo -n`, so a failed `sudo -n` fails
     *   both readings too; only the sudo line then names the cause.
     * - A failed mount of securityfs leaves the LSM list unread, and only the mount line then names the cause. */
@@ -530,46 +530,52 @@ object KoAgentBpf:
     Vector(
       (
         sudo,
-        "the machine's `sudo -n true` fails, and the controller loads the policy as root through it; give the " +
+        "the podman machine's `sudo -n true` fails, and the controller loads the policy as root through it; give the " +
           "machine user passwordless sudo, then check with `podman machine ssh sudo -n true`",
       ),
-      (!sudo || mounted, s"the machine could not mount bpffs or securityfs$mountError; $remedy"),
+      (!sudo || mounted, s"the podman machine could not mount bpffs or securityfs$mountError; $remedy"),
       (
         if lsm == "unknown" then !sudo || !mounted else lsm.split(",").contains("bpf"),
-        if lsm == "unknown" then s"the machine could not read /sys/kernel/security/lsm, the kernel's LSM list; $remedy"
-        else s"the machine's kernel lists no `bpf` LSM (/sys/kernel/security/lsm: $lsm); $remedy",
+        if lsm == "unknown" then
+          s"the podman machine could not read /sys/kernel/security/lsm, the kernel's LSM list; $remedy"
+        else s"the podman machine's kernel lists no `bpf` LSM (/sys/kernel/security/lsm: $lsm); $remedy",
       ),
-      (facts("cgroup2") == "cgroup2fs", s"the machine's /sys/fs/cgroup is ${facts("cgroup2")}, not cgroup v2; $remedy"),
+      (
+        facts("cgroup2") == "cgroup2fs",
+        s"the podman machine's /sys/fs/cgroup is ${facts("cgroup2")}, not cgroup v2; $remedy",
+      ),
     )
 
   /**
-   * What keeps `--build` from building the backend on this machine: the kernel prerequisites and the
+   * What keeps `--build` from building the backend on this host: the kernel prerequisites and the
    * kernel's BTF, which the compile reads.
    * - On any failure, the build refuses before building anything (buildRefusal), unless NoBpfOption is given.
    * - On none, the build tries the backend after the rest. A failure of the backend's build or install fails the
    *   build once the rest is built and installed (buildFailedError).
    */
   def buildFailures(facts: Facts, os: Os): Vector[String] =
-    (kernelChecks(facts, os) :+ (facts("btf") == "1", s"the machine's kernel has no BTF (/sys/kernel/btf/vmlinux), " +
-      s"which the policy is compiled against; ${upgradeRemedy(os, facts("kernel"))}")).collect {
+    val noBtf = "the podman machine's kernel has no BTF (/sys/kernel/btf/vmlinux), which the policy is compiled " +
+      s"against; ${upgradeRemedy(os, facts("kernel"))}"
+    (kernelChecks(facts, os) :+ (facts("btf") == "1", noBtf)).collect {
       case (false, reason) => reason
     }
 
   private val WithoutBpf =
     s"To build the rest without the BPF backend, run --build $NoBpfOption."
 
-  /** The build's refusal on a machine that fails buildFailures. */
+  /** The build's refusal on a podman machine that fails buildFailures. */
   def buildRefusal(failures: Vector[String]): String =
-    val heading = "error: the BPF backend, which launches use by default, cannot be built on this machine:"
+    val heading = "error: the BPF backend, which launches use by default, cannot be built on this host:"
     ((heading +: failures.map(reason => s"  - $reason")) :+
       s"Resolve these and run --build again. $WithoutBpf").mkString("\n")
 
-  /** The build's error when the backend's build or install failed on a machine that passed the checks. */
+  /** The build's error when the backend's build or install failed on a podman machine that passed the checks. */
   def buildFailedError(reason: String, os: Os, kernel: String): String =
-    s"""error: the BPF backend could not be built on this machine; the rest of the build is complete.
+    s"""error: the BPF backend could not be built on this host; the rest of the build is complete.
        |The backend's ${reason.strip}
-       |An error from the compiler or the BPF verifier points to a machine kernel without a BPF feature the policy uses,
-       |which kernels 6.18 and 7.2 have: ${upgradeRemedy(os, kernel)}. Otherwise, fix the error and run --build again.
+       |An error from the compiler or the BPF verifier points to a podman machine kernel without a BPF feature the
+       |policy uses, which kernels 6.18 and 7.2 have: ${upgradeRemedy(os, kernel)}. Otherwise, fix the error and
+       |run --build again.
        |${fuseMeanwhile(os)} $WithoutBpf""".stripMargin
 
   /** The build's note under NoBpfOption, which leaves the backend out. */
@@ -579,7 +585,7 @@ object KoAgentBpf:
       s"it.${fuseOnWsl(os, CommandLine.DefaultWorkspaceMode)}"
 
   // ---------------------------------------------------------------------------
-  // The launch: steps 1 to 3, in one script in the machine
+  // The launch: steps 1 to 3, in one script in the podman machine
   // ---------------------------------------------------------------------------
 
   /** The attach cgroup's names for a session under each manager ("Lifecycle", 1). */
@@ -603,7 +609,7 @@ object KoAgentBpf:
   val StepMarker = "step="
   val IdentMarker = "ident "
 
-  /** The launch script's marker before a step, with the machine's clock, so the run's log can say
+  /** The launch script's marker before a step, with the podman machine's clock, so the run's log can say
     * what each step took (machineStepsLogLine). */
   def stepLine(step: String): String = s"""echo "$StepMarker$step at_ms=$$(date +%s%3N)""""
 
@@ -645,7 +651,7 @@ object KoAgentBpf:
    *   of the hooks' settings, and after a failed proof. Otherwise the marker ProofMarker holds the passed proof's
    *   installed tags and install id, stamp, settings and boot id, and the script prints ProofSkippedLine. A boot id
    *   or an install id that cannot be read proves every launch; each value is read on its own, since `sh` in the
-   *   machine runs a command substitution under `set -e` and would end a joint read at its first failure.
+   *   podman machine runs a command substitution under `set -e` and would end a joint read at its first failure.
    *   - The script removes the marker before the attach and writes it once the proof passed or was skipped, so a
    *     failure at any step between, the read-back's included, leaves no marker.
    *   - The read-back runs at every launch. "Lifecycle", 3, has why and what a skipped proof leaves uncaught.
@@ -807,7 +813,7 @@ object KoAgentBpf:
        |mv "$$out.tmp" "$$out"
        |""".stripMargin
 
-  /** Where PlacementWatcher reports for a session, under the state root the machine shares. */
+  /** Where PlacementWatcher reports for a session, under the state root the podman machine shares. */
   def placementFile(stateRoot: Path, session: String): Path =
     stateRoot.resolve("bpf").resolve("placement").resolve(session)
 
@@ -834,11 +840,11 @@ object KoAgentBpf:
         reported("cgroup").filter(_.nonEmpty).map(path => s"/sys/fs/cgroup$path") match
           case Some(found) if found.startsWith(attachCgroup.stripSuffix("/") + "/") => Right(found)
           case Some(found) => Left(s"the container lies in $found, not below the attach cgroup $attachCgroup")
-          case None => Left(s"the machine could not read the cgroup of the container's process (${report.trim})")
+          case None => Left(s"the podman machine could not read the cgroup of the container's process (${report.trim})")
       // The init succeeded before the watcher's report is read (confirmPlacement), so what ran out is the watch.
       case Some("timeout") =>
-        Left(s"the machine's watcher did not see the container initialized in $PlacementPolls inspections")
-      case _ => Left(s"the machine's placement report is unreadable: ${report.trim}")
+        Left(s"the podman machine's watcher did not see the container initialized in $PlacementPolls inspections")
+      case _ => Left(s"the podman machine's placement report is unreadable: ${report.trim}")
 
   /**
    * Step 4's decision of "Lifecycle": the launcher's own `podman init` succeeded, and then the
@@ -847,9 +853,9 @@ object KoAgentBpf:
    */
   def confirmPlacement(initialized: Run, report: => Option[String], attachCgroup: String): Either[String, String] =
     if !initialized.ok then Left(s"could not initialize the sandbox container: ${initialized.err.trim}")
-    else report.toRight("the machine reported no placement").flatMap(placementVerdict(attachCgroup, _))
+    else report.toRight("the podman machine reported no placement").flatMap(placementVerdict(attachCgroup, _))
 
-  /** The machine's boot id, which changes at each boot (proc(5), `/proc/sys/kernel/random/boot_id`). */
+  /** The podman machine's boot id, which changes at each boot (proc(5), `/proc/sys/kernel/random/boot_id`). */
   val BootIdFile = "/proc/sys/kernel/random/boot_id"
 
   /** The launch script's line in place of the proof's when the marker shows a passed proof (launchScript). */
@@ -935,7 +941,7 @@ object KoAgentBpf:
     if line.startsWith("refused ") then
       Some(reason match
         case "mount-under-bind-source" =>
-          "The machine shows a mount inside the workspace, at the path that first= names above, which the BPF " +
+          "The podman machine shows a mount inside the workspace, at the path that first= names above, which the BPF " +
             "backend does not judge. Find it with `findmnt` in a shell that `podman machine ssh` opens, unmount it " +
             "where it was made, in the machine or on the host, then launch again."
         case "guarded-path" =>
@@ -944,8 +950,8 @@ object KoAgentBpf:
             "launch, launch again; otherwise replace that symlink with a directory, or remove that mount."
         case "fixture-fs-type" =>
           val stateVariable = if os == Os.Windows then "LOCALAPPDATA" else "XDG_STATE_HOME"
-          "The proof fixture under the launcher's state root lies in the machine on the filesystem type that type= " +
-            "names above, and the workspace on the type that workspace_type= names; the proof must run on the " +
+          "The proof fixture under the launcher's state root lies in the podman machine on the filesystem type that " +
+            "type= names above, and the workspace on the type that workspace_type= names; the proof must run on the " +
             s"workspace's filesystem type. Keep the workspace and the launcher's state root ($stateVariable) on one " +
             "disk, then launch again."
         case "cgroup-outside-slice" | "cgroup-open" =>
@@ -955,7 +961,7 @@ object KoAgentBpf:
     else if line.startsWith("verify ok=0 ") then
       Some(reason match
         case "tags-kernel" =>
-          "The installed policy's tags were recorded under another kernel than the machine runs; run --build."
+          "The installed policy's tags were recorded under another kernel than the podman machine runs; run --build."
         case "map-contents" =>
           "The read-back found other records in the attached policy than the guard produced for this launch, as a " +
             s"host change to the workspace's guarded objects during the launch causes; $again."
@@ -975,7 +981,7 @@ object KoAgentBpf:
       text, escape => scala.util.matching.Regex.quoteReplacement(Integer.parseInt(escape.group(1), 16).toChar.toString),
     )
 
-  /** What each step took in the machine: the time from its marker to the next one (stepLine). */
+  /** What each step took in the podman machine: the time from its marker to the next one (stepLine). */
   def stepMillis(output: String): Vector[(String, Long)] =
     val marks = output.linesIterator.filter(_.startsWith(StepMarker)).toVector
       .flatMap(line => field("at_ms", line).flatMap(_.toLongOption).map(stepName(line) -> _))
@@ -1020,7 +1026,7 @@ object KoAgentBpf:
     * has the script's round trip, which adds `podman machine ssh`. */
   def machineStepsLogLine(launched: Launched): String =
     val steps = launched.stepMillis.map((step, millis) => s"$step ${millis}ms")
-    s"the launch script's steps in the machine: ${steps.mkString(", ")}"
+    s"the launch script's steps in the podman machine: ${steps.mkString(", ")}"
 
   /** The run's log of the backend's steps, which `log dir` names. A failed write loses only the line. */
   def appendLog(file: Path, line: String): Unit =
@@ -1103,7 +1109,7 @@ object KoAgentBpf:
          |  id="$$(sed -n 's/.*cgroup_id=\\([^ ]*\\).*/\\1/p' "$$record")"
          |  named="$$(printf '%s\\n' "$$labels" \\
          |    | awk -v n="$$name" -v m="/$$name" '$$1 == n || $$1 == m { print $$2 }')"
-         |  # A session the machine no longer has, as after a restart cut it off: no container, no cgroup
+         |  # A session the podman machine no longer has, as after a restart cut it off: no container, no cgroup
          |  # and no pins leave nothing to judge but the record, so the controller is not run for it.
          |  if [ -z "$$named" ] && [ "$$listing_failed" = no ] && [ -n "$$cg" ] && [ ! -e "$$cg" ] \\
          |      && ! sudo -n test -e "$PinRoot/$$(printf %s "$$name" | tr . _)"; then
@@ -1144,8 +1150,8 @@ object KoAgentBpf:
    * What a reconcile reports in the launch lines: a line for each session that it removed or refused, and why it did
    * not finish.
    * - The controller prints one line for each session that it removes or refuses, and the script one for each record
-   *   that it drops itself after a machine restart. The summary therefore counts lines; the controller's own summary
-   *   leaves the script's records out.
+   *   that it drops itself after a podman machine restart. The summary therefore counts lines; the controller's own
+   *   summary leaves the script's records out.
    * - A reconcile finished only when the controller printed its `reconcile sessions=` summary. A failed listing prints
    *   `reconcile listing=failed` and exits 0, and the script ignores the controller's exit status (reconcileScript).
    * - No reset removes a refused session's pins or cgroup. A machine restart clears both, and the next reconcile then
@@ -1237,7 +1243,7 @@ object KoAgentBpf:
       val merged = notes.over(FileHelper.readIfPresent(file).fold(ReconcileNotes.empty)(ReconcileNotes.parse))
       if merged.isEmpty then Files.deleteIfExists(file) else FileHelper.writePrivate(file, merged.saved)
 
-  /** The identities of paths in the machine, for a FUSE backend session's labels (identScript's
+  /** The identities of paths in the podman machine, for a FUSE backend session's labels (identScript's
     * output parses as the launch script's IdentMarker lines). */
   def identScript(paths: Vector[String]): String =
     withScriptPath(paths.map(identLine).mkString("set -u\n", "\n", ""))
@@ -1255,7 +1261,7 @@ object KoAgentBpf:
        |fi
        |echo "$IdentMarker$$ident $$(printf %s "$$p" | base64 | tr -d '\\n')"""".stripMargin
 
-  /** identLine's answer for a path where the machine finds no entry. */
+  /** identLine's answer for a path where the podman machine finds no entry. */
   val IdentityGone = "gone"
 
   private val IdentityUnreadPrefix = "unread:"
@@ -1279,7 +1285,7 @@ object KoAgentBpf:
   /** The lock every launch holds from its listing of the live sessions until its container exists. */
   def launchLockFile(stateRoot: Path): Path = stateRoot.resolve("bpf").resolve("launch.lock")
 
-  /** The directory of a workspace's proof fixture, under the launcher's state root, which the machine
+  /** The directory of a workspace's proof fixture, under the launcher's state root, which the podman machine
     * shares ("Lifecycle", 3): the fixture's tree (fixtureRoot) and the launch script's markers. */
   def fixtureDir(stateRoot: Path, workspaceId: String): Path = fixturesRoot(stateRoot).resolve(workspaceId)
 
@@ -1293,7 +1299,7 @@ object KoAgentBpf:
   /** The proof fixture's tree for a workspace, the root that the policy records beside the workspace's. */
   def fixtureRoot(stateRoot: Path, workspaceId: String): Path = fixtureDir(stateRoot, workspaceId).resolve("tree")
 
-  /** The note after a `podman create` that failed under the backend on Windows: on a machine that
+  /** The note after a `podman create` that failed under the backend on Windows: on a podman machine that
     * podman older than 6.2.0 created, the placement below the attach cgroup needs a WSL setting
     * ("Environment evidence"). */
   def createFailureNote(os: Os, error: String): Option[String] =

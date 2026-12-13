@@ -39,7 +39,7 @@ class KoAgentFsTest extends munit.FunSuite:
     assert(linux.exists(_.contains("ko-agent-fs-extract:/ko-agent-fs-fuse")))
     KoAgentFsBinaries.foreach: binary =>
       assert(linux.exists(_.contains(s"/home/me/$binary")), binary)
-      assert(script.contains(s" $binary\n"), s"the machine's script does not install $binary:\n$script")
+      assert(script.contains(s" $binary\n"), s"the podman machine's script does not install $binary:\n$script")
     assert(!linux.exists(_.contains("machine")), "native Linux has no VM to ssh into")
     assert(!linux.exists(_.exists(_.contains("sudo"))), "the launcher must never sudo on the host")
 
@@ -79,7 +79,7 @@ class KoAgentFsTest extends munit.FunSuite:
              |""".stripMargin,
         )
         binary.toFile.setExecutable(true)
-      // The machine's form of the script finds the home as its working directory; native Linux gets the
+      // The podman machine's form of the script finds the home as its working directory; native Linux gets the
       // home passed in.
       def checks(knownHome: Option[String]): HostCommands.Run =
         val script = koAgentFsChecksScript(knownHome, "abc", fuseConf.toString)
@@ -267,8 +267,8 @@ class KoAgentFsTest extends munit.FunSuite:
       val again = enable()
       assert(again.ok && again.text.linesIterator.contains(UserAllowOtherPresent), again.text)
       assertEquals(Files.readString(fuseConf), "# mount_max = 1000\nuser_allow_other\n")
-      // A missing fuse.conf is created with the line, readable by the machine's user whatever the caller's umask, and
-      // no backup is made.
+      // A missing fuse.conf is created with the line, readable by the podman machine's user whatever the caller's
+      // umask, and no backup is made.
       Files.delete(fuseConf)
       Files.delete(dir.resolve("fuse.conf.ko-agent-sandbox.orig"))
       val created = ProcessBuilder(
@@ -519,8 +519,8 @@ class KoAgentFsTest extends munit.FunSuite:
       Vector("/bin/sh", "-c", "script"),
     )
 
-  test("a machine shell runs its first script through the shell started ahead, whole, and the rest cold"):
-    assume(!isWindows, "the machine side runs under /bin/sh here")
+  test("a podman machine shell runs its first script through the shell started ahead, whole, and the rest cold"):
+    assume(!isWindows, "the podman machine side runs under /bin/sh here")
     var cold = Vector.empty[String]
     val shell = MachineShell(
       Some(Vector("/bin/sh", "-c", EarlyShellCommand)),
@@ -533,11 +533,11 @@ class KoAgentFsTest extends munit.FunSuite:
     assert(first.text.startsWith("it's \"quoted\" ü "), first.text)
     shell.run("second")
     assertEquals(cold, Vector("second"))
-    // Without a machine, the scripts run on the host, as koAgentFsScriptCommand runs them.
+    // Without a podman machine, the scripts run on the host, as koAgentFsScriptCommand runs them.
     assertEquals(MachineShell.start("podman", Os.Linux).run("echo here").text, "here")
 
-  test("a machine shell started ahead gives way to the cold run once it has ended or been closed"):
-    assume(!isWindows, "the machine side runs under /bin/sh here")
+  test("a podman machine shell started ahead gives way to the cold run once it has ended or been closed"):
+    assume(!isWindows, "the podman machine side runs under /bin/sh here")
     def coldShell(early: Vector[String]) =
       MachineShell(Some(early), script => HostCommands.Run(0, s"cold $script".getBytes, ""))
     val before = ProcessHandle.current().children().toList
@@ -549,7 +549,7 @@ class KoAgentFsTest extends munit.FunSuite:
     assertEquals(closed.run("b").text, "cold b")
     val unstartable = coldShell(Vector("/nonexistent/podman"))
     assertEquals(unstartable.run("c").text, "cold c")
-    // An ssh that passes no input, as under `StdinNull yes`: the machine side refuses before running anything.
+    // An ssh that passes no input, as under `StdinNull yes`: the podman machine side refuses before running anything.
     val inputless = coldShell(Vector("/bin/sh", "-c", s"exec </dev/null; $EarlyShellCommand"))
     assertEquals(inputless.run("d").text, "cold d")
     // A script that prints the refusal's own line and exits 2 ran, and runs once, also after ssh's own output
@@ -563,8 +563,8 @@ class KoAgentFsTest extends munit.FunSuite:
       assertEquals((ran.exit, ran.text, Files.readString(state)), (2, "from sshown", "ran\n"))
     finally Files.deleteIfExists(state)
 
-  test("the early shell's machine side runs nothing that arrived incomplete, and has no double quote"):
-    assume(!isWindows, "the machine side runs under /bin/sh here")
+  test("the early shell's podman machine side runs nothing that arrived incomplete, and has no double quote"):
+    assume(!isWindows, "the podman machine side runs under /bin/sh here")
     assert(!EarlyShellCommand.contains('"'), EarlyShellCommand)
     val encoded = java.util.Base64.getEncoder.encodeToString("echo ran\necho rest\n".getBytes("UTF-8"))
     Vector("", "12", s"${encoded.length}", s"${encoded.length}\n${encoded.take(12)}", s"999\n$encoded").foreach:
@@ -809,7 +809,7 @@ class KoAgentFsTest extends munit.FunSuite:
         "note: the FUSE backend's unmount script failed after the actions above",
       ),
     )
-    val skipped = Vector("note: FUSE backend unmount skipped (no machine running, or the unmount script failed)")
+    val skipped = Vector("note: FUSE backend unmount skipped: the unmount script reported no action")
     assertEquals(unmountReport(label, ran(255, "")), skipped)
     assertEquals(unmountReport(label, None), skipped)
 

@@ -26,7 +26,7 @@ object ImageBuilds:
   /** Both build actions run this after AgentSandboxLauncher.requirePodman. --update rebuilds the leaves through the
     * same `podman build` without a memory limit, so it shares --build's memory check. */
   def confirmMemoryForBuilds(os: Os): Unit =
-    buildMemoryWarning(probedMachineAvailable(os, podman)).foreach: message =>
+    buildMemoryWarning(os, probedMachineAvailable(os, podman)).foreach: message =>
       warn(message)
       terminalReader.foreach: reader =>
         reader.prompt("Continue anyway? [y/N] ")
@@ -167,12 +167,12 @@ object ImageBuilds:
     )
 
   /**
-   * Refuses the build where the machine cannot build the BPF backend, saying why. A probe that does not answer fails
-   * the build, which needs the machine anyway.
+   * Refuses the build where the podman machine cannot build the BPF backend, saying why. A probe that does not answer
+   * fails the build, which needs the machine anyway.
    */
   private def requireBpfBuildPossible(os: Os): Unit =
     val probed = run(koAgentFsScriptCommand(podman, os, KoAgentBpf.checksScript("/"))*)
-    if !probed.ok then fail(stepFailure("the machine did not answer the BPF backend's checks", probed.err))
+    if !probed.ok then fail(stepFailure("the podman machine did not answer the BPF backend's checks", probed.err))
     val failures = KoAgentBpf.buildFailures(KoAgentBpf.parseFacts(probed.text), os)
     if failures.nonEmpty then fail(KoAgentBpf.buildRefusal(failures))
 
@@ -185,7 +185,7 @@ object ImageBuilds:
     Vector(podman, "machine", "os", "upgrade", "--dry-run", "--format", "json")
 
   /**
-   * The note for the dry run's answer, or None when the machine's OS is current.
+   * The note for the dry run's answer, or None when the podman machine's OS is current.
    * - A machine whose podman differs from the host's in major.minor has an update that `inband_update_available`
    *   leaves false: the upgrade switches the OS to the host's version (podman's pkg/machine/os/ostree.go, `Upgrade`).
    *   The dry run fails on a machine newer than the host.
@@ -571,7 +571,7 @@ object ImageBuilds:
    *   through SelfTestShare, once the suites passed, since the share rows mount the FUSE backend. Each part owns
    *   its scratch directory and cleanup, and the action fails when any part fails.
    * - Without `noBpf` (KoAgentBpf.NoBpfOption), the action first checks the installed BPF backend, so a
-   *   machine without one fails before the image builds rather than after the suites.
+   *   host without one fails before the image builds rather than after the suites.
    * - The sandbox image is a precondition rather than an artifact to build here: verifying is not the
    *   command that decides which agent image a user runs.
    * - Unlike the builds, the action echoes none of the containers it runs, since each part reports its rows. What
@@ -580,7 +580,7 @@ object ImageBuilds:
    *
    * An unprivileged uid mounting through the setuid `fusermount3` is the route a session takes, and
    * the image runs as its `nonroot` user for exactly that reason.
-   * - A machine where that route cannot work is retried once as root, so the run reports which of the
+   * - A host where that route cannot work is retried once as root, so the run reports which of the
    *   two served rather than guessing.
    * - The FUSE backend reports what failed in the setup, and this launcher passes the report on unchanged.
    *   Only a setup failure reaches the retry, because a failed check exits with its own status.
@@ -639,7 +639,7 @@ object ImageBuilds:
       )
       writeImageCleanupJournal(journal, remaining)
 
-    System.err.println(s"machine: ${os.toString.toLowerCase(java.util.Locale.ROOT)}, ${podmanVersion()}")
+    System.err.println(s"host: ${os.toString.toLowerCase(java.util.Locale.ROOT)}, ${podmanVersion()}")
     // After the container suites come the BPF backend's corpus and the share rows, which those suites cannot reach
     // (BpfSelfTest, SelfTestShare).
     def finish(suiteExit: Int): Nothing =
@@ -654,8 +654,8 @@ object ImageBuilds:
     System.err.println(
       "note: the FUSE backend's self-test failed in its setup rather than at a check; retrying as\n" +
         "  root. Its own message above is the report of what failed, and this launcher does not\n" +
-        "  narrow it further. If root serves, this machine never exercises the setuid fusermount3\n" +
-        "  route a session takes, which is worth recording with its machine\n" +
+        "  narrow it further. If root serves, this host never exercises the setuid fusermount3\n" +
+        "  route a session takes, which is worth recording with the host\n" +
         s"  (${RepositoryDocument.at("ko-agent-fs/fuse/doc/verification-log.md")}).",
     )
     val privileged = selfTestRunCommand(podman, asRoot = true)

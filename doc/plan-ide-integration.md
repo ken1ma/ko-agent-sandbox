@@ -26,7 +26,7 @@ VS Code and AHP:
 
 - The spec release is 0.9.0 of 2026-08-28. Breaking changes may land in minor versions until 1.0.0.
 - The user guide describes three ways for VS Code to reach a remote Agent Host:
-  - through SSH, where VS Code installs its own CLI on the remote machine;
+  - through SSH, where VS Code installs its own CLI on the remote host;
   - through a dev tunnel;
   - inside the workspace's Dev Container.
 - The source has a fourth way, the Agents window's command "Add Remote Agent Host..."

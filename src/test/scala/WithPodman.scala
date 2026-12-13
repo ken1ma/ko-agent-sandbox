@@ -23,14 +23,14 @@ object WithPodman extends munit.Assertions:
 
   val jar: Path = Paths.get("dist/ko-agent-sandbox.jar").toAbsolutePath
 
-  /** Whether this is a `testWithPodman` run, never detected from the machine: these suites launch
+  /** Whether this is a `testWithPodman` run, never detected from the host: these suites launch
     * containers, and an ordinary `sbt test` must never start a session. That command sets the
     * property for its run alone (build.sbt gives the reason for a command rather than an environment
     * variable). */
   def underTestWithPodman: Boolean = sys.props.contains("ko-agent-sandbox.testWithPodman")
 
   /** Skips outside a `testWithPodman` run. Inside such a run, a missing jar means a broken run, not a
-    * machine without a jar, so the check fails rather than let the run pass with every session suite
+    * host without a jar, so the check fails rather than let the run pass with every session suite
     * skipped. */
   def requireTestWithPodman(): Unit =
     assume(underTestWithPodman, "run `sbt testWithPodman` to run the container-launching suites")
@@ -116,7 +116,7 @@ object WithPodman extends munit.Assertions:
           case _ => None
 
   /** Reads, changes and replaces the registry whole under a lock across processes. Two runs on one
-    * machine must not lose each other's entries, and an interrupted write must not truncate the
+    * host must not lose each other's entries, and an interrupted write must not truncate the
     * evidence. */
   private def updateRegistry(change: Vector[Scratch] => Vector[Scratch]): Unit =
     withFileLock(ScratchRegistryLock):

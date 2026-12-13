@@ -13,9 +13,9 @@ WORKDIR /build/app
 
 RUN set -euxo pipefail; \
     sbt -batch dist; \
-    # -J-Xmx caps the builder's heap. In a container, the default heap is 85% of the machine's *total* memory. \
-    # Running sandbox sessions hold part of that memory, so the default exceeds the free memory, and every \
-    # session pays for the excess. \
+    # -J-Xmx caps the builder's heap. In a container, the default heap is 85% of the *total* memory of the podman \
+    # machine or Linux host. Running sandbox sessions hold part of that memory, so the default exceeds the free \
+    # memory, and every session pays for the excess. \
     # The cap sits just above the measured heap peak of 1.39 GiB on aarch64. x64 compiles different code and \
     # trips first if the peak grows. \
     #   - The context ships bundled in the launcher jar, so users compile only sources a developer already \

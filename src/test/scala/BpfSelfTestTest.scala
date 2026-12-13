@@ -159,7 +159,7 @@ class BpfSelfTestTest extends munit.FunSuite:
       "hard link tree-ptr/GIT~1: java.nio.file.AccessDeniedException: C:\\s\\tree-ptr\\GIT~1; NTFS's name stands in",
     )
 
-  test("a machine without a usable backend is told what it lacks and how to leave the corpus out"):
+  test("a podman machine without a usable backend is told what it lacks and how to leave the corpus out"):
     val message = missingBackend(Vector("the BPF backend is not installed from this launcher's build; run --build"))
     assert(message.startsWith("error: ") && message.contains("  - the BPF backend is not installed"), message)
     assert(message.contains(s"--self-test ${KoAgentBpf.NoBpfOption}"), message)

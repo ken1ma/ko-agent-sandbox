@@ -292,7 +292,7 @@ else
     rm -rf "$workspace/immovable" "$workspace/other"
 fi
 
-printf '\n=== machine ===\n'
+printf '\n=== host ===\n'
 printf '%-20s %s\n' "macOS" "$(sw_vers -productVersion)"
 printf '%-20s %s\n' "arch" "$(uname -m)"
 printf '%-20s %s\n' "scratch volume" "$(df -h /tmp | tail -1 | awk '{print $1}')"

@@ -51,7 +51,7 @@ class RunTopologyTest extends munit.FunSuite:
     * argv[0] is `ko-agent-sandbox-reaper`, and the next argument is the sandbox container, which is unique to the run.
     *
     * `-KILL` is required, not defensive. The reaper starts with `trap '' INT HUP TERM`, so the reaper outlives every
-    * catchable signal on purpose. SIGKILL is also the faithful simulation: a reaper is lost when its machine dies under
+    * catchable signal on purpose. SIGKILL is also the faithful simulation: a reaper is lost when its host dies under
     * it, never because something asks it to stop. */
   private def killReaper(session: Session): Unit =
     val pattern = s"ko-agent-sandbox-reaper ${session.container}"

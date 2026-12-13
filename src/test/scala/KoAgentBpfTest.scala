@@ -18,7 +18,7 @@ class KoAgentBpfTest extends munit.FunSuite:
     assertEquals(hooks(unixSocket = true), Hooks :+ "file_receive")
     assert(!Hooks.contains("file_receive"))
 
-  test("the build runs from the bundle's ko-agent-fs/ against the machine's kernel, the cache stage first"):
+  test("the build runs from the bundle's ko-agent-fs/ against the podman machine's kernel, the cache stage first"):
     val commands = buildCommands("podman", "7.2.5-200.fc44.aarch64", "abc")
     assertEquals(commands.size, 2)
     assert(commands.head.contains("--target") && commands.head.contains("build"))
@@ -36,7 +36,7 @@ class KoAgentBpfTest extends munit.FunSuite:
       "podman create --replace", "podman cp ko-agent-bpf-extract:/out/.", "podman rm", "expected abc",
       "readback\" tags policy.bpf.o", "preload /sys/fs/bpf/ko-agent-bpf/preloaded", "mount -t bpf",
     ).foreach(step => assert(script.contains(step), s"missing '$step':\n$script"))
-    // The script gets root only through the machine's sudo, for the controller and the read-back.
+    // The script gets root only through the podman machine's sudo, for the controller and the read-back.
     assert(script.linesIterator.filter(_.contains("sudo")).forall(line => line.contains("sudo -n")), script)
     val installed =
       "tags object=policy.bpf.o programs=9 kernel=x out=y ms=500.1\npreloaded pindir=p programs=9 load_ms=410"
@@ -98,7 +98,7 @@ class KoAgentBpfTest extends munit.FunSuite:
         dir.resolve(name).toFile.setExecutable(true)
       stub("sudo", "[ \"$1\" = -n ] && shift\nexec \"$@\"")
       stub("systemctl", s"echo \"$$*\" >> $log")
-      // macOS, where the host's suite runs, has shasum where the machine has sha256sum.
+      // macOS, where the host's suite runs, has shasum where the podman machine has sha256sum.
       if HostCommands.findOnPath("sha256sum", Os.Linux).isEmpty then stub("sha256sum", "exec shasum -a 256")
       val unit = dir.resolve("ko-agent-bpf-spare.service")
       def answer(): String =
@@ -122,14 +122,14 @@ class KoAgentBpfTest extends munit.FunSuite:
       )
     finally FileHelper.deleteRecursively(dir)
 
-  test("a build refuses a machine without the backend's kernel prerequisites unless --no-bpf, and builds it otherwise"):
+  test("a build refuses a podman machine without the kernel prerequisites unless --no-bpf, and builds it otherwise"):
     val capable = parseFacts("sudo=1\nlsm=lockdown,capability,bpf\ncgroup2=cgroup2fs\nmounted=1\nbtf=1")
     // The build does not require what a launch needs beyond the kernel, the install included.
     assertEquals(buildFailures(capable, Os.Mac), Vector.empty)
     val noLsm = parseFacts("sudo=1\nlsm=lockdown,capability\ncgroup2=cgroup2fs\nmounted=1\nbtf=1")
     val wsl = Facts(noLsm.values + ("kernel" -> "6.6.87.2-microsoft-standard-WSL2"))
     assert(buildFailures(wsl, Os.Windows).exists(_.contains("wsl --update")), buildFailures(wsl, Os.Windows))
-    // The Hyper-V provider runs the machine OS's kernel, which WSL's update does not replace.
+    // The Hyper-V provider runs the podman machine OS's kernel, which WSL's update does not replace.
     val hyperV = Facts(noLsm.values + ("kernel" -> "6.17.1-300.fc43.x86_64"))
     assert(buildFailures(hyperV, Os.Windows).forall(!_.contains("wsl --update")), buildFailures(hyperV, Os.Windows))
     assert(buildFailures(hyperV, Os.Windows).exists(_.contains(MachineOsUpgrade)), buildFailures(hyperV, Os.Windows))
@@ -162,7 +162,7 @@ class KoAgentBpfTest extends munit.FunSuite:
     assert(failed.contains("a live session starts only with --workspace=fuse, and a read-only session"), failed)
     assert(failed.endsWith(s"run --build $NoBpfOption."), failed)
     assert(noBpfNote(Os.Mac).endsWith("a session with --workspace=fuse starts without it."), noBpfNote(Os.Mac))
-    // On Windows, every live FUSE alternative carries the caution about WSL machines under systemd.
+    // On Windows, every live FUSE alternative carries the caution about WSL podman machines under systemd.
     assert(noBpfNote(Os.Windows).contains("prints systemd, a live FUSE session works in an empty directory"))
 
   test("the probe reads every requirement, and each failure names what to do"):
@@ -250,8 +250,8 @@ class KoAgentBpfTest extends munit.FunSuite:
     )
 
   /**
-   * The launch script under cgroupfs, run against stubs of the machine's programs. `run` takes the workspace setting,
-   * the rule text and the names of the stubs' failure switches, and answers the exit status and the output.
+   * The launch script under cgroupfs, run against stubs of the podman machine's programs. `run` takes the workspace
+   * setting, the rule text and the names of the stubs' failure switches, and answers the exit status and the output.
    * - The fixture stub appends a line to `proofRuns` for each proof it runs.
    * - `bootId` stands for the machine's BootIdFile, and `tags` for the installed tags.
    */
@@ -523,7 +523,7 @@ class KoAgentBpfTest extends munit.FunSuite:
     )
     assertEquals(
       machineStepsLogLine(launched),
-      "the launch script's steps in the machine: checks 100ms, records 200ms, fixture 60000ms, cgroup 100ms, " +
+      "the launch script's steps in the podman machine: checks 100ms, records 200ms, fixture 60000ms, cgroup 100ms, " +
         "attach 10ms, verify 15ms, proof 45ms, placement 10ms",
     )
     assertEquals(stepReached(output), "done")
@@ -546,7 +546,7 @@ class KoAgentBpfTest extends munit.FunSuite:
       launchFailure(live, Os.Mac, attach, ""),
       """error: the BPF backend's launch failed at its attach step; nothing is bound writable
         |refused reason=mount-under-bind-source bind_source=/Users/me/My App mounts=1 first=/Users/me/My App/vendor
-        |The machine shows a mount inside the workspace, at the path that first= names above, which the BPF """
+        |The podman machine shows a mount inside the workspace, at the path that first= names above, which the BPF """
         .stripMargin + "backend does not judge. Find it with `findmnt` in a shell that `podman machine ssh` opens, " +
         "unmount it where it was made, in the machine or on the host, then launch again.\n" + fuse,
     )
@@ -609,7 +609,7 @@ class KoAgentBpfTest extends munit.FunSuite:
     val unrun = HostCommands.versionUnrun("ko-agent-fs")
     val notRun = launchFailure(live, Os.Mac, "step=checks at_ms=1\n", s"sh: ko-agent-fs: not found\n$unrun\n")
     assert(notRun.endsWith(s"sh: ko-agent-fs: not found\n$unrun"), notRun)
-    // On Windows, the FUSE option carries the caution about a WSL machine under systemd.
+    // On Windows, the FUSE option carries the caution about a WSL podman machine under systemd.
     val onWindows = launchFailure(settings("live,bpf"), Os.Windows, proof, "the proof fixture found a mismatch\n")
     assert(onWindows.endsWith("there, fix what keeps the BPF backend from the session."), onWindows)
     assert(onWindows.contains("`podman machine ssh cat /proc/1/comm` prints systemd"), onWindows)
@@ -644,7 +644,7 @@ class KoAgentBpfTest extends munit.FunSuite:
     assert(placementVerdict(directory, "status=initialized pid=0 cgroup= waited_ms=0").isLeft)
     assertEquals(
       placementVerdict(directory, "status=timeout waited_ms=60000"),
-      Left(s"the machine's watcher did not see the container initialized in $PlacementPolls inspections"),
+      Left(s"the podman machine's watcher did not see the container initialized in $PlacementPolls inspections"),
     )
     assert(placementVerdict(directory, "").isLeft)
     // The launcher's own init decides first: a failed init ends the launch whatever a report says,
@@ -766,13 +766,13 @@ class KoAgentBpfTest extends munit.FunSuite:
       refusalBeside(Os.Mac, settings("live,fuse"), "none", "vol-other", elsewhere, Vector(fuseLive), renamed),
       None,
     )
-    // A recorded path the machine could not inspect shows no rename, so the refusal gives stat's error.
+    // A recorded path the podman machine could not inspect shows no rename, so the refusal gives stat's error.
     val denied = "stat: cannot statx '/Users/me/app': Permission denied"
     val unread: String => Option[String] = path =>
       if path == "/Users/me/app" then Some("unread:" + java.util.Base64.getEncoder.encodeToString(denied.getBytes))
       else reread(path)
     val blocked = refusalBeside(Os.Mac, settings("live,bpf"), "none", "vol-other", elsewhere, Vector(fuseLive), unread)
-    assert(blocked.exists(_.startsWith("error: the machine could not inspect /Users/me/app, which ")), blocked)
+    assert(blocked.exists(_.startsWith("error: the podman machine could not inspect /Users/me/app, which ")), blocked)
     assert(blocked.exists(reason => reason.contains(s"\n$denied\n") && !reason.contains("no longer names")), blocked)
     assertEquals(
       refusalBeside(Os.Mac, settings("live,fuse"), "none", "vol-other", elsewhere, Vector(fuseLive), unread),
@@ -875,7 +875,7 @@ class KoAgentBpfTest extends munit.FunSuite:
     // A preparer's staging directory is unpinned once that process is gone.
     assert(
       script.linesIterator.filter(_.contains(PreloadedPinDir)).forall(line => line.contains("sudo -n")),
-      s"a test of the pin root as the machine user:\n$script",
+      s"a test of the pin root as the podman machine user:\n$script",
     )
     assert(script.contains(s"for d in $PreloadedPinDir-*") && script.contains("kill -0"), script)
     if !scala.util.Properties.isWin then
@@ -992,7 +992,7 @@ class KoAgentBpfTest extends munit.FunSuite:
       Map("/Users/me/My Project" -> "36:1"),
     )
 
-  test("the proof fixture, the placement report and the launch lock lie under the state root the machine shares"):
+  test("the proof fixture, placement report and launch lock lie under the state root the podman machine shares"):
     val root = Files.createTempDirectory("ko-agent-bpf-test")
     assertEquals(fixtureDir(root, "app-0123456789ab"), root.resolve("bpf").resolve("proof").resolve("app-0123456789ab"))
     assertEquals(fixtureRoot(root, "app-0123456789ab"), fixtureDir(root, "app-0123456789ab").resolve("tree"))

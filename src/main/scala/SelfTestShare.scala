@@ -5,7 +5,7 @@
 // -> share -> ko-agent-fs -> container. The launcher performs the host-side steps.
 //
 // The rows meet the standard of ko-agent-fs/fuse/doc/TODO.md, "Deferred — `--self-test`'s remaining share rows":
-// - the launcher drives the rows, and the run records the machine;
+// - the launcher drives the rows, and the run records the kernel and the share;
 // - the scratch is gone on success and kept on failure;
 // - a killed run leaves nothing that the reset sweep does not match:
 //   - the mount lies under the same mounts/ root that the unmount-all sweep clears;
@@ -144,7 +144,7 @@ object SelfTestShare:
     else if line.startsWith(Abort) then ProbeEvent.Aborted(line.stripPrefix(Abort))
     else ProbeEvent.Noise(line)
 
-  /** The machine's own view, for the machine record: its kernel, and what filesystem serves the backing
+  /** The podman machine's own view, for the run's record: its kernel, and what filesystem serves the backing
     * path there. virtiofs is the answer that says the real share is in the path. The script uses findmnt
     * because virtiofs registers under FUSE's own statfs magic: `stat -f` answers "fuse" for virtiofs,
     * indistinguishable from the FUSE backend's mounts. */
@@ -177,7 +177,7 @@ object SelfTestShare:
     try
       Files.write(scratch.resolve(SeedName), OldBytes.getBytes(UTF_8))
 
-      // The run records the machine before any row, because a run with no machine recorded is not evidence.
+      // The run records where it ran before any row, because a run without that record is not evidence.
       val lowerType =
         try Files.getFileStore(scratch).`type`()
         catch case _: java.io.IOException => "unknown"
@@ -191,7 +191,8 @@ object SelfTestShare:
           val provider = run(podman, "machine", "info", "--format", "{{.Host.VMType}}")
           run(koAgentFsScriptCommand(podman, os, machineViewScript(backing))*).text.trim +
             s", provider ${if provider.ok then provider.text.trim else "unknown"}"
-      System.err.println(s"share: lower $lowerType case-$lowerCase; machine: $machineView")
+      val viewOf = if os == Os.Linux then "host" else "podman machine"
+      System.err.println(s"share: lower $lowerType case-$lowerCase; $viewOf: $machineView")
 
       val mountpoint = ensureKoAgentFsMounted(podman, os, mountId, backing, container)
       try
@@ -218,7 +219,7 @@ object SelfTestShare:
                 if fuse then "" else "mkdir .git succeeded")
             case ProbeEvent.ReadySeen =>
               writeAt = System.nanoTime()
-              // A refused write is retried within a bound. On Windows, the machine's 9p server opens the
+              // A refused write is retried within a bound. On Windows, the podman machine's 9p server opens the
               // seed under Windows sharing rules, which refuse some writers while the server holds the seed
               // (ko-agent-fs/fuse/doc/verification-log.md, "Measured: coherency on Windows — fresh when
               // unheld; a hold refuses some writers (Server 24H2)"). A refusal that outlasts the bound

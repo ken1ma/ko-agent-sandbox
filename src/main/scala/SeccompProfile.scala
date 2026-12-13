@@ -212,7 +212,7 @@ object SeccompProfile:
   // ---------------------------------------------------------------------------
 
   /** Where the derived profile lives under the launcher's state root. A launch names the profile to the
-    * server by this path, which podman's Windows client spells as the machine sees it, as the client
+    * server by this path, which podman's Windows client spells as the podman machine sees it, as the client
     * does a volume's source (`specgenutil`, `ConvertWinMountPath`). The profile is not per workspace,
     * because it depends on the podman host alone. */
   def profileFile(stateRoot: Path): Path = stateRoot.resolve("seccomp").resolve("nesting-none.json")

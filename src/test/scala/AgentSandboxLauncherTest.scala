@@ -65,10 +65,10 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     assert(plugin.startsWith("error: --claude-plugin-dir: no plugin can"), plugin)
     assert(overlay.startsWith("error: --cache-overlay: no cache can"), overlay)
     assert(overlay.endsWith("make that directory readable, then launch again"), overlay)
-  test("requirePodman settles the reads started beside podman info, and starts them again once the machine runs"):
+  test("requirePodman settles the reads started beside podman info and starts them again once the podman machine runs"):
     // A probe JVM (RequirePodmanProbe), because podman resolves once per JVM from PATH and prints its `using:` line
-    // once. The fake's `info` fails until `machine start` has run, as a stopped machine's does; PATH holds only the
-    // fake, so the script uses shell builtins alone.
+    // once. The fake's `info` fails until `podman machine start` has run, as a stopped machine's does; PATH holds only
+    // the fake, so the script uses shell builtins alone.
     assume(!scala.util.Properties.isWin, "the fake podman is a /bin/sh script")
     val dir = Files.createTempDirectory("require-podman").toRealPath()
     val podman = dir.resolve("podman")
@@ -248,14 +248,14 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
         val refused = replacedVariablesRefusal(Map(variable -> "x").get, inSession = true)
         assert(refused.exists(_.contains(variable)), s"$variable: $refused")
 
-  test("the sandbox gets a memory limit below the machine's total, and never swaps"):
+  test("the sandbox gets a memory limit below the total memory, and never swaps"):
     assertEquals(memoryLimit(8L << 30, None), 7L << 30)
     assertEquals(memoryLimit(2L << 30, None), MinimumMemoryLimit)
     assertEquals(memoryLimit(1L << 30, None), MinimumMemoryLimit)
     assertEquals(memoryLimit(16L << 30, Some(10L << 30)), 10L << 30)
     assertEquals(memoryLimit(16L << 30, Some(2L << 30)), 2L << 30)
     assertEquals(memoryLimit(16L << 30, Some(20L << 30)), 15L << 30)
-    // Nothing available, less than the agent needs, and a machine smaller than the minimum.
+    // Nothing available, less than the agent needs, and a total smaller than the minimum.
     assertEquals(memoryLimit(16L << 30, Some(0L)), MinimumMemoryLimit)
     assertEquals(memoryLimit(16L << 30, Some(200L << 20)), MinimumMemoryLimit)
     assertEquals(memoryLimit(512L << 20, None), 512L << 20)
@@ -347,17 +347,17 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     val unknown = rootfulRefusal(Os.Linux, HostCommands.Run(0, "<no value>".getBytes, ""))
     assert(unknown.exists(_.contains("did not say")), unknown)
 
-  test("a podman info that fails after a machine start is reported as such, not as rootful podman"):
+  test("a podman info that fails after a podman machine start is reported as such, not as rootful podman"):
     val refused = machineStartedRefusal("Error: unable to connect to Podman socket")
     assert(refused.startsWith("error: podman is not usable: `podman info` failed after `podman machine start`"))
     assert(refused.contains("unable to connect") && !refused.contains("rootful"), refused)
 
   test("a failed machine start advises `podman machine init` only for an absent machine"):
-    // The start error of a missing machine is podman's ErrVMDoesNotExist.
+    // The start error of a missing podman machine is podman's ErrVMDoesNotExist.
     val absent = machineStartRefusal("Cannot connect to Podman", "Error: podman-machine-default: VM does not exist")
     assert(absent.startsWith("error: podman machine could not be started: the default machine does not exist"), absent)
     assert(absent.endsWith("Create it:\n  podman machine init"), absent)
-    // A machine that runs but does not answer keeps `podman info`'s error as the cause, and gets no init.
+    // A podman machine that runs but does not answer keeps `podman info`'s error as the cause, and gets no init.
     val running = machineStartRefusal(
       "Cannot connect to Podman. unable to connect to Podman socket",
       "Error: unable to start \"podman-machine-default\": already running",
@@ -370,7 +370,7 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     assert(silent.contains("the step printed no error\nRun the same command again, and report"), silent)
     assert(!silent.contains("podman info:"), silent)
 
-  test("a launch on Windows refuses a machine without the memory or pids controller, naming WSL's remedies on WSL"):
+  test("a Windows launch refuses a podman machine without the memory or pids controller, naming WSL's remedies on WSL"):
     def answer(controllers: String) = HostCommands.Run(0, s"$controllers\n".getBytes, "")
     // The lists that `podman info --format '{{.Host.CgroupControllers}}'` printed on WSL 3.0.3 without and with
     // isolateDistroCgroup=false.
@@ -398,11 +398,21 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     val unanswered = HostCommands.Run(125, "".getBytes, "template: bad")
     assertEquals(limitControllerRefusal(Os.Windows, wsl = true, unanswered), None)
 
-  test("build actions ask first only below what a default machine idles at, read from the machine's own meminfo"):
-    assertEquals(buildMemoryWarning(None), None)
-    assertEquals(buildMemoryWarning(Some(3L << 30)), None)
-    val warning = buildMemoryWarning(Some((3L << 30) - 1))
-    assert(warning.exists(_.contains("podman machine set --memory")), warning)
+  test("build actions ask first only below what a default podman machine idles at, read from that machine's meminfo"):
+    assertEquals(buildMemoryWarning(Os.Mac, None), None)
+    assertEquals(buildMemoryWarning(Os.Mac, Some(3L << 30)), None)
+    val warning = buildMemoryWarning(Os.Mac, Some((3L << 30) - 1))
+    assert(warning.exists(_.startsWith("the podman machine has 3.0G of memory available")), warning)
+    assert(warning.exists(_.contains("raise it with `podman machine set --memory`")), warning)
+    // podman refuses that command for a WSL podman machine, so Windows names WSL's own setting first.
+    val onWindows = buildMemoryWarning(Os.Windows, Some(1L << 30))
+    assert(onWindows.exists(_.contains("under WSL, `memory` in %UserProfile%\\.wslconfig")), onWindows)
+    assert(onWindows.exists(_.contains("which ends every WSL distribution and sandbox session")), onWindows)
+    assert(onWindows.exists(_.contains("under Hyper-V, `podman machine set --memory`")), onWindows)
+    // Native Linux has no podman machine: the memory is the host's, and nothing resizes it.
+    val onLinux = buildMemoryWarning(Os.Linux, Some(1L << 30))
+    assert(onLinux.exists(_.startsWith("the host has 1.0G of memory available")), onLinux)
+    assert(!onLinux.exists(_.contains("podman machine")), onLinux)
     // Each OS consults exactly its own route: /proc/meminfo belongs to this host only on native Linux,
     // and native Linux must not spawn the machine ssh subprocess.
     val meminfo = "MemAvailable:   2000000 kB\n"
@@ -422,7 +432,7 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     assertEquals(machineMemoryAvailable(Os.Windows, "", sshRefused), None)
     assertEquals(machineMemoryAvailable(Os.Mac, "", HostCommands.Run(0, "MemTotal: 1 kB\n".getBytes, "")), None)
 
-  test("every podman action says the machine's headroom, when the machine can say it"):
+  test("every podman action says the memory headroom, when podman reports it"):
     assertEquals(
       machineMemoryLine(Os.Mac, Some(8L << 30), Some(6L << 30), color = false),
       Some("podman machine memory: 75% (6.0G) available"),
@@ -2098,7 +2108,7 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       "ko-sandbox-install-podman does not check the nesting opt-in",
     )
 
-    // ko-agent-fs is compiled from source on the user's machine rather than shipped as a binary, so its
+    // ko-agent-fs is compiled from source on the user's host rather than shipped as a binary, so its
     // sources, not only its Containerfile, have to travel in the jar. The policy core matters most.
     Vector(
       "ko-agent-fs/policy/src/policy.rs", "ko-agent-fs/fuse/src/fs.rs",
@@ -3213,7 +3223,8 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
 
 object RequirePodmanProbe:
   /** Runs requirePodman as on macOS against the fake podman on PATH. Prints each start of the reads beside `podman
-    * info` with whether the machine ran then (the marker file in the argument), each discard, and the reads taken. */
+    * info` with whether the podman machine ran then (the marker file in the argument), each discard, and the reads
+    * taken. */
   def main(args: Array[String]): Unit =
     val machineStarted = Paths.get(args(0))
     val reads = BesideInfo.Restartable[String](

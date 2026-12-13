@@ -98,7 +98,7 @@ static void print_link(const char *hook, int link_fd)
 }
 
 // The pin directory with its `links` and `progs`, and the pin root above it. A fresh install and
-// every machine boot leave them absent, because bpffs keeps nothing across a boot.
+// every boot leave them absent, because bpffs keeps nothing across a boot.
 static void make_pin_dirs(const char *pindir)
 {
 	char path[PATH_MAX], parent[PATH_MAX];
@@ -149,8 +149,7 @@ static void fill_policy(const struct fill_maps *maps, const struct policy *polic
 }
 
 // Freezes the four record maps once they are filled. For the maps' lifetime, the kernel then
-// refuses every write to them from user space, including a stray write by a tool the machine's root
-// runs.
+// refuses every write to them from user space, including a stray write by a tool that root runs.
 // The programs only read these maps, so they run unchanged. The program writes the other maps.
 static void freeze_records(const struct fill_maps *maps)
 {
@@ -872,7 +871,7 @@ static int cmd_reconcile(int argc, char **argv)
 				continue;
 			}
 		}
-		// No pin root at all, as after a machine boot. The session has no pins, and only its
+		// No pin root at all, as after a boot. The session has no pins, and only its
 		// cgroup is judged below.
 		pinroot_fd = open_beneath(bpffs_fd, pinroot_rel, O_RDONLY | O_DIRECTORY);
 		if (pinroot_fd < 0 && errno != ENOENT)

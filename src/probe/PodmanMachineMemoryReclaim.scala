@@ -7,7 +7,7 @@
   "Memory" of doc/run-on-host-evidence.md records the answers. Run this probe after a podman, libkrun, WSL, macOS or
   Windows upgrade, and update that section.
 
-  Run the probe on the HOST, from the repository root, on a freshly started machine with no session on it.
+  Run the probe on the HOST, from the repository root, on a freshly started podman machine with no session on it.
 
   On macOS:
 
@@ -256,8 +256,8 @@ def windowsSamples(phase: String): Seq[Sample] =
   println("== What decides the answer")
   say("OS", s"${Properties.osName} ${System.getProperty("os.version")} ${System.getProperty("os.arch")}")
   say("podman", output("podman", "--version"))
-  say("machine provider", output("podman", "machine", "info", "--format", "{{.Host.VMType}}"))
-  say("machine memory (MiB)", output("podman", "machine", "inspect", "--format", "{{.Resources.Memory}}"))
+  say("podman machine provider", output("podman", "machine", "info", "--format", "{{.Host.VMType}}"))
+  say("podman machine memory (MiB)", output("podman", "machine", "inspect", "--format", "{{.Resources.Memory}}"))
   host match
     case Host.Mac =>
       val krunkit = output("which", "krunkit")
@@ -278,19 +278,23 @@ def windowsSamples(phase: String): Seq[Sample] =
         System.err.println("warning: another WSL distribution is running, and its memory shows in the same VM.")
   val uptime = output("podman", "machine", "ssh", "--", "cut", "-d.", "-f1", "/proc/uptime")
   uptime.toLongOption match
-    case None => fail(s"Cannot read the machine's uptime over podman machine ssh: $uptime")
+    case None => fail(s"Cannot read the podman machine's uptime over podman machine ssh: $uptime")
     case Some(seconds) =>
-      say("machine uptime (s)", seconds.toString)
+      say("podman machine uptime (s)", seconds.toString)
       if seconds > 600 then
-        fail("The machine has been up longer than ten minutes: restart it as the header shows, then run this probe.")
+        fail(
+          "The podman machine has been up longer than ten minutes: restart it as the header shows, then run this " +
+            "probe.",
+        )
   val containers = output("podman", "ps", "-q")
-  if containers.nonEmpty then fail(s"Containers are running on the machine; end those sessions first:\n$containers")
+  if containers.nonEmpty then
+    fail(s"Containers are running on the podman machine; end those sessions first:\n$containers")
   val macPids = if host == Host.Mac then macVmPids else Nil
   val firstSample = host match
     case Host.Mac => macSamples("check", macPids)
     case Host.Windows => windowsSamples("check")
   if firstSample.isEmpty then
-    fail("No VM process (krunkit on macOS, vmmemWSL or vmmem on Windows): start the machine and run again.")
+    fail("No VM process (krunkit on macOS, vmmemWSL or vmmem on Windows): start the podman machine and run again.")
   say("VM process(es)", firstSample.map(_.pid).mkString(" "))
   println()
 

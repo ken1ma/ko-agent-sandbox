@@ -254,7 +254,17 @@ device codes. README's "Sign-in" section describes the paste-back path.
     `claude.ai`;
   - a prompt reaches `api.anthropic.com`;
   - `/share` is refused;
-  - a second launch with `pi --continue` finds the session.
+  - a second launch with `pi --continue` finds the session;
+  - on a volume without a stored Anthropic credential, with `ANTHROPIC_AUTH_TOKEN` unset and
+    `ANTHROPIC_OAUTH_TOKEN` bound with `--egress-cred=ANTHROPIC_OAUTH_TOKEN@api.anthropic.com`:
+    whether the prompt's audit line carries `inject=ANTHROPIC_OAUTH_TOKEN`. The token starts with
+    `sk-ant-oat01-` and is long enough for a placeholder in its format
+    (`EgressCredentials.MinimumPlaceholderBits`).
+    - pi 1.3.0 sends that variable as `Authorization: Bearer` only when its value contains
+      `sk-ant-oat`, and in `x-api-key` otherwise (nolabs-ai/nono #1486). The binding substitutes
+      in `Authorization` alone.
+    - A line without `inject=` adds `sk-ant-oat01-` to `EgressCredentials.RecognizedPrefixes`
+      (`doc/TODO.md`, "Credential brokering"). The same check then shows the line with `inject=`.
 - With a `.pi/settings.json` in the workspace, no trust prompt appears, and the setting applies.
 - `pi -p "..."` runs under `--egress-preset=openai`, with `OPENAI_API_KEY` passed through
   `--env`.

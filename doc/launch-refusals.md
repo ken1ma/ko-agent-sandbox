@@ -21,10 +21,10 @@ a failure of the host or of a step has no reason beyond its message.
 - A message that offers the FUSE backend spells the whole `--workspace` option, the socket setting
   included: the option replaces the command line's `--workspace`, and a part it left out would come
   from the options file.
-  - On Windows, a message that offers a live FUSE session adds that on a WSL machine under
+  - On Windows, a message that offers a live FUSE session adds that on a WSL podman machine under
     systemd, such a session works in an empty directory instead of the workspace; there, take the
     message's other step
-    ([TODO.md](../ko-agent-fs/fuse/doc/TODO.md#ko-agent-fs-fuses-mount-unseen-by-containers-on-a-wsl-machine-under-systemd)).
+    ([TODO.md](../ko-agent-fs/fuse/doc/TODO.md#ko-agent-fs-fuses-mount-unseen-by-containers-on-a-wsl-podman-machine-under-systemd)).
   - On such a machine, `podman machine ssh uname -r` contains WSL, and
     `podman machine ssh cat /proc/1/comm` prints `systemd`.
 - The FUSE backend's mount refusals and the workspace policy's
@@ -298,20 +298,19 @@ a failure of the host or of a step has no reason beyond its message.
   the read's error: fix that error, as the message says.
 - The FUSE backend needs the line `user_allow_other` in `/etc/fuse.conf`, of the podman machine or
   of a Linux host
-  ([architecture.md](../ko-agent-fs/fuse/doc/architecture.md#user_allow_other-in-the-machines-etcfuseconf)).
+  ([architecture.md](../ko-agent-fs/fuse/doc/architecture.md#user_allow_other-in-the-podman-machines-etcfuseconf)).
   - `enabling user_allow_other failed:`, followed by the script's error: do what the error says,
     such as launching again to see a file that changed; where it names no step, run the script the
     launch printed via `podman machine ssh` yourself, then launch again.
-  - `the machine's /etc/fuse.conf still lacks the line user_allow_other after the script added it`:
-    add the line through `podman machine ssh`, then launch again.
+  - `the podman machine's /etc/fuse.conf still lacks the line user_allow_other after the script
+    added it`: add the line through `podman machine ssh`, then launch again.
   - `the FUSE backend mounts the workspace with allow_other, which fusermount3 refuses until
     /etc/fuse.conf has the line user_allow_other`, on Linux: add the line to `/etc/fuse.conf`.
   - `cannot read /etc/fuse.conf, where the FUSE backend needs the line user_allow_other`, followed
     by the read's error: make the file readable by your user, inside the podman machine through
     `podman machine ssh` where there is one, then launch again.
-- `cannot determine the FUSE backend daemon's home directory`: fix the error printed under it,
-  which comes from the machine; when no error is printed, launch again, and report it if it
-  recurs.
+- `cannot determine the FUSE backend daemon's home directory`: fix the error printed under it;
+  when no error is printed, launch again, and report it if it recurs.
 - A failed step of the FUSE backend: follow the remedy of a
   `<program>: refusing to serve "<path>"` refusal under it; for any other error, follow
   [troubleshooting.md](../ko-agent-fs/fuse/doc/troubleshooting.md#the-launch-refuses-to-start),
@@ -371,12 +370,12 @@ a failure of the host or of a step has no reason beyond its message.
 - `could not start the egress proxy container`: fix the error under it.
 - `podman did not answer about the egress proxy`: launch again once `podman ps` answers within
   seconds.
-- `the machine finds nothing at <path>, which this launch mounts`: the workspace or its gitdir
-  vanished on the host; restore it, then launch again.
-- `the machine could not inspect <path>, which this launch mounts` or
-  `the machine could not inspect <path>, which <session> mounts, so this launch cannot tell whether
-  that session shares this workspace's tree`, followed by `stat`'s error: fix what the error names,
-  then launch again.
+- `the podman machine finds nothing at <path>, which this launch mounts`: the workspace or its
+  gitdir vanished on the host; restore it, then launch again.
+- `the podman machine could not inspect <path>, which this launch mounts` or
+  `the podman machine could not inspect <path>, which <session> mounts, so this launch cannot tell
+  whether that session shares this workspace's tree`, followed by `stat`'s error: fix what the error
+  names, then launch again.
 - `--audio=mic found no recorder that records on this host:`,
   `--audio=mic's probe did not finish on this host:` or
   `the launcher received no result from --audio=mic's probe on this host:`: follow the steps the
@@ -394,11 +393,11 @@ a failure of the host or of a step has no reason beyond its message.
   report it if it names no cause you can fix
   ([troubleshooting.md](../ko-agent-fs/fuse/doc/troubleshooting.md#state-and-log-locations)).
 - A message about an answer the launcher did not expect, such as
-  `the machine answered no identity for <path>` or `the launch script printed no resolved file
-  rules`: launch again, and report it with the output if it recurs; it points at a launcher defect
-  or at binaries of another build.
-- Any other message that starts with `could not …` or says that podman or the machine did not
-  answer, naming a podman or machine step and followed by the step's own error: fix what that error
+  `the podman machine answered no identity for <path>` or `the launch script printed no resolved
+  file rules`: launch again, and report it with the output if it recurs; it points at a launcher
+  defect or at binaries of another build.
+- Any other message that starts with `could not …` or says that podman or the podman machine did
+  not answer, naming a step of either and followed by the step's own error: fix what that error
   reports and launch again.
   - `<step>; the step printed no error`: launch again, and report the message if it recurs.
 

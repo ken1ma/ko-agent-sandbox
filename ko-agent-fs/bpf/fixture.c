@@ -6,7 +6,7 @@
 // - makes the single syscalls that the lifecycle rows need;
 // - for the suites, writes a records file from a rule file, in place of the guard.
 //
-// It is static, so it runs both in the machine and in a container.
+// It is static, so it runs both in the podman machine and in a container.
 //
 //   fixture records RULES OUT [--guarded KIND=RELPATH]...
 //                                   write the records file (records.h) for RULES, a rule file in

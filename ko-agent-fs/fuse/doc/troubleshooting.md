@@ -69,7 +69,7 @@ Find the matching `DENY` line in `daemon.log`. It names the operation, the targe
     `pyvenv.cfg` and in shebangs. Copying does not make it usable on the host.
 
 If no DENY line matches, first check whether the log has reached its cap. If it has not, check the
-backing share's permissions and SELinux label from inside the machine.
+backing share's permissions and SELinux label from inside the podman machine.
 
 ## "Too many levels of symbolic links" (ELOOP) on a path that has none
 
@@ -92,7 +92,7 @@ is inside it. Read the logs on the host, then quit the session and launch again:
     podman machine ssh "journalctl -k | grep -iE 'oom|killed' | tail -5"
 
 - A panic appears in the daemon log. An OOM kill appears in the kernel journal.
-- After an OOM kill, follow "The whole machine degrades" below before you retry.
+- After an OOM kill, follow "The whole podman machine degrades" below before you retry.
 - A new launch starts a fresh daemon and keeps the previous log as `daemon.log.1`.
 
 ## The launch refuses to start
@@ -117,8 +117,8 @@ launcher fills in, and `…` marks left-out text.
   - `the FUSE backend's checks sent no complete copy of /etc/fuse.conf`
 - `not applied` or `not applied: no terminal to ask on, or --session-start=immediate`, after the
   `user_allow_other` diff — run the printed script via `podman machine ssh`, or launch again from a
-  terminal and answer `y`. A recreated machine asks again.
-  [architecture.md](architecture.md#user_allow_other-in-the-machines-etcfuseconf) says when the
+  terminal and answer `y`. A recreated podman machine asks again.
+  [architecture.md](architecture.md#user_allow_other-in-the-podman-machines-etcfuseconf) says when the
   launcher asks.
 - `the FUSE backend mounts the workspace with allow_other, which fusermount3 refuses until
   /etc/fuse.conf has the line user_allow_other`, on native Linux — run the `sudo` command that the
@@ -157,8 +157,8 @@ launcher fills in, and `…` marks left-out text.
 - `this workspace is mounted for sessions under other file rules: <sessions>` — the running mount's
   rules changed between the start prompt and the mount. Launch again.
 - `mountpoint <path> is not empty; refusing` — something created an entry in the mountpoint
-  directory while no FUSE backend was mounted. Inspect it in the machine before you delete it:
-  nothing legitimate writes there.
+  directory while no FUSE backend was mounted. Inspect it in the podman machine before you delete
+  it: nothing legitimate writes there.
 
 ## The workspace mount is empty inside the container
 
@@ -172,7 +172,7 @@ Compare your timings with `verification-log.md`, "The cost of a path walk":
 
 - The measured metadata operations took about 6–18 times as long through the FUSE backend as
   through a plain bind mount on macOS, and 5–30 times as long on Windows.
-- If your slowdown is much greater, check the machine as the next section describes.
+- If your slowdown is much greater, check the podman machine as the next section describes.
 
 `git status` is usually where it shows first:
 
@@ -273,14 +273,14 @@ backend implements writes two lines:
 - Requests the FUSE backend leaves unimplemented (`fs.rs`, "Mutation coverage") write no lines.
 - The trace has no cap: stop the daemon when the measurement is done.
 
-## The whole machine degrades (every podman command slow or erroring)
+## The whole podman machine degrades (every podman command slow or erroring)
 
-Check the machine's free memory, disk space and OOM reports:
+Check the podman machine's free memory, disk space and OOM reports:
 
     podman machine ssh "free -h; df -h /"
     podman machine ssh "journalctl -k | grep -iE 'oom|out of memory' | tail -5"
 
-An observed sbt cross-build used up the VM's memory, killed the podman service and left API calls
+An observed sbt cross-build used up the VM's memory, killed the podman server and left API calls
 returning `EOF`. So memory pressure can look like a podman API failure.
 
 If memory is short:
@@ -288,7 +288,11 @@ If memory is short:
 - Lower each session's `--memory` limit, or stop some sessions: their combined limits can exceed
   the VM's memory. [README.md](../../../README.md#reference) gives the default limit and the
   no-swap behavior.
-- To give the machine more memory, stop it and run `podman machine set --memory ...`.
+- To give the podman machine more memory on macOS, or under Hyper-V on Windows, stop it and run
+  `podman machine set --memory ...`. podman refuses that command for a WSL podman machine: set
+  `memory` under `[wsl2]` in `%UserProfile%\.wslconfig`, then run `wsl --shutdown`. That command
+  ends every running WSL distribution, and every sandbox session with them, so save your work
+  first.
 - Keep large builds under `~` in the container: `/tmp` uses RAM.
 - The launch warns of low memory or disk space. Fix that shortage before another build.
 

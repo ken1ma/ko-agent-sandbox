@@ -25,8 +25,8 @@ policy on the operations the kernel forwards. Three other mechanisms were consid
   - Rejected for the environment, not for what it can express. On macOS and Windows the
     containers run inside the default podman machine, and its Fedora-based images do not provide
     AppArmor.
-  - Using it would need a dedicated machine with an AppArmor-capable kernel and the policy loaded,
-    not the user's normal default machine.
+  - Using it would need a dedicated podman machine with an AppArmor-capable kernel and the policy
+    loaded, not the user's normal default machine.
 - **fanotify pre-content permission events** (Linux 6.14) — allow or deny access on the real mount,
   with no FUSE. A partial fit:
   - Its permission model decides *access to existing content*.
@@ -224,7 +224,7 @@ the measurements, and `TODO.md`, "Performance", the open rows. In place:
   cached Git and rule contexts keep a mutation's policy check free of a path scan.
 
 The layer beneath matters too. The backing tree is itself the host share: virtiofs on the macOS
-machine, 9p on the WSL one.
+podman machine, 9p on the WSL one.
 
 - TTL 0 makes *our* view read the backing again on every access. Coherency end to end also needs
   that backing to show host writes promptly: that is the share's own cache mode.
@@ -255,7 +255,8 @@ Widening *who may reach* the mount does not widen *what they may do*:
   backing metadata.
 - The Git policy and the file rules are enforced whoever asks.
 - Where the mount is bound limits the exposure. The launcher binds a workspace's mount into that
-  workspace's sessions only, so another workspace's session on the same machine has no path to it.
+  workspace's sessions only, so another workspace's session on the same podman machine or Linux host
+  has no path to it.
 
 A workspace has one daemon and one mount, shared by all its sessions:
 
@@ -279,7 +280,8 @@ The other two modes:
 `allow_other` from an unprivileged user also needs `user_allow_other` in `/etc/fuse.conf`, which
 stock images do not set. The launcher adds it only with the user's consent, never silently:
 `SECURITY.md`, "Silent changes to what you own", has the rule, and
-[a subsection below](#user_allow_other-in-the-machines-etcfuseconf) says when the launcher asks.
+[a subsection below](#user_allow_other-in-the-podman-machines-etcfuseconf) says when the launcher
+asks.
 
 
 ## Build and install
@@ -288,7 +290,8 @@ Elsewhere:
 
 - The trust rationale is the repository's `SECURITY.md` ("The FUSE backend, on the platforms where
   it is unverified"): what an auditor relies on, and how the identity check closes each link.
-- What a machine admin sees `--build` do, and how to undo it, is its `README.md` ("`--build`").
+- What a host's administrator sees `--build` do, and how to undo it, is its `README.md`
+  ("`--build`").
 
 This section is the build and installation steps:
 
@@ -354,7 +357,7 @@ The daemon needs no privileges to mount:
   container. Under rootless podman, a mount made *inside* a container does not propagate up to where
   the sandbox's bind could see it.
 
-### `user_allow_other` in the machine's `/etc/fuse.conf`
+### `user_allow_other` in the podman machine's `/etc/fuse.conf`
 
 The mount needs this line ("Who may reach the mount"). On macOS and Windows, the launcher adds it
 to the podman machine's file only after you answer `y` or `yes`, upper- or lowercase:

@@ -259,7 +259,7 @@ object LauncherState:
         if named then System.err.println(s"Run --reset $id from a directory the cache root is not inside.")
 
     // The workspace's FUSE backend daemon and mountpoint, where the backend has been used. The step is best effort by
-    // design, because with no machine running, nothing is mounted to tear down.
+    // design, because with no podman machine running, nothing is mounted to tear down.
     found |= unmountKoAgentFs(os, koAgentFsUnmountScript(id))
 
     // The record goes last, as in --reset-all, and only after every step succeeded. The record outlives these:

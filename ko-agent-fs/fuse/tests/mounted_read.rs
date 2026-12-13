@@ -311,7 +311,7 @@ fn appending_follows_fcntl_rather_than_how_the_handle_was_opened() {
 }
 
 /// What this can and cannot show:
-/// - Testing durability itself needs a machine that loses power. So this tests that both calls
+/// - Testing durability itself needs a host that loses power. So this tests that both calls
 ///   reach the daemon and succeed on the backing fd.
 /// - That failure mode is the one worth guarding against anyway. An `fh` the handle table does not
 ///   know is `EBADF`. An unimplemented op is `ENOSYS`, which the kernel turns into success and

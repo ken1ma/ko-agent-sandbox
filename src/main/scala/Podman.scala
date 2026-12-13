@@ -118,7 +118,7 @@ object Podman:
 
   /** The line grays the path's directory and, on Windows, the file's extension (lookedUp), which a reader consults only
     * when the launcher found an unexpected podman. The version and kernel stay plain, since a reader upgrades podman
-    * and the machine by them. */
+    * and the podman machine by them. */
   def podmanUsingLine(
     path: String,
     result: Option[Run],
@@ -170,7 +170,7 @@ object Podman:
    * quote and no newline.
    *
    *   - A Windows launcher cannot pass a double quote or a newline (LauncherImages.BundleLabelTemplate explains why).
-   *     KoAgentFs.koAgentFsScriptCommand crosses the machine's ssh the same way.
+   *     KoAgentFs.koAgentFsScriptCommand crosses the podman machine's ssh the same way.
    *   - The script crosses base64-encoded and is evaluated in the receiving shell itself, never piped to a second
    *     shell, so its stdin stays the caller's.
    *   - An empty IFS and `set -f` keep the unquoted expansion one word, newlines included. The script's own first line

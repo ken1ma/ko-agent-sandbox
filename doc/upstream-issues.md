@@ -278,8 +278,8 @@ guest, on a virtio-fs share of a macOS directory:
 mkfifo f && touch f
 ```
 
-**What happens:** a test that created FIFOs on the share and wrote through one hung the machine,
-four times out of four:
+**What happens:** a test that created FIFOs on the share and wrote through one hung the podman
+machine, four times out of four:
 
 - every process touching `/Users` blocked unkillably;
 - `podman kill` timed out waiting for the container's exit file;
@@ -324,7 +324,7 @@ Found when `CacheOverlayLifecycleTest` ran `--cache-overlay` on the macOS podman
 project refuses the option on macOS until the fix (`design.md`, "A cold Coursier cache, and the
 host's as an opt-in overlay").
 
-### A macOS machine cannot select its virtio-fs permission semantics
+### A macOS podman machine cannot select its virtio-fs permission semantics
 
 **Title:** podman machine (libkrun) shares host folders only with krunkit's default `simplified`
 permission semantics, so an `:O` overlay of a host folder shows every lower file as the container
@@ -363,8 +363,8 @@ same entries as 1000.
 one owner whoever asks:
 
 - krunkit's `permissionSemantics=complete`, available from krunkit 1.3.0; or
-- libkrun's `LinuxSimplifiedFixedOwner` with the machine user as the owner, once krunkit exposes
-  it. libkrun's commit `f816259419` adds it and measures a faster share than `simplified`: a
+- libkrun's `LinuxSimplifiedFixedOwner` with the podman machine's user as the owner, once krunkit
+  exposes it. libkrun's commit `f816259419` adds it and measures a faster share than `simplified`: a
   63,224-file tree walks in 3.1s instead of 17s, because attributes stay cacheable.
 
 **This project's guard until the fix:** `--cache-overlay` refuses on macOS

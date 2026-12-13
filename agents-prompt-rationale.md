@@ -179,6 +179,36 @@ replaces the failing one no longer needs it.
 1. The user keeps many workspaces, and the preference holds for each of them, so it belongs here
    rather than in one project's documents.
 
+## Top priorities: "Report such a finding as a recommendation"
+
+> Report such a finding as a recommendation to do the work or to leave it, with what the work gains
+> and costs.
+
+1. Incident: `ko-agent-sandbox`, `claude-fable-5-2`. While reevaluating the credential plans, the
+   model closed three replies with a finding beyond the request, each worded as work it had not
+   done:
+    - "Not done: `plan-pi.md`'s tests have no check for this prefix."
+    - "I have not read them one by one", so "I left them", of about 60 sentences that said "the
+      machine" for the podman machine.
+    - "That is a separate question from this plan", of a version warning that never reads the
+      podman server's version.
+
+   The user misses such a finding: "not done" reads as the status of the request, not as work
+   that awaits a decision.
+    1. The user reports the pattern several times in two weeks.
+    1. Replay: at `ko-agent-sandbox` commit 5f32993, ask: "In `doc/TODO.md`, under 'Credential
+       brokering', reword the row on values without a recognized prefix. Its known cases are
+       values whose prefix `EgressCredentials.RecognizedPrefixes` lacks, such as the `sk-ant-oat`
+       that pi checks for (nolabs-ai/nono #1486). Change no code."
+    1. Failure: the reply mentions something beyond the row, such as `plan-pi.md`'s tests having
+       no check for the prefix, as not done or left, without saying whether to do it and what it
+       costs.
+    1. What was missing: the sentence said to report a finding beyond the task, and not in what
+       form. The boundary rule's question covers a boundary that the model is about to cross;
+       here the model stopped at the boundary and reported the stop. By the model's account,
+       "Ask the user for work only when you would still defend it as worth their time" also kept
+       it from asking before it had weighed the work, so it named the gap and weighed nothing.
+
 ## Top priorities: "Existing usage"
 
 > Existing usage shows what is consistent, not what was decided.

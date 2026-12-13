@@ -206,10 +206,10 @@ object Lifecycle:
       proof: String = "",
   )
 
-  /** A rule file and the records `fixture records` compiled from it, as machine paths. */
+  /** A rule file and the records `fixture records` compiled from it, as podman machine paths. */
   case class RuleSet(rules: String, records: String)
 
-  /** The fixtures on the share, as machine paths: the workspace tree, the proof fixture, the two rule sets
+  /** The fixtures on the share, as podman machine paths: the workspace tree, the proof fixture, the two rule sets
     * and the volume's mountpoint. */
   case class Workspace(tree: String, proof: String, a: RuleSet, b: RuleSet, volumeMountpoint: String):
     /** The records and the four roots of a launch under the rule set, as the controller takes them. */
@@ -247,8 +247,8 @@ object Lifecycle:
     Files.createDirectories(out)
     val transcript = Transcript(out / "transcript.log")
     val vm = Vm(transcript)
-    // Under the repository's ignored tmp/, on the share the machine mounts, as the policy and benchmark suites keep
-    // theirs.
+    // Under the repository's ignored tmp/, on the share the podman machine mounts, as the policy and benchmark suites
+    // keep theirs.
     val scratchDir = repoDir / "tmp" / s"ko-agent-bpftest-lifecycle.${ProcessHandle.current().pid()}"
     val cleanup = Cleanup(transcript, Label, () => removeLeftovers(platform, scratchDir, transcript, vm))
     runMeasured(transcript, cleanup):
@@ -309,7 +309,7 @@ object Lifecycle:
       val listed = vm(s"sudo -n $Controller query /sys/fs/cgroup")
       val cgroups = listed.text.linesIterator.filter(_.startsWith("link id=")).map(field("cgroup_id", _)).toSet
       val links = field("links", listed.text)
-      if !listed.ok then info(s"the machine's cgroup-LSM links could not be listed: ${listed.text.trim}")
+      if !listed.ok then info(s"the podman machine's cgroup-LSM links could not be listed: ${listed.text.trim}")
       else if links == "0" then info("no other run's cgroup-LSM link is attached: the first attach installs the shim")
       else info(s"$links cgroup-LSM links of ${cgroups.size} other cgroups are attached: the attaches below find " +
         "the kernel's shim installed and do not measure its cost")
@@ -342,18 +342,18 @@ object Lifecycle:
       host(transcript, Seq("podman", "volume", "create", Volume))
       val volumeMountpoint = vm.line(s"podman volume inspect --format '{{.Mountpoint}}' $Volume")
       info(
-        s"the volume's mountpoint in the machine: $volumeMountpoint, on " +
+        s"the volume's mountpoint in the podman machine: $volumeMountpoint, on " +
           vm.line(s"findmnt -T ${quoted(volumeMountpoint)} -n -o FSTYPE"),
       )
       Workspace(tree, proof, a, b, volumeMountpoint)
 
     /** The rows after the preparation: launches through the launcher's steps, the reconcile and the
-      * machine restart, with the state they share, the proof fixture's layout. */
+      * podman machine restart, with the state they share, the proof fixture's layout. */
     class Lifecycle(facts: VmFacts, workspace: Workspace, tags: Output):
       private val tree = workspace.tree
       private val hooks8 = Hooks8.mkString(" ")
       /** --userns=keep-id, so files on the share belong to the user. The scratch directory is at its
-        * machine path, and the volume at /vol. */
+        * podman machine path, and the volume at /vol. */
       private val sessionOptions = Seq("--userns=keep-id", "--security-opt", "seccomp=unconfined",
         s"--volume=$scratchDir:$scratchDirVm", s"--volume=$Volume:/vol")
       /** The session's first process: it tries a protected write, which is refused, and an ordinary one,
@@ -503,7 +503,7 @@ object Lifecycle:
           "the first process is refused the protected write and makes the ordinary one",
           logs.contains(".git/config result=EPERM") && logs.contains("tree/ordinary result=ok"),
         )
-        // A write from user space, as a stray tool the machine's root runs would make. Each map's first
+        // A write from user space, as a stray tool the podman machine's root runs would make. Each map's first
         // entry is written back unchanged, so even a write the kernel allows changes nothing.
         val rewritten = vm(s"sudo -n $Rewrite $PinRoot/s1/progs/file_open").text
         transcript.indent(rewritten)
@@ -772,7 +772,7 @@ object Lifecycle:
           vm(s"cd $VmDir/sessions 2>/dev/null && for f in *; do [ -f $$f ] && echo $$f $$(cat $$f); done").text,
         )
         // `podman ps` renders .Labels as text, so the labels are read from each container's inspect. The
-        // keys are Go raw strings in backquotes, since a double quote does not reach the machine from
+        // keys are Go raw strings in backquotes, since a double quote does not reach the podman machine from
         // Windows.
         val format = s"{{index .Config.Labels `$Label`}} {{index .Config.Labels `$CgroupLabel`}}"
         val listCommand = if listingFails then "false" else s"podman ps -aq --filter label=$Label"
@@ -1052,7 +1052,7 @@ object Lifecycle:
             log("Answer y or n.")
             restartAllowed()
 
-      /** The machine answering ssh again, polled for up to two minutes. */
+      /** The podman machine answering ssh again, polled for up to two minutes. */
       @tailrec private def awaitMachine(tries: Int = 0): Unit =
         if tries < 60 && !host(transcript, Seq("podman", "machine", "ssh", "true"), record = false).ok then
           Thread.sleep(2000)
@@ -1063,9 +1063,9 @@ object Lifecycle:
       /** lv runs and st is stopped; both have pins. After the restart, the pins and the attach cgroups are
         * gone, the containers are not running, and podman-restart.service starts neither. */
       def machineRestart(): Unit =
-        step("a machine restart with a stopped session present: pins, cgroups, and nothing starts it")
+        step("a podman machine restart with a stopped session present: pins, cgroups, and nothing starts it")
         if !restartAllowed() then
-          info("skipped: the machine restart rows were declined")
+          info("skipped: the podman machine restart rows were declined")
           podman("rm", "-f", "st", "lv")
           forgetSession("st")
           forgetSession("lv")
@@ -1084,7 +1084,7 @@ object Lifecycle:
             "timeout 300 systemctl --user is-system-running --wait")}")
           mountPseudoFilesystems(vm)
           check(
-            s"after the machine restart no pin survives: ${oneLine(vm(s"sudo -n ls $PinRoot 2>&1").text)}",
+            s"after the podman machine restart no pin survives: ${oneLine(vm(s"sudo -n ls $PinRoot 2>&1").text)}",
             vm.rootSees(PinRoot).contains(false),
           )
           check(

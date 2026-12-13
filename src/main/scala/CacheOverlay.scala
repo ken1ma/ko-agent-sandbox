@@ -81,7 +81,7 @@ object CacheOverlay:
    *     choose (https://github.com/containers/podman/blob/v6.2.0/vendor/go.podman.io/buildah/pkg/overlay/overlay_linux.go#L91-L117);
    *   - a POSIX path with a `\`: overlayfs reads a `\` in `lowerdir=` as an escape (`ovl_unescape` in the kernel's
    *     fs/overlayfs/params.c), so the mount would read another directory than the one checked here. A Windows path's
-   *     `\` separators become `/` in the machine's spelling;
+   *     `\` separators become `/` in the podman machine's spelling;
    *   - an overlap in either direction with a protected directory, in any of the host's spellings of either. A cache
    *     inside a directory that the session writes would let the session change what later sessions read through the
    *     overlay; a cache holding a protected directory would expose it.
@@ -199,8 +199,9 @@ object CacheOverlay:
 
   /**
    * The cache that `request` names, canonical and checked, or the refusal.
-   * - macOS refuses the option: podman's libkrun machine shows the overlay every host file as the container root's, so
-   *   the session could read the cache but add nothing to its directories (doc/upstream-issues.md, containers/podman).
+   * - macOS refuses the option: the libkrun podman machine shows the overlay every host file as the container root's,
+   *   so the session could read the cache but add nothing to its directories (doc/upstream-issues.md,
+   *   containers/podman).
    * - The launcher creates no cache: the user asked to reuse one, so a missing directory refuses the launch rather than
    *   falling back to the session's own cache.
    * - `containerReadable` answers whether an SELinux-enforcing host lets the container read the directory unrelabeled.
@@ -255,7 +256,7 @@ object CacheOverlay:
 
   /** The refusal on macOS, where the launch refuses before it looks for the cache. */
   val MacRefusal: String =
-    "macOS is not supported: through the overlay, podman's macOS machine shows the session every cache file as " +
+    "macOS is not supported: through the overlay, the macOS podman machine shows the session every cache file as " +
       "root's, so the session could add nothing to the cache. --run-on-host=sbt keeps its build caches across " +
       "sessions instead"
 
@@ -263,7 +264,7 @@ object CacheOverlay:
    * Whether the session's user may create a file in the overlay's upper root on native Linux. Podman creates that root
    * in its own storage with the cache directory's mode, uid and gid (buildah's `pkg/overlay`), and `--userns=keep-id`
    * maps the uid and gid of podman's process, which this process passes on, to the session's user. The macOS
-   * machine's share and WSL's DrvFs present ownership and modes of their own, which no host check predicts.
+   * podman machine's share and WSL's DrvFs present ownership and modes of their own, which no host check predicts.
    * - The check reads the mode rather than asking `access(2)`, which also refuses a cache on a read-only filesystem,
    *   where the upper root stays writable.
    * - The ids come from /proc/self/status, since the JVM's `UnixSystem` gives the account's group, not the process's,

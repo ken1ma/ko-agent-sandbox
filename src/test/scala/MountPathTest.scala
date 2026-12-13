@@ -89,5 +89,5 @@ class MountPathTest extends munit.FunSuite:
       assertEquals((stateEntries() ++ networks()).diff(before), Vector.empty, "the refusal created state or a network")
     refusedFrom(Paths.get("/usr/local/bin"), "/usr/local/bin")
     // /tmp belongs to the image on every host, but only a Linux host launches from its own /tmp. The
-    // macOS /tmp is /private/tmp, which the image lacks and the machine does not share.
+    // macOS /tmp is /private/tmp, which the image lacks and the podman machine does not share.
     if currentOs == Os.Linux then refusedFrom(Paths.get("/tmp"), "/tmp")

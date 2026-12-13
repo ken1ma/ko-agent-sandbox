@@ -51,11 +51,11 @@ class SelfTestShareTest extends FunSuite:
     for marker <- Seq("READY", "read-visible", "mmap-visible", "stack ", SeedName, OldBytes, NewBytes) do
       assert(SessionProbe.contains(marker), marker)
 
-  test("the machine view script asks about the backing path without splicing it"):
+  test("the podman machine's view script asks about the backing path without splicing it"):
     val script = machineViewScript("/Users/x/proj/self-test-share.1")
     assert(!script.contains("/Users/x/proj"))
     assert(script.contains("base64 -d"))
     assert(script.contains("uname -r"))
-    // The script uses findmnt, not stat: virtiofs registers under FUSE's statfs magic, and the machine
+    // The script uses findmnt, not stat: virtiofs registers under FUSE's statfs magic, and the record's
     // line exists to tell the share from the FUSE backend's own mounts.
     assert(script.contains("findmnt"))

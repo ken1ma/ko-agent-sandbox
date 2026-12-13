@@ -27,7 +27,7 @@
     (Channel says how they are told apart). The channel's ends run alone afterwards, since they check that
     everything is gone.
   - The console shows every row as it runs, prefixed with its group. The files go to
-    src/test/run-on-host/out-macos/channel/, which each run empties first: transcript.log holds the machine, the
+    src/test/run-on-host/out-macos/channel/, which each run empties first: transcript.log holds the host, the
     setup, the ends and the totals, <group>.log each group's rows, channel-<group>.log each runner's own log, and
     each command's stdout and stderr have files of their own.
   - Before the first run, provision each fixture once on the host, as SeatbeltCheck.scala says.
@@ -83,7 +83,7 @@ object ChannelCheck:
         for
           _ <- checkRun.preflight(workspaces)
           _ <- checkRun.makeOlderCopies()
-          _ = checkRun.machine()
+          _ = checkRun.hostBlock()
           emitted <- checkRun.setup(targets)
         yield ChannelGroups(checkRun, emitted).measure()
       measured.fold(identity, identity)

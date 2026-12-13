@@ -55,16 +55,16 @@ instructions. Future migrations are separate work.
 
 ## Proving the engine per platform
 
-`design.md` lists the properties that vary between machines, and `../ko-agent-fs/doc/testing.md`
-lists the places to run the suites. This section says only which place settles which part of the
-staged contract.
+`design.md` lists the properties that vary with the kernel and the share, and
+`../ko-agent-fs/doc/testing.md` lists the places to run the suites. This section says only which
+place settles which part of the staged contract.
 
 | contract item                                      | settled by                     |
 | -------------------------------------------------- | ------------------------------ |
 | resume, representation refusal, whiteouts, copy-up | dev rig, any host              |
-| advisory and POSIX locks                           | in situ, in each machine       |
-| shared mmap across a generation switch             | in situ, in each machine       |
-| open-unlinked files and writable handles           | in situ, in each machine       |
+| advisory and POSIX locks                           | in situ, on each kernel        |
+| shared mmap across a generation switch             | in situ, on each kernel        |
+| open-unlinked files and writable handles           | in situ, on each kernel        |
 | live lower changes, and copy-up from the share     | in situ, on each share         |
 | baseline revalidation and apply write-back         | in situ, on each share         |
 | hard-link identity                                 | the FUSE backend's inode model |
@@ -73,15 +73,16 @@ staged contract.
 | upper and lower names differing only by case       | in situ, APFS and NTFS         |
 | upper durability and reflink behavior              | in situ, each Linux backing    |
 
-A successful `--self-test` stamps the FUSE backend's source id and the machine it proved: the podman
-version, the machine identity, the kernel and the lower's filesystem.
+A successful `--self-test` stamps the FUSE backend's source id and what it proved: the podman
+version, the identity of the podman machine or Linux host, the kernel and the lower's filesystem.
 
 - A staged launch refuses when the stamp is absent or does not match.
 - That refusal makes "failure aborts staged launch" above a mechanism rather than an intention.
 - The refusal also turns "rerun after a podman or macOS upgrade" from a row someone must remember
   into a refused launch, until `--self-test` runs again.
-- The stamp records that a machine was proved once. Whether the FUSE backend can still mount on
-  this machine now is the job of the FUSE backend's own `--self-test`, before every session.
+- The stamp records that a podman machine or Linux host was proved once. Whether the FUSE backend
+  can still mount there now is the job of the FUSE backend's own `--self-test`, before every
+  session.
 
 Windows has one measured hazard, to settle before the apply state machine is built rather than
 during it:

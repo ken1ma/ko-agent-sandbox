@@ -89,7 +89,7 @@ object MillJvmId:
     if !buildFile.linesIterator.contains("mill-jvm-version: system") then
       fail(s"$sourceFixture/build.mill.yaml has no 'mill-jvm-version: system' line to replace")
 
-    println("machine")
+    println("host")
     val macOS = firstLine(Seq("/usr/bin/sw_vers", "-productVersion"))
     println(s"  macOS $macOS, ${firstLine(Seq("/usr/bin/uname", "-m"))}")
     println(s"  JAVA_HOME: $jdkHome (${firstLine(Seq((jdkHome / "bin" / "java").toString, "-version"))})")

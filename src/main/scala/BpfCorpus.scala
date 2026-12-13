@@ -53,7 +53,7 @@ object BpfCorpus:
 
   /**
    * The hard links that the host makes after `exercise make-tree`, as (link, target) relative to the trees'
-   * parent: the `ptr` group's second names. A process in the machine cannot make them, since the
+   * parent: the `ptr` group's second names. A process in the podman machine cannot make them, since the
    * corpus's cases are second names that the host, outside every policy, made.
    * - The pointer tree's guarded files at the names NTFS would give them as short names. NTFS itself
    *   serves `GIT~1` as the pointer file's short name, so the link at that name may be refused there; the

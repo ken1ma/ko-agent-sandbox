@@ -44,7 +44,7 @@ image runs:
 
     java -jar dist/ko-agent-sandbox.jar --self-test
 
-1. `--self-test` runs two suites on any machine with podman: the suite that needs no mount, and the
+1. `--self-test` runs two suites on any host with podman: the suite that needs no mount, and the
    suite that mounts the real FUSE backend in a privileged container. On macOS and Windows it then
    runs the BPF backend's corpus against the installed backend.
 1. [testing.md](../ko-agent-fs/doc/testing.md) documents how to run either suite directly.
@@ -78,43 +78,63 @@ We develop on macOS, so tests run there without extra setup.
 
 ## On Linux aarch64
 
+1. Fedora 45 packages Podman 6.2.1 and OpenJDK 25.0.5 as of 2026-12
+
 ### tart VM
 
     brew trust --formula openai/tools/softnet  # tart's only dependency; it has none of its own
     brew install openai/tools/tart
 
-    # Fedora 45 currently packages Podman 6.1.1 and OpenJDK 25.0.4
-    # https://hotspot-nocache.fedoraproject.org/server/download/beta/
-    (cd ~/Downloads; curl -fLO https://download.fedoraproject.org/pub/fedora/linux/releases/test/45_Beta/Server/aarch64/iso/Fedora-Server-dvd-aarch64-45_Beta-1.3.iso)
+    # https://fedoraproject.org/misc/#everything
+    curl -fLO https://download.fedoraproject.org/pub/fedora/linux/releases/45/Everything/aarch64/iso/Fedora-Everything-netinst-aarch64-45-1.4.iso
 
     # create a VM
-    tart create --linux fedora-45-beta-1.3
-    tart set fedora-45-beta-1.3 --cpu 8 --memory 16384 --disk-size 200
-    tart run --disk ~/Downloads/Fedora-Server-dvd-aarch64-45_Beta-1.3.iso fedora-45-beta-1.3
+    tart create fedora-45 --linux
+    tart set    fedora-45 --cpu 8 --memory 16384 --disk-size 200  # 4, 4096, and 50GB by default
+    tart run    fedora-45 --disk Fedora-Everything-netinst-aarch64-45-1.4.iso
+
+1. Fedora Everything (the default file system is btrfs) with Minimal Install is used because
+   Fedora Minimal uses ext4
+1. `tart run` needed `--net-bridged=en1` for network access when AWS VPN Client is connected
+    1. where `route -n get default | grep interface` prints `en1`
+1. When an automatically selected mirror is too slow and Software is stuck in Setting up...,
+   append GRUB boot parameter: ` inst.repo=https://fedora.osuosl.org/linux/releases/45/Everything/aarch64/os/`
+    1. Press `e` instead of `Enter` on `Install Fedora 45`, then append to the line that starts with `linux`
 
 ### Fedora 45
 
 1. In the VM
-    1. Install Fedora 45
-    1. English (United States)
-    1. User Creation
-        1. User name: admin
-        1. Password: admin (the installer calls it weak; press Done twice)
-    1. Installation Destination (keep the default, Automatic; press Done)
+    1. Select `Install Fedora 45`
+    1. Language: English (United States)
+    1. Root Account: Keep disabled
+    1. User Creation:
+        1. Username: `admin`
+        1. Password: `admin`
+    1. Software Selection
+        1. Keep only `Fedora Custom Operating System` selected (which replaces Minimal Install)
+    1. Installation Destination
+        1. Click Done to keep the default automatic partitioning (btrfs)
+    1. Begin Installation
     1. Reboot System
 
-1. On the host: when the VM shows the login prompt, stop `tart run` with Ctrl-C, then
+1. Type ESC at the GRUB menu and `halt`, then snapshot
 
-       tart run --no-graphics fedora-45-beta-1.3
+       tart clone fedora-45 fedora-45-minimal-0
+
+1. To launch
+
+       tart run --no-graphics fedora-45
+
+    1. When you add `--net-bridged=en1`, `tart ip` below needs `--resolver=arp`
 
 1. From another terminal: connect to the VM
 
        # set up ssh public key authentication
        [ -f ~/.ssh/id_ed25519.pub ] || ssh-keygen -y -f ~/.ssh/id_ed25519 > ~/.ssh/id_ed25519.pub
-       ssh-copy-id -i ~/.ssh/id_ed25519.pub admin@$(tart ip fedora-45-beta-1.3)
+       ssh-copy-id -i ~/.ssh/id_ed25519.pub admin@$(tart ip fedora-45)
 
        # ssh to the VM
-       ssh admin@$(tart ip fedora-45-beta-1.3)
+       ssh admin@$(tart ip fedora-45)
 
 1. In the VM: upgrade the packages and skip the GRUB menu wait
 
@@ -131,6 +151,8 @@ We develop on macOS, so tests run there without extra setup.
            OnActiveSec=
            # set `boot_success=1` as soon as `admin` logs in
            OnActiveSec=0
+           # prevent systemd from delaying timer execution (default 1min)
+           AccuracySec=1us
 
     1. Shut down the VM
 
@@ -138,27 +160,17 @@ We develop on macOS, so tests run there without extra setup.
 
 ### The test image
 
-1. On the host: clone the VM
+1. In the VM
 
-       tart clone fedora-45-beta-1.3 ko-agent-test-fedora-45
-       tart run --no-graphics ko-agent-test-fedora-45
-
-1. Connect
-
-       ssh admin@$(tart ip ko-agent-test-fedora-45)
-
-1. In the VM: set up
-
-       sudo dnf install -y java-25-openjdk-headless git
+       sudo dnf install -y podman java-25-openjdk-headless git
 
        curl -fsSL "https://github.com/coursier/launchers/raw/master/cs-$(uname -m)-pc-linux.gz" | gzip -d > cs
        chmod +x cs
        ./cs setup --apps cs,scala,scalac,sbt,sbtn,scalafmt
+       # Should we add ~/.local/share/coursier/bin to your PATH via ~/.profile, ~/.bash_profile? [Y/n] Y
        exit  # log in again to load ~/.bash_profile
 
-    1. `podman` and `passt` are already installed.
-        1. Rootless podman uses `pasta` from the `passt` package for networking.
-    1. `--apps` lists coursier's default apps without two redundant launchers.
+    1. `--apps` above lists coursier's default apps without two redundant launchers.
         1. `scala-cli` is omitted: the Scala distribution behind `scala` bundles the same Scala CLI
            native image.
         1. `coursier` is omitted: it is the JAR-based fallback, and `cs` has a native launcher for
@@ -175,25 +187,22 @@ In the VM:
 
 Alternatively, on the host: copy the worktree
 
-    rsync -a --delete --exclude target . admin@$(tart ip ko-agent-test-fedora-45):ko-agent-sandbox
+    rsync -a --delete --exclude target . admin@$(tart ip fedora-45):ko-agent-sandbox
 
 #### In the VM
-
-1. Append `user_allow_other` to `/etc/fuse.conf`, on a line of its own; the leading newline ends
-   a last line that lacks one, and fusermount3 ignores the blank line it may leave
-
-       sudo sh -c 'printf "\nuser_allow_other\n" >> /etc/fuse.conf'
-
-   Without this, `--build` skips the FUSE backend's self-test, and a launch is refused with a
-   command that appends the line.
 
 1. Build the container images
 
        sbt dist && java -jar dist/ko-agent-sandbox.jar --build
 
+1. Launch once. The launch is refused, and prints the command that adds `user_allow_other` to
+   `/etc/fuse.conf`. Run that command.
+
+       java -jar dist/ko-agent-sandbox.jar --workspace=fuse bash
+
 1. Run the sandbox. Native Linux has only the FUSE backend:
 
-       java -jar dist/ko-agent-sandbox.jar --workspace=live,fuse bash
+       java -jar dist/ko-agent-sandbox.jar --workspace=fuse bash
 
 
 ## On Linux x86_64

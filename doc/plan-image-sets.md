@@ -6,12 +6,12 @@ this launcher bundles"). This plan adds `--image-set=<name>` to `--build`, `--up
 `--self-test`, which then build and test a second set of tags. A launch selects a set's images
 with the existing `--image` and `--proxy-image`.
 
-Two other pieces of machine state are shared between jars:
+Two other pieces of state are shared between jars:
 
 - The `--nesting=none` seccomp profile depends on the jar, so each launch derives its own
   ("Seccomp profile").
-- The FUSE and BPF backends stay one installation per machine. A set's build requires them to be
-  this jar's build already ("Backends").
+- The FUSE and BPF backends stay one installation per podman machine or Linux host. A set's build
+  requires them to be this jar's build already ("Backends").
 
 ## Usage
 
@@ -97,9 +97,9 @@ A build removes what it superseded and never what another set holds.
 it holds the jar's `AddedRules` in order (`SeccompProfile.staleReason`). So when two jars'
 `AddedRules` differ, a build of either makes the other's `--nesting=none` launches refuse.
 
-The profile has two inputs: podman's installed default profile, which only the machine decides,
-and `AddedRules`, which the jar decides. The plan stores the first where every jar shares it, and
-applies the second at each launch.
+The profile has two inputs: podman's installed default profile, which podman's installation alone
+decides, and `AddedRules`, which the jar decides. The plan stores the first where every jar shares
+it, and applies the second at each launch.
 
 - `--build` and `--update`, for any set, store podman's default profile as read at
   `<state root>/seccomp/podman-default.json`, replacing the file atomically.
@@ -138,8 +138,7 @@ The FUSE binaries and the BPF backend stay one installation per machine, in
   against `KoAgentFs.bundledKoAgentFsSourceId`, and the BPF backend's `source-id` and kernel
   against `KoAgentBpf.requirementFailures`. `--no-bpf` skips the BPF checks.
 - The refusal says that this jar's `ko-agent-fs` or BPF sources differ from the installed
-  backend's, and that only the default `--build` replaces the backend, for every jar on the
-  machine.
+  backend's, and that only the default `--build` replaces the backend, for every jar on the host.
 - A branch that changes `ko-agent-fs/` therefore cannot build its own image set. A branch that
   changes only images, the launcher or the proxy can.
 - `--self-test` for a set runs the BPF corpus and the share rows against the shared backend, which
@@ -197,9 +196,9 @@ A branch that changes `ko-agent-fs/` needs its own backend. Each of these is unm
 - FUSE: an install directory per set looks sufficient, since each workspace runs its own daemon.
   Two sets on one workspace would share the workspace's mount directory
   (`KoAgentFs.koAgentFsMountDir`), which keys on the workspace id alone.
-- BPF: the controller keeps one preloaded program set per machine, and a session takes it by
+- BPF: the controller keeps one preloaded program set per podman machine, and a session takes it by
   renaming its pin directory (`ko-agent-fs/bpf/doc/architecture.md`, "Lifecycle"). Two
   controllers would need separate pin directories.
-- BPF: the kernel has ten cgroup LSM hook slots, one per distinct hook across the whole machine
-  (`ko-agent-fs/bpf/doc/architecture.md`). A set whose programs attach a hook that the other
+- BPF: the kernel has ten cgroup LSM hook slots, one per distinct hook across the whole podman
+  machine (`ko-agent-fs/bpf/doc/architecture.md`). A set whose programs attach a hook that the other
   backend's programs do not takes a further slot.

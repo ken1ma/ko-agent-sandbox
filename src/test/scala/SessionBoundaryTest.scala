@@ -122,7 +122,8 @@ class SessionBoundaryTest extends munit.FunSuite:
     assert(mountOptions("/").exists(_.startsWith("ro")), "the root filesystem is writable")
     assertEquals(Files.readString(Paths.get("/sys/fs/cgroup/pids.max")).trim, "2048")
 
-    // Every launch has a memory limit, either explicit or the default derived from the machine, and no swap beyond it.
+    // Every launch has a memory limit, either explicit or the default derived from the total memory, and no swap beyond
+    // it.
     val memoryLimit = Files.readString(Paths.get("/sys/fs/cgroup/memory.max")).trim
     assertNotEquals(memoryLimit, "max")
     assertEquals(Files.readString(Paths.get("/sys/fs/cgroup/memory.swap.max")).trim, "0")
@@ -130,7 +131,7 @@ class SessionBoundaryTest extends munit.FunSuite:
   /** Calls syscalls from each rule that SeccompProfile adds. Where the kernel has a capability check, the arguments
     * are ones that the kernel answers before that check.
     * - The kernel answers `ENOENT`, `EINVAL` or `EBADF`; the filter answers `EPERM` or `ENOSYS`. Measured on the
-    *   machine's kernel 7.2.5 under podman's default profile, 2026-10-26.
+    *   podman machine's kernel 7.2.5 under podman's default profile, 2026-10-26.
     * - `io_uring_setup` with a NULL parameter pointer gets `EPERM`, `EACCES` or `EFAULT` from a kernel with io_uring
     *   (Linux 7.2, `io_uring/io_uring.c`), so its `ENOSYS` is a filter's.
     * - `fsopen`, `fspick` and `move_mount` check the capability first and answer `EPERM` either way.

@@ -1,10 +1,9 @@
 # Verification log
 
-This file holds the measured runs the design's claims rest on, each with the machine that produced
-it.
+This file holds the measured runs the design's claims rest on, each with the host that produced it.
 
-- `TODO.md` ("Platform verification") says what each row is meant to settle, why a pass without
-  its machine is not evidence, and which rows are still open.
+- `TODO.md` ("Platform verification") says what each row is meant to settle, why a pass without its
+  host is not evidence, and which rows are still open.
 - `../../policy/doc/security-research.md` has the outside research the same claims draw on.
 
 ## The `.git` name rule on real filesystems
@@ -153,7 +152,7 @@ The host follows a symlink the session makes:
 
 ### Verified: end-to-end coherency, FUSE backend stack (macOS 26.4.1, podman 6.0.2; 2026-08-22)
 
-A coherency probe ran by hand, on the same machine and stack as the name-rule run. Its checks are
+A coherency probe ran by hand, on the same host and stack as the name-rule run. Its checks are
 `--self-test`'s share rows (the launcher's `SelfTestShare.scala`).
 
 - A write on the host became visible to a fresh `read()` inside the FUSE backend session within the
@@ -163,7 +162,7 @@ A coherency probe ran by hand, on the same machine and stack as the name-rule ru
 - The direction from sandbox to host holds on the same stack, and the rig suite tests it at the
   FUSE backend's own layer.
 
-The virtiofs premise, as observed on the same machine:
+The virtiofs premise, as observed on the same host:
 
 - The host shares (`/Users`, `/private`, `/var/folders`; workspace roots are under the first) mount
   in the VM as `virtiofs (rw,relatime,context=system_u:object_r:nfs_t:s0)`.
@@ -174,9 +173,9 @@ The virtiofs premise, as observed on the same machine:
 - Rerun the measurement, the launcher's `--self-test` share rows, after a podman or macOS upgrade.
   The measurement notices a changed default; the mount table does not.
 - The `nfs_t` SELinux context is also why the launcher never applies `:Z` relabeling to sources the
-  machine shares.
+  podman machine shares.
 
-### Verified: the same coherency, launcher-driven (same machine, libkrun, fc44 kernel; 2026-09-01)
+### Verified: the same coherency, launcher-driven (same host, libkrun, fc44 kernel; 2026-09-01)
 
 `--self-test`'s own share rows (the launcher's `SelfTestShare.scala`) repeated the run above, with
 the launcher writing as the host over a scratch lower in the workspace:
@@ -187,7 +186,7 @@ the launcher writing as the host over a scratch lower in the workspace:
 
 Every later rerun follows this procedure.
 
-### Measured: the virtiofs layer itself (same machine; 2026-08-25)
+### Measured: the virtiofs layer itself (same host; 2026-08-25)
 
 Polled from inside the machine (`podman machine ssh`), below the FUSE mount, while the host wrote to
 the share:
@@ -206,7 +205,7 @@ the share:
 
 ### Measured: coherency on Windows — fresh when unheld; a hold refuses some writers (Server 24H2)
 
-On a Windows host (podman 6.1.0, machine on WSL2, kernel 6.18.33.2-microsoft-standard-WSL2),
+On a Windows host (podman 6.1.0, podman machine on WSL2, kernel 6.18.33.2-microsoft-standard-WSL2),
 measured against what the host observed at every step:
 
 - A file the host created, and a host rewrite of a file nothing held open, both reached a
@@ -214,16 +213,16 @@ measured against what the host observed at every step:
   - Visibility from host to session holds for files nothing holds open. Visibility from session to
     host held already (the NTFS name-rule run).
 - A file a session holds open refuses some host writers and not others.
-  - The daemon's backing fd reaches NTFS through the machine's 9p server, whose handle follows
-    Windows sharing rules.
+  - The daemon's backing fd reaches NTFS through the podman machine's 9p server, whose handle
+    follows Windows sharing rules.
   - With `tail -f held.txt` in a FUSE backend session over `C:\work\tmp1` (2026-09-27):
     - PowerShell's `Set-Content` fails with "used by another process";
     - .NET's `[IO.File]::WriteAllText` and Notepad's save succeed, and the session's `tail -f`
       prints the new bytes;
     - Java's `Files.write`, the `--self-test` writer, succeeds against a read-only open with a
       read-only `mmap` of the same file.
-- Below the FUSE mount, a bare 9p hold (`tail -f` in the machine) refused a host write, whose writer
-  was not recorded. The write succeeded the moment the hold ended. 2026-08-19.
+- Below the FUSE mount, a bare 9p hold (`tail -f` in the podman machine) refused a host write, whose
+  writer was not recorded. The write succeeded the moment the hold ended. 2026-08-19.
 
 So a host write to a mapped file succeeds on Windows too.
 
@@ -240,8 +239,8 @@ NTFS 8.3 short names" has the creation, and the short names of an existing `.git
 
 ### Verified: the same coherency on Windows (Server 24H2, podman 6.1.4, WSL2 6.18.54.1; 2026-11-09)
 
-`--self-test`'s share rows, over NTFS through the machine's 9p share, in the two runs whose suites
-passed:
+`--self-test`'s share rows, over NTFS through the podman machine's 9p share, in the two runs whose
+suites passed:
 
 - the guard's refusal held through the whole stack;
 - the host write was visible to `read()` 6ms and 7ms after it was written;
@@ -328,7 +327,7 @@ against the same corpus over a plain bind mount of the same directory
 
 The identity checks (`fs.rs`, `policy_name` and `open_ino`) are in these figures.
 
-- Against a run of a FUSE backend without them on the same machine, the FUSE backend column is
+- Against a run of a FUSE backend without them on the same host, the FUSE backend column is
   29–69 % higher.
 - It is least higher where directory fds are held (`find`, +32 %), and most where every entry is
   resolved by path (`rm -rf`, +69 %; `ls -lR`, +63 %).
@@ -346,8 +345,8 @@ alone.
 ### Measured: the same ratio on Windows (Server 2025 10.0.26100.32522, podman 6.1.0; 2026-09-19)
 
 The same probe ran through the Windows production stack (container → FUSE → daemon in the WSL2
-machine → the machine's drive mount of NTFS), on an EC2 m7i-flex.xlarge, against the same corpus
-over a plain bind mount of the same directory (the command in `../../bench/plain-bind.ps1`):
+podman machine → that machine's drive mount of NTFS), on an EC2 m7i-flex.xlarge, against the same
+corpus over a plain bind mount of the same directory (the command in `../../bench/plain-bind.ps1`):
 
 | operation                       | plain    | FUSE backend | ratio |
 | ------------------------------- | -------- | ------------ | ----- |
@@ -357,7 +356,7 @@ over a plain bind mount of the same directory (the command in `../../bench/plain
 | `cp -r` (create + write)        | 14694µs  | 78822µs      | 5.4×  |
 | `ls -lR` (stat + xattr probes)  | 3382µs   | 102428µs     | 30.3× |
 
-- The share itself is 5–13× slower than the macOS machine's virtiofs, and the FUSE backend
+- The share itself is 5–13× slower than the macOS podman machine's virtiofs, and the FUSE backend
   multiplies that: each of its round trips ends in lookups on that share.
 - The ratios are within 1.5× of the macOS ones, except `ls -lR`, the workload with the most
   path-based syscalls per entry.
@@ -366,7 +365,7 @@ over a plain bind mount of the same directory (the command in `../../bench/plain
 
 ### Measured: a real tree (macOS 26.4.1, podman 6.1.1; 2026-09-19)
 
-`../../bench/walk-cost.py` ran on the machine and stack of the depth table above, over a shallow
+`../../bench/walk-cost.py` ran on the host and stack of the depth table above, over a shallow
 clone of sbt/sbt: 4,249 tracked files at mean depth 7.0 among 7,524 entries, warm:
 
 | operation                              | per file      | total                                   |
@@ -397,7 +396,7 @@ clone of sbt/sbt: 4,249 tracked files at mean depth 7.0 among 7,524 entries, war
 
 ### Measured: an sbt build, by where its output goes (macOS 26.4.1, podman 6.1.1; 2026-09-20)
 
-`sbt 'testOnly *SandboxTextWidthTest'` on this repository, on the machine of the tables above:
+`sbt 'testOnly *SandboxTextWidthTest'` on this repository, on the host of the tables above:
 sbt 2.0.8 compiling 35 main and 41 test sources from nothing, then running one suite of 10 tests.
 
 | where sbt runs, and its `rootOutputDirectory`            | from nothing | rerun |
@@ -524,7 +523,7 @@ After `find … -type d -name target -exec find {} -xtype l -delete \;`, the fai
 ### Measured: the staged lower on APFS (macOS 26.4.1, podman 6.0.2; 2026-08-22)
 
 `probe/lower-probe.py` and its host half ran in a FUSE backend session over a workspace on
-case-insensitive APFS (host Darwin 25.4.0 arm64, machine kernel 7.1.3-200.fc44.aarch64):
+case-insensitive APFS (host Darwin 25.4.0 arm64, podman machine kernel 7.1.3-200.fc44.aarch64):
 
 - **Hard-link identity does not survive the FUSE backend, and the FUSE backend alone is the
   reason.**
@@ -581,11 +580,11 @@ In a podman machine on macOS (machine kernel 7.1.3-200.fc44.aarch64, aarch64), d
   `CAP_SYS_ADMIN` in that namespace.
 - The bounding set decides the result, not the setuid bit.
 
-The rig's container ran inside the same machine the daemon mounts in. That holds the kernel
+The rig's container ran inside the same podman machine the daemon mounts in. That holds the kernel
 constant, and leaves the namespace as the only difference between the two results.
 
-- In the machine, the daemon is an ordinary user in the initial namespace. There, the same setuid
-  `fusermount3` reaches real root with a full bounding set.
+- In the podman machine, the daemon is an ordinary user in the initial namespace. There, the same
+  setuid `fusermount3` reaches real root with a full bounding set.
 - `--self-test` exercises that route at every install, on every platform.
 
 ### Measured: a non-root container user keeps the bounding set (podman 6.0.2; 2026-08-22)

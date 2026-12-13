@@ -9,8 +9,6 @@ FUSE backend's, the launcher's side included.
 
 ## Credential brokering — `--egress-cred`, then the preset plan
 
-- [ ] Run `sbt "testWithPodman *ProxyContainerTest"` on Linux. The proxy's attached `podman start`
-  is measured, and passes, on macOS (podman 6.1.4, fdf1d04, 2026-11-02) and on Windows (f3d413d).
 - [ ] Check `--egress-cred` under `--run-on-host` against real hosts. `egress-proxy.md`, "Brokered
   credentials", has the GitHub session's measurement. The checks:
   - With `--run-on-host=sbt` and two hosts allowed in
@@ -28,9 +26,21 @@ FUSE backend's, the launcher's side included.
 - [ ] Test that a host command's request reaches a local origin with the value. The test needs an
   origin that the host proxy trusts, and that proxy checks origins against the JDK's own trust
   store.
-- [ ] Give a value without a recognized prefix a placeholder that its program accepts. A program
-  that checks the value's syntax before sending the value refuses the placeholder of 22 letters
-  and digits (`egress-proxy.md`, "Where the value goes").
+- [ ] Add a token prefix to `EgressCredentials.RecognizedPrefixes` when a measurement shows a
+  program that refuses or misreads the placeholder of 22 letters and digits (`egress-proxy.md`,
+  "Where the value goes"). Each known case is a value whose prefix the list lacks:
+  - `sk-ant-oat01-`: pi 1.3.0 sends the value of `ANTHROPIC_OAUTH_TOKEN` as `Authorization:
+    Bearer` when it contains `sk-ant-oat`, and in `x-api-key` otherwise
+    (`packages/ai/src/api/anthropic-messages.ts`, `isOAuthToken`; nolabs-ai/nono #1486).
+    - `ANTHROPIC_AUTH_TOKEN` goes out as `Bearer` whatever it holds, and a stored credential
+      comes before both variables (`packages/ai/src/providers/anthropic.ts`).
+    - Claude Code 2.1.326 accepts the placeholder without the prefix (`anthropic-evidence.md`),
+      so the prefix waits for pi's measurement (`plan-pi.md`, "Tests").
+  - `at-`: Codex reads a `CODEX_ACCESS_TOKEN` without it as an agent identity JWT. The preset
+    plan gives that entry's placeholder the prefix (`plan-preset-credential-proxy.md`, "The
+    catalog"). The list stays without it: a password that a person chose can start with `at-`,
+    and its placeholder would then show the password's length and character classes.
+  - No program is known to check a value that has no prefix.
 - [ ] Implement `plan-preset-credential-proxy.md` in its delivery order. At a selected credential's
   refusing hosts, the refusal stops uploads under a foreign key in a form that the catalog
   declares (SECURITY.md, "Exfiltration through allowed network traffic").
@@ -101,8 +111,8 @@ read and the ideas still undecided.
   - Sandboxed OAuth logins (`docs/cli/features/sandboxed-oauth-logins.mdx`) are taken up in
     `plan-login-brokering.md`.
   - [ ] A placeholder in a declared shape, such as `sk-ant-oat01-{}` or `ghp_{}`, for a client that
-    checks a token's prefix. The item on values without a recognized prefix, under "Credential
-    brokering", needs this.
+    checks a token's prefix. The item on token prefixes, under "Credential brokering", lists the
+    known clients.
   - [ ] AWS SigV4 re-signing at TLS-intercepted hosts, which answers 403 to a key ID that the
     profile does not name (`docs/cli/features/credential-injection.mdx`). design.md leaves
     re-signing out.
@@ -303,9 +313,9 @@ whose section names are distinct.
       nested podman, in `../ko-agent-fs/bpf/doc/evidence.md`).
     - The two free slots (`../ko-agent-fs/bpf/doc/architecture.md`, "The hooks") can hold two of
       the routes' hooks.
-    - A `NESTING=none` session attaches eight hooks and such a session ten, so both fit the
-      machine's ten slots at once. One route's hook has no slot when something else in the VM
-      holds a slot, or when a `unix-socket` session holds the ninth.
+    - A `NESTING=none` session attaches eight hooks and such a session ten, so both fit the podman
+      machine's ten slots at once. One route's hook has no slot when something else in the VM holds
+      a slot, or when a `unix-socket` session holds the ninth.
     - Each route's consequence when left open:
       - `inode_set_acl` open: an ACL set on a protected file rewrites its mode bits
         (`posix_acl_update_mode`), a `chmod` the hooks never see;
@@ -341,7 +351,7 @@ whose section names are distinct.
       "setxattr*, removexattr*" there, and leaves one free slot to the decision above.
 - [ ] Native Linux hosts, as `bpf-lsm-cgroup.md`, "Native Linux", designs them. The version needs:
   - the controller's two refusals, and the mount under the bind source there with a nested mount
-    holding a `.git`. The lifecycle suite measures these in the machines;
+    holding a `.git`. The lifecycle suite measures these in the podman machines;
   - the host's own mount topology under the workspace (`../ko-agent-fs/bpf/doc/architecture.md`,
     "Mounts");
   - `--self-test`'s BPF corpus rows there, which run on the podman machines alone
@@ -369,8 +379,8 @@ descriptor's file (`SECURITY.md`, "The default's seccomp profile";
 
 - The profile could refuse the ioctl commands that set a file's flags only by spelling every
   allowed command as a masked prefix, some 255 rules. The user's decision of 2026-10-26 left those
-  rules unbuilt; the last item has what reopens them. On the machines, the shares answer those
-  ioctls with `ENOTTY`.
+  rules unbuilt; the last item has what reopens them. On the podman machines, the shares answer
+  those ioctls with `ENOTTY`.
 - The BPF hooks could judge these operations by position instead, as the hooks judge the rest of
   the policy. But the seven hooks needed (`inode_{set,remove}xattr`, `inode_{set,remove}_acl`,
   `inode_file_setattr`, `file_ioctl{,_compat}`) exceed the free slots. The policy leaves two of the
@@ -382,7 +392,7 @@ Decided 2026-10-26: the rule stays for every session, and the routes become valu
 - [ ] Add the values `xattr` (two hooks) and `acl` (two hooks), each allowed with `bpf` alone.
   - Under such a value, the session's hooks judge that family by position, and the launch's
     seccomp profile omits the family's rule.
-  - A launch whose selected values need more slots than the machine has free is refused, and the
+  - A launch whose selected values need more slots than the kernel has free is refused, and the
     refusal names the count. So the user cannot have every value at once.
   - File flags and the ioctls (three hooks) stay with the shares' own answers until a value for
     them fits. Native Linux ("The BPF backend's later versions") needs that value or the hooks,
@@ -391,9 +401,9 @@ Decided 2026-10-26: the rule stays for every session, and the routes become valu
     beside `nesting-none.json`, named to `podman create` by path.
   - The read-back and the proof take the added hooks as they take `file_receive`: one refused
     operation per hook of the set (`../ko-agent-fs/bpf/doc/architecture.md`, "Lifecycle", 3).
-  - Every sandbox on the machine shares the slots, and the `same-uid` version's nested podman needs
-    some of these routes. Record in "The BPF backend's later versions" which values that version
-    admits.
+  - Every sandbox on the podman machine shares the slots, and the `same-uid` version's nested podman
+    needs some of these routes. Record in "The BPF backend's later versions" which values that
+    version admits.
 - [ ] Refuse in the seccomp profile, by masked prefixes, about 255 rules, the ioctl commands of
   two "Inventory" rows (`../ko-agent-fs/bpf/doc/architecture.md`): the two ioctls of the row
   "file_setattr, 2 ioctls", and the commands of the row "other ioctl commands". Do so once any of
@@ -402,12 +412,12 @@ Decided 2026-10-26: the rule stays for every session, and the routes become valu
     other ioctl commands, which reopens that row (`../ko-agent-fs/bpf/doc/evidence.md`,
     "Environment evidence");
   - native Linux is admitted, whose filesystems implement these commands;
-  - the compiled prefix filter is measured on both machines and found small enough beside podman's
-    profile.
+  - the compiled prefix filter is measured on both podman machines and found small enough beside
+    podman's profile.
 
   The user's decision of 2026-10-26 left the refusal out of the first version: the shares'
-  `ENOTTY` on both machines closes the two rows. The alternative is the value for file flags and
-  the ioctls above.
+  `ENOTTY` on both podman machines closes the two rows. The alternative is the value for file flags
+  and the ioctls above.
 
 ## The retired boot unit's removal
 
@@ -654,8 +664,8 @@ unreachable from a session. If such a site is ever needed, this design keeps the
 - [ ] A launch option naming exact addresses: never a range, and never a line in
   `.ko-agent-sandbox/egress/`. The user selects the option at launch, and the banner tints it
   orange, as the banner tints `--run-on-host`.
-  - An address is local to whoever runs the sandbox. A committed line would name a different
-    machine on every clone, and a reviewer could not say what the line reaches.
+  - An address is local to whoever runs the sandbox. A committed line would name a different host on
+    every clone, and a reviewer could not say what the line reaches.
 - [ ] The vetting allows those addresses and nothing else of the private space, and only when
   the CONNECT names the address itself. A public name resolving to a private address stays
   refused. Otherwise a name whose answer changes, or a name with one public and one private
@@ -693,15 +703,16 @@ unreachable from a session. If such a site is ever needed, this design keeps the
     one store only: the trust the proxy verifies the endpoint against. In any of the four stores,
     an endpoint CA would be interception authority.
 - [ ] Explicit resolvers for the proxy container, only when podman's resolver stops answering for
-  someone. podman's resolver follows the host's on Linux, and the host's through the machine
+  someone. podman's resolver follows the host's on Linux, and the host's through the podman machine
   elsewhere.
   - Any resolver keeps the all-answers-public check for origins: an internal mirror for a public
     name is a refusal naming the non-public answer, never a private address allowed.
-- [ ] Run `ProxyContainerTest`'s upstream case on native Linux and in the macOS podman machine,
-  and record whether each can route to a private endpoint.
+- [ ] Run `ProxyContainerTest`'s upstream case in the macOS podman machine, and record whether it
+  can route to a private endpoint.
   - The Windows podman machine can (WSL2 6.18.58.1, podman 6.2.0; 2026-11-24). A container
     resolves `host.containers.internal` to 172.20.96.1, and the upstream case passes through it,
     with the firewall rule of `egress-proxy.md`, "Through an upstream proxy".
+  - Native Linux can (Fedora 45, kernel 7.3.8, podman 6.2.1; 2026-12-13): the upstream case passes.
   - A platform that cannot must fail the launch, never bypass the upstream proxy.
 - [ ] On native Linux and in the macOS and Windows podman machines, check whether an address the
   host has on its network reaches a loopback helper such as cntlm under rootless podman.
@@ -813,7 +824,7 @@ manager. The launcher execs away on POSIX, so neither side has an obvious place 
 **Open questions:** whether the feature is worth building at all, and whether a container→host
 channel, however narrow, should exist for a convenience. One constraint on any implementation:
 command builders must take the podman path as a parameter, never read the global. Reading the
-global fails fast on podman-less machines and kills the test JVM.
+global fails fast on hosts without podman and kills the test JVM.
 
 ## The workspace root mounted at its own path
 
@@ -983,13 +994,13 @@ The build:
 `design.md`, "A cold Coursier cache, and the host's as an opt-in overlay", has the decision, and
 `upstream-issues.md`, containers/podman, the evidence.
 
-- [ ] File the podman report (`upstream-issues.md`, "A macOS machine cannot select its virtio-fs
-  permission semantics").
+- [ ] File the podman report (`upstream-issues.md`, "A macOS podman machine cannot select its
+  virtio-fs permission semantics").
 - [ ] Once a podman release shares host folders with one owner whoever asks, allow the option on
   macOS:
   - remove `CacheOverlay.MacRefusal`;
   - give the cache the data volume's single spelling, as `SandboxWorkspace.canonicalWorkspaceRoot`
-    gives the workspace root, since the machine does not share `/System/Volumes/Data`;
+    gives the workspace root, since the podman machine does not share `/System/Volumes/Data`;
   - run `CacheOverlayLifecycleTest` on macOS.
 
 ## `--cache-overlay` on native Linux
@@ -1003,16 +1014,16 @@ The option is enabled on native Linux, and no run there has verified it yet.
 ## Deferred — remote podman connections
 
 - [ ] Refuse a launch whose podman connection is neither native podman on this host nor the local
-  machine's, or state a contract for a remote server. Every `--volume` source is a client path: the
-  workspace and gitdir binds, the launcher's file binds and the `--cache-overlay` directory. Over a
-  remote connection, podman mounts the server's directories at those paths.
+  podman machine's, or state a contract for a remote server. Every `--volume` source is a client
+  path: the workspace and gitdir binds, the launcher's file binds and the `--cache-overlay`
+  directory. Over a remote connection, podman mounts the server's directories at those paths.
 
 ## Before the first release — the former records directory
 
 - [ ] Delete `LauncherState.formerWorkspacesStateRoot`, its `--reset-all` step and its
-  `ResetRecordTest` case once the machines that launched before the workspace rename have run
+  `ResetRecordTest` case once the hosts that launched before the workspace rename have run
   `--reset-all` or removed `<state root>/projects/` by hand. Nothing writes or reads that
-  directory; a machine that never removes it keeps a few path strings, no resource.
+  directory; a host that never removes it keeps a few path strings, no resource.
 
 ## Persisted state not yet surveyed
 
@@ -1043,14 +1054,14 @@ back to its path; the run-on-host caches.
 
 There is no CI. [development.md](development.md#tests) gives the launcher, proxy and FUSE backend
 test commands. `--self-test` runs the FUSE backend's suites on demand. A user's `--build` instead
-performs the checks whose results depend on that artifact and machine: `cargo deny check licenses
+performs the checks whose results depend on that artifact and host: `cargo deny check licenses
 bans sources`, compilation, binary identity, and the installed FUSE backend's mount self-test.
 
 - [ ] Add CI for the launcher's and proxy's `sbt testFull`, and `ko-agent-fs`'s pure and binary
   suites on both shipping architectures. Add `cargo deny check advisories` there: `deny.toml`
   records why its moving external database must not block installation.
 - [ ] Keep the checks above in `--build`, and keep the FUSE backend's mounted suites in
-  `--self-test`; CI does not prove the FUSE backend on a user's own machine.
+  `--self-test`; CI does not prove the FUSE backend on a user's own host.
 - [ ] Repeat, on the image CI builds, the measurement of each agent whose model hosts the defaults
   inspect (`agent-measurement.md`, "Measurement"), signed in to that agent with a test
   account. The measurement suite runs it ("The measurement suite").
@@ -1084,12 +1095,12 @@ launcher jar. `--build` builds every image locally from the jar's bundle.
   release — continuous integration").
   - The image's registry name belongs to the published identity's decision (above).
   - Check which CPU features native-image's default `-march` requires: a published binary runs on
-    CPUs other than the build machine's.
+    CPUs other than the build host's.
 - [ ] Decide whether `--build` pulls the published image or keeps building the proxy locally.
   - Pulling replaces the check that locks the default-named image to the jar that bundled its
     sources (`LauncherImages.bundleMismatch`).
   - ko-agent-fs faces the same choice: `--build` compiles it from source and checks the result on
-    the user's machine.
+    the user's host.
 - [ ] Check whether `--proxy-image` already runs a pulled image. Launches pass `--pull=never`, so
   the user pulls the image first.
 

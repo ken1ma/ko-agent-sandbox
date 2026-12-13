@@ -129,7 +129,7 @@ object Benchmark:
     case Walk  extends Workload("walk")
 
   /** The build's clone inside the tree. It is made before each build run and removed after it, each time
-    * at a new name. The machine keeps a removed entry's dentry for seconds (libkrun's `entry_timeout`, "One
+    * at a new name. The podman machine keeps a removed entry's dentry for seconds (libkrun's `entry_timeout`, "One
     * hook on macOS"), so a clone made again at the same name reads as absent in the next container. */
   def buildDir(stack: Stack): String = s".ko-build-${stack.name}/ko-agent-sandbox"
 
@@ -348,7 +348,7 @@ object Benchmark:
   def launcherOf(options: SuiteOptions, repoDir: Path): Path =
     options.launcher.getOrElse(repoDir / "dist" / "ko-agent-sandbox.jar")
 
-  /** The scratch workspace on the share: the host path and the machine path of the tree, what the tree
+  /** The scratch workspace on the share: the host path and the podman machine path of the tree, what the tree
     * is, and the machine paths of the rule file, the records, the proof fixture and the volume. */
   case class Workspace(
       tree: Path,
@@ -388,7 +388,7 @@ object Benchmark:
     Files.createDirectories(out)
     val transcript = Transcript(out / "transcript.log")
     val vm = Vm(transcript)
-    // In the home directory, on the share the machine mounts. Not under the repository: a sandbox session
+    // In the home directory, on the share the podman machine mounts. Not under the repository: a sandbox session
     // may hold it, and the launcher would then refuse the fuse stack's session under another backend
     // ("The mechanism"). Not under ~/.cache either, since the launcher refuses a workspace below a
     // directory whose name starts with a dot.
@@ -473,7 +473,7 @@ object Benchmark:
       yield
         val head = host(transcript, Seq("git", "rev-parse", "HEAD"), cwd = tree).text.trim
         val tracked = host(transcript, Seq("git", "ls-files"), cwd = tree).text.linesIterator.length
-        info(s"the tree: ${options.tree} at $head, $tracked tracked files, at $tree ($treeVm in the machine)")
+        info(s"the tree: ${options.tree} at $head, $tracked tracked files, at $tree ($treeVm in the podman machine)")
         // Prepare the tree:
         //
         // - the guarded directory that the policy records as a root, read by statx;
@@ -505,7 +505,7 @@ object Benchmark:
         host(transcript, Seq("podman", "volume", "create", Volume))
         val volumeMountpoint = vm.line(s"podman volume inspect --format '{{.Mountpoint}}' $Volume")
         val volumeFsType = vm.line(s"findmnt -T ${quoted(volumeMountpoint)} -n -o FSTYPE")
-        info(s"the volume's mountpoint in the machine: $volumeMountpoint, on $volumeFsType")
+        info(s"the volume's mountpoint in the podman machine: $volumeMountpoint, on $volumeFsType")
         Workspace(tree, treeVm, head, tracked, rulesVm, recordsVm, proofVm, volumeMountpoint)
 
     /** Steps 1 to 3 of "Lifecycle" over the scratch workspace; `None` when no stack needs the policy. */
@@ -614,9 +614,9 @@ object Benchmark:
         if links > 0 then
           info(
             s"$links links of live sessions are attached, so the shim is installed and this round is no control " +
-              "for it; end every session of the bpf backend on this machine for one",
+              "for it; end every session of the bpf backend on this podman machine for one",
           )
-        // A failed listing reads `unknown`, and a machine without bpftool reads `unavailable`. grep's own
+        // A failed listing reads `unknown`, and a podman machine without bpftool reads `unavailable`. grep's own
         // exit status on a count of zero does not decide anything, since the count is printed either way.
         val programs = vm.line(sh(
           s"if ! command -v bpftool >/dev/null 2>&1; then echo unavailable",
@@ -703,7 +703,7 @@ object Benchmark:
       val judged =
         stats.linesIterator.filter(line => line.startsWith("stats hook=") && field("calls", line) != "0").toSeq
       judged.foreach(line => info(s"$name: $line"))
-      info(s"$name: machine ${summary.fold("no samples")(_.text)}")
+      info(s"$name: podman machine ${summary.fold("no samples")(_.text)}")
       Run(workload, stack, round, wall, figures, summary, judged)
 
     def tables(facts: VmFacts, workspace: Workspace, runs: Seq[Run], expectedRuns: Int): Unit =
@@ -714,7 +714,7 @@ object Benchmark:
         text.linesIterator.foreach(info)
       emit(
         s"Benchmark on ${platform.label}: kernel ${facts.kernel}, ${facts.podmanVersion}, " +
-          s"${facts.runtime}, share ${facts.fsType}, machine ${facts.cpus} cpus " +
+          s"${facts.runtime}, share ${facts.fsType}, podman machine ${facts.cpus} cpus " +
           s"${facts.memory} MiB; tree " +
           s"${workspace.head}, ${workspace.tracked} tracked files; entry-cost.py FILES=${options.files}, " +
           s"${options.rounds} rounds",

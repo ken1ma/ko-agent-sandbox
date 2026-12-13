@@ -94,7 +94,7 @@ fn resolve_rules(args: &Args) -> Result<FileRules, String> {
 /// Which stage a self-test failure came from. Only this code knows.
 ///
 /// - Everything up to and including the mount belongs to the environment: the scratch tree it
-///   needs, and the mount itself. A caller can fix it with another machine or more privilege.
+///   needs, and the mount itself. A caller can fix it with another host or more privilege.
 /// - Everything after the mount is the daemon's own behavior. Neither fixes it.
 /// - The stage reached is the whole classification. It says nothing about the cause. The message
 ///   with it has whatever detail there is: sometimes the exact failure, sometimes an error and the

@@ -56,7 +56,7 @@ class SandboxEntrypointTest extends munit.FunSuite:
   /**
    * Starts the entrypoint with the fixture's seed and HOME; the command that the entrypoint execs
    * prints its arguments. `/proc` is the healthy, confined fixture, and the nesting mode is `none`,
-   * unless a test hands over its own. The machine that this suite runs on therefore never decides
+   * unless a test hands over its own. The host that this suite runs on therefore never decides
    * whether a warning prints or the session starts.
    */
   private def start(
@@ -147,7 +147,7 @@ class SandboxEntrypointTest extends munit.FunSuite:
 
   /** An `unshare` that answers as the kernel does under the launcher's profile (refused) or under
     * podman's default (a user namespace created), on a PATH entry before the real one. The real
-    * `unshare` answers for the machine that this suite runs on, not for the fixture's session. */
+    * `unshare` answers for the host that this suite runs on, not for the fixture's session. */
   private def fakeUnshare(refused: Boolean): Path =
     val dir = temporaryDirectory("unshare")
     val unshare = dir.resolve("unshare")
@@ -359,13 +359,13 @@ class SandboxEntrypointTest extends munit.FunSuite:
           finish(start(seed, home, proc(8L << 20, status = status), nesting = Some(nesting), userNamespaces = true))
         assertEquals((code, output), (0, "a b c "), nesting)
 
-  test("a healthy machine prints nothing before the command"):
+  test("healthy memory and disk print nothing before the command"):
     val (seed, home) = fixture()
     val (status, output) = run(seed, home)
     assertEquals(status, 0, output)
     assertEquals(output, "a b c ")
 
-  test("a machine short of memory, swapping, stalled, or out of disk is said before the command, once"):
+  test("a podman machine short of memory, swapping, stalled, or out of disk is said before the command, once"):
     val (seed, home) = fixture()
     // The sizes are as numfmt --to=iec prints them, at the rule's edges: 65 MiB in the unit of its
     // 10.6 GiB total, 9.95 MiB of swap rounding up to a whole 10, and 1023.5 MiB of disk carrying to 1.0G.
@@ -375,14 +375,24 @@ class SandboxEntrypointTest extends munit.FunSuite:
       swapUsed = 10188,
       pressure = Some("some avg10=40.00 avg60=25.50 avg300=3.00 total=1"),
     )
-    val (status, output) = finish(start(seed, home, failing, Some(fakeDf(1048064))))
+    def hostOs(platform: String) = Map("KO_AGENT_SANDBOX_HOST_OS" -> platform)
+    val (status, output) = finish(start(seed, home, failing, Some(fakeDf(1048064)), environment = hostOs("macos")))
     assertEquals(status, 0, output)
-    assert(output.startsWith("warning: the machine podman runs on is under pressure"), output)
+    assert(output.startsWith("warning: the podman machine is under pressure"), output)
     assert(output.contains("  0.1 of 11G memory available\n"), output)
     assert(output.contains("  10M of swap in use\n"), output)
     assert(output.contains("  memory pressure: tasks stalled on memory 25.50% of the last minute\n"), output)
-    assert(output.contains("  1.0G of disk left on the machine\n"), output)
-    assert(output.contains("podman machine set --memory"), output)
+    assert(output.contains("  1.0G of disk left on the podman machine\n"), output)
+    assert(output.contains("podman machine set\n  --memory"), output)
+    // On native Linux the figures are the host's, and no podman machine is named.
+    val (_, onLinux) = finish(start(seed, home, failing, Some(fakeDf(1048064)), environment = hostOs("linux")))
+    assert(onLinux.startsWith("warning: the host is under pressure"), onLinux)
+    assert(onLinux.contains("  1.0G of disk left on the host\n"), onLinux)
+    assert(!onLinux.contains("podman machine"), onLinux)
+    // podman refuses `machine set --memory` for a WSL podman machine, so Windows names WSL's setting first.
+    val (_, onWindows) = finish(start(seed, home, failing, Some(fakeDf(1048064)), environment = hostOs("windows")))
+    assert(onWindows.startsWith("warning: the podman machine is under pressure"), onWindows)
+    assert(onWindows.contains("in .wslconfig, then wsl --shutdown, which ends every WSL distribution"), onWindows)
     // With no terminal on stdin, the entrypoint does not hold, and the command still ran.
     assert(!output.contains("[Y/n]"), output)
     assert(output.endsWith("a b c "), output)

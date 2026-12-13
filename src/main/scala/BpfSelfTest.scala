@@ -1,5 +1,5 @@
 // --self-test's BPF corpus rows: the policy suite's corpus (ko-agent-fs/bpf/test/podman/policy/exercise.c, laid out
-// as BpfCorpus says) run under the BPF backend that --build installed, on the machine's own kernel, each answer
+// as BpfCorpus says) run under the BPF backend that --build installed, on the podman machine's own kernel, each answer
 // compared with the expected one (ko-agent-fs/doc/testing.md). A launch's proof makes one refused operation per
 // hook and one write per rule line; the corpus also catches a defect that the program shares with the proof's
 // expectations (ko-agent-fs/bpf/doc/architecture.md, "Lifecycle", 3).
@@ -72,7 +72,7 @@ object BpfSelfTest:
 
   /**
    * A container of the self-test image that runs the exerciser over the scratch, placed under `parent` when given.
-   * The scratch is bound at the path the machine has it at, which the policy's roots name.
+   * The scratch is bound at the path the podman machine has it at, which the policy's roots name.
    */
   def exerciseCommand(
     podman: String,
@@ -181,7 +181,7 @@ object BpfSelfTest:
     val backing = SandboxWorkspace.mountPathOf(os, parent, SandboxWorkspace.MountedPath.StateEntry)
       .fold(fail(_), identity)
     val probed = run(koAgentFsScriptCommand(podman, os, KoAgentBpf.checksScript(backing))*)
-    if !probed.ok then Left(Vector(s"the machine did not answer the BPF backend's checks: ${probed.err.trim}"))
+    if !probed.ok then Left(Vector(s"the podman machine did not answer the BPF backend's checks: ${probed.err.trim}"))
     else
       val facts = KoAgentBpf.parseFacts(probed.text)
       val failures =
@@ -189,10 +189,10 @@ object BpfSelfTest:
       Either.cond(failures.isEmpty, facts, failures)
 
   def missingBackend(failures: Vector[String]): String =
-    (("error: the BPF backend, which launches use by default, cannot be tested on this machine:" +:
+    (("error: the BPF backend, which launches use by default, cannot be tested on this host:" +:
       failures.map(reason => s"  - $reason")) :+
-      s"On a machine whose kernel lacks what the backend needs, --self-test ${KoAgentBpf.NoBpfOption} leaves the " +
-      "corpus out.").mkString("\n")
+      s"On a podman machine whose kernel lacks what the backend needs, --self-test ${KoAgentBpf.NoBpfOption} leaves " +
+      "the corpus out.").mkString("\n")
 
   /** Ends the self-test before its image builds where the corpus could not run. */
   def requireInstalled(podman: String, os: Os): Unit =
@@ -226,7 +226,7 @@ object BpfSelfTest:
     def exercise(parent: Option[String], arguments: String*): Run =
       run(exerciseCommand(podman, scratch, machineScratch, parent, arguments)*)
     // The corpus makes names that the host may not spell, such as a newline or bytes that are not UTF-8, so the
-    // trees go through the container, in the machine's view of the share.
+    // trees go through the container, in the podman machine's view of the share.
     def removeScratch(): Unit =
       if Files.exists(scratch) then
         val trees = Seq(BpfCorpus.Tree, BpfCorpus.PointerTree).map(name => s"$machineScratch/$name")

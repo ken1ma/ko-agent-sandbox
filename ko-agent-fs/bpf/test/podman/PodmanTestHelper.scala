@@ -6,7 +6,7 @@
 //
 // It holds:
 //
-// - the hosts whose machines the drivers measure, and the path at which the machine serves a host
+// - the hosts whose podman machines the drivers measure, and the path at which the machine serves a host
 //   path;
 // - running a command in the machine over `podman machine ssh`;
 // - the readers of the binaries' `key=value` lines;
@@ -65,7 +65,7 @@ object PodmanTestHelper:
 
     def resolve(chosen: Option[Platform]): Either[String, Platform] = chosen.fold(detect)(Right(_))
 
-  /** The path at which the machine serves a host path (SandboxWorkspace.mountPathOf). */
+  /** The path at which the podman machine serves a host path (SandboxWorkspace.mountPathOf). */
   def vmPath(platform: Platform, path: String): String = platform match
     case Platform.Mac => path
     case Platform.Windows => s"/mnt/${path.head.toLower}/${path.drop(3).replace('\\', '/')}"
@@ -134,7 +134,7 @@ object PodmanTestHelper:
       transcript.log("")
       transcript.log(s"passed=${transcript.passed} failed=${transcript.failed} transcript=${transcript.path}")
 
-  /** The longest a driver's podman command may take. A machine whose container storage had become
+  /** The longest a driver's podman command may take. A podman machine whose container storage had become
     * read-only did not answer a `podman rm` within hours. */
   val PodmanSeconds = 120
 
@@ -145,7 +145,7 @@ object PodmanTestHelper:
   /** One shell command of several statements, for `Vm`. */
   def sh(statements: String*): String = statements.mkString("; ")
 
-  /** A path as one word of a machine command, whatever it holds; the worktree's path is the user's. */
+  /** A path as one word of a podman machine command, whatever it holds; the worktree's path is the user's. */
   def quoted(path: String): String = "'" + path.replace("'", "'\\''") + "'"
 
   /** A command in the podman machine, as the machine's user, over `podman machine ssh`. */
@@ -159,7 +159,7 @@ object PodmanTestHelper:
       host(transcript, Seq("podman", "machine", "ssh", command), record = false, timeoutSeconds = timeoutSeconds)
     def line(command: String): String = apply(command).text.trim
     /** Whether root sees PATH. None when the inspection itself failed, for example by a refused sudo or a
-      * lost ssh, so that a failure never reads as absence. bpffs has mode 0700 in the machine, so the
+      * lost ssh, so that a failure never reads as absence. bpffs has mode 0700 in the podman machine, so the
       * machine user's own test sees no pin. */
     def rootSees(path: String): Option[Boolean] =
       val answer = apply(s"sudo -n sh -c 'if [ -e $$1 ]; then echo PRESENT; else echo ABSENT; fi' sh $path")
@@ -266,7 +266,7 @@ object PodmanTestHelper:
 
   // --- The environment and the build -----------------------------------------------------------------------
 
-  /** The machine as the environment step reads it, and the type of the share that holds the scratch
+  /** The podman machine as the environment step reads it, and the type of the share that holds the scratch
     * directory. */
   case class VmFacts(
       uid: String,
@@ -279,7 +279,7 @@ object PodmanTestHelper:
       memory: String,
   )
 
-  /** Mounts the pseudo filesystems the controller and the read-back need, where the machine does not. A
+  /** Mounts the pseudo filesystems the controller and the read-back need, where the podman machine does not. A
     * machine restart unmounts them. */
   def mountPseudoFilesystems(vm: Vm): Unit =
     vm(sh(
@@ -289,11 +289,11 @@ object PodmanTestHelper:
     ))
 
   /** The free space a run needs on the host drive that holds the user's home (where podman keeps the
-    * machine's disk by default), and in the machine. On Windows, a full host drive stopped the machine's
+    * podman machine's disk by default), and in the machine. On Windows, a full host drive stopped the machine's
     * disk from growing mid-run, and its container storage turned read-only. */
   val MinFreeGiB = 10L
 
-  /** Free GiB on the host drive that holds the user's home, and in the machine's home; -1 where
+  /** Free GiB on the host drive that holds the user's home, and in the podman machine's home; -1 where
     * unreadable. Both count. WSL's machine reports free space against its disk's maximum size, which the
     * host drive holding the disk limits. macOS's machine disk has a maximum size of its own. */
   case class FreeSpace(hostGiB: Long, machineGiB: Long):
@@ -305,9 +305,9 @@ object PodmanTestHelper:
         Option.when(hostGiB < MinFreeGiB)(
           s"only $hostGiB GiB free on the drive holding $home, which holds the podman machine's disk by default"),
         Option.when(machineGiB < MinFreeGiB)(
-          s"only $machineGiB GiB free in the machine's home (podman system df shows what holds it)"),
+          s"only $machineGiB GiB free in the podman machine's home (podman system df shows what holds it)"),
       ).flatten.mkString("; ") + s"; free $MinFreeGiB GiB or more first"
-    override def toString: String = s"$hostGiB GiB on the host's home drive, $machineGiB GiB in the machine"
+    override def toString: String = s"$hostGiB GiB on the host's home drive, $machineGiB GiB in the podman machine"
 
   def freeSpace(vm: Vm): FreeSpace =
     FreeSpace(
@@ -315,7 +315,7 @@ object PodmanTestHelper:
       vm.line("df -Pk ~ | awk 'NR == 2 { print int($4 / 1048576) }'").toLongOption.getOrElse(-1L),
     )
 
-  /** The environment step. It refuses to run without a default machine, without sudo in it, or with less
+  /** The environment step. It refuses to run without a default podman machine, without sudo in it, or with less
     * than MinFreeGiB free on the host's home drive or in the machine. It records the machine's user,
     * kernel, podman, cgroup manager, runtime and size. It sets up the pseudo filesystems; the scratch
     * directory, made afresh on the share, whose mount is written to OUT/findmnt.txt; and the pin root. */
@@ -337,11 +337,11 @@ object PodmanTestHelper:
         .linesIterator.nextOption().getOrElse("")
       val podmanVersion = host(transcript, Seq("podman", "--version")).text.trim
       transcript.info(
-        s"machine user uid=$uid kernel=$kernel podman=$podmanVersion cgroup manager=$manager runtime=$runtime",
+        s"podman machine user uid=$uid kernel=$kernel podman=$podmanVersion cgroup manager=$manager runtime=$runtime",
       )
       val cpus = vm.line("nproc")
       val memory = vm.line("awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo")
-      transcript.info(s"machine cpus=$cpus memory=$memory MiB")
+      transcript.info(s"podman machine cpus=$cpus memory=$memory MiB")
       mountPseudoFilesystems(vm)
       transcript.info(s"lsm=${vm.line("sudo -n cat /sys/kernel/security/lsm")}")
       vm(s"rm -rf ${quoted(scratchDirVm)}")
@@ -353,7 +353,7 @@ object PodmanTestHelper:
       vm(s"sudo -n mkdir -p $pinRoot")
       VmFacts(uid, kernel, manager, runtime, podmanVersion, fsType, cpus, memory)
 
-  /** Builds the suite image on the host, for the machine's kernel, from a context of the files that
+  /** Builds the suite image on the host, for the podman machine's kernel, from a context of the files that
     * SUITE_DIR/sources.txt lists, copied under the scratch directory. Returns their digest
     * (sourcesDigest), which the evidence document's sections name and ../SourceDigestCheck.scala
     * recomputes, or Left 2 when the build fails. */
@@ -381,7 +381,7 @@ object PodmanTestHelper:
     transcript.info(s"procedure sha256=$digest over ${files.map(_.getFileName).mkString(" ")}")
     digest
 
-  /** Extracts the image's /out into VM_DIR in the machine, through a container named
+  /** Extracts the image's /out into VM_DIR in the podman machine, through a container named
     * `<prefix>-extract`. Succeeds when each of the binaries is executable there. */
   def installSuite(vm: Vm, image: String, vmDir: String, prefix: String, binaries: Seq[String]): Output =
     vm(sh(
@@ -413,7 +413,7 @@ object PodmanTestHelper:
 
   // --- The launch ------------------------------------------------------------------------------------------
 
-  /** A machine command that unpins every session's pins under the pin root, run as root. The machine
+  /** A podman machine command that unpins every session's pins under the pin root, run as root. The machine
     * mounts bpffs with mode 0700, so the machine user's glob of the pin root matches nothing. */
   def unpinEvery(controller: String, pinRoot: String): String =
     s"sudo -n sh -c 'for d in $pinRoot/*; do [ -e $$d ] && $controller unpin $$d; done'"
@@ -421,7 +421,7 @@ object PodmanTestHelper:
   /** An attach cgroup's sysfs path and the `--cgroup-parent` value that puts a container in it. */
   case class Cgroup(path: String, parent: String)
 
-  /** The `app.slice` of the machine user's manager, under which cgroupfs drivers make their cgroups. */
+  /** The `app.slice` of the podman machine user's manager, under which cgroupfs drivers make their cgroups. */
   def appSlice(uid: String): String = s"/user.slice/user-$uid.slice/user@$uid.service/app.slice"
 
   /** Step 1 of "Lifecycle" for one session. Under systemd it is a transient slice held by a unit; under

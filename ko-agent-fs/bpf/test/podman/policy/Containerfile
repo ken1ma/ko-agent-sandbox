@@ -28,7 +28,7 @@ WORKDIR /build
 COPY policy.bpf.c records.h backend.h loader.h controller.c readback.c fixture.c inspect.c exercise.c ./
 
 # The step below reads the kernel's BTF, which podman does not see as a build input. A cached layer
-# would then outlive a kernel upgrade, so the driver passes the machine's `uname -r` here as part of
+# would then outlive a kernel upgrade, so the driver passes the podman machine's `uname -r` here as part of
 # the cache key.
 ARG BUILD_KERNEL=unknown
 
@@ -59,7 +59,7 @@ RUN set -eux; \
     uname -r > /out/build-kernel.txt
 
 # The rows' container needs git for the git rows. The namespaces row derives its seccomp profile
-# from the machine's own default profile, not from a package installed here.
+# from the podman machine's own default profile, not from a package installed here.
 FROM docker.io/library/debian:trixie-slim
 
 RUN set -eux; \

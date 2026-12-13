@@ -976,7 +976,7 @@ fn time_spec(value: Option<TimeOrNow>) -> TimeSpec {
 }
 
 /// Full lines up to the cap; then one notice; then a counted summary every thousandth. DENY lines
-/// are attacker-triggerable, so an uncapped log is a disk-filling primitive against the machine —
+/// are attacker-triggerable, so an uncapped log is a disk-filling primitive against the podman machine or Linux host —
 /// the *count* keeps growing in the summaries, so the audit trail loses detail, never magnitude.
 const DENY_LOG_CAP: u64 = 10_000;
 
@@ -1683,7 +1683,7 @@ impl Filesystem for KoAgentFs {
             Err(err) => return reply.error(err),
         };
         let kind = SFlag::from_bits_truncate(mode & libc::S_IFMT);
-        // A FIFO on the macOS machine's share hangs the machine once its times reach libkrun, whose
+        // A FIFO on the macOS podman machine's share hangs the machine once its times reach libkrun, whose
         // passthrough `setattr` opens the FIFO and waits for a writer that never comes, with the
         // share's one worker thread (`doc/upstream-issues.md`, "Setting a FIFO's times blocks the
         // macOS virtio-fs server"). None comes to be through this mount, on every platform, and
@@ -2087,7 +2087,7 @@ impl Filesystem for KoAgentFs {
 
     /// Actually sync. Replying `ok()` without the syscall would be a false guarantee to the caller
     /// that most depends on it: git fsyncs a loose object and a ref before it treats the write as
-    /// committed, so a machine that lost power here would leave the user's own repository corrupt
+    /// committed, so a host that lost power here would leave the user's own repository corrupt
     /// while every call had reported success.
     fn fsync(
         &self,

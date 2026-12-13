@@ -57,8 +57,8 @@ What to read next, and what works:
     - A native-image launcher cannot carry Java Sound (`TODO.md`).
     - Java Sound's measurements show nothing that a program on `PATH` lacks.
   - The relay does not use WSLg's PulseAudio server, which the podman machine on the WSL provider
-    mounts. That server needs a helper container beside the socket, serves no Hyper-V machine,
-    hangs 30s when Windows has no capture device, and delivers audio at twice its level
+    mounts. That server needs a helper container beside the socket, serves no Hyper-V podman
+    machine, hangs 30s when Windows has no capture device, and delivers audio at twice its level
     ("Windows, measured").
 - **The host recorder runs for the whole session; the relay forwards only while a process in the
   sandbox records.**
@@ -207,7 +207,7 @@ Read from the image's binaries on 2026-10-09.
     on its playback stream.
 - agy 1.3.2: `/voice` dictates into the prompt, under a permission that the sign-in must carry.
   - On Linux, agy records with `parec --raw` when `PULSE_SERVER` is set.
-  - agy can instead read a microphone that `agy mic-serve` serves on another machine, at
+  - agy can instead read a microphone that `agy mic-serve` serves on another computer, at
     `127.0.0.1:4713`, through agy's own protocol over an SSH forward.
   - agy transcribes at `aicode.googleapis.com` over gRPC (HTTP/2). The defaults have no line for
     that host, so a workspace adds a `tunnel` line (README, "`agy`").
@@ -263,8 +263,8 @@ Read from the image's binaries on 2026-10-09.
       format Microsoft leaves undefined.
     - The API answers for the session. A Remote Desktop session with sound on the client shows its
       programs no capture endpoint, while the device store under
-      `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Capture` holds the
-      machine's own endpoint at `DeviceState` 1. So the device store is not the check.
+      `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Capture` holds the host's own
+      endpoint at `DeviceState` 1. So the device store is not the check.
   - Permissions: the three `Value`s under `CapabilityAccessManager\ConsentStore` in
     `Software\Microsoft\Windows\CurrentVersion`, each `Allow`, `Deny` or absent:
     - `microphone` under `HKCU` ("Microphone access");
@@ -604,8 +604,8 @@ include the cable's buffer and are not a microphone's.
     that hides the cable. `Add-Type` compiles the script in 150ms, and a count takes 7ms. The
     count and the recorder agreed in every run where both were measured.
 - The podman machine has no ALSA capture device (`/dev/snd` holds `timer`). WSLg mounts its
-  PulseAudio server into the machine at `/mnt/wslg/PulseServer`, with `RDPSource` (s16le, mono,
-  44100 Hz) as the default source and `RDPSink` as the default sink. A rootless container with
+  PulseAudio server into the podman machine at `/mnt/wslg/PulseServer`, with `RDPSource` (s16le,
+  mono, 44100 Hz) as the default source and `RDPSink` as the default sink. A rootless container with
   `/mnt/wslg` mounted reaches the server with no cookie.
   - `parecord --raw --format=s16le --rate=16000 --channels=1 --latency-msec=20` on that server
     delivers Windows's default capture device, resampled by WSLg's server, at twice the tone's
@@ -623,7 +623,7 @@ include the cable's buffer and are not a microphone's.
     `LineUnavailableException: line with format ... not supported`, which names the format, not the
     cause.
 - A Remote Desktop session with sound played on the client sees only the redirected "Remote Audio"
-  playback endpoint. The machine's own endpoints, active in the device store, are hidden from every
+  playback endpoint. The host's own endpoints, active in the device store, are hidden from every
   program in that session. Windows App on macOS redirected no microphone to this server, although
   the server's capture policy allowed it.
 - The podman machine stops at sign-out; `podman machine start` brings it back.

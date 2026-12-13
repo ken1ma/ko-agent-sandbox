@@ -18,8 +18,8 @@ The sections below describe the limits and costs of each.
 - The host exposes the workspace and the agent-state volume. The host does not expose the user's
   home or other workspaces.
 - The containers run rootless, and agents run as an unprivileged user with `no-new-privileges`.
-  - Every podman action refuses a rootful service, except `--stats`, `--reset`, `--reset-all` and
-    `--reset-run-on-host`, which only read or remove. A rootful service makes the agent's uid and
+  - Every podman action refuses a rootful podman, except `--stats`, `--reset`, `--reset-all` and
+    `--reset-run-on-host`, which only read or remove. A rootful podman makes the agent's uid and
     the container's root the host's own.
   - The session's entrypoint refuses to start unless `/proc/self/status` shows a seccomp filter,
     `no-new-privileges` and exactly the capabilities that `--nesting` grants. The host's
@@ -205,8 +205,9 @@ checks the repository that host git discovers from the workspace root. The guard
   whole tree could hold its hooks, such as `<workspace>/pre-commit`;
 - through a podman machine, a chain to any of these, hooks included, that leaves the directories the
   machine shares. The FUSE backend cannot see what the host follows outside them:
-  - on macOS the machine shares `/Users`, `/private` and `/var/folders`;
-  - on Windows the machine shares the workspace's own drive, so a link to another drive is refused.
+  - on macOS the podman machine shares `/Users`, `/private` and `/var/folders`;
+  - on Windows the podman machine shares the workspace's own drive, so a link to another drive is
+    refused.
 
 These entries are served read-only instead of refused:
 
@@ -336,10 +337,10 @@ understanding of what the sandbox can access. These cases need a host change or 
 
 - the podman **machine's** `/etc/fuse.conf` gains `user_allow_other` only after you consent to the
   shown diff
-  ([architecture.md](ko-agent-fs/fuse/doc/architecture.md#user_allow_other-in-the-machines-etcfuseconf)).
+  ([architecture.md](ko-agent-fs/fuse/doc/architecture.md#user_allow_other-in-the-podman-machines-etcfuseconf)).
 - a native Linux **host** is never even prompted for sudo. The launcher only hands you the command.
-- the **machine** is started when stopped, but never created, resized or upgraded: sizing and OS
-  updates are yours.
+- the podman **machine** is started when stopped, but never created, resized or upgraded: sizing and
+  OS updates are yours.
 - during **session setup**, the workspace tree stays unchanged:
   - The BPF backend judges what enters `.git` and `.ko-agent-sandbox`, and the FUSE backend denies
     creating them by name. So neither name needs a mount target in the workspace.
@@ -612,8 +613,8 @@ The tree is also shared live with the host:
   sandbox writes race like any two processes on one directory. Git's own lock files are the only
   arbiter that the writable parts of `.git` get.
 - On Windows, a file that a live session holds open refuses some host writers until the session
-  lets go. The machine's 9p handle imposes Windows sharing rules: PowerShell's `Set-Content` meets
-  "used by another process", while Notepad's save and .NET's `WriteAllText` succeed
+  lets go. The podman machine's 9p handle imposes Windows sharing rules: PowerShell's `Set-Content`
+  meets "used by another process", while Notepad's save and .NET's `WriteAllText` succeed
   (`ko-agent-fs/fuse/doc/verification-log.md`).
 - Concurrent sandbox sessions of one workspace race each other the same way, under the FUSE
   backend too. The sessions share the one FUSE mount: the same files, the same live view, the same
@@ -651,7 +652,7 @@ What an auditor trusts, and how each link is checked:
 
 - **The source.** No binary is shipped. The Rust source travels inside the launcher jar, readable in
   this repository, and `--build` compiles it in a pinned `rust:slim` container on the user's own
-  machine.
+  host.
 - **The dependency tree**, pinned by `Cargo.lock` (`--locked` at every cargo step). A pinned
   `cargo-deny` checks the tree, permissive licenses only, before any binary exists.
 - **The installed binaries' source version.** The launcher digests the bundled source, passes the
@@ -663,7 +664,7 @@ What an auditor trusts, and how each link is checked:
   uses the existing setuid `fusermount3` helper to mount FUSE.
   - The daemon is installed in the podman machine user's home on macOS and Windows, or in the host
     user's home on native Linux (the README names the path).
-  - The FUSE backend's `allow_other` mount needs `user_allow_other` in the machine's
+  - The FUSE backend's `allow_other` mount needs `user_allow_other` in the podman machine's
     `/etc/fuse.conf` (`ko-agent-fs/fuse/doc/architecture.md`, "Who may reach the mount"). Enabling
     that setting requires consent ("Silent changes to what you own", above).
 
@@ -699,18 +700,18 @@ access to the same files.
 What an auditor trusts, and how each link is checked:
 
 - **The program.** The program is C, `ko-agent-fs/bpf/policy.bpf.c`. `--build` compiles it in the
-  machine against the machine's own kernel.
+  podman machine against that machine's own kernel.
   - At load, the kernel's verifier refuses any read or write outside the bounds that the verifier
     proves. So a memory fault of the C kind is a failed launch, never a running program.
   - The classifier is compiled a second time for the host and run through the workspace policy's
     corpus (`ko-agent-fs/policy/tests/bpf_equivalence.rs`), so the two classifiers decide alike.
   - `--self-test` makes the policy suite's corpus of operations under the installed program on the
-    machine's kernel, and compares each answer with the expected one
+    podman machine's kernel, and compares each answer with the expected one
     (`src/main/scala/BpfSelfTest.scala`). So a kernel that the evidence did not measure is tested
     where it runs.
 - **The controller is privileged and parses nothing of the workspace.** The controller runs under
-  the machine's `sudo -n`, once per launch and once per policy that `--self-test`'s corpus loads.
-  The session has no path to the controller. The controller:
+  the podman machine's `sudo -n`, once per launch and once per policy that `--self-test`'s corpus
+  loads. The session has no path to the controller. The controller:
   - loads the object from beside itself;
   - fills the maps from records that an unprivileged program wrote: the guard at a launch
     (`ko-agent-fs --resolve --bpf-records`), `fixture records` for `--self-test`'s corpus. It also
@@ -731,7 +732,7 @@ What an auditor trusts, and how each link is checked:
     ([architecture.md](ko-agent-fs/bpf/doc/architecture.md#lifecycle), step 3, has what that
     leaves uncaught).
   - A difference ends the launch with nothing bound writable.
-  - The container then starts only once the machine has read the cgroup of the container's
+  - The container then starts only once the podman machine has read the cgroup of the container's
     initialized process, below the attach cgroup.
 - **The policy outlives the controller and cannot lapse without root.** A pinned link detaches only
   when its cgroup is removed, and a cgroup that holds the container cannot be removed. A read-only
@@ -739,8 +740,8 @@ What an auditor trusts, and how each link is checked:
   live session passes to the read-only session opens nothing on the share for writing.
 - **Two backends never share a tree.** Every sandbox container carries labels that name its
   settings, its volume and the identity of each directory that it mounts from the host. Under one
-  launch lock per machine, a launch is refused beside a live session of the other backend or socket
-  setting:
+  launch lock per podman machine, a launch is refused beside a live session of the other backend or
+  socket setting:
   - when that session shares the volume or a mount;
   - when that session's recorded path no longer names its directory.
 
@@ -752,8 +753,8 @@ What an auditor trusts, and how each link is checked:
   - The later launch is the one that refuses. An earlier launcher started beside a `bpf` or
     `unix-socket` session refuses nothing.
 - **The installation and the program set verified ahead.** `--build` installs the binaries at
-  `~/.local/share/ko-agent-sandbox/bpf/` in the machine ([README.md](README.md#uninstall) says how
-  to remove them).
+  `~/.local/share/ko-agent-sandbox/bpf/` in the podman machine ([README.md](README.md#uninstall)
+  says how to remove them).
   - `--build` records the installed object's tags under the running kernel.
   - `--build` keeps one program set loaded and verified ahead of the next launch. That launch takes
     the program set by renaming the set's pin directory, after the read-back checked the set.
@@ -765,8 +766,8 @@ What an auditor trusts, and how each link is checked:
 - **Refused routes the hooks do not hold.**
   - The seccomp profile refuses xattrs, ACLs and file flags ("The default's seccomp profile",
     below).
-  - The machines' shares answer `ENOTTY` to the filesystem ioctls that change a file through a
-    read-only descriptor. The every-hook suite measured that answer on both machines.
+  - The podman machines' shares answer `ENOTTY` to the filesystem ioctls that change a file through
+    a read-only descriptor. The every-hook suite measured that answer on both podman machines.
   - A seccomp refusal of those ioctls stays unbuilt in the first version. `doc/TODO.md` says what
     reopens that decision ("Attribute routes as `--workspace` values, spending the free hook
     slots").
@@ -2218,9 +2219,10 @@ session. `NestingLoosenings` records why each change is required:
   and `/proc/sched_debug`. `/proc/kcore` stays unreadable, because a real root that this rootless
   container never maps owns it. That class of leak matters in the kernel-exploit scenario that this
   design already places out of scope ("Container, runtime and kernel escape", above).
-- `--security-opt=label=disable` removes the machine's SELinux layer from around this one sandbox
-  for the session. The boundary then depends on the controls that the design uses everywhere else:
-  namespaces, dropped capabilities, seccomp, the read-only rootfs and the egress proxy.
+- `--security-opt=label=disable` removes the SELinux layer of the podman machine or the Linux host
+  from around this one sandbox for the session. The boundary then depends on the controls that the
+  design uses everywhere else: namespaces, dropped capabilities, seccomp, the read-only rootfs and
+  the egress proxy.
 - `--cap-add=SYS_CHROOT` reaches every process in the session, not just the nested runtime,
   because podman grants a capability to a non-root user ambiently. The grant is acceptable because
   chroot is not a boundary that this design relies on anywhere. Nothing in the sandbox is

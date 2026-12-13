@@ -1,7 +1,7 @@
 // Runs ko-sandbox-markdown-link-check on one set of fixture files in two ways:
 //
 // - directly, as the Python script in this repository. The script needs lychee on PATH, at the
-//   Containerfile's LYCHEE_VERSION, and a machine without lychee skips this run.
+//   Containerfile's LYCHEE_VERSION, and a host without lychee skips this run.
 // - in the image, under `sbt "testWithPodman *SandboxMarkdownLinkCheckTest"` (WithPodman has the condition).
 //   This run assumes nothing: an image without lychee or the script fails the run.
 //

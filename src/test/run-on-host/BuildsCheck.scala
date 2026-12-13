@@ -15,9 +15,9 @@
       src/test/run-on-host/BuildsCheck.scala [--program sbt|mill|gradle|mvn|all] [--jobs N]
 
   - The groups below run in parallel, each building directories of its own. --jobs N runs at most N at once, for a
-    machine short of memory: each group holds a JVM or two for its builds.
+    host short of memory: each group holds a JVM or two for its builds.
   - The console shows every row as it runs, prefixed with its group. The files go to
-    src/test/run-on-host/out-macos/builds/, which each run empties first: transcript.log holds the machine, the setup
+    src/test/run-on-host/out-macos/builds/, which each run empties first: transcript.log holds the host, the setup
     and the totals, <group>.log each group's rows, and each build's output has a log of its own.
   - Before the first run, provision each fixture once on the host, as SeatbeltCheck.scala says; the setup names every
     missing host run at once.
@@ -68,7 +68,7 @@ object BuildsCheck:
         for
           _ <- checkRun.preflight(workspaces)
           _ <- checkRun.makeOlderCopies()
-          _ = checkRun.machine()
+          _ = checkRun.hostBlock()
           emitted <- checkRun.setup(targets)
         yield BuildsRows(checkRun, emitted).measure(options.jobs)
       measured.fold(identity, identity)

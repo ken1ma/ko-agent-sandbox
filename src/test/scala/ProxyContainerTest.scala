@@ -242,7 +242,7 @@ class ProxyContainerTest extends munit.FunSuite:
       session = Some(live)
 
       // The launcher ended the attached podman start once the proxy was ready, and --sig-proxy=false kept
-      // the signal from the proxy (src/probe/podman-attach-stdin.sh measures this on macOS).
+      // the signal from the proxy (src/probe/podman-attach-stdin.sh measures this on macOS and native Linux).
       assertEquals(inspect(live.proxy, "{{.State.Running}}"), "true", "the proxy after its client ended")
       assertEquals(inspect(live.proxy, "{{.Config.OpenStdin}}"), "true", "open standard input")
       val environment = inspect(live.proxy, "{{range .Config.Env}}{{println .}}{{end}}")

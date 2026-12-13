@@ -48,14 +48,14 @@ But bubblewrap cannot hold the denials:
 On Linux, host commands would also gain nothing: a container command already runs on host memory,
 reclaimed on exit, at host speed. Host commands would cost Linux the one limit that the container
 has and a host command does not: the cgroup memory limit, which kills a runaway build inside the
-sandbox container instead of taking the machine down.
+sandbox container instead of taking the host down.
 
 On Windows, host commands would gain less than on macOS, because the podman machine is WSL's:
 
-- WSL's machine has half the host's memory by default, where podman's default macOS machine has
-  2 GiB ([run-on-host-evidence.md](run-on-host-evidence.md), "Memory").
+- The WSL podman machine has half the host's memory by default, where the default macOS podman
+  machine has 2 GiB ([run-on-host-evidence.md](run-on-host-evidence.md), "Memory").
 - WSL returned a build's memory to Windows within ten minutes, without host pressure, where the
-  macOS machine keeps what a build grew until macOS runs short of memory
+  macOS podman machine keeps what a build grew until macOS runs short of memory
   ([run-on-host-evidence.md](run-on-host-evidence.md), "Memory").
   - Microsoft documents a reclaim as `autoMemoryReclaim`, default `dropCache`, under
     `[experimental]` (https://learn.microsoft.com/en-us/windows/wsl/wsl-config).
@@ -1362,7 +1362,7 @@ host.
 it.
 
 - The launcher finds the root exactly as it finds its state root, so both resolve the same way on
-  one machine.
+  one host.
 - A relative override is refused, because it would resolve against the repository being
   sandboxed. A root overlapping the workspace is refused outright.
 - A cache directory whose canonical path lies over or under the launcher's state root is refused

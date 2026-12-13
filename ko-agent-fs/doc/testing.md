@@ -46,8 +46,8 @@ What the launcher does:
   needs neither a C compiler nor the sources in the container.
 
 On macOS and Windows, whatever the suites' result, it makes the policy suite's corpus of
-operations under the BPF backend that `--build` installed, on the machine's own kernel, and compares
-each answer with the expected one (`../../src/main/scala/BpfSelfTest.scala`):
+operations under the BPF backend that `--build` installed, on the podman machine's own kernel, and
+compares each answer with the expected one (`../../src/main/scala/BpfSelfTest.scala`):
 
 - It loads the policies that launches load: `short-names` on Windows alone, then `unix-socket` off
   and on. Under each policy it runs the groups whose answers the policy suite measured under that
@@ -55,15 +55,15 @@ each answer with the expected one (`../../src/main/scala/BpfSelfTest.scala`):
 - The corpus runs in containers of the self-test image, under the attach cgroup, on a scratch
   directory under the launcher's state root. A failed run keeps the directory until the next run.
 - Without an installed backend from this launcher's build, the self-test fails before it builds
-  its image. On a machine whose kernel lacks what the backend needs, `--self-test --no-bpf` skips
-  the corpus and shows the skipped row.
+  its image. On a podman machine whose kernel lacks what the backend needs, `--self-test --no-bpf`
+  skips the corpus and shows the skipped row.
 - The whole `--self-test` took, on 2026-11-09 with its images already built, the corpus rows
   included:
   - 16s on macOS (kernel 7.2.7-200.fc44, virtiofs);
   - 53s on Windows (WSL2 kernel 6.18.54.1, 9p), in a run whose failed suite left out the share
     rows.
-- The corpus rows passed on both machines on 2026-11-09, 0 mismatches. The skipped cases are the
-  policy suite's on each share: the `fifo` group's where the share refuses the host FIFO, and on
+- The corpus rows passed on both podman machines on 2026-11-09, 0 mismatches. The skipped cases are
+  the policy suite's on each share: the `fifo` group's where the share refuses the host FIFO, and on
   9p the two names NTFS cannot hold and the `unix` cases that need a bound socket.
 
 Once the suites pass, it also checks whether host writes reach the session through the real share:
@@ -71,7 +71,7 @@ Once the suites pass, it also checks whether host writes reach the session throu
 - The check creates a scratch directory in the workspace (`SelfTestShare.scala`).
 - The check mounts that directory through the FUSE backend, so it may ask to add
   `user_allow_other`
-  ([architecture.md](../fuse/doc/architecture.md#user_allow_other-in-the-machines-etcfuseconf)).
+  ([architecture.md](../fuse/doc/architecture.md#user_allow_other-in-the-podman-machines-etcfuseconf)).
 - It removes the directory on success, and reports the kept path on failure.
 - The container-only suites cannot test that direction.
 

@@ -33,7 +33,7 @@
 #
 # 5. Under --audio=mic, the script starts the microphone's daemon and controller (described below).
 #
-# 6. The script reads the machine's health here rather than in the launcher: /proc/meminfo and /proc/pressure are the
+# 6. The script reads memory and disk health here rather than in the launcher: /proc/meminfo and /proc/pressure are the
 #    VM's own, not the container's, and the same read serves a podman machine and a native Linux host.
 #    - A problem shows as a warning at the last moment the terminal still belongs to this script. The script holds
 #      the warning on screen, because the agent's TUI clears the screen.
@@ -233,7 +233,7 @@ meminfo() { awk -v key="$1:" '$1 == key { print $2 }' "$proc/meminfo" 2>/dev/nul
 # 1023.6M carries to 1.0G. Given a second size, the function prints the first size in the second's unit, without a
 # suffix.
 # awk counts in doubles, and the fivefold remainder keeps every step exact up to 2^53 bytes, 8 PiB. That bound lies
-# past every figure a machine reports here, though short of what the Scala renderer takes.
+# past every figure that a podman machine or a host reports here, though short of what the Scala renderer takes.
 human() {
     awk -v bytes="$1" -v whole="${2:-}" '
         function ceil(x) { return int(x) + (x > int(x)) }
@@ -254,6 +254,13 @@ human() {
 warnings=
 warn() { warnings="$warnings  $1
 "; }
+
+# Whose memory and disk the figures below are: the launcher names the host's platform (KO_AGENT_SANDBOX_HOST_OS).
+case "${KO_AGENT_SANDBOX_HOST_OS:-}" in
+    linux) figures_of='the host' ;;
+    macos|windows) figures_of='the podman machine' ;;
+    *) figures_of='the podman machine or Linux host' ;;
+esac
 
 available=$(meminfo MemAvailable)
 total=$(meminfo MemTotal)
@@ -277,11 +284,11 @@ if [ -n "$pressure" ] && awk -v p="$pressure" 'BEGIN { exit !(p > 10) }'; then
     warn "memory pressure: tasks stalled on memory $pressure% of the last minute"
 fi
 
-# The persistent volume uses the machine's own filesystem, which image layers and containers fill. The root here is
-# an overlay, whose free space is one step removed from the machine's.
+# The persistent volume uses the filesystem of the podman machine or Linux host, which image layers and containers
+# fill. The root here is an overlay, whose free space is one step removed from that filesystem's.
 disk=$(df -Pk "$volume" 2>/dev/null | awk 'NR == 2 { print $4 }')
 if [ -n "$disk" ] && [ "$disk" -lt 2097152 ]; then
-    warn "$(human $((disk * 1024))) of disk left on the machine"
+    warn "$(human $((disk * 1024))) of disk left on $figures_of"
 fi
 
 if [ -n "$warnings" ]; then
@@ -292,10 +299,23 @@ if [ -n "$warnings" ]; then
            memory_limit="$memory_limit (the launcher's --memory)." ;;
     esac
     {
-        printf 'warning: the machine podman runs on is under pressure; '
+        printf 'warning: %s is under pressure; ' "$figures_of"
         printf 'every session on it slows down or fails together\n%s' "$warnings"
-        printf '  Stop other sessions and containers, or give the machine more (on a podman machine,\n'
-        printf '  podman machine set --memory, machine stopped; podman system prune for disk).%s\n' "$memory_limit"
+        # podman refuses `machine set --memory` for a WSL podman machine, whose memory is WSL's own setting.
+        case "${KO_AGENT_SANDBOX_HOST_OS:-}" in
+            macos)
+                printf '  Stop other sessions and containers, or give the podman machine more (podman machine set\n'
+                printf '  --memory, with the podman machine stopped; podman system prune for disk).%s\n' \
+                    "$memory_limit" ;;
+            windows)
+                printf '  Stop other sessions and containers, or give the podman machine more (under WSL, memory\n'
+                printf '  in .wslconfig, then wsl --shutdown, which ends every WSL distribution and this session;\n'
+                printf '  under Hyper-V, podman machine set --memory, with the podman machine stopped; podman system\n'
+                printf '  prune for disk).%s\n' "$memory_limit" ;;
+            *)
+                printf '  Stop other sessions and containers, or free disk with podman system prune.%s\n' \
+                    "$memory_limit" ;;
+        esac
     } >&2
     if [ -t 0 ] && [ "${KO_AGENT_SANDBOX_SESSION_START:-pause}" != immediate ]; then
         printf '\nPress Enter to start anyway ' >&2

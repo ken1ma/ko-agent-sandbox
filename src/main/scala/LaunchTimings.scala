@@ -2,7 +2,7 @@
 // - The terminal shows nothing during a slow podman call or a lock wait, so the log is where a slow launch shows which
 //   part it was.
 // - The log ends with the handover's wall-clock time. Inside the session, the start times of the container's first
-//   processes (/proc/1/stat and /proc/2/stat, in clock ticks since the machine's boot) continue the timeline.
+//   processes (/proc/1/stat and /proc/2/stat, in clock ticks since the kernel's boot) continue the timeline.
 // - A refused launch exits before the handover and writes no log.
 // - Steps run in the background beside the main thread's (inBackground, ResourceSteps), so each line says when its part
 //   began, and the lines come in the order the parts ended.

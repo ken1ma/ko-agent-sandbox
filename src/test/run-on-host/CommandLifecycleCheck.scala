@@ -59,7 +59,7 @@ object CommandLifecycleCheck:
       val measured =
         for
           _ <- checkRun.preflight(targets.map(_.workspace))
-          _ = checkRun.machine()
+          _ = checkRun.hostBlock()
           _ <- checkRun.setup(targets)
         yield CommandLifecycleRows(checkRun).measure()
       measured.fold(identity, identity)

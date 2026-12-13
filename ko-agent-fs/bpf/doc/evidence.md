@@ -7,7 +7,7 @@ measure it again.
 Each suite lists its sources in a `sources.txt` under `../test/podman/`. When the code of one of
 those sources changes:
 
-- rerun that suite on both machines;
+- rerun that suite on both podman machines;
 - rewrite its sections below from the reruns, naming the new sources digest.
 
 The change need not wait for the rerun, and several changes can wait for one rerun. Until the rerun,
@@ -43,7 +43,7 @@ The one-hook and every-hook suites are retired. Their drivers are in the tree of
 "Environment evidence" reopens one of its rows; the one-hook driver ran once more on 2026-11-30
 for that reason ("One hook on WSL").
 
-- The one-hook suite asked whether a cgroup-attached LSM program loads and denies on each
+- The one-hook suite asked whether a cgroup-attached LSM program loads and denies on each podman
   machine's kernel. The launcher's capability probe asks this at every launch
   (`KoAgentBpf.checksScript`), and the policy suite shows it.
 - The every-hook suite inventoried what each hook sees and what each share answers. The policy
@@ -152,7 +152,7 @@ for that reason ("One hook on WSL").
     the cgroup, and because they read `mkdir` as judged, which "Directories" does not.
   - The suite measures the walk's per-CPU slots ("The policy"). Each kernel's preemption mode is
     read from `/sys/kernel/debug/sched/preempt`.
-  - Its rows, each run with the policy attached, on both machines:
+  - Its rows, each run with the policy attached, on both podman machines:
     - the corpus, in groups:
       - the name rule, the launcher's directory, hooks in the gitdir, a submodule's and a
         worktree's, a `hooks` that is itself a symlink, config, the redirections, alternates and
@@ -241,11 +241,11 @@ for that reason ("One hook on WSL").
       - a file descriptor sent into the other workspace's session and into the read-only session:
         they get nothing. The read-only session itself writes nothing on the share, writes `/tmp`
         and reads the workspace;
-    - the seccomp profile that "Mounts" relies on, derived from the machine's default
-      (`SeccompProfile.scala`): `unshare` of a user namespace and each mount syscall answer
-      `EPERM`, and a child process still starts. Both runs hold `CAP_SYS_ADMIN` as root in the
-      container, so a missing capability cannot answer in the profile's place: without the
-      profile, none of those answers `EPERM`.
+    - the seccomp profile that "Mounts" relies on, derived from the podman machine's default
+      (`SeccompProfile.scala`): `unshare` of a user namespace and each mount syscall answer `EPERM`,
+      and a child process still starts. Both runs hold `CAP_SYS_ADMIN` as root in the container, so
+      a missing capability cannot answer in the profile's place: without the profile, none of those
+      answers `EPERM`.
   - The driver is `../test/podman/policy/Policy.scala`, one driver for both hosts, run on the host.
     Its transcript is this suite's record:
     - `policy.bpf.c` holds the classifier. The walk, each level of it and of its snapshot, the
@@ -265,7 +265,7 @@ for that reason ("One hook on WSL").
     - `inspect.c` reads what a launch does not: the verifier's figures, and the program's own
       counters, slot guard, last decision and jited bytes.
     - The host build (`../test/host/`) runs the FUSE backend's own corpus through the program
-      before any host run. A program that has not passed it is not run on the machines.
+      before any host run. A program that has not passed it is not run on the podman machines.
   - Gate:
     - each row is ENFORCED, or an existing FUSE backend residual, or covered by a decision the
       user has taken, such as "Directories";
@@ -277,7 +277,7 @@ for that reason ("One hook on WSL").
     - a listed loss passes nothing.
 - **Lifecycle** (`../test/podman/lifecycle/`). It measures, on rootless podman:
   - the ordering of "Lifecycle": first-process denial, restart, recreate, `podman exec`, stop and
-    kill, controller exit, machine restart, link loss;
+    kill, controller exit, podman machine restart, link loss;
   - the proof's catches. Each of these controllers must end the launch:
     - one that attaches a subset of the hooks;
     - one that attaches another build's program;
@@ -293,18 +293,18 @@ for that reason ("One hook on WSL").
       the cgroup. Its pins stay until the container is removed;
     - a stopped session's and a live session's pins stay;
     - a listing that fails removes nothing;
-  - the restart invariant of "Lifecycle", 5: the created container's restart policy reads `no`,
-    and after a machine restart with a stopped container present, nothing starts it;
+  - the restart invariant of "Lifecycle", 5: the created container's restart policy reads `no`, and
+    after a podman machine restart with a stopped container present, nothing starts it;
   - the socket rule's dependence on the mounts ("The policy"): a directory under `~` that holds a
     bound socket fails with `EXDEV` when it is moved into the volume or the workspace;
-  - the controller's refusals: two in the machine, one given an object path and one asked for a
-    cgroup outside the invoking user's slice; and a third, a mount under the bind source, which it
+  - the controller's refusals: two in the podman machine, one given an object path and one asked for
+    a cgroup outside the invoking user's slice; and a third, a mount under the bind source, which it
     lists in the VM before the attach ("The policy");
-  - the launch cost of steps 2 and 3 on both machines, the verifier's 0.5s and 0.9s for the nine
-    programs among it ("Policy on macOS", "Policy on WSL"), and a restart's cost with the pinned
-    programs ("Lifecycle", 5). The proof's skip rule and the preloaded set rest on those
+  - the launch cost of steps 2 and 3 on both podman machines, the verifier's 0.5s and 0.9s for the
+    nine programs among it ("Policy on macOS", "Policy on WSL"), and a restart's cost with the
+    pinned programs ("Lifecycle", 5). The proof's skip rule and the preloaded set rest on those
     figures ("Lifecycle", 3 and the preloaded set).
-  - The rows that the reuse of pins, the reconcile's identities and the cleanup add, on both
+  - The rows that the reuse of pins, the reconcile's identities and the cleanup add, on both podman
     machines:
     - a restart after `--build` installed another object, and one after a rule change: each loads
       and verifies fresh programs and attaches none of the old pins, which are unpinned. The
@@ -333,7 +333,7 @@ for that reason ("One hook on WSL").
     launcher session's or another suite's. Beside one, the first attach finds the kernel's shim
     installed ("The hooks"), and no attach of the run measures its cost.
   - Gate:
-    - no container process runs before the policy, on either machine;
+    - no container process runs before the policy, on either podman machine;
     - each of the five defective controllers is caught;
     - the stale pins and the contradicting identities are refused;
     - the reconcile removes the two orphans and nothing else;
@@ -342,7 +342,7 @@ for that reason ("One hook on WSL").
   - `../../bench/entry-cost.py` and the real-tree rows of `../../fuse/doc/verification-log.md` on
     the bind with the policy, beside the plain bind, and beside the FUSE backend when `--stacks`
     names it;
-  - the machine's CPU and memory during the stat storm under each. The stat storm is
+  - the podman machine's CPU and memory during the stat storm under each. The stat storm is
     `walk-cost.py`'s rows over the real tree, `lstat` of every tracked file by path, and
     `git status`.
   - The driver is `../test/podman/benchmark/Benchmark.scala`, one Scala CLI script for both hosts,
@@ -366,7 +366,7 @@ for that reason ("One hook on WSL").
     build, by where its output goes" runs once on the bind and once under the policy, on a clone
     of this repository made inside the tree, with its output there; the FUSE backend's 604s
     stands from that log. `walk-cost.py` runs once per stack.
-  - A sampler in the machine reads `/proc/stat`, `/proc/meminfo` and the pressure files each
+  - A sampler in the podman machine reads `/proc/stat`, `/proc/meminfo` and the pressure files each
     second during each run. The program's counters are read after each run under the policy, so
     that each figure comes with the calls each hook judged.
   - Before the figures are taken, the creation of a hook file in `.git/hooks` shows that each
@@ -376,7 +376,8 @@ for that reason ("One hook on WSL").
 - **Launcher** (`../test/podman/launcher/`). It measures the launcher's side ("The launcher's
   side") through the launcher's jar. Its rows need the launcher.
   `../test/podman/launcher/Launcher.scala` runs them by the user's decisions of 2026-10-29:
-  - A: from a host terminal with no other sandbox session on the machine; it refuses otherwise;
+  - A: from a host terminal with no other sandbox session on the podman machine; it refuses
+    otherwise;
   - B: the earlier build is the lifecycle suite's `other.bpf.o`, swapped in for the installed
     object and restored;
   - C: no row for a boot-time unit, which the backend does not install;
@@ -423,8 +424,8 @@ for that reason ("One hook on WSL").
       `memory.current` is read after the loader exits. Under systemd that cgroup is a hold unit's
       service in a slice; under cgroupfs it is a directory of the delegated subtree, which stays
       until removed;
-    - the machine's root offers no reading, since `memory.current` is a file of non-root cgroups
-      alone (`Documentation/admin-guide/cgroup-v2.rst`);
+    - the podman machine's root offers no reading, since `memory.current` is a file of non-root
+      cgroups alone (`Documentation/admin-guide/cgroup-v2.rst`);
     - `bpftool`'s `memlock` is each map's own estimate (`kernel/bpf/syscall.c`,
       `bpf_map_memory_usage`), not the charge;
   - on WSL, the proof run by the launcher itself. Under systemd it runs in a scope under the attach
@@ -443,7 +444,7 @@ for that reason ("One hook on WSL").
 
 ## Environment evidence
 
-Both machines were measured on 2026-10-10 and 2026-10-11 with a plain container and no BPF
+Both podman machines were measured on 2026-10-10 and 2026-10-11 with a plain container and no BPF
 program: the placement below is settled, and the enforcement is not. Repeat a row only after a
 change in the component it names. A kernel, WSL, podman, crun or cgroup-manager change reopens the
 placement and hook rows of that platform; nothing else does.
@@ -452,7 +453,7 @@ macOS, the default podman machine, measured on 2026-10-19 and 2026-10-20:
 
 | item          | observed                                                                       |
 | ------------- | ------------------------------------------------------------------------------ |
-| machine       | Fedora CoreOS 44.20260913.3.2, aarch64, kernel 7.2.5-200.fc44                  |
+| VM            | Fedora CoreOS 44.20260913.3.2, aarch64, kernel 7.2.5-200.fc44                  |
 | LSMs          | `lockdown,capability,yama,selinux,bpf,landlock,ipe,ima,evm`                    |
 | BPF           | BTF readable with every hook of "Inventory", `kptr_restrict` 0 (from a         |
 |               | session); bpffs `/sys/fs/bpf` mode 700, `libbpf` 1.6.3, no compiler            |
@@ -465,12 +466,12 @@ Windows, an EC2 Server instance, build 10.0.26100.32522, measured on 2026-11-29 
 | ------------- | ------------------------------------------------------------------------------ |
 | WSL           | 3.0.5.0, kernel 6.18.58.1                                                      |
 | LSMs          | `capability,landlock,yama,safesetid,selinux,bpf,ima`, `securityfs` mounted first |
-| BPF           | BTF readable, `kptr_restrict` 0 (from a session); `sudo -n` works; the machine |
-|               | mounts no bpffs and no securityfs after a restart (measured 2026-10-21: a pin  |
-|               | under `/sys/fs/bpf` fails until one is mounted)                                |
+| BPF           | BTF readable, `kptr_restrict` 0 (from a session); `sudo -n` works; the podman  |
+|               | machine mounts no bpffs and no securityfs after a restart (measured            |
+|               | 2026-10-21: a pin under `/sys/fs/bpf` fails until one is mounted)              |
 | podman        | 6.2.1, rootless, cgroup v2, provider `wsl`, manager systemd, crun 1.31         |
 
-On the machine that podman 6.1 had created, podman reported the cgroupfs manager: 6.1.4 on
+On the podman machine that podman 6.1 had created, podman reported the cgroupfs manager: 6.1.4 on
 2026-10-21, with WSL 3.0.3.0 and kernel 6.18.54.1, and 6.2.0 on 2026-11-23 ("Launcher on WSL").
 Podman 6.1.0 had reported systemd there on 2026-10-11. Under cgroupfs, podman refuses a slice as
 `--cgroup-parent` and places a container at `user@1000.service/app.slice/<id>` (measured
@@ -480,7 +481,7 @@ WSL 3.0.1.0 ran kernel 6.18.40.1, whose published `CONFIG_LSM` lacks `bpf`. 3.0.
 for its kernel; it has been a release since 2026-10-09
 (https://github.com/microsoft/WSL/releases).
 
-The placement under the systemd manager was measured on both machines on 2026-10-10 and
+The placement under the systemd manager was measured on both podman machines on 2026-10-10 and
 2026-10-11, macOS on its earlier kernel 7.1.8. After
 `systemd-run --user --unit=ko-agent-probe-hold --slice=ko-agent-probe.slice /usr/bin/sleep 180`,
 the cgroup of a container run with `--cgroup-parent=ko-agent-probe.slice` was the following, with
@@ -491,7 +492,7 @@ uid 501 on macOS and 1000 on Windows:
     ko-agent-probe.slice/libpod-<id>.scope/container       (one path, wrapped here)
 ```
 
-On the Windows machine of the table above, on 2026-11-29, `podman inspect` gave a `live,bpf`
+On the Windows podman machine of the table above, on 2026-11-29, `podman inspect` gave a `live,bpf`
 session's container the `State.CgroupPath` below. The elided part holds one slice for each
 dash-separated prefix of the launcher's slice name, as `ko.slice/ko-agent.slice/` does above.
 
@@ -500,12 +501,12 @@ dash-separated prefix of the launcher's slice name, as `ko.slice/ko-agent.slice/
     ko-agent-bpf-<session>.slice/libpod-<id>.scope         (one path, wrapped here)
 ```
 
-On the same machine and date, after `podman init` of a container created without
+On the same podman machine and date, after `podman init` of a container created without
 `--cgroup-parent`, `/proc/<State.Pid>/cgroup` read `user.slice/libpod-<id>.scope/container` below
 `user@1000.service`. That read places crun's process after `init`; the create-hook row of "One
 hook on WSL" places a `createContainer` hook during it.
 
-On a machine that podman older than 6.2.0 created, the Windows placement needs
+On a podman machine that podman older than 6.2.0 created, the Windows placement needs
 `%UserProfile%\.wslconfig` holding `[wsl2]` and `isolateDistroCgroup=false`, after `wsl --shutdown`.
 
 - With the default, `podman run` fails with `crun: controller pids is not available`.
@@ -513,22 +514,23 @@ On a machine that podman older than 6.2.0 created, the Windows placement needs
   backend cannot use.
 - The setting applies to every WSL2 distribution of that Windows user. The launcher neither writes
   nor removes it; its refusals name it (`AgentSandboxLauncher.OldWslMachineRemedy`).
-- Every launch on such a machine needs the setting, under either backend: the proxy and the sandbox
-  run with `--memory` and `--pids-limit`. A launch refuses a machine whose `podman info` lists no
-  `memory` or `pids` controller (`AgentSandboxLauncher.limitControllerRefusal`).
-  - A second Windows machine, podman 6.1.4 on WSL 3.0.3, listed `[]` without the setting and failed
-    the egress proxy's start with `crun: open memory.max for writing`, under `live,fuse`. With the
-    setting, the machine listed `[cpu io memory pids]` and launched.
+- Every launch on such a podman machine needs the setting, under either backend: the proxy and the
+  sandbox run with `--memory` and `--pids-limit`. A launch refuses a podman machine whose
+  `podman info` lists no `memory` or `pids` controller
+  (`AgentSandboxLauncher.limitControllerRefusal`).
+  - A second Windows podman machine, podman 6.1.4 on WSL 3.0.3, listed `[]` without the setting and
+    failed the egress proxy's start with `crun: open memory.max for writing`, under `live,fuse`.
+    With the setting, the podman machine listed `[cpu io memory pids]` and launched.
   - On WSL 3.0.5.0 with no `%UserProfile%\.wslconfig`, on 2026-11-29, a launch under podman 6.2.0
-    refused the machine that podman 6.1 had created. A machine that `podman machine init` created
-    under podman 6.2.1 has no `/usr/local/bin/enterns` and listed `[cpu io memory pids]`. A
+    refused the podman machine that podman 6.1 had created. A machine that `podman machine init`
+    created under podman 6.2.1 has no `/usr/local/bin/enterns` and listed `[cpu io memory pids]`. A
     `live,bpf` and a `live,fuse` session on it, still with no `.wslconfig`, read `memory.max`
     7,105,720,320 and `pids.max` 2048.
 - Under the setting, the session's limits apply, below the attach cgroup as well: `memory.max`
   7,105,761,280 and `pids.max` 2048 in a `live,bpf` and a `live,fuse` session on 2026-10-27.
   Podman issue 29966 reports no controller for rootless podman on WSL 3.0.3 by default.
-  Podman 6.2.0's release notes give new WSL machines WSL's own systemd and keep the old setup for
-  existing ones.
+  Podman 6.2.0's release notes give new WSL podman machines WSL's own systemd and keep the old setup
+  for existing ones.
 
 References:
 https://learn.microsoft.com/windows/wsl/wsl-config,
@@ -572,9 +574,9 @@ python3 -c "import socket; socket.socket(socket.AF_UNIX).bind('$HOME/persistent-
 
 ### One hook on macOS
 
-Measured on 2026-10-21 with `bpf/probe/phase1/phase1.sh` of commit 654586d on the machine above,
-podman 6.1.2, clang 19.1.7, no other `lsm_cgroup` link in the VM. The suite's transcript holds the
-raw lines.
+Measured on 2026-10-21 with `bpf/probe/phase1/phase1.sh` of commit 654586d on the podman machine
+above, podman 6.1.2, clang 19.1.7, no other `lsm_cgroup` link in the VM. The suite's transcript
+holds the raw lines.
 
 | row                      | measured                                                              |
 | ------------------------ | --------------------------------------------------------------------- |
@@ -614,23 +616,23 @@ raw lines.
 
 ### One hook on WSL
 
-Measured on 2026-11-30 with `bpf/probe/phase1/phase1.ps1` of commit 654586d on the Windows machine
-of "Environment evidence", kernel 6.18.58.1, podman 6.2.1 under the systemd manager, crun 1.31,
-clang 19.1.7, `lsm_probe.bpf.o` of SHA-256
+Measured on 2026-11-30 with `bpf/probe/phase1/phase1.ps1` of commit 654586d on the Windows podman
+machine of "Environment evidence", kernel 6.18.58.1, podman 6.2.1 under the systemd manager, crun
+1.31, clang 19.1.7, `lsm_probe.bpf.o` of SHA-256
 `05e38247667b45c98eceb07edbf2f36499ffeecb6a2f4d993e33e8b48ee573f2`, no other `lsm_cgroup` link in
 the VM.
 
 - Every one of the 37 rows passes in one run.
 - The rows below name what differs from macOS; every other row passed as there.
-- The run of 2026-10-21 on the machine that podman 6.1 had created (WSL 3.0.3.0, kernel 6.18.54.1,
-  podman 6.1.4 under the cgroupfs manager, crun 1.28) passed every row as well. Its facts that the
-  systemd manager does not reproduce are kept and named with that date: the attach cgroup, the
-  container's own cgroup and the create hook.
+- The run of 2026-10-21 on the podman machine that podman 6.1 had created (WSL 3.0.3.0, kernel
+  6.18.54.1, podman 6.1.4 under the cgroupfs manager, crun 1.28) passed every row as well. Its facts
+  that the systemd manager does not reproduce are kept and named with that date: the attach cgroup,
+  the container's own cgroup and the create hook.
 
 | row                      | measured                                                              |
 | ------------------------ | --------------------------------------------------------------------- |
 | mounts                   | securityfs and bpffs mounted after the suite's setup, which mounts    |
-|                          | each one missing; after a restart the machine mounts neither          |
+|                          | each one missing; after a restart the podman machine mounts neither   |
 |                          | ("Environment evidence")                                              |
 | share                    | `/mnt/c` 9p, `aname=drvfs`, `cache=0x5`, `access=client`              |
 | verifier, per program    | 16,168 to 16,670 insns, at most 4 states per insn, 110 to 126ms       |
@@ -659,15 +661,15 @@ the VM.
 |                          | directory below the attach cgroup, and its write got `EPERM` as well  |
 | `rename_lock`            | in kallsyms as a `T` symbol; libbpf resolved it                       |
 
-Build the BPF objects and the controller in a builder container with clang and libbpf, outside
-the machine; the machine keeps its images and installs no toolchain. The builder pins clang's
+Build the BPF objects and the controller in a builder container with clang and libbpf, outside the
+podman machine; the machine keeps its images and installs no toolchain. The builder pins clang's
 version: the stack depth and instruction count the verifier admits ("Suites", every hook) are the
 compiler's output, so a compiler change reopens that gate with the kernel unchanged.
 
 ### Every hook on macOS
 
-Measured on 2026-10-21 with `bpf/probe/phase2/phase2.sh` of commit 654586d on the machine of "One
-hook on macOS", podman 6.1.2, clang 19.1.7, `classify.bpf.o` of SHA-256
+Measured on 2026-10-21 with `bpf/probe/phase2/phase2.sh` of commit 654586d on the podman machine of
+"One hook on macOS", podman 6.1.2, clang 19.1.7, `classify.bpf.o` of SHA-256
 `3fd866407d2d007c5f6ab550d5e3af9eddc146356b8bd4a7147940ae99746e70`. The transcript holds the raw
 lines.
 
@@ -760,9 +762,9 @@ lines.
 
 ### Every hook on WSL
 
-Measured on 2026-10-21 with `bpf/probe/phase2/phase2.ps1` of commit 654586d on the Windows machine
-that podman 6.1 had created ("Environment evidence"), WSL 3.0.3.0, kernel 6.18.54.1, podman 6.1.4
-under the cgroupfs manager, clang 19.1.7, `classify.bpf.o` of SHA-256
+Measured on 2026-10-21 with `bpf/probe/phase2/phase2.ps1` of commit 654586d on the Windows podman
+machine that podman 6.1 had created ("Environment evidence"), WSL 3.0.3.0, kernel 6.18.54.1, podman
+6.1.4 under the cgroupfs manager, clang 19.1.7, `classify.bpf.o` of SHA-256
 `aba2e8b1be6ad42e3540474b221370238e281c7c363e6cc06c56478fd0d9c256`, built against that kernel's BTF.
 The containers run as on macOS. The rows below name what differs from macOS; every other row passed
 as there.
@@ -925,8 +927,8 @@ kernel 7.2.7-200.fc44, podman 6.1.4, crun 1.30, clang 19.1.7.
 
 ### Policy on WSL
 
-Measured on 2026-11-09 with `../test/podman/policy/Policy.scala` on the Windows machine that podman
-6.1 had created ("Environment evidence"), kernel 6.18.54.1, podman 6.1.4 under the cgroupfs
+Measured on 2026-11-09 with `../test/podman/policy/Policy.scala` on the Windows podman machine that
+podman 6.1 had created ("Environment evidence"), kernel 6.18.54.1, podman 6.1.4 under the cgroupfs
 manager, crun 1.28, clang 19.1.7.
 
 - The object: `policy.bpf.o` of SHA-256
@@ -967,7 +969,8 @@ manager, crun 1.28, clang 19.1.7.
 | second names             | the host could not make the hard links `GIT~1` and `KO-AGE~1` in the  |
 |                          | workspace whose `.git` is a pointer file: NTFS serves those names as  |
 |                          | the short names of `.git` and `.ko-agent-sandbox`. The served names   |
-|                          | stand in, and `GIT~1` names the pointer file's inode in the machine   |
+|                          | stand in, and `GIT~1` names the pointer file's inode in the podman    |
+|                          | machine                                                               |
 | race                     | no descriptor held, since 9p refuses to move a directory with an open |
 |                          | handle below it, and no exchange; 844 moves of the outer directory    |
 |                          | and 229 of the inner against 3,072 writes: 375 refused, 2,697 absent, |
@@ -995,9 +998,9 @@ manager, crun 1.28, clang 19.1.7.
 |                          | still at the host's root                                              |
 | container start, refused | the runs of 2026-10-24 before that number was known: the clone's      |
 |                          | namespace was neither the controller's nor pid 1's, which are one on  |
-|                          | this machine, and carried neither anonymity field the program looked  |
-|                          | for                                                                   |
-| second share             | no `D:` drive on the machine; not measured                            |
+|                          | this podman machine, and carried neither anonymity field the program  |
+|                          | looked for                                                            |
+| second share             | no `D:` drive on the podman machine; not measured                     |
 | descriptors              | every row as on macOS but the host FIFO's, skipped as 9p made no      |
 |                          | FIFO; B's `file_receive` over the rows: 87 calls, 80 of the           |
 |                          | runtime's, 4 allowed, 3 denied                                        |
@@ -1005,8 +1008,8 @@ manager, crun 1.28, clang 19.1.7.
 
 ### Lifecycle on macOS
 
-Measured on 2026-11-09 with `../test/podman/lifecycle/Lifecycle.scala` on the machine of "Policy on
-macOS", kernel 7.2.7-200.fc44, podman 6.1.4, crun 1.30, clang 19.1.7.
+Measured on 2026-11-09 with `../test/podman/lifecycle/Lifecycle.scala` on the podman machine of
+"Policy on macOS", kernel 7.2.7-200.fc44, podman 6.1.4, crun 1.30, clang 19.1.7.
 
 - The objects:
   - `policy.bpf.o` of SHA-256 `e20c98e3b65a822cac01a5f4ae9e66c3e15b322fc039d1d66d22c5cdd3ff031f`,
@@ -1021,7 +1024,8 @@ macOS", kernel 7.2.7-200.fc44, podman 6.1.4, crun 1.30, clang 19.1.7.
   digest order; `../test/SourceDigestCheck.scala` recomputes it). The sources are the program with
   the FIFO rules and the launcher's controller, read-back and fixture, from `../`, the controller
   freezing the record maps; and the suite's `rewrite.c`, which writes to those maps.
-- Every one of the 76 rows passes in one run, the four machine-restart rows among them.
+- Every one of the 76 rows passes in one run, the four rows that restart the podman machine among
+  them.
 - The containers run as in the every-hook suite. Fourteen launches ran through the launcher's steps
   1 to 4, and the reconcile's rows ran the controller's attach alone eleven times.
 - Two facts of earlier runs are kept and named with their dates:
@@ -1120,9 +1124,9 @@ macOS", kernel 7.2.7-200.fc44, podman 6.1.4, crun 1.30, clang 19.1.7.
 
 ### Lifecycle on WSL
 
-Measured on 2026-11-29 with `../test/podman/lifecycle/Lifecycle.scala` on the Windows machine of
-"Environment evidence", kernel 6.18.58.1, podman 6.2.1 under the systemd manager, crun 1.31, clang
-19.1.7.
+Measured on 2026-11-29 with `../test/podman/lifecycle/Lifecycle.scala` on the Windows podman machine
+of "Environment evidence", kernel 6.18.58.1, podman 6.2.1 under the systemd manager, crun 1.31,
+clang 19.1.7.
 
 - The objects: `policy.bpf.o` of SHA-256
   `2eebf9ea3fab63466af54ad2e46956baa77f60cf30da446b2d5d4a792dcd9a41`; beside it `other.bpf.o` of
@@ -1131,11 +1135,12 @@ Measured on 2026-11-29 with `../test/podman/lifecycle/Lifecycle.scala` on the Wi
 - All were built from sources of code digest
   `f5c0bffc3ac03342b8a8f9f41ae2bd31b7131f3eb4fe9aeaa88c90445c21509a`, the sources "Lifecycle on
   macOS" measures.
-- Every one of the 76 rows passes in one run, the four machine-restart rows among them.
+- Every one of the 76 rows passes in one run, the four rows that restart the podman machine among
+  them.
 - The rows below name what differs from macOS; every other row passed as there.
-- The run of 2026-11-09 under the cgroupfs manager, on the machine that podman 6.1 had created
-  (kernel 6.18.54.1, podman 6.1.4, crun 1.28), passed the same 76 rows with `policy.bpf.o` of
-  SHA-256 `f8cd2eae6c890ad1e29ee0af77cb55cacbd07f98e2b4a964d4bfa55001f021b7`. Its facts that the
+- The run of 2026-11-09 under the cgroupfs manager, on the podman machine that podman 6.1 had
+  created (kernel 6.18.54.1, podman 6.1.4, crun 1.28), passed the same 76 rows with `policy.bpf.o`
+  of SHA-256 `f8cd2eae6c890ad1e29ee0af77cb55cacbd07f98e2b4a964d4bfa55001f021b7`. Its facts that the
   systemd manager does not reproduce are kept and named with that date: the proof's cgroup row, and
   the reconcile removing the cgroup directories itself.
 
@@ -1159,8 +1164,8 @@ Measured on 2026-11-29 with `../test/podman/lifecycle/Lifecycle.scala` on the Wi
 |                          | shares no ancestor the user owns with the delegated subtree. From a   |
 |                          | transient scope of the user manager, `app.slice/run-*.scope`, the     |
 |                          | join into `app.slice/<attach>/proof` worked on every launch, the ten  |
-|                          | of that run among them. A launcher reaching the machine over ssh      |
-|                          | takes that step under cgroupfs                                        |
+|                          | of that run among them. A launcher reaching the podman machine over   |
+|                          | ssh takes that step under cgroupfs                                    |
 | the reconcile            | on 2026-11-09, under cgroupfs, the reconcile removed the cgroup       |
 |                          | directories itself                                                    |
 | sockets and mounts       | `rename` of the socket's directory into the volume (ext4) and into    |
@@ -1172,8 +1177,8 @@ Measured on 2026-11-29 with `../test/podman/lifecycle/Lifecycle.scala` on the Wi
 
 ### Benchmark on macOS
 
-Measured on 2026-11-09 with `../test/podman/benchmark/Benchmark.scala` on the machine of "Policy on
-macOS", kernel 7.2.7-200.fc44, podman 6.1.4, crun 1.30, clang 19.1.7.
+Measured on 2026-11-09 with `../test/podman/benchmark/Benchmark.scala` on the podman machine of
+"Policy on macOS", kernel 7.2.7-200.fc44, podman 6.1.4, crun 1.30, clang 19.1.7.
 
 - The object: `policy.bpf.o` of SHA-256
   `e20c98e3b65a822cac01a5f4ae9e66c3e15b322fc039d1d66d22c5cdd3ff031f`, the object "Policy on macOS"
@@ -1201,8 +1206,8 @@ macOS", kernel 7.2.7-200.fc44, podman 6.1.4, crun 1.30, clang 19.1.7.
 | entry                    | not checked): `find` 65, `find -printf` 151, `ls -lR` 895, `cp -r`    |
 |                          | 1,482, `rm -rf` 298. `find` and `rm -rf` lie inside the range of the  |
 |                          | bind's rounds; the other three lie 4, 26 and 30 % above its top, in   |
-|                          | this first round after the clone, with the machine 14 % busy mean     |
-|                          | against 5 to 6 % in later rounds. So the shim the first attach        |
+|                          | this first round after the clone, with the podman machine 14 % busy   |
+|                          | mean against 5 to 6 % in later rounds. So the shim the first attach   |
 |                          | installs costs tasks outside the cgroup nothing the rounds' spread    |
 |                          | shows                                                                 |
 | `entry-cost.py`, µs an   | `find`: bind 65 (62 to 68), policy 65 (64 to 66), fuse 371;           |
@@ -1236,9 +1241,9 @@ macOS", kernel 7.2.7-200.fc44, podman 6.1.4, crun 1.30, clang 19.1.7.
 |                          | rename, 0.12ms at most; it refused 5 symlinks at most 7 deep, 25µs    |
 |                          | mean each, the absolute targets "The policy" refuses as the FUSE      |
 |                          | backend refuses sbt's links into its cache, under which sbt writes    |
-|                          | copies ("sbt over dangling cache links"); the machine 20 and 21 %     |
-|                          | busy mean, 47 and 50 % max, memory used rising to 3.1 GB under both,  |
-|                          | from 1.0 and 1.1                                                      |
+|                          | copies ("sbt over dangling cache links"); the podman machine 20 and   |
+|                          | 21 % busy mean, 47 and 50 % max, memory used rising to 3.1 GB under   |
+|                          | both, from 1.0 and 1.1                                                |
 | `walk-cost.py`, bind /   | `lstat` by path: depth 1 0.08 / 0.09 / 0.56ms, depth 7 0.31 / 0.33 /  |
 | policy / fuse            | 4.98ms, depth 15 0.62 / 0.65 / 19.0ms; every tracked file by path     |
 |                          | 0.32 / 0.33 / 4.97ms a file, through a directory fd 0.09 / 0.09 /     |
@@ -1250,13 +1255,13 @@ macOS", kernel 7.2.7-200.fc44, podman 6.1.4, crun 1.30, clang 19.1.7.
 |                          | run, git's lock at depth 2, 15 to 19µs each; the fuse stack's         |
 |                          | figures lie 17 and 12 % below "a real tree" of 2026-09-19 (5.97ms a   |
 |                          | file, 71.5s)                                                          |
-| the machine during the   | `/proc/stat` over the run, ten CPUs: bind 8 % busy mean, 15 % max     |
-| stat storm               | over 29s; policy 7 %, 17 % over 23s; fuse 6 %, 29 % over 451s;        |
+| the podman machine       | `/proc/stat` over the run, ten CPUs: bind 8 % busy mean, 15 % max     |
+| during the stat storm    | over 29s; policy 7 %, 17 % over 23s; fuse 6 %, 29 % over 451s;        |
 |                          | iowait under 0.5 %; memory used 1.0 to 1.2 GB of 11.9 GB under bind   |
 |                          | and policy, 1.0 to 1.8 GB under fuse; memory pressure `some avg10`    |
 |                          | 0.00 throughout, io at most 0.18                                      |
-| the machine during       | the bare round 14 % busy mean, 29 % max over 9s; bind and policy 5    |
-| `entry-cost.py`          | to 6 % mean, 6 to 9 % max over 7 to 8s a round; fuse 6 to 7 % mean,   |
+| the podman machine       | the bare round 14 % busy mean, 29 % max over 9s; bind and policy 5    |
+| during `entry-cost.py`   | to 6 % mean, 6 to 9 % max over 7 to 8s a round; fuse 6 to 7 % mean,   |
 |                          | 23 % max over 67 to 73s a round                                       |
 | the probe's own label    | `entry-cost.py` reports `plain bind mount`, `BPF backend` and         |
 |                          | `FUSE backend`: it tells the policy from the bind by a hook file in   |
@@ -1272,8 +1277,8 @@ macOS", kernel 7.2.7-200.fc44, podman 6.1.4, crun 1.30, clang 19.1.7.
 ### Benchmark on WSL
 
 Measured on 2026-11-09 with `../test/podman/benchmark/Benchmark.scala` (`scala shebang`) on the
-Windows machine of "Policy on WSL", kernel 6.18.54.1, podman 6.1.4 under the cgroupfs manager, crun
-1.28, clang 19.1.7.
+Windows podman machine of "Policy on WSL", kernel 6.18.54.1, podman 6.1.4 under the cgroupfs
+manager, crun 1.28, clang 19.1.7.
 
 - The object: `policy.bpf.o` of SHA-256
   `f8cd2eae6c890ad1e29ee0af77cb55cacbd07f98e2b4a964d4bfa55001f021b7`, the object "Policy on WSL"
@@ -1281,7 +1286,7 @@ Windows machine of "Policy on WSL", kernel 6.18.54.1, podman 6.1.4 under the cgr
   of code digest `ed7d58fa8a1d656031f2ecb60261c3e64ebe3c9c265754843a6335efe254e6d9`, the sources
   "Benchmark on macOS" measures.
 - The tree is sbt/sbt at `0fc33066`, 4,537 tracked files; the corpus and the build are as on
-  macOS. The machine has four CPUs and 7.8 GB, and the tree is on the 9p share.
+  macOS. The podman machine has four CPUs and 7.8 GB, and the tree is on the 9p share.
 - Every one of the 26 rows passes in one run. Its workloads took 2h 25min, the fuse stack's
   `walk-cost.py` 81min of it.
 - Before the launch, bpffs held only this suite's pin root, so the bare round is the shim's control.
@@ -1321,8 +1326,9 @@ Windows machine of "Policy on WSL", kernel 6.18.54.1, podman 6.1.4 under the cgr
 |                          | under both. The policy judged 1,929 opens, 1,976 creates, 218 renames |
 |                          | (436 walks), 113 unlinks and 953 attribute changes, walks up to 20    |
 |                          | deep, 35 to 83µs mean a call and 78 for a rename, 2.3ms at most; it   |
-|                          | refused 4 symlinks at most 7 deep; the machine 37 and 39 % busy mean, |
-|                          | 94 and 92 % max, memory used rising from 0.6 to 2.6 GB under both     |
+|                          | refused 4 symlinks at most 7 deep; the podman machine 37 and 39 %     |
+|                          | busy mean, 94 and 92 % max, memory used rising from 0.6 to 2.6 GB     |
+|                          | under both                                                            |
 | `walk-cost.py`, bind /   | `lstat` by path: depth 1 1.05 / 1.17 / 4.59ms, depth 7 5.31 / 6.03 /  |
 | policy / fuse            | 52.8ms, depth 15 11.7 / 12.1 / 199.2ms; every tracked file by path    |
 |                          | 5.46 / 6.14 / 54.8ms a file, through a directory fd 1.03 / 1.12 /     |
@@ -1333,22 +1339,22 @@ Windows machine of "Policy on WSL", kernel 6.18.54.1, podman 6.1.4 under the cgr
 |                          | opens, 4 creates and 4 unlinks, 15 to 16µs each; the bare 9p bind     |
 |                          | costs 6 to 19 times the macOS virtiofs bind, and the FUSE backend 4.4 |
 |                          | to 38 times the bind on top                                           |
-| the machine during the   | four CPUs: bind 14 % busy mean, 35 % max over 356s; policy 16 %, 35   |
-| stat storm               | % over 267s; fuse 14 %, 58 % over 4,795s; iowait at most 5, 4 and     |
+| the podman machine       | four CPUs: bind 14 % busy mean, 35 % max over 356s; policy 16 %, 35   |
+| during the stat storm    | % over 267s; fuse 14 %, 58 % over 4,795s; iowait at most 5, 4 and     |
 |                          | 49 %; memory used 0.54 to 0.74 GB of 7.8 GB under each, memory        |
 |                          | pressure `some avg10` 0.00 throughout; io pressure at most 1.9, 1.1   |
 |                          | and 13.1                                                              |
-| the machine during       | bind and policy 13 to 14 % busy mean, 15 to 17 % max over 74 to 83s   |
-| `entry-cost.py`          | a round, the bare round 80s; fuse 14 % mean, 55 to 60 % max over 610  |
+| the podman machine       | bind and policy 13 to 14 % busy mean, 15 to 17 % max over 74 to 83s   |
+| during `entry-cost.py`   | a round, the bare round 80s; fuse 14 % mean, 55 to 60 % max over 610  |
 |                          | to 667s a round, with iowait peaks of 19 to 53 %; memory pressure     |
 |                          | 0.00 throughout                                                       |
 
 
 ### Launcher on macOS
 
-Measured on 2026-11-09 with `../test/podman/launcher/Launcher.scala` on the machine of "Policy on
-macOS", kernel 7.2.7-200.fc44, podman 6.1.4, crun 1.30, through the launcher's jar from `sbt dist`
-and its `--build`.
+Measured on 2026-11-09 with `../test/podman/launcher/Launcher.scala` on the podman machine of
+"Policy on macOS", kernel 7.2.7-200.fc44, podman 6.1.4, crun 1.30, through the launcher's jar from
+`sbt dist` and its `--build`.
 
 - The installed `policy.bpf.o` has SHA-256
   `e20c98e3b65a822cac01a5f4ae9e66c3e15b322fc039d1d66d22c5cdd3ff031f`, from sources of code digest
@@ -1356,7 +1362,7 @@ and its `--build`.
   and `KoAgentBpf.scala`, the launcher's side of it).
   - "Policy on macOS" and "Lifecycle on macOS" built the same object, byte for byte.
 - Every one of the 59 rows passes in one run of 57 launches. Each launch is a `java -jar` of the
-  launcher from a scratch git repository under `~`, with no other session on the machine.
+  launcher from a scratch git repository under `~`, with no other session on the podman machine.
 
 | row                      | measured                                                              |
 | ------------------------ | --------------------------------------------------------------------- |
@@ -1418,8 +1424,8 @@ and its `--build`.
 ### Launcher on WSL
 
 Measured on 2026-11-29 with `../test/podman/launcher/Launcher.scala` (`scala shebang`) on the
-Windows machine of "Environment evidence", kernel 6.18.58.1, podman 6.2.1 under the systemd manager,
-crun 1.31, through the launcher's jar from `sbt dist` and its `--build`.
+Windows podman machine of "Environment evidence", kernel 6.18.58.1, podman 6.2.1 under the systemd
+manager, crun 1.31, through the launcher's jar from `sbt dist` and its `--build`.
 
 - The installed `policy.bpf.o` has SHA-256
   `2eebf9ea3fab63466af54ad2e46956baa77f60cf30da446b2d5d4a792dcd9a41`, the object "Lifecycle on WSL"
@@ -1427,9 +1433,9 @@ crun 1.31, through the launcher's jar from `sbt dist` and its `--build`.
   `e8850a90ed6f32c4acb533975112dc43a30ad0b859b057a3841f53a4d8c1b516`.
 - Every one of the 42 rows passes in one run of 30 launches.
 - The rows below name what differs from macOS; every other row passed as there.
-- The run of 2026-11-23 under the cgroupfs manager, on the machine that podman 6.1 had created
-  (podman 6.2.0, crun 1.30), passed the same 42 rows. Its proof's cgroup row is kept and named with
-  that date.
+- The run of 2026-11-23 under the cgroupfs manager, on the podman machine that podman 6.1 had
+  created (podman 6.2.0, crun 1.30), passed the same 42 rows. Its proof's cgroup row is kept and
+  named with that date.
 
 | row                      | measured                                                              |
 | ------------------------ | --------------------------------------------------------------------- |

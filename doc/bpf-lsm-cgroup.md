@@ -13,13 +13,13 @@ runs the containers enforces the policy:
 
 This document states what the backend promises. `../ko-agent-fs/bpf/doc/architecture.md` says how
 it keeps each promise, and `../ko-agent-fs/bpf/doc/evidence.md` what the suites measured on both
-machines. The three documents use distinct section names, so a quoted section name without a
+podman machines. The three documents use distinct section names, so a quoted section name without a
 document refers to whichever of the three holds it.
 
 What the first version covers:
 
 - `NESTING=none` sessions on the podman machines, launched with the launcher's own seccomp profile.
-  The kernel there is the machine's.
+  The kernel there is the podman machine's.
 - A `--workspace=read-only` session there gets a policy that records no root ("The hooks",
   `file_receive`, explains why).
 - `NESTING=same-uid` and `NESTING=user-namespace` sessions (`../SECURITY.md`, "No containers inside
@@ -60,7 +60,7 @@ What the first version covers:
 Under `--workspace=live,bpf` on a podman machine:
 
 - Two sandboxes share the hook slots and have different policies. The policy never judges a third
-  container, the egress proxy or the machine's own processes ("The mechanism").
+  container, the egress proxy or the podman machine's own processes ("The mechanism").
 - A `.git` or `.ko-agent-sandbox`, in any folded spelling, cannot appear at any depth through
   `creat`, `mknod`, `symlink`, `link`, `rename` or an exchange. For the ones `mkdir` makes
   ("Directories"):
@@ -75,8 +75,8 @@ Under `--workspace=live,bpf` on a podman machine:
   - rename it, exchange it, hard-link it elsewhere, or replace it.
 
   Two limits:
-  - The machines' shares answer the filesystem ioctls before any hook runs. A share or kernel that
-    implements them reopens that route ("Attributes, flags and ioctls").
+  - The podman machines' shares answer the filesystem ioctls before any hook runs. A share or kernel
+    that implements them reopens that route ("Attributes, flags and ioctls").
   - A second name the host gives a guarded file after launch is ordinary data to the policy. So is
     a second name it gives a nested repository's `.git` pointer file that belongs to no submodule
     ("The policy", the second-name rule).
@@ -188,7 +188,7 @@ user's decisions of 2026-10-26):
 - The backend is `bpf`, or `fuse` for the FUSE backend. `bpf` is the default of both modes, by the
   user's decision of 2026-11-02.
   - A launch that the backend cannot serve is refused, and the refusal names `fuse`: native Linux,
-    the nesting modes other than `none`, and a live session on a machine that lacks what the
+    the nesting modes other than `none`, and a live session on a podman machine that lacks what the
     backend needs.
   - The user's reasons: few users run those combinations, and the FUSE backend's overhead on macOS
     and Windows is unbearable.
@@ -205,9 +205,9 @@ user's decisions of 2026-10-26):
 What a launch under `bpf` does and refuses:
 
 - A capability probe runs at every launch ("The launcher's side"). Where it fails, a live launch is
-  refused and a read-only launch keeps only the raw `ro` bind. Both print what the machine lacks,
-  with the remedy for each provider. The `workspace:` launch line names the backend, and the steps'
-  times go to the run's `ko-agent-bpf.log`.
+  refused and a read-only launch keeps only the raw `ro` bind. Both print what the podman machine
+  lacks, with the remedy for each provider. The `workspace:` launch line names the backend, and the
+  steps' times go to the run's `ko-agent-bpf.log`.
 - The launch refuses an installation from another launcher build. It also refuses one whose tags
   were recorded under a kernel other than the one the machine runs, as after
   `podman machine os upgrade` or `wsl --update`. The refusal names `--build`.
@@ -255,9 +255,9 @@ Gained:
   - The `sbt` row's direct-bind and bpf figures keep the build output in the workspace, as the
     fuse figure does. The 43s of "an sbt build, by where its output goes" had it outside.
   - "Benchmark on macOS" and "Benchmark on WSL" measure the policy's own cost over the direct bind:
-    - `entry-cost.py`'s rounds overlap the bind's in three rows on each machine. On macOS `cp -r`
-      runs 1.09 times the bind's and `rm -rf` 1.07 times, above it in each round; on WSL `find`
-      and `ls -lR` run 1.08 times, and the program judges neither;
+    - `entry-cost.py`'s rounds overlap the bind's in three rows on each podman machine. On macOS
+      `cp -r` runs 1.09 times the bind's and `rm -rf` 1.07 times, above it in each round; on WSL
+      `find` and `ls -lR` run 1.08 times, and the program judges neither;
     - the single runs of the walk and the build lie within 5 % of the bind's on macOS, on the
       per-file rows, `find`, `git status` and the build, and within 15 % either way on WSL;
     - on the depth rows, 200 `lstat` calls of 0.08 to 12ms each, the policy runs 1.00 to 1.15
@@ -337,8 +337,8 @@ Lost, stated as what becomes possible that the FUSE backend does not allow:
 
 - **A privileged controller in the path.** The enforcement is the verified program in the kernel.
   The controller that installs it runs with the `bpf` syscall's privileges, as root for the launch,
-  in the machine or on a native Linux host ("Native Linux"). The FUSE backend's daemon runs as an
-  ordinary user throughout.
+  in the podman machine or on a native Linux host ("Native Linux"). The FUSE backend's daemon runs
+  as an ordinary user throughout.
   - The controller parses no text from the workspace: the unprivileged guard folds and compiles
     the rules into fixed-size records ("The policy"), and the controller installs them and
     attaches links.
@@ -354,7 +354,7 @@ Lost, stated as what becomes possible that the FUSE backend does not allow:
     `lsm_prog_ops` is empty).
   - A wrong bound or read there lets a write to a protected entry through, until the policy suite's
     corpus, run through real syscalls against the attached program, catches it. `--self-test` runs
-    that corpus on the user's machine, whose kernel the suite may not have measured.
+    that corpus on the user's podman machine, whose kernel the suite may not have measured.
 - **No writable session on a kernel without the LSM.** The probe fails, and the launch binds
   nothing writable and says what the host lacks. The session is lost, never weakened.
 - **No session write through an NTFS short name on Windows.** The policy refuses that form of name
@@ -362,8 +362,8 @@ Lost, stated as what becomes possible that the FUSE backend does not allow:
 - **No Unix socket in the workspace or beneath the persistent volume, by default.** Of the
   installed software, only Codex's app-server daemon binds one there ("Environment evidence").
   `unix-socket` allows them at the cost of a ninth hook ("The hooks", `file_receive`).
-  - On the Windows machine the option reaches only the volume: the 9p share answers a socket bind
-    with `ENOTSUP` after the hook admits it ("Every hook on WSL", share).
+  - On the Windows podman machine the option reaches only the volume: the 9p share answers a socket
+    bind with `ENOTSUP` after the hook admits it ("Every hook on WSL", share).
     - A `live,bpf,unix-socket` session measured this again on 2026-10-27.
     - In that session a bind beneath the volume, the refusals under `.git` and `.ko-agent-sandbox`,
       and a share descriptor passed inside the session behaved as on macOS.
@@ -405,8 +405,8 @@ Lost, stated as what becomes possible that the FUSE backend does not allow:
 - **Under `NESTING=none`, nothing in the container sets xattrs (`setfattr`) or ACLs (`setfacl`), or
   calls `file_setattr`.** The seccomp rule ("Attributes, flags and ioctls") refuses them under `~`
   too, where the FUSE backend refuses them only in the workspace, and `cp -a` drops xattrs and ACLs
-  there. On the machines the share answers `chattr` and the filesystems' own ioctl commands, such as
-  `FS_IOC_SET_ENCRYPTION_POLICY` and `FS_IOC_ENABLE_VERITY` ("Inventory"). No protection is
+  there. On the podman machines the share answers `chattr` and the filesystems' own ioctl commands,
+  such as `FS_IOC_SET_ENCRYPTION_POLICY` and `FS_IOC_ENABLE_VERITY` ("Inventory"). No protection is
   weakened.
 
 
@@ -494,14 +494,14 @@ discovers.
 
 - A host outside the set gets `--workspace=read-only` and a message naming the missing
   requirement. The launcher never creates a podman machine for it.
-- The set is chosen so that the host's launch is the machine's launch: one `sudo -n` of the
+- The set is chosen so that the host's launch is the podman machine's launch: one `sudo -n` of the
   controller under the same cgroup manager, with no mechanism of its own.
 
 The requirements, each checked at launch:
 
 - **`bpf` in the active LSM list**, read from `/sys/kernel/security/lsm`.
-  - Every default list in `security/Kconfig` ends in `bpf`, and the machine's Fedora kernel lists
-    it ("Environment evidence").
+  - Every default list in `security/Kconfig` ends in `bpf`, and the podman machine's Fedora kernel
+    lists it ("Environment evidence").
   - This document does not record which distributions drop it: the probe answers per host.
   - Where a kernel lacks it, the message names the boot parameter, `lsm=` with `bpf` appended, and
     the reboot.
@@ -509,7 +509,7 @@ The requirements, each checked at launch:
   root-owned controller binary and nothing else.
   - The host is never prompted for sudo (`../SECURITY.md`, "Silent changes to what you own"). So
     `--build` prints the drop-in and its install command, as it prints the `fuse.conf` change for a
-    machine, and the user runs them once.
+    podman machine, and the user runs them once.
   - Two limits that any binary granted through sudo needs, both checked by the lifecycle suite: the
     controller loads the object installed beside it and takes no object path; and it attaches only
     under the invoking user's slice, `/user.slice/user-<uid>.slice/`, with the uid from
@@ -533,10 +533,10 @@ The requirements, each checked at launch:
       are never changed.
     - Leaving enforcing hosts out of the set excludes the host family both podman machines are
       built from.
-- **Rootless podman with the systemd cgroup manager**, as on the machines.
+- **Rootless podman with the systemd cgroup manager**, as on the podman machines.
 
-Landlock would need no privilege and no kernel option, and is active on both machines' kernels. But
-a Landlock rule's object is a file hierarchy named by an open descriptor
+Landlock would need no privilege and no kernel option, and is active on both podman machines'
+kernels. But a Landlock rule's object is a file hierarchy named by an open descriptor
 (https://man7.org/linux/man-pages/man7/landlock.7.html). So it cannot refuse a `.git` file, or the
 `config` of a new `.git` directory before that exists, at any depth. It is not a backend for this
 policy.
@@ -547,4 +547,4 @@ policy.
 A kernel or distribution that drops the BPF LSM or BTF, restricts what the program needs, or
 changes a hook the program attaches to. The capability probe or the program's load then fails and
 the launch is refused ("Launches"). Such a kernel costs the session, never its protection: the user
-updates the machine's kernel and runs `--build` again.
+updates the kernel and runs `--build` again.

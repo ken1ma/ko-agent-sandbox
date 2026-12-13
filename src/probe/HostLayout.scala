@@ -7,7 +7,7 @@
 /*
   Lists what is installed on this host and where: the layout that RunOnHostPrereqs encodes.
 
-  Run the probe on the macOS HOST, from the workspace root, on a new machine and after upgrading Coursier or the JDK:
+  Run the probe on the macOS HOST, from the workspace root, on a new host and after upgrading Coursier or the JDK:
 
       src/probe/HostLayout.scala
 

@@ -17,7 +17,7 @@
 #     podman build --build-arg KO_AGENT_FS_SOURCE_ID=<digest> \
 #         -t ko-agent-fs:latest ko-agent-fs
 #
-# The binaries are compiled from source on the user's own machine, not shipped
+# The binaries are compiled from source on the user's own host, not shipped
 # prebuilt, so what runs is what the user can read. They are *static* musl
 # executables because they run in a podman machine or on a native Linux host,
 # and we cannot assume either's libc. The final stage is `scratch` and holds
@@ -64,10 +64,10 @@ ENV KO_AGENT_FS_SOURCE_ID=${KO_AGENT_FS_SOURCE_ID}
 #   bundle the suites covered.
 # - Here it would compile the dependency tree a second time, in the test
 #   profile, and show test output to a user who can do nothing about it.
-# - The suites run on the developer's machine (`doc/testing.md`) and, on any
-#   machine with podman, in the ko-agent-self-test image that the launcher's
+# - The suites run on the developer's host (`doc/testing.md`) and, on any
+#   host with podman, in the ko-agent-self-test image that the launcher's
 #   `--self-test` builds.
-# - What differs per machine is checked on each machine: `ko-agent-fs-fuse`'s
+# - What differs per host is checked on each host: `ko-agent-fs-fuse`'s
 #   own `--self-test` runs at install and before every session that mounts it.
 #
 # The source id is compiled in (`option_env!`). Every change to it invalidates

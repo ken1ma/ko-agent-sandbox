@@ -513,7 +513,7 @@ object RunOnHostRunnerSession:
     def measure(sbplOnly: Boolean): Int =
       val javaVersion = HostDriver.run(Seq((javaHome / "bin" / "java").toString, "-version")).text.linesIterator
         .nextOption().getOrElse("")
-      transcript.log(s"machine: macOS ${lines("/usr/bin/sw_vers", "-productVersion").mkString}, " +
+      transcript.log(s"host: macOS ${lines("/usr/bin/sw_vers", "-productVersion").mkString}, " +
         s"${lines("/usr/bin/uname", "-m").mkString}; $javaVersion")
       transcript.log(s"sbt script: $sbtScript")
       transcript.log(s"scratch: $work")
