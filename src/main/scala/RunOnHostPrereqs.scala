@@ -171,7 +171,7 @@ object RunOnHostPrereqs:
    * The run-on-host cache root: XDG_CACHE_HOME when set and absolute, otherwise $HOME/.cache.
    *
    *   - The root is discovered exactly as [[LauncherState.stateRootOf]] discovers the state root, so that the two
-   *     answer alike on one machine.
+   *     answer alike on one host.
    *   - On macOS, an unset XDG_CACHE_HOME is the ordinary case rather than the exception, and mill's own bootstrap
    *     takes the same fallback there. The fallback is therefore the path most runs use.
    */
@@ -1366,7 +1366,7 @@ object RunOnHostPrereqs:
    * grammar has no other grant, no path, no preset and no deny.
    *
    *   - The proxy's full grammar would let one `allow preset` line expand into endpoints that are no artifact
-   *     repository. A `tunnel` or `method=` word would let a host command write to a host.
+   *     repository. A `tunnel` or `method=` word would let a host command write to a destination.
    *   - Anything outside the subset is refused here, never passed through for the proxy to interpret.
    *   - The proxy's parser reads each line, so the hosts come back in the proxy's spelling, and two spellings of one
    *     host count once. A line of the form whose URL the proxy refuses, such as one with a port or an IP literal, is

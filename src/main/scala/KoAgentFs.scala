@@ -47,10 +47,11 @@ object KoAgentFs:
   private def rustImageInput(path: String): Boolean = !path.startsWith("bpf/")
 
   /**
-   * Where the binaries are installed, relative to the home of the user the daemon runs as: the VM
-   * user's home on a podman machine, the host user's home on native Linux. The path is relative on
-   * purpose. `podman machine ssh` starts in the VM user's home, whoever that user is (core on macOS,
-   * the WSL user on Windows), so this code needs no per-platform absolute path.
+   * Where the binaries are installed, relative to the home of the user the daemon runs as: the podman
+   * machine's user, or the host's user on native Linux. The path is relative on purpose.
+   * `podman machine ssh` starts in the home of the podman machine's user, whoever that user is (core
+   * on macOS, the WSL distribution's user under the WSL provider on Windows), so this code needs no
+   * per-platform absolute path.
    */
   val KoAgentFsInstallDir = ".local/share/ko-agent-sandbox"
   val KoAgentFsBinary = s"$KoAgentFsInstallDir/ko-agent-fs"
@@ -60,7 +61,7 @@ object KoAgentFs:
   /**
    * Steps 3–4 of the FUSE backend's pipeline: take both binaries out of the image's scratch stage and put
    * them where the daemon must run (ko-agent-fs/fuse/doc/architecture.md, "Build and install").
-   * - On a podman machine, both the image storage and the daemon are inside the VM. The whole
+   * - On a podman machine, both the image storage and the daemon are inside that machine. The whole
    *   extraction therefore runs there through `machine ssh`; a host-side `podman cp` would put the
    *   binary on the wrong side of the boundary.
    * - The ssh script is fixed text; nothing user-controlled is interpolated into it.
@@ -87,8 +88,8 @@ object KoAgentFs:
 
   /**
    * The FUSE backend mounts with `allow_other`, which fusermount3 refuses for an unprivileged user until
-   * `user_allow_other` is set in /etc/fuse.conf. That file is the user's configuration, VM or not, so the
-   * launcher never changes it silently:
+   * `user_allow_other` is set in /etc/fuse.conf. That file is the user's configuration, in a podman machine or not, so
+   * the launcher never changes it silently:
    * - a launch under the FUSE backend reads the line in its checks (koAgentFsChecksScript). When the line is
    *   missing, the launch shows the change *as a diff of the actual file* plus the exact script, and asks;
    * - only a "y" runs the script. Every other path, declined or with no prompt to ask on, refuses the launch
@@ -600,7 +601,7 @@ object KoAgentFs:
       case Os.Linux => Vector("/bin/sh", "-c", script)
       // The script crosses base64-encoded.
       // - Windows needs the encoding. The script is full of double quotes, which Windows argument
-      //   encoding passes through unescaped, so the VM receives a mangled command line
+      //   encoding passes through unescaped, so the podman machine receives a mangled command line
       //   (LauncherImages.BundleLabelTemplate has the same problem).
       // - macOS does not need the encoding but uses it too, so daily macOS runs detect a broken
       //   wrapper before it is used on Windows.

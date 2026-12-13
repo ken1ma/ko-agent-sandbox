@@ -547,7 +547,7 @@ class KoAgentBpfTest extends munit.FunSuite:
       """error: the BPF backend's launch failed at its attach step; nothing is bound writable
         |refused reason=mount-under-bind-source bind_source=/Users/me/My App mounts=1 first=/Users/me/My App/vendor
         |The podman machine shows a mount inside the workspace, at the path that first= names above, which the BPF """
-        .stripMargin + "backend does not judge. Find it with `findmnt` in a shell that `podman machine ssh` opens, " +
+        .stripMargin + "backend does not check. Find it with `findmnt` in a shell that `podman machine ssh` opens, " +
         "unmount it where it was made, in the machine or on the host, then launch again.\n" + fuse,
     )
     // The controller escapes a path's control bytes and backslashes (vprint_escaped), so a newline cannot split the

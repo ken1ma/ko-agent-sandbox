@@ -348,8 +348,8 @@ object EgressRules:
         .filter(path => path.getFileName.toString.matches(RunLogDirPattern) && Files.isDirectory(path))
         .sortBy(_.getFileName.toString)
 
-  /** A run directory's proxy audit logs: the container proxy's `proxy.log` first, then the host
-    * proxies' (RunOnHostProxy.workspaceAuditLog) in name order. */
+  /** A run directory's proxy audit logs: the container proxy's `proxy.log` first, then the
+    * run-on-host proxies' (RunOnHostProxy.workspaceAuditLog) in name order. */
   def proxyLogsOf(runLogs: Path): Vector[Path] =
     val (container, host) = directoryEntries(runLogs)
       .filter(path => path.getFileName.toString.matches("proxy.*\\.log"))

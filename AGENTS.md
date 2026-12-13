@@ -112,7 +112,7 @@ Until the first release, persisted text describes the current design: readers ha
 Delete change markers ("used to", "now", "became") and correction stories; state evidence as present
 measurements.
 Persisted text cites only evidence its readers can reach, never a review id, session id or path that
-exists only on your machine.
+they cannot open.
 Delete completed TODO rows once the document or code their facts belong in records them.
 
 Replies lead with the result and include only details affecting the reader's next action; narrate

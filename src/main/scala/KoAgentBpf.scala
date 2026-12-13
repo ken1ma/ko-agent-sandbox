@@ -57,7 +57,7 @@ object KoAgentBpf:
       else if nesting != CommandLine.DefaultNestingMode then
         Some(
           s"needs --nesting=none; under --nesting=$nesting the session can mount and create user namespaces, " +
-            "which the BPF backend does not judge yet",
+            "which the BPF backend does not check yet",
         )
       else None
     reason.map(why =>
@@ -244,8 +244,8 @@ object KoAgentBpf:
           else if differs && shares(other) then
             Some(
               s"error: ${other.name} runs under --workspace=${theirs.spelled} and shares this workspace's volume or " +
-                s"tree; a session under --workspace=${mine.spelled} beside it would judge the shared files by " +
-                s"another policy. ${sameAs(theirs.backend, theirs.unixSocket)}",
+                s"tree; a session under --workspace=${mine.spelled} beside it would apply another policy to " +
+                s"the shared files. ${sameAs(theirs.backend, theirs.unixSocket)}",
             )
           else None
     }.collectFirst { case Some(reason) => reason }
@@ -942,7 +942,7 @@ object KoAgentBpf:
       Some(reason match
         case "mount-under-bind-source" =>
           "The podman machine shows a mount inside the workspace, at the path that first= names above, which the BPF " +
-            "backend does not judge. Find it with `findmnt` in a shell that `podman machine ssh` opens, unmount it " +
+            "backend does not check. Find it with `findmnt` in a shell that `podman machine ssh` opens, unmount it " +
             "where it was made, in the machine or on the host, then launch again."
         case "guarded-path" =>
           "The BPF backend could not open the path that path= names above, which the workspace policy guards, " +
@@ -1022,7 +1022,7 @@ object KoAgentBpf:
     val how = if launched.preloaded then "the program set verified ahead" else "programs verified now"
     s"attached $hooksAttached hooks in ${load}ms from $how; read back in ${verify}ms; $proof"
 
-  /** What each step of the launch script took in the machine. The run's `launch.log` (LaunchTimings)
+  /** What each step of the launch script took in the podman machine. The run's `launch.log` (LaunchTimings)
     * has the script's round trip, which adds `podman machine ssh`. */
   def machineStepsLogLine(launched: Launched): String =
     val steps = launched.stepMillis.map((step, millis) => s"$step ${millis}ms")

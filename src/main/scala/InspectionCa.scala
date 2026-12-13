@@ -3,8 +3,8 @@ package agentsandbox.launcher
 import java.time.Instant
 import agentsandbox.egress.X509Helper
 
-/** The CAs the launcher creates: a workspace's, and each host proxy's. The proxy's X509Helper builds them, and its
-  * CertificateHelper parses and checks them. */
+/** The CAs the launcher creates: a workspace's, and each run-on-host proxy's. The proxy's X509Helper builds them, and
+  * its CertificateHelper parses and checks them. */
 object InspectionCa:
 
   /** `scope` names the CA's owner inside the CA's common name, which X509Helper.MaxCommonNameLength limits. The fixed

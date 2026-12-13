@@ -33,8 +33,8 @@
 #
 # 5. Under --audio=mic, the script starts the microphone's daemon and controller (described below).
 #
-# 6. The script reads memory and disk health here rather than in the launcher: /proc/meminfo and /proc/pressure are the
-#    VM's own, not the container's, and the same read serves a podman machine and a native Linux host.
+# 6. The script reads memory and disk health here rather than in the launcher: /proc/meminfo and /proc/pressure
+#    describe the podman machine or the Linux host, not the container, and the same read serves both.
 #    - A problem shows as a warning at the last moment the terminal still belongs to this script. The script holds
 #      the warning on screen, because the agent's TUI clears the screen.
 #    - The script honours the launcher's SESSION_START setting, and it never holds a launch that has no terminal.

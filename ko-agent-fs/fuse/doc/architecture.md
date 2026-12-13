@@ -50,11 +50,11 @@ safe").
 
 - FUSE gives this natively. The FUSE view is a *separate mount that only the container binds*.
   The host reaches the backing tree by another path, which the FUSE backend never sees.
-- fanotify and BPF-LSM instead hook the backing objects for every process in the VM. To keep the
-  asymmetry, they must leave the host out by cgroup or mount-namespace scoping: code to write for
-  a property FUSE gives for free.
-- FUSE also keeps the portability `SECURITY.md` ("The FUSE backend, on the platforms where it is
-  unverified") rests the choice on: it "works wherever the VM does".
+- fanotify and BPF-LSM instead hook the backing objects for every process under the kernel that runs
+  the container. To keep the asymmetry, they must leave the host out by cgroup or mount-namespace
+  scoping: code to write for a property FUSE gives for free.
+- FUSE also keeps the portability that `SECURITY.md` ("The FUSE backend, on the platforms where it
+  is unverified") rests the choice on: one mechanism across host platforms.
 - FUSE stays plain, auditable Rust. A BPF-LSM program needs `CONFIG_BPF_LSM` and the active LSM
   list, and whether those are enabled is itself an environment risk.
 
@@ -228,8 +228,8 @@ podman machine, 9p on the WSL one.
 
 - TTL 0 makes *our* view read the backing again on every access. Coherency end to end also needs
   that backing to show host writes promptly: that is the share's own cache mode.
-- TTL 0 is necessary. On macOS it is also the only cache policy in the path: the guest kernel
-  caches nothing over virtiofs (`verification-log.md`, "the virtiofs layer itself").
+- TTL 0 is necessary. On macOS it is also the only cache policy in the path: the podman machine's
+  kernel caches nothing over virtiofs (`verification-log.md`, "the virtiofs layer itself").
 - That is a measurement of one hypervisor, to repeat after a podman or macOS upgrade, not a
   property of the design.
 
@@ -326,12 +326,13 @@ This section is the build and installation steps:
    relative to the home of whoever the daemon runs as. It is relative on purpose, so no
    per-platform absolute path is needed. *Whose* home it is differs by platform, and is the part
    worth understanding:
-   - *native Linux* — there is no VM. The daemon runs on the host, so the extraction above writes
-     straight into the host user's home.
+   - *native Linux* — there is no podman machine. The daemon runs on the host, so the extraction
+     above writes straight into the host user's home.
    - *macOS / Windows* — the daemon runs **inside the podman machine**, because the workspace's
-     backing filesystem is there. The image is already in the VM's image storage, so the extraction
-     runs *there*, through `podman machine ssh`, which writes to the VM user's home, whoever that
-     is. A plain `podman cp` on the host would put it on the host.
+     backing filesystem is there. The image is already in the podman machine's image storage, so
+     the extraction runs *there*, through `podman machine ssh`, which writes to the home of the
+     podman machine's user, whoever that is. A plain `podman cp` on the host would put it on the
+     host.
 5. **Verify what was installed.** The launcher compares each installed binary's `--version` with
    the digest of the source it bundles (`../../Containerfile`, header).
 

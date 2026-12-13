@@ -6,7 +6,7 @@
 
 // The benchmark suite of ko-agent-fs/bpf/doc/evidence.md ("Suites", benchmark), in one run, on the
 // podman machine of either host. Run it on the HOST, from the repository root, with the default
-// machine running and the sandbox image built by the launcher's --build:
+// podman machine running and the sandbox image built by the launcher's --build:
 //
 //     ko-agent-fs/bpf/test/podman/benchmark/Benchmark.scala [--out DIR] [--launcher JAR] [--tree PATH|URL]
 //         [--rounds N] [--files N]
@@ -21,7 +21,7 @@
 // What it does:
 //
 // - It builds the suite image (Containerfile) from a context assembled out of the files sources.txt
-//   lists, and extracts /out into the machine under ~/.local/share/ko-agent-sandbox/bpftest-benchmark.
+//   lists, and extracts /out into the podman machine under ~/.local/share/ko-agent-sandbox/bpftest-benchmark.
 // - It clones the tree used by the real-tree rows of ko-agent-fs/fuse/doc/verification-log.md
 //   (sbt/sbt, shallow) into a scratch workspace on the share.
 // - It launches the policy over it as the lifecycle suite's driver does, with steps 1 to 3 of
@@ -34,8 +34,9 @@
 //            only when --stacks names it
 //
 // Before the launch it also runs one round of entry-cost.py on the bind with no program attached to
-// any hook: the `bare` column. The first attach installs a shim on each hook for every task in the VM
-// ("The mechanism"), and this column measures the shim's cost against the bind beside the policy.
+// any hook: the `bare` column. The first attach installs a shim on each hook for every task of the
+// podman machine's kernel ("The mechanism"), and this column measures the shim's cost against the
+// bind beside the policy.
 //
 // The workloads:
 //
@@ -47,7 +48,7 @@
 //   does not run through the FUSE backend; that log holds its 604s.
 // - walk-cost.py runs once per stack.
 //
-// During each run, a sampler in the machine records /proc/stat, /proc/meminfo and the pressure files
+// During each run, a sampler in the podman machine records /proc/stat, /proc/meminfo and the pressure files
 // each second. After each run under the policy, the program's counters are read and zeroed. Every
 // line is printed and appended to OUTDIR/transcript.log (default: out-macos/ or out-wsl/ beside this
 // script, ignored by git). The raw outputs go beside it, and results.txt holds the tables. Send OUTDIR
@@ -64,7 +65,7 @@
 //   dry run against fake commands.
 //
 // At the figures of verification-log.md, "The cost of a path walk", entry-cost.py's five rows through
-// the FUSE backend take about 54s a round on the macOS machine and about 8 minutes on the WSL one.
+// the FUSE backend take about 54s a round on the macOS podman machine and about 8 minutes on the WSL one.
 // walk-cost.py's `git status` takes 72s on macOS. The other stacks are faster, by the ratios given
 // there.
 //
@@ -72,22 +73,22 @@
 //
 // - the cgroup manager podman reports (a transient slice under systemd; a directory under the user's
 //   delegated subtree under cgroupfs);
-// - the path at which the machine serves a host directory (the same path on macOS;
+// - the path at which the podman machine serves a host directory (the same path on macOS;
 //   /mnt/<drive>/... on Windows);
 // - the output directory's name.
 //
-// On Windows, a machine that podman older than 6.2.0 created needs `[wsl2]` and
+// On Windows, a podman machine that podman older than 6.2.0 created needs `[wsl2]` and
 // `isolateDistroCgroup=false` in %UserProfile%\.wslconfig ("Environment evidence"), or the
-// containers get no cgroup of their own. Every command in the machine is one line without double
-// quotes, since double quotes inside an argument do not reach the machine from Windows.
+// containers get no cgroup of their own. Every command in the podman machine is one line without double
+// quotes, since double quotes inside an argument do not reach the podman machine from Windows.
 //
 // It creates the following, and removes all of it on exit:
 //
 // - the scratch workspace and the proof fixture under ~/ko-agent-bpftest-benchmark.<pid> on the host,
-//   which the machine mounts;
+//   which the podman machine mounts;
 // - one attach cgroup ko-agent-bpftest-benchmark-policy with its transient unit;
 // - a podman volume;
-// - pins under /sys/fs/bpf/ko-agent-bpftest-benchmark in the machine;
+// - pins under /sys/fs/bpf/ko-agent-bpftest-benchmark in the podman machine;
 // - containers labelled ko-agent-bpftest-benchmark;
 // - through the fuse stack's launches, the launcher's own state for the scratch workspace, which the
 //   launcher's --reset removes.
@@ -307,7 +308,7 @@ object Benchmark:
   def samplesFile(name: String): String = s"$VmDir/samples-$name.txt"
 
   /** The sampler over one run, held in a `Using` block. When made, it creates the marker file and starts
-    * the loop in the machine. When closed, it removes the marker and waits for the loop, so even a run that
+    * the loop in the podman machine. When closed, it removes the marker and waits for the loop, so even a run that
     * throws ends it. */
   class Sampling(vm: Vm, name: String) extends AutoCloseable:
     private val file = samplesFile(name)
@@ -349,7 +350,7 @@ object Benchmark:
     options.launcher.getOrElse(repoDir / "dist" / "ko-agent-sandbox.jar")
 
   /** The scratch workspace on the share: the host path and the podman machine path of the tree, what the tree
-    * is, and the machine paths of the rule file, the records, the proof fixture and the volume. */
+    * is, and the podman machine paths of the rule file, the records, the proof fixture and the volume. */
   case class Workspace(
       tree: Path,
       treeVm: String,
@@ -457,7 +458,7 @@ object Benchmark:
       for builtDigest <- buildSuiteImage(transcript, suiteDir, scratchDir, SuiteImage, facts.kernel)
       yield
         val installed = installSuite(vm, SuiteImage, VmDir, Label, Seq("controller", "readback", "fixture", "stats"))
-        check("suite installed in the machine", installed.ok)
+        check("suite installed in the podman machine", installed.ok)
         vm(sh(s"sudo -n $Controller unpin $Pins >/dev/null 2>&1", "true"))
         recordBuild(transcript, vm, out, VmDir, Seq(s"sources digest=$builtDigest", s"procedure sha256=$procedure"))
         val sampler = Base64.getEncoder.encodeToString(SamplerScript.getBytes(UTF_8))
@@ -605,7 +606,7 @@ object Benchmark:
         step("the bind before any program is attached")
         // What this establishes: no pin anywhere in bpffs, and no program of type `lsm`, the policy's
         // type, where bpftool can list programs (its listing names the program type, not the attach
-        // type). It does not exclude a link held open by a live process elsewhere in the machine.
+        // type). It does not exclude a link held open by a live process elsewhere under the podman machine's kernel.
         val pins = vm.line("sudo -n find /sys/fs/bpf -mindepth 1 2>/dev/null").linesIterator.toSeq
         info(s"pins in bpffs before the launch: ${if pins.isEmpty then "none" else pins.mkString(" ")}")
         // A launcher session of the backend pins its links, and its attach has already installed the

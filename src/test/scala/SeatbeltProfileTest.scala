@@ -324,7 +324,7 @@ class SeatbeltProfileTest extends UnixHostSuite:
       assert(!other.contains("kern.procargs2."), network)
 
   // --------------------------------------------------------------------------
-  // The host proxy's own profile
+  // The run-on-host proxy's own profile
   // --------------------------------------------------------------------------
 
   private val proxyJdk = Paths.get("/Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home")

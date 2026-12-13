@@ -34,15 +34,16 @@
   What the probe does:
 
   1. It prints what decides the answer: the OS, podman, the machine's provider and memory, and per host:
-     - macOS: the libkrun that krunkit loads. libkrun frees reported guest pages with MADV_FREE from v1.19.0
-       (containers/libkrun pull 703, merged 2026-06-03, on the stable-1.19.x branch); v1.18 and older use
-       MADV_DONTNEED, which does nothing on macOS. The machine kernel binds virtio_balloon with the
+     - macOS: the libkrun that krunkit loads. libkrun frees the pages the podman machine reports free with MADV_FREE
+       from v1.19.0 (containers/libkrun pull 703, merged 2026-06-03, on the stable-1.19.x branch); v1.18 and older
+       use MADV_DONTNEED, which does nothing on macOS. The podman machine's kernel binds virtio_balloon with the
        free-page-reporting feature negotiated (read from sysfs in a session, 2026-09-22).
      - Windows: the WSL version, and `autoMemoryReclaim` in %UserProfile%\.wslconfig. Microsoft documents that setting
        under `[experimental]` with the default `dropCache`, which reclaims cached memory immediately; `gradual`
        reclaims it slowly, and `disabled` turns reclamation off
        (https://learn.microsoft.com/en-us/windows/wsl/wsl-config).
-  2. It samples the VM process every 5s through these phases, and reads the guest's /proc/meminfo at the end of each:
+  2. It samples the VM process every 5s through these phases, and reads /proc/meminfo in the podman machine at the
+     end of each:
        baseline  60s before the build
        build     the command, run on this host so that the sampler sees the machine grow
        after     600s once the command has exited
@@ -71,7 +72,7 @@
   Windows: WSL documents its reclaim as happening without host pressure, so "after" decides.
   - The working set falls back toward its baseline during "after": WSL returned the build's memory.
   - The working set stays near its build peak through "after": WSL kept the memory.
-  - The guest's Cached falls while its MemFree rises, with no matching fall in the working set: the guest freed the
+  - WSL's Cached falls while its MemFree rises, with no matching fall in the working set: WSL's kernel freed the
     memory, and Windows did not get it back.
   A control run makes the reading a measurement of the setting. Run it with reclamation disabled:
 
@@ -84,7 +85,7 @@
   added lines afterwards, and run `wsl --shutdown` again, to return to the default.
 
   A machine that has run sessions is already fully resident at baseline. The build phase then shows no growth, and
-  a later fall undoes whatever the guest freed earlier, not the build. On a freshly started machine, the guest's
+  a later fall undoes whatever its kernel freed earlier, not the build. On a freshly started machine, the kernel's
   untouched memory is not resident on the host, so the build's growth shows.
 */
 
@@ -398,6 +399,6 @@ def windowsSamples(phase: String): Seq[Sample] =
     val level = if host == Host.Mac then inPhase.maxBy(_.epoch).pressureLevel.map(" | " + _).getOrElse("") else ""
     println(f"${name._1}%-9s ${name._2}%-6d" + cells.map(" | " + _).mkString + level)
   println()
-  println("== guest /proc/meminfo (MiB) at the end of each phase")
+  println("== /proc/meminfo in the podman machine (MiB) at the end of each phase")
   guest.foreach((name, values) => say(name, values))
   if pressureNote.nonEmpty then println(pressureNote)

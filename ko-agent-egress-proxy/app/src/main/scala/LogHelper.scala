@@ -55,7 +55,7 @@ object LogHelper:
   private val Stamped = """\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z (.*)""".r
 
   /** A line that stampLines wrote, without its stamp. None for a line another writer put in the same file, such as
-    * a host proxy's sandbox-exec. */
+    * a run-on-host proxy's sandbox-exec. */
   def unstamped(line: String): Option[String] = line match
     case Stamped(rest) => Some(rest)
     case _             => None

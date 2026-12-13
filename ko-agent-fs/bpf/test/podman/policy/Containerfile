@@ -10,10 +10,10 @@
 # back by the shipped read-back, so the corpus runs against maps filled as a launch fills them. They
 # take the hardening of ko-agent-fs/bpf/Containerfile. inspect reads the program's own maps.
 #
-# vmlinux.h is generated from the kernel this build runs on: the machine's kernel, which the
+# vmlinux.h is generated from the kernel this build runs on: the podman machine's kernel, which the
 # programs attach to. The CO-RE relocations in the object would also let the programs load on the
-# other machine's kernel. The controller and the exerciser are static, and they run both in the
-# machine and in the container.
+# other podman machine's kernel. The controller and the exerciser are static, and they run both in the
+# podman machine and in the container.
 
 # Debian 13 (trixie), matching the rest of this project's images.
 FROM docker.io/library/debian:trixie-slim AS build

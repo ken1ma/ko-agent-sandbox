@@ -627,8 +627,8 @@ The tree is also shared live with the host:
 - The FUSE backend refuses new `.git` entries and protects the listed Git entries at any depth.
   Read-only bind mounts cannot do so (`doc/design.md`, "Read-only mounts over the protected entries
   are not a backend").
-- The design uses FUSE to mediate the VM's filesystem view across host platforms, rather than one
-  of the alternatives (`ko-agent-fs/fuse/doc/architecture.md`, "Mediation mechanism").
+- The design uses FUSE to mediate the sandbox's view of the workspace on every host platform, rather
+  than one of the alternatives (`ko-agent-fs/fuse/doc/architecture.md`, "Mediation mechanism").
 
 The mount-time guard has two scope limits (`ko-agent-fs/policy/doc/git-metadata.md`, "Relocated
 hook directories"):
@@ -1827,9 +1827,9 @@ commands execute outside the container, so the profile provides their confinemen
   - The file takes `allow https://<host>/ read` lines only. Unrecognized configuration entries are
     refused, as in the parent directory.
   - The proxy inspects every host it allows, so `read` is enforced as under "Reading without being
-    able to write", above. To a host that the file names, a host command sends a `GET` or `HEAD`
-    without a body and nothing else, and each request is logged with its target. No host command
-    gets a tunnel.
+    able to write", above. To a destination that the file names, a host command sends a `GET` or
+    `HEAD` without a body and nothing else, and each request is logged with its target. No host
+    command gets a tunnel.
     - Each proxy's starter creates a CA for that proxy alone, and signs one leaf naming the proxy's
       hosts. The starter never writes the CA's key, and drops the key once the leaf is signed. So
       nothing signs a second certificate under that CA.
@@ -1838,9 +1838,9 @@ commands execute outside the container, so the profile provides their confinemen
     - The trust store and the PEM file that the command is given hold the CA's certificate and no
       public root. A program with roots of its own keeps them, as Node.js does under
       `NODE_EXTRA_CA_CERTS`.
-    - The sandbox container trusts none of these CAs, and no host command trusts a run's CA
-      ("Who holds the CA key", above). So whoever holds a leaf's key can answer as its hosts to one
-      proxy's host commands, and to nothing else.
+    - The sandbox container trusts none of these CAs, and no host command trusts a run's CA ("Who
+      holds the CA key", above). So whoever holds a leaf's key can answer as the leaf's destinations
+      to one proxy's host commands, and to nothing else.
     - A program that a build starts verifies the proxy only if it reads the JVM's trust store
       property or one of five CA bundle variables. Any other program fails its certificate check on
       every host. `doc/run-on-host-internals.md` lists the variables and their readers ("The

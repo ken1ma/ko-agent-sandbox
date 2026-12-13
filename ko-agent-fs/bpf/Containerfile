@@ -7,16 +7,16 @@
 # because the records header belongs to the policy package (policy/include/records.h). It then
 # extracts /out from the image into the podman machine (KoAgentBpf.scala, the install):
 #
-#     podman build --build-arg BUILD_KERNEL=<the machine's uname -r> \
+#     podman build --build-arg BUILD_KERNEL=<the podman machine's uname -r> \
 #         --build-arg KO_AGENT_BPF_SOURCE_ID=<digest> -f ko-agent-fs/bpf/Containerfile \
 #         -t ko-agent-bpf:latest ko-agent-fs
 #
-# The build runs in the podman machine, and the programs attach to that machine's kernel:
+# The build runs in the podman machine, and the programs attach to that podman machine's kernel:
 #
 # - vmlinux.h is generated from that kernel's BTF.
-# - The machine's `uname -r` is passed as BUILD_KERNEL. Podman does not see the BTF as a build
+# - The podman machine's `uname -r` is passed as BUILD_KERNEL. Podman does not see the BTF as a build
 #   input, so without it a cached layer would outlive a kernel upgrade.
-# - The binaries are static, so they run in the machine as they are. The fixture also runs in a
+# - The binaries are static, so they run in the podman machine as they are. The fixture also runs in a
 #   container.
 
 # Debian 13 (trixie), matching the rest of this project's images.

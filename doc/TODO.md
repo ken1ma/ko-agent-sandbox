@@ -24,8 +24,8 @@ FUSE backend's, the launcher's side included.
   - With a binding, `src/probe/ProcArgs.java` finds the value in no environment or argument of
     `podman`, the runner or a supervisor.
 - [ ] Test that a host command's request reaches a local origin with the value. The test needs an
-  origin that the host proxy trusts, and that proxy checks origins against the JDK's own trust
-  store.
+  origin that the run-on-host proxy trusts, and that proxy checks origins against the JDK's own
+  trust store.
 - [ ] Add a token prefix to `EgressCredentials.RecognizedPrefixes` when a measurement shows a
   program that refuses or misreads the placeholder of 22 letters and digits (`egress-proxy.md`,
   "Where the value goes"). Each known case is a value whose prefix the list lacks:
@@ -195,9 +195,9 @@ Where the refusals are:
 
 Why the refusals cover more than the creation:
 
-- A session's write through a FIFO makes the guest kernel flush the FIFO's changed times to the
-  share itself, with no `utimensat` from any process. Refusing creation alone would leave a FIFO
-  the host made as a hang that a session can trigger by writing to it.
+- A session's write through a FIFO makes the podman machine's kernel flush the FIFO's changed times
+  to the share itself, with no `utimensat` from any process. Refusing creation alone would leave a
+  FIFO the host made as a hang that a session can trigger by writing to it.
 - The BPF hooks never see that flush, so the BPF backend refuses the open instead. The FUSE
   backend's daemon receives the flush as a `SETATTR` request and refuses it.
 
@@ -313,9 +313,9 @@ whose section names are distinct.
       nested podman, in `../ko-agent-fs/bpf/doc/evidence.md`).
     - The two free slots (`../ko-agent-fs/bpf/doc/architecture.md`, "The hooks") can hold two of
       the routes' hooks.
-    - A `NESTING=none` session attaches eight hooks and such a session ten, so both fit the podman
-      machine's ten slots at once. One route's hook has no slot when something else in the VM holds
-      a slot, or when a `unix-socket` session holds the ninth.
+    - A `NESTING=none` session attaches eight hooks and such a session ten, so both fit the ten
+      slots of the podman machine's kernel at once. One route's hook has no slot when something else
+      under the same kernel holds a slot, or when a `unix-socket` session holds the ninth.
     - Each route's consequence when left open:
       - `inode_set_acl` open: an ACL set on a protected file rewrites its mode bits
         (`posix_acl_update_mode`), a `chmod` the hooks never see;

@@ -76,15 +76,15 @@ object SandboxWorkspace:
    * - podman's own client translates every `--volume` source, but the backing path travels to the
    *   daemon in the mount script (KoAgentFs);
    * - on Linux, the daemon runs on this host;
-   * - the macOS machine mounts the host shares at their host paths;
-   * - the Windows machine is a WSL distro, which serves host drives at `/mnt/<drive>`, the same
-   *   translation podman's client applies to volume sources.
+   * - the macOS podman machine mounts the host shares at their host paths;
+   * - under the WSL provider, the Windows podman machine is a WSL distro, which serves host drives at
+   *   `/mnt/<drive>`, the same translation podman's client applies to volume sources.
    *
    * Docker Sandboxes and Gemini CLI spell a drive `/c/...`, Git Bash's form. This method follows the
-   * machine's spelling, which a launch from inside WSL shares.
+   * podman machine's spelling, which a launch from inside WSL shares.
    *
    * A path with no drive letter (UNC) refuses the launch in every workspace mode. The refusal limits
-   * scope; the machine itself does not prevent shares:
+   * scope; the podman machine itself does not prevent shares:
    * - a share reaches the WSL distro only through an explicit DrvFs mount there
    *   (`mount -t drvfs //server/share /mnt/share`), which the launcher neither arranges nor checks;
    * - a drive letter assigned to the share does not help, since WSL automounts fixed drives only;
@@ -95,7 +95,7 @@ object SandboxWorkspace:
    * field separator, and the launcher binds the workspace root and its gitdir with that
    * option. A Windows path has only the drive's `:`, which podman's own client translates.
    *
-   * The same spelling serves the other host paths that reach the machine, and `mounted` says what
+   * The same spelling serves the other host paths that reach the podman machine, and `mounted` says what
    * the path is, which decides the refusal's next step.
    */
   def mountPathOf(

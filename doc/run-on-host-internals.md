@@ -1198,8 +1198,8 @@ There is no host route to it, and a route would cost either of two things:
 
 - Publishing the route would expose the sandbox session's full `--egress` ruleset, with
   `api.anthropic.com` and forges included, to any host process.
-- Relaying each connection through `podman exec` would add the VM round trip to exactly the path
-  that the command was moved out of the VM to avoid.
+- Relaying each connection through `podman exec` would add the round trip to the podman machine
+  to exactly the path that the command was moved out of the podman machine to avoid.
 
 A JVM proxy client speaks TCP, so a loopback listener is unavoidable either way. So the rules
 behind the listener are what matters: an attacker who reaches a proxy allowing one artifact

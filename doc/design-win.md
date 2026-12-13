@@ -10,8 +10,8 @@ decisions", says what a standing decision fixes and what reopens one.
 A cold `podman machine ssh` takes 0.7 to 1.1s under podman's WSL provider, while
 `wsl.exe -d <machine> -u <user>` runs a command in 0.15s. The launcher still runs every machine
 script through `podman machine ssh` (`KoAgentFs.koAgentFsScriptCommand`). wsl.exe's commands run
-outside the machine's login session, whose podman store and systemd user manager the scripts use.
-Measured on the machine `podman-machine-default` (2026-11-21):
+outside the podman machine's login session, whose podman store and systemd user manager the scripts
+use. Measured on the podman machine `podman-machine-default` (2026-11-21):
 
 - Under wsl.exe, `XDG_RUNTIME_DIR` names WSLg's runtime directory, and
   `DBUS_SESSION_BUS_ADDRESS` is unset.

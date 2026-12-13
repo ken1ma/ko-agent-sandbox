@@ -324,7 +324,7 @@ class EgressCredentialsTest extends munit.FunSuite:
       None,
     )
 
-  test("a host proxy's audit log is named after its session's log, in the channel log's directory"):
+  test("a run-on-host proxy's audit log is named after its session's log, in the channel log's directory"):
     val channelLog = Path.of("/s/log/p/run-20261004T120000Z-abcd1234/run-on-host.log")
     assertEquals(
       RunOnHostProxy.workspaceAuditLog(channelLog, Path.of("/tmp/ko-agent-501/rXYZ/proxy-sbt-0123456789ab.log")),

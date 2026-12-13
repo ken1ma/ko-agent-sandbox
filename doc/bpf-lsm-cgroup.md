@@ -45,9 +45,9 @@ What the first version covers:
 - The policy applies to the sandbox's cgroup before any program of the image runs in the
   container: the entrypoint, `podman exec` processes, and OCI hooks that run in the container's
   namespaces. The container runtime's own processes are trusted, as the FUSE backend's daemon is.
-- The threat is a process inside the sandbox. A VM administrator, a compromised podman or runtime,
-  and whoever runs the controller are trusted. The links' pins, files in the BPF filesystem that
-  keep the links in force, do not resist them.
+- The threat is a process inside the sandbox. An administrator of the podman machine, a compromised
+  podman or runtime, and whoever runs the controller are trusted. The links' pins, files in the BPF
+  filesystem that keep the links in force, do not resist them.
 - On Windows, the policy is what the WSL kernel enforces on container processes. It changes nothing
   about WSL as a boundary toward the Windows host
   (https://wsl.dev/technical-documentation/security/).
@@ -209,7 +209,7 @@ What a launch under `bpf` does and refuses:
   lacks, with the remedy for each provider. The `workspace:` launch line names the backend, and the
   steps' times go to the run's `ko-agent-bpf.log`.
 - The launch refuses an installation from another launcher build. It also refuses one whose tags
-  were recorded under a kernel other than the one the machine runs, as after
+  were recorded under a kernel other than the one the podman machine runs, as after
   `podman machine os upgrade` or `wsl --update`. The refusal names `--build`.
 - No container process runs before the policy ("Lifecycle", step 3). Two checks prove this, and a
   controller that attached nothing, a subset, another build or wrong records cannot pass them:
@@ -266,8 +266,8 @@ Gained:
       the build's depth of 20.
   - The program runs on mutations and opens, never on `lookup` or `getattr`, the operations that
     dominate those columns.
-- **The daemon's share of the machine's hangs.** `git status` in a worktree of hundreds of files
-  has frozen the podman machine for over an hour, while memory was not short and
+- **The daemon's share of the podman machine's hangs.** `git status` in a worktree of hundreds of
+  files has frozen the podman machine for over an hour, while memory was not short and
   `podman machine ssh` failed throughout. The daemon and its requests go away with the FUSE backend.
   - What the bind keeps is the share server's one worker thread per share: one blocked request
     stalls every later one (`upstream-issues.md`, "Setting a FIFO's times blocks the macOS
@@ -309,9 +309,10 @@ Gained:
       `read_seqretry` have (`include/linux/seqlock.h`, `smp_rmb`); two plain reads have none.
     - Otherwise the walk is discarded and made again, and the operation is denied after a bound.
     - The one-hook and every-hook suites instead read the global `rename_lock` sequence around the
-      whole walk, as `d_path` does. That discards a walk at any rename in the VM: sixteen renaming
-      processes made 35 of 11,891 walks give up after four retries and deny permitted operations
-      ("Policy on macOS"). `d_path` takes the write lock on its second try; a program cannot.
+      whole walk, as `d_path` does. That discards a walk at any rename under the podman machine's
+      kernel: sixteen renaming processes made 35 of 11,891 walks give up after four retries and deny
+      permitted operations ("Policy on macOS"). `d_path` takes the write lock on its second try; a
+      program cannot.
     - Clang emits no barrier instruction for BPF: a fence outside the single-thread scope is a
       fatal error in LLVM's BPF backend (`BPFISelLowering.cpp`, `LowerATOMIC_FENCE`). So the
       barrier is an atomic fetch-add on a map word between the reads:
@@ -321,12 +322,13 @@ Gained:
         `emit_atomic_rmw`);
       - both verifiers accept it, and the JIT dumps show those instructions ("One hook on macOS",
         "One hook on WSL").
-  - A host rename moves a guest dentry too. When the session next looks up the new name, the
-    lookup returns the inode the old dentry holds (`fs/dcache.c`, `d_splice_alias` to
+  - A host rename moves a dentry in the podman machine too. When the session next looks up the new
+    name, the lookup returns the inode the old dentry holds (`fs/dcache.c`, `d_splice_alias` to
     `__d_unalias`, which FUSE, virtiofs, overlayfs, ext4, xfs and 9p reach; 9p without metadata
     caching makes a new inode instead). On native Linux, `rename(2)` itself moves it.
-    - A write the walk judges at the old position is one the session could make until the guest
-      noticed the host's rename: the race `git-metadata.md`, "Races", lists for the FUSE backend.
+    - A write the walk judges at the old position is one the session could make until the podman
+      machine's kernel noticed the host's rename: the race `git-metadata.md`, "Races", lists for the
+      FUSE backend.
     - The host is trusted.
 - **Data coherency is the share's own.** The FUSE backend's two remaining cache cases
   (`../ko-agent-fs/fuse/doc/architecture.md`, "Coherency") have no layer to occur in.
@@ -417,12 +419,13 @@ reasons. `design.md` ("Read-only mounts over the protected entries are not a bac
 a direct bind with read-only mounts over the protected entries is not a backend either. Each
 reason, and its answer here:
 
-- A global LSM hook sees every accessor in the VM, so filtering the container while leaving the
-  host unfiltered needs cgroup scoping written by hand. `BPF_LSM_CGROUP` is that scoping, in the
+- A global LSM hook sees every accessor under its kernel, so filtering the container while leaving
+  the host unfiltered needs cgroup scoping written by hand. `BPF_LSM_CGROUP` is that scoping, in the
   kernel: a program attached to a cgroup runs only for tasks in that cgroup and its descendants
   ("The mechanism").
-- BPF-LSM depends on how the VM's kernel is built and booted, while the FUSE backend runs on any VM.
-  The backend is a capability the launcher probes, and a failed probe binds nothing writable.
+- BPF-LSM depends on how the podman machine's kernel is built and booted, while the FUSE backend
+  runs in any podman machine. The backend is a capability the launcher probes, and a failed probe
+  binds nothing writable.
   - Both podman machines show the LSM active and the BTF readable as shipped ("Environment
     evidence").
   - A native Linux host passes the probe within a stated supported set, after host changes the user

@@ -27,7 +27,7 @@
       src/probe/RunOnHostProfileIterate.scala narrow         # drop every grant that is not needed
       src/probe/RunOnHostProfileIterate.scala mach-route     # does `open` start a program outside the profile?
       src/probe/RunOnHostProfileIterate.scala mach ["<sbt command>"]   # which Mach services does sbt fail without?
-      src/probe/RunOnHostProfileIterate.scala mach-proxy [native-image]   # ... and the host proxy, in either form?
+      src/probe/RunOnHostProfileIterate.scala mach-proxy [native-image] # ... and the run-on-host proxy, in either form?
       src/probe/RunOnHostProfileIterate.scala procargs   # can a command read another process's environment?
 
   Whether the current grant set builds is the question of the run-on-host checks (src/test/run-on-host/), not of this
@@ -689,7 +689,7 @@ object RunOnHostProfileIterate:
           machProfile(proxyProfile, Some(names), attemptProfilePath)
           HostDriver.run(Seq("/usr/bin/sandbox-exec", "-f", attemptProfilePath.toString, s"$javaHome/bin/java",
             "-version"), cwd = Path.of("/")).ok
-      println(s"measuring: the host proxy${image.fold("")(binary => s" ($binary)")} serving one fetch of " +
+      println(s"measuring: the run-on-host proxy${image.fold("")(binary => s" ($binary)")} serving one fetch of " +
         "https://repo1.maven.org/maven2/")
       machSearch(if image.isDefined then "the image serving" else "java -version", quickPasses, servePasses,
         serveBaseline, proxyLog)

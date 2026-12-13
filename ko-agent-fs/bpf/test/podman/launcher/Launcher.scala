@@ -6,7 +6,7 @@
 
 // The launcher suite of ko-agent-fs/bpf/doc/evidence.md ("Suites", launcher), in one run, on the
 // podman machine of either host: the rows that need the launcher itself. Run it on the HOST, from the
-// repository root, in a plain terminal, with no sandbox session on the machine. First run `sbt dist`,
+// repository root, in a plain terminal, with no sandbox session on the podman machine. First run `sbt dist`,
 // the jar's `--build`, and the lifecycle suite, whose other.bpf.o stands for another build:
 //
 //     ko-agent-fs/bpf/test/podman/launcher/Launcher.scala [--out DIR] [--platform mac|windows] [--jar PATH]
@@ -41,7 +41,7 @@
 // - scratch repositories under ~/ko-agent-bpftest-launcher.<pid>/, and sessions of them, with their
 //   volumes and run logs;
 // - one container of its own, labelled ko-agent-bpftest-launcher.session;
-// - in the machine, pins under /sys/fs/bpf/ko-agent-bpftest-launcher-mem and a transient cgroup
+// - in the podman machine, pins under /sys/fs/bpf/ko-agent-bpftest-launcher-mem and a transient cgroup
 //   ko-agent-bpftest-launcher-mem.
 //
 // For one row it swaps the installed policy object for the lifecycle suite's other build, and then
@@ -99,7 +99,7 @@ object Launcher:
   val Prefix = "ko-agent-bpftest-launcher"
   val Label = s"$Prefix.session"
   val MemRoot = s"/sys/fs/bpf/$Prefix-mem"
-  /** The lifecycle suite's other build, which its run leaves in the machine. */
+  /** The lifecycle suite's other build, which its run leaves in the podman machine. */
   val OtherBuild = ".local/share/ko-agent-sandbox/bpftest-lifecycle/other.bpf.o"
   /** A copy of the installed object, kept beside it while the other build stands in for it. */
   val SavedObject = "policy.bpf.o.bpftest-launcher"
@@ -330,8 +330,8 @@ object Launcher:
           s"the podman machine gave no SHA-256 of $dir/policy.bpf.o; run java -jar $jar --build")
       yield sha.foreach(digest => info(s"installed policy.bpf.o sha256=$digest"))
 
-    /** The SHA-256 of a file in the podman machine, or None when `sha256sum` failed. The machine's answer merges stderr
-      * into stdout, so an unchecked answer could carry an error message as the digest. */
+    /** The SHA-256 of a file in the podman machine, or None when `sha256sum` failed. The podman machine's
+      * answer merges stderr into stdout, so an unchecked answer could carry an error message as the digest. */
     def machineSha(file: String): Option[String] =
       val summed = vm(s"sha256sum $file")
       Option.when(summed.ok)(summed.text.trim.takeWhile(!_.isWhitespace)).filter(Sha256Digest.matches)

@@ -280,13 +280,13 @@ Check the podman machine's free memory, disk space and OOM reports:
     podman machine ssh "free -h; df -h /"
     podman machine ssh "journalctl -k | grep -iE 'oom|out of memory' | tail -5"
 
-An observed sbt cross-build used up the VM's memory, killed the podman server and left API calls
-returning `EOF`. So memory pressure can look like a podman API failure.
+An observed sbt cross-build used up the podman machine's memory, killed the podman server and left
+API calls returning `EOF`. So memory pressure can look like a podman API failure.
 
 If memory is short:
 
-- Lower each session's `--memory` limit, or stop some sessions: their combined limits can exceed
-  the VM's memory. [README.md](../../../README.md#reference) gives the default limit and the
+- Lower each session's `--memory` limit, or stop some sessions: their combined limits can exceed the
+  podman machine's memory. [README.md](../../../README.md#reference) gives the default limit and the
   no-swap behavior.
 - To give the podman machine more memory on macOS, or under Hyper-V on Windows, stop it and run
   `podman machine set --memory ...`. podman refuses that command for a WSL podman machine: set

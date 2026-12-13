@@ -8,8 +8,8 @@
 # drivers do. The measured containers run the sandbox image itself, not this one: the suite compares
 # three stacks over one tree, and the image must be the one a session runs.
 #
-# vmlinux.h is generated from the kernel this build runs on: the machine's kernel, which the
-# programs attach to. The binaries are static, so they run in the machine as they are.
+# vmlinux.h is generated from the kernel this build runs on: the podman machine's kernel, which the
+# programs attach to. The binaries are static, so they run in the podman machine as they are.
 
 # Debian 13 (trixie), matching the rest of this project's images.
 FROM docker.io/library/debian:trixie-slim AS build

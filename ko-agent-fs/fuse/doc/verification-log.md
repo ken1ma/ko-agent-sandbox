@@ -165,11 +165,11 @@ A coherency probe ran by hand, on the same host and stack as the name-rule run. 
 The virtiofs premise, as observed on the same host:
 
 - The host shares (`/Users`, `/private`, `/var/folders`; workspace roots are under the first) mount
-  in the VM as `virtiofs (rw,relatime,context=system_u:object_r:nfs_t:s0)`.
+  in the podman machine as `virtiofs (rw,relatime,context=system_u:object_r:nfs_t:s0)`.
 - **No `cache=` option appears.** So the hypervisor (vfkit/applehv) decides the caching mode on the
-  host side, and the guest cannot inspect it.
+  host side, and the podman machine cannot inspect it.
 - The premise is therefore about behavior, not a declaration: the coherency result above, and the
-  guest-layer measurement below.
+  measurement of the layer inside the podman machine below.
 - Rerun the measurement, the launcher's `--self-test` share rows, after a podman or macOS upgrade.
   The measurement notices a changed default; the mount table does not.
 - The `nfs_t` SELinux context is also why the launcher never applies `:Z` relabeling to sources the
@@ -191,13 +191,14 @@ Every later rerun follows this procedure.
 Polled from inside the machine (`podman machine ssh`), below the FUSE mount, while the host wrote to
 the share:
 
-- A file's creation, its deletion, and an append each became visible within 30ms, the resolution
-  of the host's timestamp. For the append, the file's size was polled continuously, so the guest's
-  attributes were hot.
-- Resolving one more path component in the guest costs ~56µs (2,000 `[ -e ]` of a depth-8 path
-  against a depth-2 one). That is a hypervisor round trip. A hit in the dentry cache would take
+- A file's creation, its deletion, and an append each became visible within 30ms, the resolution of
+  the host's timestamp. For the append, the file's size was polled continuously, so the podman
+  machine's attributes were hot.
+- Resolving one more path component in the podman machine costs ~56µs (2,000 `[ -e ]` of a depth-8
+  path against a depth-2 one). That is a hypervisor round trip. A hit in the dentry cache would take
   microseconds.
-- So the guest kernel caches neither virtiofs names nor attributes for any time that matters.
+- So the podman machine's kernel caches neither virtiofs names nor attributes for any time that
+  matters.
 - The speed of the plain bind mount, which the perf control measures, is the hypervisor
   answering fast.
 - Coherency from host to session rests on the hypervisor's behavior alone. The FUSE backend's TTL 0
@@ -338,9 +339,9 @@ The identity checks (`fs.rs`, `policy_name` and `open_ino`) are in these figures
 per entry. `ls -lR` needs about 4–8 round trips, since each path-based syscall resolves every
 component again.
 
-The plain bind mount is fast because the hypervisor answers a guest lookup in ~56µs, and the
-guest caches nothing ("the virtiofs layer itself", above). So the ratio measures this layer's cost
-alone.
+The plain bind mount is fast because the hypervisor answers a lookup from the podman machine in
+~56µs, and the podman machine caches nothing ("the virtiofs layer itself", above). So the ratio
+measures this layer's cost alone.
 
 ### Measured: the same ratio on Windows (Server 2025 10.0.26100.32522, podman 6.1.0; 2026-09-19)
 
@@ -375,7 +376,7 @@ clone of sbt/sbt: 4,249 tracked files at mean depth 7.0 among 7,524 entries, war
 | the same files through a directory fd  | 1.56ms        | 6.6s                                    |
 | `find . -type f`                       | 1.95ms/entry  | 14.7s                                   |
 
-- A depth-1 `lstat` costs 0.64ms, of which the guest's own resolution is ~0.06ms.
+- A depth-1 `lstat` costs 0.64ms, of which the podman machine's own resolution is ~0.06ms.
 - Each further component adds one more LOOKUP round trip: ~0.9ms up to depth 9 (the depth table
   above), and ~1.6ms beyond it. In this tree, an `lstat` costs 8.38ms at depth 9 and 18.04ms at
   depth 15.
@@ -390,7 +391,7 @@ clone of sbt/sbt: 4,249 tracked files at mean depth 7.0 among 7,524 entries, war
 `find . -type f` over the same tree at each layer:
 
 - macOS: 0.19s (0.025ms per entry);
-- the guest over virtiofs: 1.65s (0.22ms);
+- the podman machine over virtiofs: 1.65s (0.22ms);
 - the container through the FUSE backend: 14.7s (1.95ms). The FUSE backend is 89 % of the
   total.
 

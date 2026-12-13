@@ -88,8 +88,8 @@ object RunOnHostProxy:
           SeatbeltProfile.ProxyInputs(Seq(jdk), selfClassPath(classPath).map(Path.of(_)).flatMap(realPath), systemPaths)
 
   /**
-   * The name of a host proxy's audit log in the run's log directory, split into the two parts between which a later
-   * start's number goes (workspaceAuditLog).
+   * The name of a run-on-host proxy's audit log in the run's log directory, split into the two parts between which a
+   * later start's number goes (workspaceAuditLog).
    *
    *   - For example, a session `r123`'s `proxy-sbt-<hash>.log` gives `proxy-sbt-<hash>-r123` and `.log`.
    *   - The session's name tells the runner's proxy log apart from a command's proxy log of the same name.

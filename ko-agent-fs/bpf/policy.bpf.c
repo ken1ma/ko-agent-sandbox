@@ -525,7 +525,7 @@ __noinline int walk_recheck(__u64 slot, __u64 level)
 //   The RCU path walk's revalidation gives a lookup the same property (fs/namei.c, `lookup_fast`).
 // - The addresses are scalars, read through the probe helper. The program runs under the caller's
 //   RCU read lock, which keeps a dentry's memory a dentry (fs/dcache.c, `__d_free`).
-// - A rename elsewhere in the VM discards nothing. Measured: a global `rename_lock` check retried at
+// - A rename elsewhere under the kernel discards nothing. Measured: a global `rename_lock` check retried at
 //   every rename of sixteen processes and gave up ("Policy on macOS").
 static __always_inline int walk_once(__u64 slot, struct dentry *start, struct scratch *sc, struct walk *out)
 {

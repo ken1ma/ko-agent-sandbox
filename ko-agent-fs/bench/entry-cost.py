@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The metadata cost of the FUSE backend, measured by a command rather than reconstructed by
 hand (fuse/doc/TODO.md, "Performance"). It builds its own corpus, so two runs are comparable even
-on different machines. It reports microseconds per entry for the workloads behind the tables in
+on different hosts. It reports microseconds per entry for the workloads behind the tables in
 fuse/doc/verification-log.md, "The cost of a path walk".
 
 Run it in a scratch workspace, once per stack, and compare the columns:
@@ -16,8 +16,8 @@ Run it in a scratch workspace, once per stack, and compare the columns:
     .../bench/plain-bind.sh python3 entry-cost.py
 
 The control matters more than the absolute numbers. On the measured macOS stack the hypervisor
-answers an uncached guest lookup quickly, while the FUSE backend adds a FUSE round trip and
-full-path resolution. So the ratio measures the FUSE backend's cost, not the backing share's
+answers an uncached lookup from the podman machine quickly, while the FUSE backend adds a FUSE
+round trip and full-path resolution. So the ratio measures the FUSE backend's cost, not the backing share's
 (fuse/doc/architecture.md).
 
 Everything is written under a temporary directory in the workspace, which is the working

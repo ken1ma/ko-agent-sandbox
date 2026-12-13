@@ -195,8 +195,8 @@ object SandboxStats:
 
   /**
    * One line per filesystem, labelled by whether the host or the podman machine holds the filesystem. The mount point
-   * alone would not say whether `/home` is the host's or the VM's. The root's own path joins the label only when the
-   * host's roots are split, because that is the one case where the path tells the lines apart.
+   * alone would not say whether `/home` is the host's or the podman machine's. The root's own path joins the label only
+   * when the host's roots are split, because that is the one case where the path tells the lines apart.
    */
   def storageLines(os: Os, roots: Vector[HostRoot], machine: Option[(Long, Long)]): Vector[String] =
     val hostLabel = if os == Os.Linux then "storage" else "host storage"
@@ -343,8 +343,8 @@ object SandboxStats:
     val stateDirs = this.stateDirs(os)
     val cacheDir = this.cacheDir(os)
 
-    // The volumes are in podman's store. The store is a host path on native Linux. Elsewhere the store is on the VM's
-    // disk, which only the podman machine itself can size.
+    // The volumes are in podman's store. The store is a host path on native Linux. Elsewhere the store is on the podman
+    // machine's disk, which only the podman machine itself can size.
     val graphRoot = service.toOption.flatMap: podman =>
       val answer = run(podman, "info", "--format", "{{.Store.GraphRoot}}")
       Option.when(answer.ok)(answer.text.trim).filter(_.nonEmpty)

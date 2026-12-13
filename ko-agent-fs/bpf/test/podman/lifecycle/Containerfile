@@ -9,9 +9,9 @@
 # podman machine, as the other suites' drivers do. The same image is the session container the rows
 # run.
 #
-# vmlinux.h is generated from the kernel this build runs on: the machine's kernel, which the
+# vmlinux.h is generated from the kernel this build runs on: the podman machine's kernel, which the
 # programs attach to. The binaries are static. The controllers, the read-back and rewrite run in the
-# machine; the fixture runs in the machine and in the container.
+# podman machine; the fixture runs in the podman machine and in the container.
 
 # Debian 13 (trixie), matching the rest of this project's images.
 FROM docker.io/library/debian:trixie-slim AS build

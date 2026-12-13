@@ -35,8 +35,8 @@ lifecycle and launcher suites ran. The every-hook, policy and benchmark suites r
     `__cgroup_bpf_attach` turns into the `EINVAL` the attach answers (measured, "One hook on
     macOS").
   - So ten hooks serve any number of sandboxes.
-  - Everything in the VM shares the slots, so the controller reads which are free before it
-    attaches, rather than assuming them free.
+  - Everything under the podman machine's kernel shares the slots, so the controller reads which
+    are free before it attaches, rather than assuming them free.
 - A program's nonzero return grants (`cgroup.c`, `bpf_prog_run_array_cg`).
   - Zero becomes `-EPERM` on a hook that returns only an errno (`cgroup_bpf_hook_returns_errno`),
     as all eight hooks do.
@@ -50,10 +50,10 @@ lifecycle and launcher suites ran. The every-hook, policy and benchmark suites r
     namespace's root is the container's cgroup, so no task can move itself out.
 - Filesystem hooks run the programs of the calling task's cgroup (`cgroup.c`,
   `__cgroup_bpf_run_lsm_current`). The host's writes arrive through the hypervisor's share, not
-  from a VM task, so no program ever judges them.
-  - The first attach of a hook installs one shim on that hook for the whole VM
-    (`kernel/bpf/trampoline.c`, `bpf_trampoline_link_cgroup_shim`). From then on every task in the
-    VM pays one effective-array lookup per call of that hook, and only tasks under an attached
+  from a task of the podman machine's kernel, so no program ever judges them.
+  - The first attach of a hook installs one shim on that hook for the whole kernel
+    (`kernel/bpf/trampoline.c`, `bpf_trampoline_link_cgroup_shim`). From then on every task of the
+    kernel pays one effective-array lookup per call of that hook, and only tasks under an attached
     cgroup run a program.
 - An LSM program's arguments are trusted pointers unless its hook is in `bpf_lsm.c`'s
   `untrusted_lsm_hooks` (`kernel/bpf/btf.c`, `prog_args_trusted`). That list holds none of the
@@ -270,9 +270,9 @@ Hooks the policy does not need, and the fact that excuses each:
       stays in the launch's own network namespace, a socket pair stays in the processes holding
       it, and no socket is bound before the policy, which precedes the container's first
       process.
-    - A socket the host binds under the workspace is a listener in the host's kernel, which the
-      VM's lookup does not find. On a native Linux host the lookup would find it, a question for
-      that version ("Native Linux").
+    - A socket the host binds under the workspace is a listener in the host's kernel, which a
+      lookup in the podman machine does not find. On a native Linux host the lookup would find it,
+      a question for that version ("Native Linux").
     - Sockets under `/tmp` and the rest of `~`, each container's own, stay allowed.
     - "Environment evidence" measures what binds where. The one program with a socket on shared
       storage is Codex's app-server daemon, under `~/.codex`, and `codex exec` works without it
@@ -390,15 +390,16 @@ Hooks the policy does not need, and the fact that excuses each:
         backend or setting is refused beside the main worktree's session, whatever its volume.
     - Each sandbox container carries labels naming its backend, its option, its volume and, for
       each raw mount, the host path and the `(superblock, inode)` identity the controller's `stat`
-      in the VM gave before the container was created ("The policy"). A path alone goes stale: a
-      host rename leaves a live session's mount on the renamed directory (the one-hook suite's
-      identity test), while a new launch spells the new name.
+      in the podman machine gave before the container was created ("The policy"). A path alone
+      goes stale: a host rename leaves a live session's mount on the renamed directory (the
+      one-hook suite's identity test), while a new launch spells the new name.
     - The launcher lists every sandbox container by the name pattern each of its versions has used
       (`sandboxRunContainer`; `podman ps --all --filter name=`,
       https://docs.podman.io/en/latest/markdown/podman-ps.1.html), and reads the labels.
       - It compares the volumes for equality, and the raw mounts by identity for equality.
-      - For ancestry it first re-reads each live session's recorded paths in the VM, and refuses
-        beside one whose path no longer names its recorded identity. Then it compares the paths.
+      - For ancestry it first re-reads each live session's recorded paths in the podman machine,
+        and refuses beside one whose path no longer names its recorded identity. Then it compares
+        the paths.
     - A listing or a `stat` that fails refuses the launch, as does a live container without the
       labels, from a launcher that predates them. Each is named.
     - The launcher holds one launch lock per podman machine (`FileHelper.withFileLock`, like the
@@ -429,8 +430,8 @@ mount syscall (`../../../SECURITY.md`, "No containers inside the sandbox by defa
 The program classifies by object and position, never by a path string:
 
 - The sandbox's policy names its workspace root as `(superblock, inode)`, with the root's
-  filesystem type name. The controller records it from the VM's own `statx` of the bind source. A
-  `--workspace=read-only` session's policy records the type and no root.
+  filesystem type name. The controller records it from its own `statx` of the bind source in the
+  podman machine. A `--workspace=read-only` session's policy records the type and no root.
   - The program walks `d_parent` up from the target dentry, with a bound, folding each name as
     `policy.rs` folds (`../../policy/doc/git-metadata.md`, "The name rule"). It stops when it meets
     a recorded workspace or volume root, or the filesystem root.
@@ -452,9 +453,9 @@ The program classifies by object and position, never by a path string:
     - another workspace's directory, reached through a descriptor a sandbox passed ("The hooks",
       `file_receive`);
     - the whole share, for a read-only session;
-    - the same type's unrecorded superblocks. A submount the guest mounts mid-session ("Mounts"
-      below) is one and is in no table, while a FUSE mount the session makes is of type `fuse`,
-      not `virtiofs`. Each share is one superblock (`fs/fuse/virtio_fs.c`,
+    - the same type's unrecorded superblocks. A submount the podman machine's kernel mounts
+      mid-session ("Mounts" below) is one and is in no table, while a FUSE mount the session makes
+      is of type `fuse`, not `virtiofs`. Each share is one superblock (`fs/fuse/virtio_fs.c`,
       `virtio_fs_test_super`), so a second share bound into a disposable container is the policy
       suite's stand-in for a submount made after attach.
   - The identity is encoded the same way on both sides:
@@ -502,13 +503,13 @@ The program classifies by object and position, never by a path string:
     block the share's one worker thread, and with it every session on the machine
     (`../../../doc/upstream-issues.md`, "Setting a FIFO's times blocks the macOS virtio-fs server";
     `../../../doc/TODO.md`, "A FIFO in the workspace hangs the podman machine").
-  - Why three hooks: a write through a FIFO makes the guest kernel flush the FIFO's times to the
-    share itself (`fs/pipe.c`, `pipe_write`, `file_update_time`; `fs/fuse/file.c`,
+  - Why three hooks: a write through a FIFO makes the podman machine's kernel flush the FIFO's times
+    to the share itself (`fs/pipe.c`, `pipe_write`, `file_update_time`; `fs/fuse/file.c`,
     `fuse_write_inode`, `fuse_flush_times`). That flush bypasses `security_inode_setattr`, which
     `fs/attr.c` calls from `notify_change` alone. So the time rule holds `touch` but not use. The
     open rule holds use, of a FIFO the host made too: every open except `O_PATH` passes
-    `security_file_open` before the file's own open (`fs/open.c`, `do_dentry_open`), and an
-    `O_PATH` open opens no pipe.
+    `security_file_open` before the file's own open (`fs/open.c`, `do_dentry_open`), and an `O_PATH`
+    open opens no pipe.
   - Under `unix-socket`, `file_receive` also refuses a FIFO of the share's type by inode type,
     whatever its mode. A container on the podman machine outside any policy can open one and pass
     the descriptor, and a write through it would flush the times as the session's own open would.
@@ -607,8 +608,8 @@ The program classifies by object and position, never by a path string:
   own filesystem has dentries whose chain passes the bind's source, not its mountpoint. The FUSE
   backend crosses such mounts and classifies their contents (`fs.rs`, `open_ino`, no
   `RESOLVE_NO_XDEV`). Here:
-  - The first version refuses the launch when the VM shows a mount under the bind source, and names
-    the mount.
+  - The first version refuses the launch when the podman machine shows a mount under the bind
+    source, and names the mount.
     - The session makes none ("Mounts"). The launcher binds no host directory under the workspace
       (`SandboxWorkspace.linkedGitdirBind` refuses a target inside the workspace mount or holding
       it). A mount the host adds mid-session does not propagate into the container under podman's
@@ -622,12 +623,12 @@ The program classifies by object and position, never by a path string:
       one the host makes after attach. The macOS server presents an attached disk image as a
       superblock of its own, and the WSL share presents a second mount point as a symlink. A write
       beneath either is denied ("Every hook on macOS", "Every hook on WSL", host-side mount).
-    - So the launch is refused for a mount the VM shows, and the mutations beneath a nested
-      superblock are denied. Only virtiofs auto-mounts a directory its server flags with
+    - So the launch is refused for a mount the podman machine shows, and the mutations beneath a
+      nested superblock are denied. Only virtiofs auto-mounts a directory its server flags with
       `FUSE_ATTR_SUBMOUNT` (`fs/fuse/virtio_fs.c`, `auto_submounts`), as a new superblock of the
-      parent's type at the guest's next lookup (`fs/fuse/dir.c`, `fuse_dentry_automount`,
-      `fs_context_for_submount`); a 9p share never does. Apple does not document whether its
-      server flags one; neither rule depends on the answer.
+      parent's type at the podman machine's next lookup (`fs/fuse/dir.c`, `fuse_dentry_automount`,
+      `fs_context_for_submount`); a 9p share never does. Apple does not document whether its server
+      flags one; neither rule depends on the answer.
   - Native Linux's version ("Native Linux"), where the host's own `git` reads a tree with the
     user's binds and tmpfs mounts under it, records those mounts instead.
     - The bind is recursive, so the sandbox sees them: `--mount type=bind` binds recursively by
@@ -727,8 +728,8 @@ The pins outlive the controller, and a pin in `bpffs` does not survive a podman 
 each session:
 
 1. Create the attach cgroup before any container process exists, and keep it alive.
-   - Under the systemd manager it is a transient slice held by a VM-side unit, under which
-     `podman create --cgroup-parent=<slice>` places the container.
+   - Under the systemd manager it is a transient slice held by a unit in the podman machine, under
+     which `podman create --cgroup-parent=<slice>` places the container.
    - Under the cgroupfs manager, which podman reports on a WSL podman machine that podman older than
      6.2.0 created ("Environment evidence"), it is a directory the launcher makes under the user's
      delegated subtree. Podman takes it as an absolute `--cgroup-parent`, and it stays until removed
@@ -854,9 +855,10 @@ each session:
    - Measured on 2026-10-27: after `init` the status reads `initialized`, and `State.Pid` names
      `crun`, whose `/proc/<pid>/cgroup` names `<parent>/libpod-<id>.scope/container` on macOS and,
      on 2026-11-29, on WSL under the systemd manager, and `<parent>/libpod-<id>` on WSL under the
-     cgroupfs manager. Read over `podman machine ssh` it took 0.25s on macOS and 1.0s on WSL, and
-     a launch makes no other machine round trip between create and start. Through the watcher, with
-     `init` run right after the create, the start waited 57ms on macOS and 55ms on WSL.
+     cgroupfs manager. Read over `podman machine ssh` it took 0.25s on macOS and 1.0s on WSL, and a
+     launch makes no other round trip to the podman machine between create and start. Through the
+     watcher, with `init` run right after the create, the start waited 57ms on macOS and 55ms on
+     WSL.
    - A pid reused after the container's process ended reads another process's cgroup. That cgroup
      is below the attach cgroup only if that process were there, where nothing but the container
      runs. So reuse can only refuse the launch, and the pid needs no start-time check.

@@ -142,7 +142,7 @@ a failure of the host or of a step has no reason beyond its message.
   [TODO.md](TODO.md#the-bpf-backends-later-versions)).
   - `--workspace=<value> runs only on the podman machines of macOS and Windows …`
   - `--workspace=<value> needs --nesting=none; under --nesting=<mode> the session can mount and
-    create user namespaces, which the BPF backend does not judge yet …`
+    create user namespaces, which the BPF backend does not check yet …`
 - `--run-on-host is available on macOS only`: run those programs in the container
   ([run-on-host-internals.md](run-on-host-internals.md#why-only-macos)).
 - `--audio=mic needs a recorder on this host`: install the package that the message names
@@ -353,7 +353,7 @@ a failure of the host or of a step has no reason beyond its message.
     directory it was launched on, so this launch cannot tell whether that session shares this
     workspace's tree`
   - `<session> runs under --workspace=<value> and shares this workspace's volume or tree; a
-    session under --workspace=<value> beside it would judge the shared files by another policy`
+    session under --workspace=<value> beside it would apply another policy to the shared files`
 - `<reason>; the container has not started`: launch with
   `--workspace=<mode>,fuse,no-unix-socket` meanwhile, as the message shows ([architecture.md](../ko-agent-fs/bpf/doc/architecture.md#lifecycle), step 4).
 - `could not determine the egress proxy's address on <network>`: launch again, and report it if it

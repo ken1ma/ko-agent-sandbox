@@ -53,7 +53,7 @@ cp "$here/apfs-name-rule-probe.py" "$workspace/"
 # The probe runs inside the FUSE backend session; its own canary aborts the run if the FUSE backend
 # is off.
 # If a launch cannot serve the scratch tree, the podman machine's share usually did not reach into the
-# mounted volume. `podman machine ssh ls "$workspace"` shows what the VM sees.
+# mounted volume. `podman machine ssh ls "$workspace"` shows what the podman machine sees.
 (
     cd "$workspace"
     java -jar "$jar" --no-options-file --workspace=live,fuse --session-start=immediate python3 apfs-name-rule-probe.py

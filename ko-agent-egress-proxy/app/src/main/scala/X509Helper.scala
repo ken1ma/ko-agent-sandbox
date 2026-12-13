@@ -117,8 +117,8 @@ object X509Helper:
     IssuedCertificate(certificate, keyPair.getPrivate)
 
   /**
-   * Backdated five minutes. The launcher issues on the host, and the sandbox verifies inside a podman machine VM
-   * whose clock can run slightly behind the host's. In that VM, a notBefore in the future fails as an unexplained
+   * Backdated five minutes. The launcher issues on the host, and the sandbox verifies inside a podman machine whose
+   * clock can run slightly behind the host's. In that podman machine, a notBefore in the future fails as an unexplained
    * TLS error.
    * A run-on-host proxy's leaf is issued and verified on the host, and is backdated only so that all leaves have
    * one profile.

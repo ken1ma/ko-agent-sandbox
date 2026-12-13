@@ -129,8 +129,8 @@ with its workspace's state.
 
 ## Backends
 
-The FUSE binaries and the BPF backend stay one installation per machine, in
-`~/.local/share/ko-agent-sandbox/` (in the podman machine on macOS and Windows).
+The FUSE binaries and the BPF backend stay one installation per podman machine or
+Linux host, in `~/.local/share/ko-agent-sandbox/` (in the podman machine on macOS and Windows).
 
 - A set's `--build` builds and installs no backend.
 - Before it builds anything, it runs the backend checks that a launch runs, and refuses where a

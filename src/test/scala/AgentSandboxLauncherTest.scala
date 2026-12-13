@@ -101,7 +101,7 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       assertEquals(
         output.linesIterator.toVector,
         Vector("start stopped", "discard", "start running", "read running"),
-        "the launch must read only the answers of the running machine",
+        "the launch must read only the answers of the running podman machine",
       )
     finally FileHelper.deleteRecursively(dir)
 
@@ -423,7 +423,7 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     assertEquals(
       machineMemoryAvailable(
         Os.Mac,
-        throw AssertionError("a VM host reads no host meminfo"),
+        throw AssertionError("a host with a podman machine reads no host meminfo"),
         HostCommands.Run(0, meminfo.getBytes, ""),
       ),
       Some(2000000L * 1024),
@@ -2353,7 +2353,8 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     assert(readOnlyWithHostCommands.contains("ko-sandbox-run-on-host"), readOnlyWithHostCommands)
     assert(readOnlyWithHostCommands.contains("--workspace=live"), readOnlyWithHostCommands)
     assert(liveFuse.contains("Anything not allowed by the ruleset is refused"), liveFuse)
-    assert(liveFuse.contains("adds `allow https://<host>/ read`"), liveFuse)
+    assert(liveFuse.contains("adds `allow https://<host>/ read` for\na download"), liveFuse)
+    assert(liveFuse.contains("or `allow https://<host>/ git-fetch` for a clone or fetch"), liveFuse)
     // A session without git, or with read-only git: the agent learns this before its first command,
     // in the paragraph that SandboxWorkspace composes (noGitInstruction, readOnlyGitInstruction).
     val paragraph = "Git does not work in this session: `.git` names a gitdir the sandbox does not have."
@@ -2364,7 +2365,12 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
   test("a bpf session is told where a Unix socket can be bound, per socket setting and share"):
     val resolution = "egress profile: deny-all"
     val bpf = appendedSection(Mount, "live", resolution, backend = "bpf")
-    assert(bpf.contains("no FIFO can be made, opened or retimed in the workspace.\nNo Unix socket can be bound"), bpf)
+    assert(
+      bpf.contains(
+        "no FIFO can be made or opened in the workspace,\nnor can its times be set.\nNo Unix socket can be bound",
+      ),
+      bpf,
+    )
     assert(bpf.contains("bind under `/tmp` or the rest of `~`."), bpf)
     val sockets = appendedSection(Mount, "live", resolution, backend = "bpf", unixSocket = true)
     assert(sockets.contains("Unix sockets can be bound wherever a file can be made in the workspace"), sockets)

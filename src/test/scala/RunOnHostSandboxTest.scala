@@ -2352,7 +2352,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
     assert(runners.contains("==> proxy-mill-0b.log\nmill audit\n==> proxy-sbt-0a.log\nsbt audit\n"), runners)
     assert(runners.contains("==> server-sbt-0a.log\nserver said\n"), runners)
     assert(!runners.contains(s"==> ${RunOnHostSession.WorkspaceFile}"), runners)
-  test("a host proxy's audit log is a file in the run's log directory, which the session's name links to"):
+  test("a run-on-host proxy's audit log is a file in the run's log directory, which the session's name links to"):
     def names(root: Path) =
       val logDirectory = Files.createDirectory(root.resolve("run-20261004T120000Z-abcd1234"))
       val session = Files.createDirectory(root.resolve("rXYZ"))

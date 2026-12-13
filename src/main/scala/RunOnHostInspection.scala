@@ -1,4 +1,4 @@
-// The TLS inspection files of a host proxy (SECURITY.md, "Run on host"):
+// The TLS inspection files of a run-on-host proxy (SECURITY.md, "Run on host"):
 //
 // - the leaf certificate the proxy serves for its rules' hosts;
 // - the CA certificate through which the command trusts that leaf.

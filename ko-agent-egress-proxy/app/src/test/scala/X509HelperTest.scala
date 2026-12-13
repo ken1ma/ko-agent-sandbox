@@ -87,7 +87,7 @@ class X509HelperTest extends munit.FunSuite:
     assertEquals(keyUsageBits(leaf), Set(0, 4)) // digitalSignature, keyAgreement
     assertEquals(leaf.getCriticalExtensionOIDs.asScala.toSet, Set("2.5.29.19", "2.5.29.15"))
 
-  test("CA and leaf are backdated against VM clock skew"):
+  test("CA and leaf are backdated against the podman machine's clock skew"):
     val now = Instant.now()
     val (ca, caKey) = testCa(now, days = 825)
     val leaf = issueLeaf(Vector("docs.example"), ca, caKey, now).certificate

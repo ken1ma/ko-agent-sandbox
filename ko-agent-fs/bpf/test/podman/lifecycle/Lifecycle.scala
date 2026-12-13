@@ -6,7 +6,7 @@
 
 // The lifecycle suite of ko-agent-fs/bpf/doc/evidence.md ("Suites", lifecycle), in one run, on the
 // podman machine of either host. Run it on the HOST, from the repository root, with the default
-// machine running:
+// podman machine running:
 //
 //     ko-agent-fs/bpf/test/podman/lifecycle/Lifecycle.scala [--out DIR] [--platform mac|windows]
 //
@@ -21,8 +21,8 @@
 // - It builds the suite image (Containerfile) from a context assembled out of the files sources.txt
 //   lists, among them the policy program and the launcher's binaries of ko-agent-fs/bpf/, and the
 //   guard's records header.
-// - It extracts /out into the machine under ~/.local/share/ko-agent-sandbox/bpftest-lifecycle.
-// - It runs the suite's rows through `podman machine ssh` and the machine's sudo, and prints each as
+// - It extracts /out into the podman machine under ~/.local/share/ko-agent-sandbox/bpftest-lifecycle.
+// - It runs the suite's rows through `podman machine ssh` and the podman machine's sudo, and prints each as
 //   PASS, FAIL or INFO.
 // - It prints every line and appends it to OUTDIR/transcript.log (default: out-macos/ or out-wsl/
 //   beside this script, ignored by git). The files the rows produce go beside it. Send OUTDIR back:
@@ -48,7 +48,7 @@
 // - the controller's refusals;
 // - the reconcile over its orphans, its kept sessions, its contradictions and its cleanup refusals;
 // - the costs of the launch's steps;
-// - last, the restart invariant across a machine restart. That stops the podman machine, and with it
+// - last, the restart invariant across a restart of the podman machine. That stops the podman machine, and with it
 //   every session running on it, so the driver asks first, on stdin, and skips the rows unless the
 //   answer is yes.
 //
@@ -57,25 +57,25 @@
 // - the cgroup manager podman reports: a transient slice under systemd; under cgroupfs, a directory
 //   under the user's delegated subtree, which the proof joins from a transient scope of the user
 //   manager and which the reconcile removes itself;
-// - the path at which the machine serves a host directory (the same path on macOS;
+// - the path at which the podman machine serves a host directory (the same path on macOS;
 //   /mnt/<drive>/... on Windows);
 // - the output directory's name.
 //
-// On Windows, a machine that podman older than 6.2.0 created needs `[wsl2]` and
+// On Windows, a podman machine that podman older than 6.2.0 created needs `[wsl2]` and
 // `isolateDistroCgroup=false` in %UserProfile%\.wslconfig ("Environment evidence"), or the
-// containers get no cgroup of their own. Every command in the machine is one line without double
-// quotes, since double quotes inside an argument do not reach the machine from Windows. --platform
+// containers get no cgroup of their own. Every command in the podman machine is one line without double
+// quotes, since double quotes inside an argument do not reach the podman machine from Windows. --platform
 // makes the driver act as that platform where the detection must be overridden, as in a dry run
 // against fake commands.
 //
 // It creates the following, and removes all of it on exit:
 //
 // - a workspace fixture and the proof fixture under the repository's tmp/, which git ignores and
-//   the machine mounts;
+//   the podman machine mounts;
 // - attach cgroups ko-agent-bpftest-lifecycle-* with their transient units;
 // - a podman volume;
-// - pins under /sys/fs/bpf/ko-agent-bpftest-lifecycle in the machine;
-// - session records under the machine's suite directory;
+// - pins under /sys/fs/bpf/ko-agent-bpftest-lifecycle in the podman machine;
+// - session records under the podman machine's suite directory;
 // - containers labelled ko-agent-bpftest-lifecycle.session.
 
 import scala.annotation.tailrec
@@ -294,7 +294,7 @@ object Lifecycle:
         // Keep the installed object aside: the rows of a new build put another in its place, then
         // restore it.
         val kept = vm(s"cp $VmDir/policy.bpf.o $VmDir/policy-installed.bpf.o")
-        check("suite installed in the machine", installed.ok && kept.ok)
+        check("suite installed in the podman machine", installed.ok && kept.ok)
         val leftover = vm(sh(s"sudo -n ls $PinRoot", unpinEvery(Controller, PinRoot)))
           .text.linesIterator.filter(line => line.nonEmpty && !line.startsWith("unpinned")).toSeq
         if leftover.nonEmpty then info(s"pins left by an earlier run, removed: ${leftover.mkString(" ")}")
@@ -305,11 +305,12 @@ object Lifecycle:
       * unpinned this suite's leftovers. Beside one, the first attach finds the kernel's shim installed, so the
       * attaches below do not measure its cost. No row's verdict depends on them. */
     def otherLinks(): Unit =
-      step("other runs' links on the machine")
+      step("other runs' links under the podman machine's kernel")
       val listed = vm(s"sudo -n $Controller query /sys/fs/cgroup")
       val cgroups = listed.text.linesIterator.filter(_.startsWith("link id=")).map(field("cgroup_id", _)).toSet
       val links = field("links", listed.text)
-      if !listed.ok then info(s"the podman machine's cgroup-LSM links could not be listed: ${listed.text.trim}")
+      if !listed.ok then
+        info(s"the cgroup-LSM links under the podman machine's kernel could not be listed: ${listed.text.trim}")
       else if links == "0" then info("no other run's cgroup-LSM link is attached: the first attach installs the shim")
       else info(s"$links cgroup-LSM links of ${cgroups.size} other cgroups are attached: the attaches below find " +
         "the kernel's shim installed and do not measure its cost")
@@ -1041,7 +1042,7 @@ object Lifecycle:
             s"(${field("ops", first.proof)} operations)",
         )
 
-      /** Asks on stdin whether the user lets the next rows stop the machine. No answer means no. */
+      /** Asks on stdin whether the user lets the next rows stop the podman machine. No answer means no. */
       @tailrec private def restartAllowed(): Boolean =
         log("The next rows stop the podman machine, which ends every session running on it. Stop it now? [Y/n]")
         Option(StdIn.readLine()).map(_.trim) match
@@ -1076,7 +1077,7 @@ object Lifecycle:
           podman("machine", "stop")
           info(s"podman machine start at ${clock()}")
           podman("machine", "start")
-          info(s"machine started at ${clock()}")
+          info(s"podman machine started at ${clock()}")
           awaitMachine()
           // ssh answers before the boot ends. The rows below judge what the boot's units did,
           // podman-restart.service among them, so they wait until the system and user managers finish starting.

@@ -50,7 +50,7 @@ class DirectoryStreamsTest extends munit.FunSuite:
           Files.writeString(rules.resolve("rule"), "deny defaults\n")
           val runLogs = Files.createDirectory(logs.resolve("run-20261004T120000Z-abcd1234"))
           Files.writeString(runLogs.resolve("proxy.log"), "proxy log\n")
-          Files.writeString(runLogs.resolve("proxy-r1.log"), "host proxy log\n")
+          Files.writeString(runLogs.resolve("proxy-r1.log"), "run-on-host proxy log\n")
           Files.writeString(runLogs.resolve("run-on-host.log"), "channel log\n")
           if contents == "stray" then Files.writeString(runLogs.resolve("unknown"), "stray entry\n")
           Files.createDirectory(tls.resolve("run"))

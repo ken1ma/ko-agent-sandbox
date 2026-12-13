@@ -570,8 +570,8 @@ restore permission prompts and set the Claude Code status line.
 ### `--build`
 
 1. Builds the sandbox and egress-proxy images from the jar; no worktree is needed.
-1. On macOS and Windows, compiles the BPF backend from bundled source against the machine's
-   kernel, and installs it inside the podman machine.
+1. On macOS and Windows, compiles the BPF backend from bundled source against the podman
+   machine's kernel, and installs it inside the podman machine.
 
     1. Run `--build` again after `podman machine os upgrade` on macOS or `wsl --update` on
        Windows. A `bpf` launch refuses a backend built under another kernel, and a backend from

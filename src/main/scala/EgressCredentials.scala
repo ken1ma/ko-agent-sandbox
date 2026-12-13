@@ -138,7 +138,7 @@ object EgressCredentials:
 
   /**
    * Refuses a binding that no proxy of the launch would substitute. The session's proxy inspects
-   * `sessionInspected`, and a host proxy inspects each host of its program's rules. A tunnel host that
+   * `sessionInspected`, and a run-on-host proxy inspects each host of its program's rules. A tunnel host that
    * no proxy inspects gets a refusal that names the tunnel, because no substitution can happen inside a
    * tunnel.
    * - The session's `profile` decides whether the workspace's allow line can help: deny-unless-selected and

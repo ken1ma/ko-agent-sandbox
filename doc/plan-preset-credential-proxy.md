@@ -418,7 +418,7 @@ A host command sees the placeholder too (`egress-proxy.md`, "Brokered credential
 proxy substitutes the value. That proxy has no refusing host: each program's rules grant `read`
 alone (`RunOnHostPrereqs.egressRuleText`).
 
-- The launcher sends a record to a host proxy only when the entry names a host that the
+- The launcher sends a record to a run-on-host proxy only when the entry names a host that the
   program's rules allow, as it sends a binding only to the proxy that inspects its host
   (`RunOnHostSandbox.credentialsFor`). The launcher's jar carries the catalog, as it carries the
   presets.
@@ -523,8 +523,8 @@ alone (`RunOnHostPrereqs.egressRuleText`).
   options file and the command line. Selecting a credential leaves the selected presets unchanged.
   No workspace file selects a credential.
 - The record pipe: one entry with two hosts reaches the proxy as one record and substitutes at
-  both hosts. A record and a binding with the same name are refused. A host proxy receives the
-  entry's hosts that its program allows, and no other.
+  both hosts. A record and a binding with the same name are refused. A run-on-host proxy receives
+  the entry's hosts that its program allows, and no other.
 - Substitution: `CredentialTest` runs for each entry's places. Each `<name>`'s placeholder differs
   from every binding's and every other `<name>`'s.
 - Placeholder per volume: two launches on one volume, one with a rotated value and one from a

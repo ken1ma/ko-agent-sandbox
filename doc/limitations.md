@@ -123,7 +123,8 @@ times blocks the macOS virtio-fs server"):
 
 - When a FIFO's times on the share reach the host's virtio-fs server, the server blocks the share
   for every session on the podman machine.
-- A mere write through the FIFO is enough, since the guest kernel flushes the FIFO's times itself.
+- A mere write through the FIFO is enough, since the podman machine's kernel flushes the FIFO's
+  times itself.
 
 `TODO.md`, "A FIFO in the workspace hangs the podman machine", has the decision and what lifts it.
 

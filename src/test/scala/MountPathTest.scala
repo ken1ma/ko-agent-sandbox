@@ -59,7 +59,7 @@ class MountPathTest extends munit.FunSuite:
     assume(currentOs == Os.Mac, "the firmlink alias is macOS's")
     val workspaceRoot = repository()
     val alias = Paths.get(SandboxWorkspace.MacDataVolumePrefix + workspaceRoot.toString)
-    assume(Files.isDirectory(alias), s"$alias does not reach the workspace root on this machine")
+    assume(Files.isDirectory(alias), s"$alias does not reach the workspace root on this host")
     try
       for mode <- Modes do
         val session = sessionFrom(alias, workspaceRoot.resolve(s"alias-$mode.log"), mode)

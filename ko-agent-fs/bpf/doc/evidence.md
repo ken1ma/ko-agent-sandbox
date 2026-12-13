@@ -58,9 +58,9 @@ for that reason ("One hook on WSL").
     outside the cgroup opens the marker; a second attached cgroup shares the slot; a deliberately
     failed attach starts no container.
   - Identity, on each share and on both kernels:
-    - a directory's and a file's `(superblock, i_ino)` in the guest stay the same after a host
-      rename of the object and of an ancestor, after the guest drops its caches, and for the two
-      names of a host-made hard link;
+    - a directory's and a file's `(superblock, i_ino)` in the podman machine stay the same after a
+      host rename of the object and of an ancestor, after its kernel drops its caches, and
+      for the two names of a host-made hard link;
     - they differ from a host-made replacement at the same name;
     - the identity that the controller's `statx` records equals the one an attached program reads
       from the object's inode ("The policy");
@@ -299,7 +299,7 @@ for that reason ("One hook on WSL").
     bound socket fails with `EXDEV` when it is moved into the volume or the workspace;
   - the controller's refusals: two in the podman machine, one given an object path and one asked for
     a cgroup outside the invoking user's slice; and a third, a mount under the bind source, which it
-    lists in the VM before the attach ("The policy");
+    lists in the podman machine before the attach ("The policy");
   - the launch cost of steps 2 and 3 on both podman machines, the verifier's 0.5s and 0.9s for the
     nine programs among it ("Policy on macOS", "Policy on WSL"), and a restart's cost with the
     pinned programs ("Lifecycle", 5). The proof's skip rule and the preloaded set rest on those
@@ -360,8 +360,8 @@ for that reason ("One hook on WSL").
       walk" (`../../fuse/doc/verification-log.md`), which no change of the BPF sources moves, and
       took 108 of the 138 minutes of the WSL run of 2026-11-01;
     - before the launch, runs one `entry-cost.py` round on the bind with no program attached. This
-      is the control for the shim that the first attach installs for every task in the VM ("The
-      mechanism").
+      is the control for the shim that the first attach installs for every task of the podman
+      machine's kernel ("The mechanism").
   - `entry-cost.py` runs in interleaved rounds, three by default. The `sbt` build of "an sbt
     build, by where its output goes" runs once on the bind and once under the policy, on a clone
     of this repository made inside the tree, with its output there; the FUSE backend's 604s
@@ -451,13 +451,13 @@ placement and hook rows of that platform; nothing else does.
 
 macOS, the default podman machine, measured on 2026-10-19 and 2026-10-20:
 
-| item          | observed                                                                       |
-| ------------- | ------------------------------------------------------------------------------ |
-| VM            | Fedora CoreOS 44.20260913.3.2, aarch64, kernel 7.2.5-200.fc44                  |
-| LSMs          | `lockdown,capability,yama,selinux,bpf,landlock,ipe,ima,evm`                    |
-| BPF           | BTF readable with every hook of "Inventory", `kptr_restrict` 0 (from a         |
-|               | session); bpffs `/sys/fs/bpf` mode 700, `libbpf` 1.6.3, no compiler            |
-| podman        | rootless, `cgroupManager=systemd`, cgroup v2, crun 1.30; `sudo -n`             |
+| item           | observed                                                                        |
+| -------------- | ------------------------------------------------------------------------------- |
+| podman machine | Fedora CoreOS 44.20260913.3.2, aarch64, kernel 7.2.5-200.fc44                   |
+| LSMs           | `lockdown,capability,yama,selinux,bpf,landlock,ipe,ima,evm`                     |
+| BPF            | BTF readable with every hook of "Inventory", `kptr_restrict` 0 (from a          |
+|                | session); bpffs `/sys/fs/bpf` mode 700, `libbpf` 1.6.3, no compiler             |
+| podman         | rootless, `cgroupManager=systemd`, cgroup v2, crun 1.30; `sudo -n` works        |
 
 Windows, an EC2 Server instance, build 10.0.26100.32522, measured on 2026-11-29 on a machine that
 `podman machine init` created under podman 6.2.1:
@@ -575,8 +575,8 @@ python3 -c "import socket; socket.socket(socket.AF_UNIX).bind('$HOME/persistent-
 ### One hook on macOS
 
 Measured on 2026-10-21 with `bpf/probe/phase1/phase1.sh` of commit 654586d on the podman machine
-above, podman 6.1.2, clang 19.1.7, no other `lsm_cgroup` link in the VM. The suite's transcript
-holds the raw lines.
+above, podman 6.1.2, clang 19.1.7, no other `lsm_cgroup` link under its kernel. The suite's
+transcript holds the raw lines.
 
 | row                      | measured                                                              |
 | ------------------------ | --------------------------------------------------------------------- |
@@ -592,10 +592,11 @@ holds the raw lines.
 |                          | the file and of an ancestor, after `drop_caches`, and for both names |
 |                          | of a host-made hard link; a directory's likewise, after its own      |
 |                          | rename too, and read by the program on `opendir` as statx reads it   |
-| replacement              | after the host's `rm` and create at the same name, the guest answered |
-|                          | `ENOENT` to statx for about 3s, for the file and for the directory,  |
-|                          | then gave the new inode; a container's open of the file failed the   |
-|                          | same way, and the program then read the file's new inode as statx did |
+| replacement              | after the host's `rm` and create at the same name, the podman machine |
+|                          | answered `ENOENT` to statx for about 3s, for the file and for the     |
+|                          | directory, then gave the new inode; a container's open of the file    |
+|                          | failed the same way, and the program then read the file's new inode   |
+|                          | as statx did                                                          |
 | slots                    | `file_open` on two slices takes one hook; ten distinct hooks attach,  |
 |                          | the eleventh answers `EINVAL`                                         |
 | populated                | with a container below it the slice holds no task of its own and     |
@@ -619,8 +620,8 @@ holds the raw lines.
 Measured on 2026-11-30 with `bpf/probe/phase1/phase1.ps1` of commit 654586d on the Windows podman
 machine of "Environment evidence", kernel 6.18.58.1, podman 6.2.1 under the systemd manager, crun
 1.31, clang 19.1.7, `lsm_probe.bpf.o` of SHA-256
-`05e38247667b45c98eceb07edbf2f36499ffeecb6a2f4d993e33e8b48ee573f2`, no other `lsm_cgroup` link in
-the VM.
+`05e38247667b45c98eceb07edbf2f36499ffeecb6a2f4d993e33e8b48ee573f2`, no other `lsm_cgroup` link under
+that kernel.
 
 - Every one of the 37 rows passes in one run.
 - The rows below name what differs from macOS; every other row passed as there.
@@ -643,7 +644,7 @@ the VM.
 |                          | 64-bit file ids, for the file and for a directory; unchanged after    |
 |                          | the host renames, the cache drop and for the hard link's two names    |
 | replacement              | the file's and the directory's replacement differ from the first      |
-|                          | inode, and the guest saw each at once                                 |
+|                          | inode, and the podman machine saw each at once                        |
 | empty slice              | present with its link 60s after the hold unit and the container       |
 |                          | stopped; absent at the first check after the slice unit's stop had    |
 |                          | returned, and the link's cgroup id then read 0                        |

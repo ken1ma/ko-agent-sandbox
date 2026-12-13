@@ -37,13 +37,27 @@ here once:
   the agents' `projects` keys and trust lists.
   - A workspace holds one or more projects or repositories, or none. The launcher selects the
     workspace's boundary rather than inferring it from a build or a repository.
+- **host** — the user's computer, where the launcher runs: macOS, Windows or Linux.
+  - A URL's host is another thing: the server that a rule or a request names. A sentence that
+    also names the user's computer calls that server a destination, or qualifies it: an allowed,
+    inspected, tunnel or model host.
+  - `plan-ide-integration.md` keeps VS Code's name, Agent Host, for a process of its protocol.
+- **podman machine** — the virtual machine in which podman runs the containers on macOS and
+  Windows; under podman's WSL provider it is a WSL distribution
+  ([README.md](../README.md#prerequisites)). A passage names it so at its first mention, not "the
+  machine" or "the VM".
+  - **native Linux** — a Linux host, where podman runs the containers without a podman machine.
+    "The podman machine or the Linux host" names whichever runs the containers.
+  - A statement about what one kernel covers, such as its hook slots, names the kernel: the podman
+    machine's, or the host's on native Linux.
 - **sandbox** — the container the agent runs in, rootless, as `nonroot`. SECURITY.md describes its
   boundary.
 - **proxy** — the egress proxy, one per session in its own container. Every request of the session
   leaves through it (`egress-proxy.md`).
-  - Under `--run-on-host`, a host proxy runs beside it for each program and build directory, kept
-    across the launch's commands, or for each command under Maven. A host proxy has rules of its
-    own: `deny defaults`, the program's Maven Central host, and the file
+  - Under `--run-on-host`, a run-on-host proxy runs on the host beside it for each program and build
+    directory, kept across the launch's commands, or for each command under Maven. The name is never
+    shortened to "host proxy", which reads as a proxy for a remote host. A run-on-host proxy has
+    rules of its own: `deny defaults`, the program's Maven Central host, and the file
     `.ko-agent-sandbox/run-on-host/<program>/egress/rule` (`run-on-host-internals.md`, "The
     command's egress proxy").
   - **rule, ruleset, profile** (`egress-proxy.md`):

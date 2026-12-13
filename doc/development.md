@@ -89,7 +89,7 @@ We develop on macOS, so tests run there without extra setup.
     curl -fLO https://download.fedoraproject.org/pub/fedora/linux/releases/45/Everything/aarch64/iso/Fedora-Everything-netinst-aarch64-45-1.4.iso
 
     # create a VM
-    tart create fedora-45 --linux
+    tart create fedora-45 --linux  # TODO should be named fedora45
     tart set    fedora-45 --cpu 8 --memory 16384 --disk-size 200  # 4, 4096, and 50GB by default
     tart run    fedora-45 --disk Fedora-Everything-netinst-aarch64-45-1.4.iso
 
@@ -158,11 +158,11 @@ We develop on macOS, so tests run there without extra setup.
 
            sudo poweroff
 
-### The test image
-
-1. In the VM
+1. Install the packages
 
        sudo dnf install -y podman java-25-openjdk-headless git
+
+1. In the VM
 
        curl -fsSL "https://github.com/coursier/launchers/raw/master/cs-$(uname -m)-pc-linux.gz" | gzip -d > cs
        chmod +x cs
@@ -206,6 +206,48 @@ Alternatively, on the host: copy the worktree
 
 
 ## On Linux x86_64
+
+### Lima
+
+    brew install lima qemu
+
+    limactl start \
+        --name=ubuntu26-x86 \
+        --vm-type=qemu \
+        --arch=x86_64 \
+        --cpus=8 \
+        --memory=16 \
+        --disk=200 \
+        --plain \
+        template:ubuntu-26.10
+
+1. `--plain` disables the guest agent, host filesystem mounts, dynamic port forwarding and
+   automatic containerd installation, making the VM closer to a standalone Linux host.
+   The `lima-additional-guestagents` package is therefore unnecessary.
+1. https://github.com/lima-vm/lima-hybrid-hypervisor may improve x86_64 emulation performance.
+
+### Ubuntu 26
+
+    ssh -F ~/.lima/ubuntu26-x86/ssh.config lima-ubuntu26-x86
+
+    sudo apt update
+    sudo apt upgrade -y
+    sudo reboot
+
+1. Install the packages
+
+       sudo apt update
+       sudo apt install -V -y podman openjdk-27-jdk-headless
+
+    1. Java 25: sbt crashed twice with QEMU, probably due to JDK-8358821
+
+1. The remaining steps should be the same as Fedora.
+
+    1. Use `sbt --server dist` for the initial build to bypass the thin client's 300s server startup timeout.
+
+1. To stop the VM
+
+       limactl stop ubuntu26-x86
 
 
 ## On Windows x64

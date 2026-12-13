@@ -112,6 +112,9 @@ object RulesetHelper:
   /** The line that grants a whole host for reading: the form every refusal and launch message suggests. */
   def hostReadLine(host: String): String = allowLine(host, RulePath.Root, Grant.Read)
 
+  /** The line that grants a clone or a fetch from every repository of a host, which `read` does not. */
+  def hostGitFetchLine(host: String): String = allowLine(host, RulePath.Root, Grant.GitFetch)
+
   val RuleVariable = "EGRESS_RULE"
 
   val ProfileVariable = "EGRESS_PROFILE"

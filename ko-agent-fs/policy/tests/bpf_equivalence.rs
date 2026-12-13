@@ -7,7 +7,7 @@
 //! - The rules reach the program as the guard writes them, through `bpf_records::compile`, so the
 //!   compiler is under test too.
 //! - The host build cannot show the code around the classifier: the CO-RE reads, the walk's bounds
-//!   under the verifier, and the hooks' arguments. The probe measures those on the machines.
+//!   under the verifier, and the hooks' arguments. The probe measures those on the podman machines.
 //!
 //! Needs a C compiler, `$CC` or `cc`, and the sources beside the crate, unless
 //! `KO_AGENT_FS_POLICY_HOST` names a classifier built already, as the self-test image's builder

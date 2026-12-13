@@ -6,7 +6,7 @@
 //> using file ../../../../../src/main/scala/BpfCorpus.scala
 
 // The policy suite of ko-agent-fs/bpf/doc/evidence.md ("Suites", policy), in one run, on the podman
-// machine of either host. Run it on the HOST, from the repository root, with the default machine
+// machine of either host. Run it on the HOST, from the repository root, with the default podman machine
 // running:
 //
 //     ko-agent-fs/bpf/test/podman/policy/Policy.scala [--out DIR] [--platform mac|windows]
@@ -25,7 +25,7 @@
 //   writes, and the read-back verifies it, so the corpus runs against maps filled as a launch fills
 //   them; inspect.c reads the program's own maps.
 // - It extracts /out into the podman machine under ~/.local/share/ko-agent-sandbox/bpftest-policy.
-// - It runs the suite's rows through `podman machine ssh` and the machine's sudo, and prints each as
+// - It runs the suite's rows through `podman machine ssh` and the podman machine's sudo, and prints each as
 //   PASS, FAIL or INFO.
 // - It prints every line and appends it to OUTDIR/transcript.log (default: out-macos/ or out-wsl/
 //   beside this script, ignored by git). The files the rows produce go beside it. Send OUTDIR back:
@@ -54,24 +54,24 @@
 //
 // - the cgroup manager podman reports (a transient slice under systemd; a directory under the user's
 //   delegated subtree under cgroupfs);
-// - the path at which the machine serves a host directory (the same path on macOS;
+// - the path at which the podman machine serves a host directory (the same path on macOS;
 //   /mnt/<drive>/... on Windows);
 // - where a second share of the share's type is found (/private/tmp on macOS; the D: drive on
 //   Windows);
 // - the short name NTFS serves, and the output directory's name.
 //
-// Every command in the machine is one line without double quotes, since double quotes inside an
-// argument do not reach the machine from Windows.
+// Every command in the podman machine is one line without double quotes, since double quotes inside an
+// argument do not reach the podman machine from Windows.
 // --platform makes the driver act as that platform where the detection must be overridden, as in a
 // dry run against fake commands.
 //
 // It creates the following, and removes all of it on exit:
 //
-// - the fixture under the repository's tmp/, which git ignores and the machine mounts;
+// - the fixture under the repository's tmp/, which git ignores and the podman machine mounts;
 // - a directory on the second share;
 // - four attach cgroups ko-agent-bpftest-policy-* with their transient units;
 // - two podman volumes, the second standing for `~`;
-// - pins under /sys/fs/bpf/ko-agent-bpftest-policy in the machine;
+// - pins under /sys/fs/bpf/ko-agent-bpftest-policy in the podman machine;
 // - containers labelled ko-agent-bpftest-policy.
 
 import scala.util.matching.Regex
@@ -150,10 +150,10 @@ object Policy:
     *
     *   - a user namespace is refused with EPERM, by the flag of clone and unshare;
     *   - clone3 answers ENOSYS;
-    *   - the mount family answers EPERM, by rules of its own, since the machine's default action is
+    *   - the mount family answers EPERM, by rules of its own, since the podman machine's default action is
     *     ENOSYS.
     *
-    * The machine's python3 runs it over the machine's own file, which its podman serves. */
+    * The podman machine's python3 runs it over the podman machine's own file, which its podman serves. */
   val SeccompGenerator: String =
     """import json, sys
       |profile = json.load(open(sys.argv[1]))
@@ -374,7 +374,7 @@ object Policy:
       for builtDigest <- buildSuiteImage(transcript, suiteDir, scratchDir, SuiteImage, facts.kernel)
       yield
         check(
-          "suite installed in the machine",
+          "suite installed in the podman machine",
           installSuite(vm, SuiteImage, VmDir, Label, Seq("controller", "readback", "fixture", "inspect")).ok,
         )
         recordBuild(transcript, vm, out, VmDir, Seq(s"sources digest=$builtDigest"))

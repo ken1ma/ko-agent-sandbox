@@ -194,8 +194,9 @@ object LaunchMessages:
           |`.ko-agent-sandbox` and what `$$KO_AGENT_SANDBOX_FILE_RULES` makes read-only; in those rules
           |the last line naming an entry or an ancestor decides. Symlink targets must be relative and
           |remain inside the workspace. Two differences from the FUSE backend: an empty directory can be
-          |made and removed at any name, `.git` included, and gains no file where the name is guarded;
-          |and no FIFO can be made, opened or retimed in the workspace.
+          |made and removed at any name, `.git` included, and the workspace policy still determines
+          |which files you can put inside it; and no FIFO can be made or opened in the workspace,
+          |nor can its times be set.
           |$socketSentence""".stripMargin
       case "live" =>
         s"""`$mountPath` is writable and shared live with the same directory on the host through the
@@ -285,8 +286,9 @@ object LaunchMessages:
            |""".stripMargin
       else ""
     val refused =
-      s"""If a package registry or clone host you need is not allowed, do not look for another
-        |route: name the host to the user, who adds `${RulesetHelper.hostReadLine("<host>")}` to
+      s"""If a package registry or Git server you need is not allowed, do not look for another
+        |route: name its hostname to the user, who adds `${RulesetHelper.hostReadLine("<host>")}` for
+        |a download, or `${RulesetHelper.hostGitFetchLine("<host>")}` for a clone or fetch, to
         |`${RulesetHelper.WorkspaceRuleFile}` on the host and relaunches (under the default
         |${RulesetHelper.DefaultProfile} profile, if this session's profile ignores the file's allow
         |lines).""".stripMargin

@@ -17,10 +17,10 @@
 //   program, such as a fixture's and its copy on an older release.
 // - The workspace defaults to the working directory. The mill rows name src/test/run-on-host/fixtures/mill.
 // - RunOnHostSandbox.readSystemPaths defines the grammar of the system-paths file.
-// - The proxy form renders the host proxy's own profile for the java and the class path that SeatbeltCheck runs its
-//   proxy rows with.
-// - The proxy-image form renders the host proxy's profile for a native image. RunOnHostProxy.proxyInputs builds the
-//   inputs for a native image only when the proxy runs as one.
+// - The proxy form renders the run-on-host proxy's own profile for the java and the class path that SeatbeltCheck runs
+//   its proxy rows with.
+// - The proxy-image form renders the run-on-host proxy's profile for a native image. RunOnHostProxy.proxyInputs builds
+//   the inputs for a native image only when the proxy runs as one.
 
 package agentsandbox.launcher
 

@@ -18,7 +18,7 @@ class KoAgentFsTest extends munit.FunSuite:
 
   private val isWindows = System.getProperty("os.name").toLowerCase.contains("win")
 
-  test("ko-agent-fs installs on the VM side of the boundary on podman machine, host-side on Linux"):
+  test("ko-agent-fs installs inside the podman machine, and on the host on Linux"):
     val vm = koAgentFsInstallCommands("podman", Os.Mac, "/Users/me")
     assertEquals(vm.length, 1)
     assertEquals(vm.head.take(3), Vector("podman", "machine", "ssh"))
@@ -29,7 +29,7 @@ class KoAgentFsTest extends munit.FunSuite:
     // /etc/fuse.conf is the user's configuration, so the install script itself must not touch it.
     // That change goes through the consent prompt (enableUserAllowOther), never silently.
     assert(!script.contains("sudo"), script)
-    // The host home must not leak into a script that runs in the VM user's home.
+    // The host home must not leak into a script that runs in the home of the podman machine's user.
     assert(!script.contains("/Users/me"), script)
     assertEquals(koAgentFsInstallCommands("podman", Os.Windows, "C:\\Users\\me"), vm)
 
@@ -40,7 +40,7 @@ class KoAgentFsTest extends munit.FunSuite:
     KoAgentFsBinaries.foreach: binary =>
       assert(linux.exists(_.contains(s"/home/me/$binary")), binary)
       assert(script.contains(s" $binary\n"), s"the podman machine's script does not install $binary:\n$script")
-    assert(!linux.exists(_.contains("machine")), "native Linux has no VM to ssh into")
+    assert(!linux.exists(_.contains("machine")), "native Linux has no podman machine to ssh into")
     assert(!linux.exists(_.exists(_.contains("sudo"))), "the launcher must never sudo on the host")
 
   test("the installed binaries are asked for their versions, and the FUSE backend for its self-test, where they run"):
@@ -505,7 +505,7 @@ class KoAgentFsTest extends munit.FunSuite:
       assertEquals(left, 0L)
     finally deleteRecursively(home)
 
-  test("lifecycle scripts run in the VM on podman machine and locally on Linux"):
+  test("lifecycle scripts run in the podman machine, and locally on Linux"):
     val script = "if mountpoint -q \"$mnt\"; then exit 0; fi"
     val vm = koAgentFsScriptCommand("podman", Os.Mac, script)
     assertEquals(vm.take(3), Vector("podman", "machine", "ssh"))
@@ -687,11 +687,11 @@ class KoAgentFsTest extends munit.FunSuite:
     assert(!unmountRequested(readable = true, Seq("live")), "unmounted under a live session")
     assert(!unmountRequested(readable = false, Seq.empty), "unmounted on an unlistable sessions directory")
 
-  test("the reap script runs in the VM on podman machine and on this host on Linux"):
+  test("the reap script runs in the podman machine, and on this host on Linux"):
     assertEquals(koAgentFsTeardownMode(Os.Mac), "machine")
     assertEquals(koAgentFsTeardownMode(Os.Linux), "local")
 
-  test("the reap script's podman is resolved on the host and bare only inside the VM"):
+  test("the reap script's podman is resolved on the host and bare only inside the podman machine"):
     assertEquals(koAgentFsReapPodman("/usr/bin/podman", Os.Linux), "/usr/bin/podman")
     assertEquals(koAgentFsReapPodman("/usr/bin/podman", Os.Mac), "podman")
     assertEquals(koAgentFsReapPodman("C:\\podman.exe", Os.Windows), "podman")

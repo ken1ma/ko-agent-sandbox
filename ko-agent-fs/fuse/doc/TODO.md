@@ -265,7 +265,7 @@ user meets it.
     build, is unmeasured.
 - [ ] **Profile where the millisecond goes.** ~0.6ms of a depth-1 `lstat`'s 0.64ms is the FUSE
   hop from container to daemon plus the daemon's own work per operation, not yet split between the
-  two. The guest resolves a component in ~0.06ms.
+  two. The podman machine resolves a component in ~0.06ms.
   - The candidates:
     - the path inode model's full-path `openat2` per operation;
     - opening and closing an fd per operation;
@@ -291,9 +291,9 @@ user meets it.
       and `policy_name`'s two, of `.git` and `.ko-agent-sandbox`;
     - a `getattr` costs k + 1: the walk and the identity `fstat`, which is also the reply.
   - An `lstat` adds up to 31 at depth 4, and 116 at depth 9. At one virtiofs request each and the
-    ~56µs of a guest lookup, the 31 are 1.7ms of the 2.73ms measured at depth 4
-    (`verification-log.md`, "cost per operation and per component"). How many requests the guest
-    kernel sends for them is unmeasured.
+    ~56µs of a lookup from the podman machine, the 31 are 1.7ms of the 2.73ms measured at depth 4
+    (`verification-log.md`, "cost per operation and per component"). How many requests the podman
+    machine's kernel sends for them is unmeasured.
   - The design:
     - The daemon keeps an `O_PATH` descriptor per *directory* inode, bounded in number, and walks
       as today on a miss.
@@ -331,7 +331,7 @@ user meets it.
     - `troubleshooting.md`: a write that fails with `ESTALE` or `ENOENT` in a directory that still
       lists — the host moved it; `cd` to it again by its path.
   - Verify first:
-    - that a host move of a directory held in the guest over virtiofs behaves as on xfs;
+    - that a host move of a directory held in the podman machine over virtiofs behaves as on xfs;
     - how many held descriptors the hypervisor's virtiofs can bear, which sets the bound.
   - What the argument rests on, each with a test:
     - every `Filesystem` method has an explicit route, asserted over all of them. `open` with
@@ -377,10 +377,10 @@ user meets it.
     and register again.
   - Do not let staged mode inherit a live-only optimization by accident.
 - [ ] Push-invalidation: the option below, kept *correct* by the daemon watching the backing
-  (inotify inside the VM) and sending `notify_inval_entry`/`notify_inval_inode`. Its window then
-  closes at the host write, not at T.
-  - It is sound only if a watch in the guest sees a host-side virtiofs write, which nothing has
-    shown.
+  (inotify inside the podman machine) and sending `notify_inval_entry`/`notify_inval_inode`. Its
+  window then closes at the host write, not at T.
+  - It is sound only if a watch in the podman machine sees a host-side virtiofs write, which nothing
+    has shown.
   - Verify that premise first. If it fails, this row is closed.
 
 Every one of these keeps the default coherency guarantee intact: performance is bought with

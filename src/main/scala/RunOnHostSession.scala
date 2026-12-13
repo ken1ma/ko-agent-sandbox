@@ -862,7 +862,7 @@ object RunOnHostSession:
    *   - The leader stays until its group is ended. A group is signalled only behind a live leader, and a command can
    *     fork a helper and return, so ownership must not expire with the command.
    *   - The leader closes its standard input after forking. When the command exits without reading its input, the
-   *     writer then gets EPIPE instead of blocking. A host proxy's bindings are such input
+   *     writer then gets EPIPE instead of blocking. A run-on-host proxy's bindings are such input
    *     (RunOnHostProxy.startProxyUnder).
    *   - A `.pending` file that a kill leaves behind still parses. The file names a group whose leader either matches,
    *     and is ours and ended, or is gone, and is skipped. The scavenger therefore reads the records directory without

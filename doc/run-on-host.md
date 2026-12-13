@@ -199,8 +199,8 @@ To allow artifact downloads beyond Maven Central, add repository hosts to this w
   rather than passing it through.
   - The full grammar would let one `allow preset` line expand into endpoints that serve no
     artifacts.
-  - A `tunnel` or `method=` word would let a host command write to a host, and no host command may
-    write to a host.
+  - A `tunnel` or `method=` word would let a host command write to a destination, and no host
+    command may write to one.
 - When `--run-on-host` selects the program, the launcher prints, per file,
   `<file>: <count> widening lines`, then the file's hosts indented. Two or more hosts are joined
   into `allow read: <host>, <host>`.

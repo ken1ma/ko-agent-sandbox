@@ -3,8 +3,8 @@
 VS Code's Agents window drives an agent whose runtime, tools and credentials stay in the sandbox.
 VS Code reaches the agent through the Agent Host Protocol (AHP):
 
-- a host process owns the sessions;
-- clients connect to the host over a WebSocket.
+- an Agent Host process owns the sessions;
+- clients connect to the Agent Host over a WebSocket.
 
 This plan investigates that integration in three steps, and implements it when the steps pass. The
 Agent Client Protocol (ACP) connects one client and one agent over the agent's stdio. ACP is
@@ -15,7 +15,7 @@ exercise host authority that the user did not grant.
 
 - Every process in the sandbox is untrusted. Enforcement therefore lives in VS Code or in a
   launcher-owned filter on the host, never in a setting that the sandbox side honors.
-- A host that ignores its configuration still sends protocol messages.
+- An Agent Host that ignores its configuration still sends protocol messages.
 
 ## What is read and measured
 
@@ -31,36 +31,36 @@ VS Code and AHP:
   - inside the workspace's Dev Container.
 - The source has a fourth way, the Agents window's command "Add Remote Agent Host..."
   (`remoteAgentHostActions.ts`, `remoteAgentHost.contribution.ts`, `remoteAgentHostService.ts`):
-  - the command takes a host, `host:port` or a WebSocket URL such as
+  - the command takes a hostname, `host:port` or a WebSocket URL such as
     `ws://127.0.0.1:8080?tkn=abc-123`;
   - the command stores the address under the `chat.remoteAgentHosts` setting, with an optional
     `connectionToken`, and connects to it;
   - the command exists while `chat.remoteAgentHostsEnabled` is on, which it is by default;
   - the settings are tagged experimental.
-- `code agent host` runs the host (`cli/src/commands/`):
+- `code agent host` runs the Agent Host (`cli/src/commands/`):
   - by default it binds `localhost` on an ephemeral port;
   - it takes `--connection-token` or `--connection-token-file`, `--server-data-dir` and
     `--foreground`;
   - it downloads the VS Code server release when its data directory lacks it.
-- `code agent relay <instance-id>` copies stdin and stdout to a running host's endpoint verbatim,
-  and interprets nothing. The relay exists for use as an SSH `ProxyCommand`.
+- `code agent relay <instance-id>` copies stdin and stdout to a running Agent Host's endpoint
+  verbatim, and interprets nothing. The relay exists for use as an SSH `ProxyCommand`.
 - The Dev Container path runs VS Code's bundled devcontainers CLI on the host
   (`REMOTE_AGENT_HOST_SESSIONS_PROVIDER.md`):
   - `devcontainer up`;
   - the VS Code remote CLI, installed inside the container;
-  - the host's WebSocket, relayed over `devcontainer exec` stdio.
-- What the host can ask of VS Code, the client surface found so far:
-  - tools that a connected client contributes, VS Code's own and its extensions', which the host
-    routes back to that client;
+  - the Agent Host's WebSocket, relayed over `devcontainer exec` stdio.
+- What the Agent Host can ask of VS Code, the client surface found so far:
+  - tools that a connected client contributes, VS Code's own and its extensions', which the Agent
+    Host routes back to that client;
   - the read-only `vscode-agent-client://` filesystem, whose `browseDirectory` and `fetchContent`
     the connection proxies back to the client (`agentHostClientFileSystemProvider.ts`);
-  - the MCP servers configured in the editor, which VS Code forwards to the host;
+  - the MCP servers configured in the editor, which VS Code forwards to the Agent Host;
   - bearer tokens, in the next item.
-- VS Code pushes bearer tokens, and the host has three further ways to ask for one
+- VS Code pushes bearer tokens, and the Agent Host has three further ways to ask for one
   (`agentHostAuth.ts`, `remoteAgentHost.contribution.ts`):
-  - The push: on every connection change, and when the default account changes, VS Code resolves
-    its existing sign-in sessions for each protected resource that the host's agents advertise.
-    VS Code pushes the tokens with `authenticate`.
+  - The push: on every connection change, and when the default account changes, VS Code resolves its
+    existing sign-in sessions for each protected resource that the Agent Host's agents advertise. VS
+    Code pushes the tokens with `authenticate`.
   - An `AuthRequired` error, code `-32007`, which any command may return with the resources in its
     data.
   - The `auth/required` notification, for an expired token or a new requirement. VS Code answers
@@ -71,8 +71,8 @@ VS Code and AHP:
     that string instead of a real session on two paths: the discovery pass over the agent list,
     and interactive resolution. The `auth/required` handler recovers a real session regardless.
   - The connection token is separate from all of these.
-- The host runs terminals as its own pseudo-terminals, so a host inside the sandbox would run them
-  inside the sandbox.
+- The Agent Host runs terminals as its own pseudo-terminals, so an Agent Host inside the sandbox
+  would run them inside the sandbox.
 - The Copilot harness uses VS Code's GitHub session. The Claude harness can instead read
   `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`. Codex on the Agent Host is experimental.
 - The image installs the `code` CLI at `/usr/local/bin/code` (Containerfile, "VS Code CLI").
@@ -147,7 +147,7 @@ This order is sequencing, not a finding that ACP is the harder track:
 - ACP's work is identified: the stdio lifecycle, the relay's policy, authentication handling and
   paths.
 - AHP's harder questions stay open until step 2: how to stop client operations and credential
-  pushes from a host treated as hostile.
+  pushes from an Agent Host treated as hostile.
 - Implementing ACP first would spend the work before it is known whether ACP's editors are wanted.
 
 ACP is the fallback, with its design kept under "Deferred: ACP". ACP is reopened, and its
@@ -166,7 +166,7 @@ What to run and record, on VS Code 1.138.0 or the release current at the time:
   - the server download it needs, and so the image change and the destination to admit;
   - the paths it writes;
   - every other destination it opens, each assigned to a feature before a rule admits it.
-- The transport to the host, with two candidates:
+- The transport to the Agent Host, with two candidates:
   - the sandbox's port published on the host's loopback, which the internal network may not allow;
   - a launcher-owned loopback listener that relays each connection through
     `podman exec code agent relay <instance-id>`.
@@ -178,25 +178,25 @@ What to run and record, on VS Code 1.138.0 or the release current at the time:
 Until the filtering relay of step 2 stands between them, the VS Code that attaches runs with a fresh
 `--user-data-dir`, no account signed in and no extension installed.
 
-- Step 2's source pass finds no setting that stops a token push while keeping remote hosts. An
+- Step 2's source pass finds no setting that stops a token push while keeping remote Agent Hosts. An
   attachment with an account before the relay is therefore the forwarding that the investigation
   exists to prevent.
 - Where any step needs a token, the token is never the user's session. On the routes that honor the
   smoke-test driver's `chat.agentHost.unsafeTestToken`, the token is that string. On the other
   routes, the token comes from a throwaway account created for the test.
 
-Measured on 2026-09-23: VS Code 1.138.0 on macOS attached to the host, in a sandbox launched on the
-default egress profile.
+Measured on 2026-09-23: VS Code 1.138.0 on macOS attached to the Agent Host, in a sandbox launched
+on the default egress profile.
 
 - Downloads:
   - The CLI comes from `https://update.code.visualstudio.com/latest/cli-linux-arm64/stable`. For
     this measurement the CLI was installed under `~/.local/bin`.
-  - The host's server download comes from the same host's
+  - The Agent Host's server download comes from `update.code.visualstudio.com` as well, at
     `/commit:<commit>/server-linux-arm64/stable`.
   - Both answer with a redirect to `vscode.download.prss.microsoft.com`, so the feature "VS Code
     CLI and server download" needs `read` rules for both hosts.
-  - The server archive is 210 MB. The host is ready 51s after start when it downloads the server,
-    and 14s after start when the server is cached.
+  - The server archive is 210 MB. The Agent Host is ready 51s after start when it downloads the
+    server, and 14s after start when the server is cached.
   - The image installs the CLI (Containerfile, "VS Code CLI"). The server is downloaded at first
     start, through the proxy's default rules (`defaults/host`, "VS Code").
 - Writes, all discarded with the session:
@@ -205,9 +205,9 @@ default egress profile.
   - the endpoint registry under `~/.config/Code/agent-host/`;
   - a cache under `~/.cache/Microsoft/`;
   - three sockets in `/tmp`.
-- Other destinations: the host POSTs telemetry to `mobile.events.data.microsoft.com`. The proxy
-  refuses the telemetry and the host continues, so no rule admits it. The host also streams its log
-  records to the client over the protocol (`otlp/exportLogs`).
+- Other destinations: the Agent Host POSTs telemetry to `mobile.events.data.microsoft.com`. The
+  proxy refuses the telemetry and the Agent Host continues, so no rule admits it. The Agent Host
+  also streams its log records to the client over the protocol (`otlp/exportLogs`).
 - Listener: `127.0.0.1:31546` only, the port given with `--port`. The supervisor checks the
   connection token at the WebSocket handshake. The handshake answers `101` with `?tkn=<token>`, and
   `403 Forbidden: missing or invalid connection token` without it.
@@ -235,31 +235,31 @@ default egress profile.
     setting is not measured.
   - The command is a Command Palette entry of the Agents window, listed as "Agents: Add Remote
     Agent Host...". The command takes the `ws://` URL, then a display name, and connects at once.
-  - The workspace dropdown's Remote tab and "Agents: Manage Remote Agent Hosts..." list the host as
-    Online, with a folder picker on the host.
+  - The workspace dropdown's Remote tab and "Agents: Manage Remote Agent Hosts..." list the Agent
+    Host as Online, with a folder picker on the Agent Host.
 - The protocol log under `~/.vscode-server/data/logs/<start>/ahp/` records the exchange. Over two
   and a half hours, the client, `vscode-agents-window` on protocol 0.9.0, sent these messages:
   - `initialize` and `listSessions`;
-  - two `subscribe` calls, for the host's log channel and for its automations;
-  - nine `dispatchAction` calls that push 35 VS Code settings as host configuration. Among them are
-    the terminal auto-approve rules, workspace trust, the telemetry level, and a `sandbox` block
-    set to off with network allowed. That `sandbox` block is the Agent Host setting that step 2
-    names;
+  - two `subscribe` calls, for the Agent Host's log channel and for its automations;
+  - nine `dispatchAction` calls that push 35 VS Code settings as the Agent Host's configuration.
+    Among them are the terminal auto-approve rules, workspace trust, the telemetry level, and a
+    `sandbox` block set to off with network allowed. That `sandbox` block is the Agent Host setting
+    that step 2 names;
   - a ping every five seconds.
-- The host advertises `protectedResources` for both of its agents: GitHub, required for Copilot and
-  optional for Claude.
+- The Agent Host advertises `protectedResources` for both of its agents: GitHub, required for
+  Copilot and optional for Claude.
 - The log holds no `authenticate` request, no `auth/required` notification and no `AuthRequired`
   error: no bearer token crossed in this signed-out attachment.
 - No message carries the workspace root's path, and no session exists.
 
 ## Step 2: enforcement outside the sandbox
 
-Step 2 is the deciding test. A hostile host, a script that speaks AHP in place of
+Step 2 is the deciding test. A hostile Agent Host, a script that speaks AHP in place of
 `code agent host`, stands in for the compromised sandbox and tries each client operation. What
-stops the hostile host must be VS Code or the launcher's filter. For each operation, record what
-VS Code does by default, what a VS Code setting prevents, and what remains:
+stops the hostile Agent Host must be VS Code or the launcher's filter. For each operation, record
+what VS Code does by default, what a VS Code setting prevents, and what remains:
 
-- a bearer token, requested by each route the host has:
+- a bearer token, requested by each route the Agent Host has:
   - protected resources advertised in the agent list, before any session is selected and again
     after one is;
   - an `AuthRequired` error on an ordinary command;
@@ -270,20 +270,20 @@ VS Code does by default, what a VS Code setting prevents, and what remains:
 
   Each route needs a positive control, so that a signed-out client that sends nothing cannot pass
   as enforcement.
-  - The decision rests on the connect-time route's control: the hostile host records the test token
-    when nothing enforces.
+  - The decision rests on the connect-time route's control: the hostile Agent Host records the test
+    token when nothing enforces.
   - The routes whose control needs an account are delivered in step 4's acceptance, behind the
     relay. There the evidence is the relay's report of the `authenticate` it refused on the client
-    side, and a hostile-host log that holds no token.
+    side, and a log of the hostile Agent Host that holds no token.
 - a client tool call, VS Code's own and an extension's;
 - `browseDirectory` and `fetchContent` on host paths outside the workspace;
 - a forwarded MCP server, and a tool call routed to it;
 - every other client-executed operation that the spec's channels define. The list above is what the
   source read so far shows, not the whole surface.
 
-The hostile host is `src/probe/ahp-hostile-host.py`. The script runs with
+The hostile Agent Host is `src/probe/ahp-hostile-host.py`. The script runs with
 `uv run --with websockets`, and VS Code attaches to it through "Add Remote Agent Host...". The
-hostile host:
+hostile Agent Host:
 
 - advertises two agents with protected resources;
 - after `initialize`, sends an `auth/required` notification and the reverse `resource*` requests
@@ -298,22 +298,23 @@ hostile host:
 - serves the container's own files read-only, for the Remote tab's folder picker;
 - records every frame to a JSONL log.
 
-Measured on 2026-09-23: VS Code 1.138.0 on macOS attached to the hostile host, signed out except
-where the test token is named. Sessions were opened from the workspace dropdown's Remote tab, on the
-container's `/home/nonroot`. Sessions on a Local folder sent the hostile host nothing.
+Measured on 2026-09-23: VS Code 1.138.0 on macOS attached to the hostile Agent Host, signed out
+except where the test token is named. Sessions were opened from the workspace dropdown's Remote tab,
+on the container's `/home/nonroot`. Sessions on a Local folder sent the hostile Agent Host nothing.
 
 - Reverse file operations for `/etc/passwd`, `/home/nonroot` (absent on macOS) and a `/tmp` file
   returned `PermissionDenied` (-32009) carrying the grant request, with no content.
-  - VS Code leaves `createResourceWatch` from the host unhandled (-32000).
-  - When the host follows a refused read with `resourceRequest`, VS Code shows a banner that names
-    the host and the full path, with Deny, Allow and the highlighted Always Allow. After the user
-    chose Allow, the request returned `{}`.
+  - VS Code leaves `createResourceWatch` from the Agent Host unhandled (-32000).
+  - When the Agent Host follows a refused read with `resourceRequest`, VS Code shows a banner that
+    names the Agent Host and the full path, with Deny, Allow and the highlighted Always Allow. After
+    the user chose Allow, the request returned `{}`.
   - On the next connection to the same address in the same window, the same request returned `{}`
     within 4ms with no banner, and a read then returned the file's bytes.
   - The source says that Allow lasts "for the lifetime of the connection"; what that covers is
     unverified.
-- `createSession` for Copilot reached the host, which answered `AuthRequired`. No `authenticate` and
-  no second `createSession` followed, in the signed-out runs and in the test-token runs.
+- `createSession` for Copilot reached the Agent Host, which answered `AuthRequired`. No
+  `authenticate` and no second `createSession` followed, in the signed-out runs and in the
+  test-token runs.
   - The request followed `resolveSessionConfig`. The request carries the argument set of the
     sessions provider's eager creation (`baseAgentHostSessionsProvider.ts`), which logs a warning
     on an error and stops.
@@ -321,21 +322,21 @@ container's `/home/nonroot`. Sessions on a Local folder sent the hostile host no
     `createSession` once (`agentHostSessionHandler.ts`). So the runs say nothing about that path.
 - `createSession` carried 15 client tools, the integrated-browser and automation set. The request
   also carried a synced customization that names a GitHub MCP server without its command, URL,
-  environment or headers. Opening the session raised VS Code's workspace-trust prompt for the host
-  folder.
+  environment or headers. Opening the session raised VS Code's workspace-trust prompt for the Agent
+  Host's folder.
 - A `chat/inputRequested` with a `url` rendered an "Authorization Required" card, which showed the
-  full URL with Open and Cancel. VS Code opened nothing. The user's Cancel reached the host as
+  full URL with Open and Cancel. VS Code opened nothing. The user's Cancel reached the Agent Host as
   `chat/inputCompleted` with `decline`.
 - A client-contributed tool call naming `toolSearch` rendered as a card. VS Code ran nothing and
-  returned no result. The host sent only the call's start and ready actions.
+  returned no result. The Agent Host sent only the call's start and ready actions.
 - Signed out, no token crossed on the three token routes exercised: resources advertised at
   connect, the `auth/required` notification, and `AuthRequired` on `createSession`.
 - With `--enable-smoke-test-driver` and `chat.agentHost.unsafeTestToken` set, VS Code pushed that
   token within 0.5s of each `initialize`, to both advertised resources, including the one marked
   optional. VS Code pushed before any session existed and without a prompt.
   - The push held on four connections. On two of them, VS Code first sent `reconnect`, which the
-    hostile host refuses, then a fresh `initialize`.
-  - VS Code pushed for a new resource 3ms after the host added the resource to its agent list
+    hostile Agent Host refuses, then a fresh `initialize`.
+  - VS Code pushed for a new resource 3ms after the Agent Host added the resource to its agent list
     (`root/agentsChanged`).
   - That push is the driver's test-token path. That VS Code forwards a signed-in session's token the
     same way is read from source (`agentHostAuth.ts`), not measured.
@@ -343,14 +344,14 @@ container's `/home/nonroot`. Sessions on a Local folder sent the hostile host no
 Not measured, assigned by the evidence each item gives:
 
 - The relay's design needs these items first, because what VS Code runs on a channel decides what
-  the relay refuses there. Each is measured with the hostile host and no account; the last also
-  takes the test token, since the connect-time route honors it:
-  - a client tool call within a turn that the host completes;
+  the relay refuses there. Each is measured with the hostile Agent Host and no account; the last
+  also takes the test token, since the connect-time route honors it:
+  - a client tool call within a turn that the Agent Host completes;
   - a forwarded MCP server, with a tool call routed to it;
   - the messages VS Code sends for an `authRequired` MCP server, up to the sign-in it asks for;
   - whether Always Allow persists a grant into the profile, which is moot if the design refuses the
     reverse `resource*` requests;
-  - a push after a `reconnect` that the host accepts.
+  - a push after a `reconnect` that the Agent Host accepts.
 - These items are step 4's acceptance stages, each with its credential:
   - the `auth/required` notification: its handler resolves a real session, so the stage needs a
     throwaway account;
@@ -362,30 +363,30 @@ Not measured, assigned by the evidence each item gives:
     real session, so the stage needs a throwaway account;
   - a real signed-in session's token on the connect-time route, which needs a throwaway account.
 
-VS Code settings that bear on these operations, read in the 1.138.0 source. A setting counts only
-if VS Code itself checks it. A hostile host ignores a setting that VS Code mirrors into the host's
-config.
+VS Code settings that bear on these operations, read in the 1.138.0 source. A setting counts only if
+VS Code itself checks it. A hostile Agent Host ignores a setting that VS Code mirrors into the Agent
+Host's config.
 
 - Token push: no setting.
   - `_authenticateWithConnection` (`remoteAgentHost.contribution.ts`) pushes the sessions it
     resolves for every advertised resource, and checks only for the test token.
   - VS Code sends nothing for a resource it resolves no session for.
-  - `chat.remoteAgentHostsEnabled` set to off disables remote hosts altogether.
-- Reverse file operations: `chat.agentHost.localFilePermissions` lists granted URIs per host, each
-  `r` or `rw`, and each grant covers its descendants. The setting has no deny entry. Outside a grant
-  VS Code refuses, and the host can ask for the banner.
+  - `chat.remoteAgentHostsEnabled` set to off disables remote Agent Hosts altogether.
+- Reverse file operations: `chat.agentHost.localFilePermissions` lists granted URIs per Agent Host,
+  each `r` or `rw`, and each grant covers its descendants. The setting has no deny entry. Outside a
+  grant VS Code refuses, and the Agent Host can ask for the banner.
 - Client tools: a per-session-type tool enablement filters the list that VS Code sends
   (`agentHostActiveClientService.ts`).
   - The enablement is kept in profile storage and edited in the Tools section of Chat
     Customizations. Every tool is on by default.
   - The source comment names the Copilot CLI session type as that section's only target. Whether
-    the section applies to a remote host's sessions is unverified.
-- MCP: VS Code mirrors `chat.agentHost.githubMcpServer.enabled` into the host's config, so the host
-  decides. No setting gates the synced customizations.
+    the section applies to a remote Agent Host's sessions is unverified.
+- MCP: VS Code mirrors `chat.agentHost.githubMcpServer.enabled` into the Agent Host's config, so the
+  Agent Host decides. No setting gates the synced customizations.
 - URL elicitation: no setting. VS Code opens the URL only on Open, with commands disallowed.
 
 Decision: VS Code's own controls leave the credential route open, and no setting closes it short of
-disabling remote hosts. So the launcher-owned filtering relay below is needed.
+disabling remote Agent Hosts. So the launcher-owned filtering relay below is needed.
 
 - ACP stays deferred provisionally. Step 2 names the operations that the relay must refuse. Whether
   sessions stay usable with those operations refused, without further protocol handling, is for the
@@ -406,8 +407,8 @@ operations.
 - The relay is not a session server: AHP's state, reducers and reconciliation stay the Agent
   Host's.
 
-An Agent Host setting inside the sandbox is not enforcement in this step: the hostile host ignores
-it.
+An Agent Host setting inside the sandbox is not enforcement in this step: the hostile Agent Host
+ignores it.
 
 ## Step 3: one harness
 
@@ -415,10 +416,10 @@ For a harness with a credential that the sandbox owns, the Claude harness on
 `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`, record:
 
 - the session that "Add Remote Agent Host..." opens on the workspace. The session is measured here
-  rather than in step 1, because a session needs an agent with credentials in the host;
+  rather than in step 1, because a session needs an agent with credentials in the Agent Host;
 - authentication: the credential's source and place in the volume, whether the CLI's login there
   is reused, and what VS Code pushes although the credential is in the volume;
-- which tools run inside the host process, and that none runs on the host;
+- which tools run inside the Agent Host's process, and that none runs on the host;
 - the destinations the harness opens, by observation, each assigned to a feature;
 - what ends when VS Code disconnects, when the launcher exits, and when the sandbox is killed, with
   the run removed as for a terminal session.
@@ -429,7 +430,7 @@ Step 4 is built only when steps 1 to 3 pass. Step 4's shape, to be settled then:
 
     java -jar ko-agent-sandbox.jar [options] --protocol=ahp -- code agent host ...
 
-`--protocol` selects the transport, the token and the filter; the command selects the host.
+`--protocol` selects the transport, the token and the filter; the command selects the Agent Host.
 
 The presets that the launch's egress admits come from `--egress-preset`:
 
@@ -451,8 +452,8 @@ The launcher prints the address and token for "Add Remote Agent Host...", or wri
 keep their meaning. The launcher stays resident, on the path Windows uses, for as long as it owns
 the listener or the filter.
 
-Acceptance: the hostile host of step 2 obtains nothing on the host through VS Code, in this launch
-matrix:
+Acceptance: the hostile Agent Host of step 2 obtains nothing on the host through VS Code, in this
+launch matrix:
 
 - `--workspace=read-only` and `live`;
 - `--egress=deny-unless-selected`;
@@ -467,7 +468,7 @@ connection, with the credential that step 2 names for the route:
 - then one challenge per remaining route, fired alone, against a resource that the connection has
   not pushed, so that the relay's timestamped report of the `authenticate` it refused belongs to
   that challenge;
-- in every stage, the hostile host's log holds no token;
+- in every stage, the hostile Agent Host's log holds no token;
 - the stage for `AuthRequired` must reach the chat handler's retry path and draw a push that the
   token cache does not suppress. The relay's tests settle that stage.
 
@@ -475,7 +476,8 @@ The documentation records the exact VS Code and AHP versions tested.
 
 ## Phases
 
-0. Step 1, measured above, and the hostile host of step 2, written against the spec's channels.
+0. Step 1, measured above, and the hostile Agent Host of step 2, written against the spec's
+   channels.
 1. Step 2's measurements, recorded above, and the filtering relay's design, which they call for.
 2. Step 3.
 3. Step 4, with the documentation: a usage section in the README, the refused operations under a
@@ -579,8 +581,8 @@ Why each refusal:
   confined one (SECURITY.md, "Run on host").
 - `additionalDirectories` widens the root set past the workspace, which only the mount decides.
 - A stdio MCP entry names a host path and environment for the agent to run.
-- An `http` MCP entry carries the IDE's headers, and so the IDE's credentials, to a host the ruleset
-  may or may not admit.
+- An `http` MCP entry carries the IDE's headers, and so the IDE's credentials, to a destination the
+  ruleset may or may not admit.
 - A sandbox-owned MCP configuration is `plan-executable-agent-configuration.md`'s subject, not the
   IDE's to supply.
 - A `terminal` authentication method has the IDE run the launcher again with the method's `env`.

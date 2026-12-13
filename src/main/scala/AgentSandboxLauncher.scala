@@ -33,7 +33,7 @@
 //   MicRelay.scala              the host microphone under --audio=mic: the recorders, the probe and both relays
 //   SandboxStats.scala          --stats: the read-only resource report
 //   SelfTestShare.scala         --self-test's share rows, the host-writer/session-reader direction
-//   SeatbeltProfile.scala       the Seatbelt profiles of a host command and the host proxy, as SBPL
+//   SeatbeltProfile.scala       the Seatbelt profiles of a host command and the run-on-host proxy, as SBPL
 //   RunOnHost*.scala            --run-on-host: the channel and runner (RunOnHostChannel), the
 //                               supervisor (RunOnHostSandbox), the prerequisites, provisioning,
 //                               session lifecycle, proxy, inspection files, sbt server and its
@@ -211,8 +211,8 @@ object AgentSandboxLauncher:
 
   def isProxyReadyLine(line: String): Boolean = AgentEgressProxy.readyPort(line).contains(AgentEgressProxy.ListenPort)
 
-  /** The bound covers a JVM start on a loaded machine. The launch fails a proxy that stays silent past the bound,
-    * rather than waiting for it. */
+  /** The bound covers a JVM start in a loaded podman machine or on a loaded Linux host. The launch fails a proxy that
+    * stays silent past the bound, rather than waiting for it. */
   val EgressProxyReadyBound: java.time.Duration = java.time.Duration.ofSeconds(30)
 
   /** The reason of a proxy start in which a podman call gave no answer: it outlasted its bound, or its output could
@@ -586,22 +586,23 @@ object AgentSandboxLauncher:
 
   /**
    * The sandbox's default memory limit.
-   * - The limit is 1 GiB under the total of the machine that podman runs on: the podman machine VM, or the host on
-   *   native Linux. Podman, the FUSE backend's daemon and the kernel need that 1 GiB to keep answering while the
+   * - The limit is 1 GiB under the total memory of whichever runs the containers: the podman machine, or the host
+   *   on native Linux. Podman, the FUSE backend's daemon and the kernel need that 1 GiB to keep answering while the
    *   sandbox is at its limit.
-   * - The limit is no more than the machine had available at launch, where that figure is known
-   *   (hostMemoryAvailable). A native host is already running everything else, and a VM that is short is short.
-   * - One limit cannot bound the sum: two sessions on one machine, or a host workload that increases after the
-   *   launch, still add up past the limit. `--memory` is for that case.
+   * - The limit is no more than the memory available there at launch, where that figure is known
+   *   (hostMemoryAvailable). A native host is already running everything else, and a podman machine that is short is
+   *   short.
+   * - One limit cannot bound the sum: two sessions in one podman machine or on one Linux host, or a host workload that
+   *   increases after the launch, still add up past the limit. `--memory` is for that case.
    *
-   * The one exception to the available bound is MinimumMemoryLimit, or the total on a machine smaller than that. The
+   * The one exception to the available bound is MinimumMemoryLimit, or the total where it is smaller than that. The
    * limit never goes below that floor:
    * - Podman reads `--memory=0` as no limit at all. A host with nothing available would otherwise get no limit at the
    *   moment it can least afford it.
    * - A sandbox capped under what its agent needs dies before the agent says anything.
    * - With under 1 GiB available, the sandbox may therefore still take 1 GiB. The entrypoint's warning tells the user
-   *   that the machine was that short.
-   * - A machine under 2 GiB gets the same floor.
+   *   that memory was that short.
+   * - A podman machine or Linux host under 2 GiB gets the same floor.
    */
   def memoryLimit(machineTotal: Long, availableAtLaunch: Option[Long]): Long =
     val fromTotal = machineTotal - (1L << 30)
@@ -614,8 +615,8 @@ object AgentSandboxLauncher:
   /**
    * MemAvailable of this host, in bytes: what podman's containers can take before the host itself reclaims.
    * - The figure exists only where the launcher shares the kernel with the containers, on native Linux.
-   * - On a podman machine, `podman info` reports MemFree, which a warm page cache makes meaningless, and the VM
-   *   belongs to the sandbox alone.
+   * - On a podman machine, `podman info` reports MemFree, which a warm page cache makes meaningless, and the podman
+   *   machine belongs to the sandbox alone.
    */
   def hostMemoryAvailable(os: Os, meminfo: => String): Option[Long] =
     os match
@@ -1909,7 +1910,7 @@ object AgentSandboxLauncher:
     // -----------------------------------------------------------------------
     //
     // The proxy appends the audit log through a bind-mounted host file, so the record outlives the per-run container.
-    // - The launch does not use --log-opt path=, because conmon interprets that path inside the podman machine VM.
+    // - The launch does not use --log-opt path=, because conmon interprets that path inside the podman machine.
     // - The mount is a single file. The run's directory would hand the proxy this run's other logs, and the
     //   workspace's log directory would hand the proxy every previous session's record.
     // - The file is owner-only, because refusal lines carry full URLs, and a URL can carry a secret.
@@ -2042,7 +2043,7 @@ object AgentSandboxLauncher:
    * right before the start prompt. The prompt does not wait for the reconcile, which can end a second after the run's
    * files are ready. A refused session recurs in each reconcile, so its line reaches the screen at most one launch
    * late.
-   * - A launch under the FUSE backend prints the notes too, since they concern the machine.
+   * - A launch under the FUSE backend prints the notes too, since they concern the podman machine.
    * - A host that has never saved notes gets no state directory from the check.
    */
   private def printReconcileNotes(os: Os): Unit =
@@ -3378,8 +3379,8 @@ object AgentSandboxLauncher:
 
     // The backend's steps 1 to 3 (ko-agent-fs/bpf/doc/architecture.md, "Lifecycle") run before the container exists:
     // the attach cgroup, the policy attached from the preloaded set or loaded, the read-back and the proof.
-    // - The steps run in one script in the machine. A failure names the step, and the launch ends with nothing bound
-    //   writable.
+    // - The steps run in one script in the podman machine. A failure names the step, and the launch ends with nothing
+    //   bound writable.
     // - The script runs under the image-build lock, as the FUSE backend's mount does, so a --build that replaces the
     //   binaries waits.
     // The gitdir bind's source is spelled as the podman machine spells it, as the workspace root is (mountPathOf).

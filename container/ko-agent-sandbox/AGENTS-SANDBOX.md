@@ -135,7 +135,7 @@ For either condition, run fewer things in parallel and report which occurred.
 
 LFS files check out as pointer stubs: the image's git-lfs skips the smudge, so a clone or checkout
 needs no egress. `git lfs pull` fetches the files once the egress rules allow its two requests:
-the batch `POST` on the forge, and the `GET`s on the host its answer names, which the failed pull
+the batch `POST` on the forge, and the `GET`s on the server its answer names, which the failed pull
 prints. For GitHub, on the host, in `.ko-agent-sandbox/egress/rule`:
 
 ```text
@@ -179,7 +179,7 @@ The only network access outside the sandbox is through `$HTTPS_PROXY`.
 The appended section gives the egress profile and how to consult its rules.
 
 On a TLS-inspected host a write — `git push`, a `POST` or `PUT` no line grants at its path — is
-refused, and the `403` body says what to do next. If a host will not connect, run
+refused, and the `403` body says what to do next. If you cannot connect to a server, run
 `ko-sandbox-egress-check <host>` and report its lines to the user; do not look for another route.
 For TLS errors on allowed hosts, check the trust store (below). Connections without SNI or with
 Encrypted ClientHello, including browser GREASE, are closed. Inspected hosts require HTTP/1.1;
