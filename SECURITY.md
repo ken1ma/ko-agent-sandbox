@@ -944,10 +944,18 @@ Each connection passes these checks and transitions in order:
 1. `200 Connection Established` accepts the `CONNECT`. This response is the last plaintext HTTP
    response on the client connection, and the client must then begin TLS
 1. the client's TLS ClientHello is parsed within a fixed byte budget
-1. Encrypted ClientHello is refused, because it would hide the name that actually selects a
-   backend. GREASE ECH, the dummy extension that a browser sends by default (RFC 9849, 6.2), is
-   refused too, since it is indistinguishable by design. So a browser-driven program fails on every
-   host
+1. Encrypted ClientHello is refused on an opaque tunnel: a `tunnel` host, or any host of a proxy
+   image that runs on its own, with inspection off. There the origin receives the client's hello,
+   and the extension would hide the name that actually selects a backend
+   - GREASE ECH is refused there too, since it is indistinguishable by design. It is the dummy
+     extension that a client without an ECH configuration can send, as browsers do by default
+     (RFC 9849, 6.2). A client that sends it fails on every `tunnel` host. agy 1.5.30 sent it
+     when measured, and the sandbox image turns it off in Go programs with
+     `GODEBUG=tlsechgrease=0`
+   - On an inspected host the proxy answers the hello itself and ignores the extension, as a
+     server without ECH does. The origin receives the proxy's own hello, so the extension selects
+     no backend. A GREASE client continues, and a client with a real ECH configuration ends the
+     handshake before it sends application data (RFC 9849, 6.1.6)
 1. SNI must be present, and must equal the hostname in the `CONNECT`.
    - This step also keeps a destination named by address out of both treatments. SNI carries no
      address, so a client connecting to an address sends no SNI, and this step refuses the hello.
@@ -1075,7 +1083,7 @@ The stages emit the following kinds of events:
 
     # the TLS checks — steps 8 to 10, after the 200, before any tunnel
     deny github.com CONNECT SNI evil.example differs from target
-    deny github.com CONNECT encrypted ClientHello
+    deny api.anthropic.com CONNECT encrypted ClientHello
 
     # inspected requests — step 11 onward
     allow github.com GET /owner/repo?tab=readme id=1 -> 140.82.112.3

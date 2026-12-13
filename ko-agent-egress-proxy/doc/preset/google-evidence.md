@@ -90,11 +90,32 @@ refused play.googleapis.com CONNECT
 refused www.gstatic.com CONNECT
 refused github.com CONNECT
 refused aicode.googleapis.com CONNECT
+refused businessaicode.googleapis.com CONNECT
 error daily-cloudcode-pa.googleapis.com tunnel: Connection reset
 error daily-cloudcode-pa.googleapis.com client closed before sending a request
 error daily-cloudcode-pa.googleapis.com relay: client: Broken pipe
 error daily-cloudcode-pa.googleapis.com tunnel: expected 5 bytes, got 0
 ```
+
+## Measured with agy 1.5.30 on 2026-12-13
+
+In a session, a stand-in `CONNECT` proxy read each ClientHello of agy and closed the connection.
+Under the image's setting, `AgentMeasurementTest`'s agy modes completed after one token refresh,
+and `MeasurementReport` accepted every line. In the TUI, `/logout` and a new sign-in succeeded.
+
+- The binary names its toolchain `go1.28-20261207`. Go 1.28 adds the `tlsechgrease` setting, under
+  which crypto/tls sends a GREASE Encrypted ClientHello extension
+  (https://github.com/golang/go/blob/master/doc/godebug.md).
+- Each ClientHello to `oauth2.googleapis.com` and `play.googleapis.com` carried the extension, with
+  the host as its SNI and another `config_id` on each connection.
+- With `GODEBUG=tlsechgrease=0`, which the image sets, no ClientHello carried the extension.
+- The proxy ignores the extension on an inspected host and refuses it on a `tunnel` host
+  (`SECURITY.md`, "Egress proxy"). So without the setting, agy fails at a host that a workspace
+  adds as a tunnel, such as `aicode.googleapis.com`.
+- During the sign-in the proxy refused one `CONNECT` to `businessaicode.googleapis.com`, and the
+  sign-in completed without the host.
+- The sign-in posted to `oauth2.googleapis.com/token` five times within four seconds, and the
+  requests after it carried four credential indexes, where each sign-in of 1.5.8 carried one.
 
 ## References
 

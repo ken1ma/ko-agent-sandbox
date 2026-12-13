@@ -160,7 +160,7 @@ class HostileInputTest extends munit.FunSuite:
       val authorized = authorize(ascii(s"$spelling:443"))
       assertEquals(authorized, "github.com", spelling)
       spellings.foreach: sni =>
-        validateTlsIdentity(authorized, TlsClientHello(Array.emptyByteArray, Some(sni), false))
+        validateTlsIdentity(authorized, TlsClientHello(Array.emptyByteArray, Some(sni), false), opaqueTunnel = true)
 
   // ---------------------------------------------------------------------------
   // Randomized boundaries

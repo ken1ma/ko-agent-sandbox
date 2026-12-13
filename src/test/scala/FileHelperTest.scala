@@ -127,6 +127,46 @@ class FileHelperTest extends munit.FunSuite:
     deleteRecursively(tree)
     assert(!Files.exists(tree))
 
+  test("a tree is deleted while another process writes a report aside in it and renames the report"):
+    // The steps of KoAgentBpf.PlacementWatcher, each placed after the listing that misses it.
+    val tree = Files.createTempDirectory("delete-while-written")
+    val run = Files.createDirectories(tree.resolve("run-0"))
+    Files.writeString(run.resolve("leaf.key"), "x")
+    val aside = run.resolve("placement.tmp")
+    val report = run.resolve("placement")
+    var listings = 0
+    deleteRecursively(
+      tree,
+      entry =>
+        // The directory's turn comes after its entries'. The first listing has no report; the second has it aside.
+        if entry == run && listings == 0 then
+          listings += 1
+          Files.writeString(aside, "status=timeout")
+        else if entry == aside then Files.move(aside, report),
+    )
+    assert(!Files.exists(tree))
+
+    // A tree that gains an entry at every listing is reported, not listed forever.
+    val busy = Files.createTempDirectory("delete-while-filled")
+    var added = 0
+    intercept[java.nio.file.DirectoryNotEmptyException]:
+      deleteRecursively(
+        busy,
+        entry =>
+          if entry == busy then
+            added += 1
+            Files.writeString(busy.resolve(s"entry-$added"), "x"),
+      )
+    assertEquals(added, 3)
+    deleteRecursively(busy)
+
+    // An entry that another process removed first counts as removed.
+    val shared = Files.createTempDirectory("delete-while-deleted")
+    val first = Files.writeString(shared.resolve("a"), "x")
+    val second = Files.writeString(shared.resolve("b"), "x")
+    deleteRecursively(shared, entry => if entry == second then Files.delete(first))
+    assert(!Files.exists(shared))
+
   test("a mount source's name survives every rewrite"):
     val dir = Files.createTempDirectory("replace-write").toRealPath()
     val mounted = dir.resolve("agents.md")

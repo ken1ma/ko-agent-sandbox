@@ -533,6 +533,13 @@ ENV COPILOT_AUTO_UPDATE=false
 # - ko-sandbox-entrypoint writes the workspace's trust entry in ~/.copilot/config.json at each launch.
 ENV COPILOT_ALLOW_ALL=true
 
+# Go 1.28's crypto/tls sends a GREASE Encrypted ClientHello extension where `tlsechgrease` is 1, as agy 1.5.30 did
+# when measured. The egress proxy closes a connection to a `tunnel` host that carries one (SECURITY.md, "Egress
+# proxy").
+# - https://github.com/golang/go/blob/master/doc/godebug.md has the setting and which programs default to 1.
+# - A launch that passes its own GODEBUG replaces this value.
+ENV GODEBUG=tlsechgrease=0
+
 
 # ---------------------------------------------------------------------------
 # The build context's files, the settings and the persisted agent state's seed

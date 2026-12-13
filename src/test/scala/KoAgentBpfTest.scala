@@ -254,6 +254,8 @@ class KoAgentBpfTest extends munit.FunSuite:
    * setting, the rule text and the names of the stubs' failure switches, and answers the exit status and the output.
    * - The fixture stub appends a line to `proofRuns` for each proof it runs.
    * - `bootId` stands for the machine's BootIdFile, and `tags` for the installed tags.
+   * - `run` returns once the PlacementWatcher that the script started has reported, so no process writes below
+   *   `dir` when the next run or withLaunchScriptRig removes entries there.
    */
   private final class LaunchScriptRig(dir: java.nio.file.Path):
     val home: java.nio.file.Path = dir.resolve("home")
@@ -294,6 +296,8 @@ class KoAgentBpfTest extends munit.FunSuite:
     stub(bin.resolve("podman"),
       "case \"$1 $2\" in 'volume inspect') echo /vol ;; inspect*) echo 'initialized 1' ;; esac")
     stub(bin.resolve("stat"), "echo 1")
+    // macOS's nohup fails under ko-sandbox-run-on-host ("can't detach from console"), and the watcher never starts.
+    stub(bin.resolve("nohup"), "exec \"$@\"")
     if HostCommands.findOnPath("sha256sum", Os.Linux).isEmpty then
       stub(bin.resolve("sha256sum"), "exec shasum -a 256")
 
@@ -302,9 +306,10 @@ class KoAgentBpfTest extends munit.FunSuite:
     def run(
       workspace: String = "live,bpf", rules: String = "", failures: Vector[String] = Vector.empty,
     ): (Int, String) =
+      val placement = dir.resolve("placement")
       val script = launchScript(
         "s1", settings(workspace), parseFacts("manager=cgroupfs\nuid=1000"), dir.toString,
-        fixtureDir.resolve("tree").toString, dir.resolve("placement").toString, rules, "vol", None, Vector.empty,
+        fixtureDir.resolve("tree").toString, placement.toString, rules, "vol", None, Vector.empty,
         "fs-id", "bpf-id", Os.Windows,
       ).linesIterator.drop(1).mkString("\n")
         .replace("/sys/fs/cgroup", dir.resolve("cgroup").toString).replace(BootIdFile, bootId.toString)
@@ -314,7 +319,10 @@ class KoAgentBpfTest extends munit.FunSuite:
       failures.foreach(name => builder.environment().put(name, "1"))
       val process = builder.start()
       val output = String(process.getInputStream.readAllBytes())
-      (process.waitFor(), output)
+      val status = process.waitFor()
+      if output.contains("step=placement") then
+        assert(awaitPlacement(placement).isDefined, s"the placement watcher reported nothing:\n$output")
+      (status, output)
 
   private def withLaunchScriptRig(body: LaunchScriptRig => Unit): Unit =
     assume(!System.getProperty("os.name").toLowerCase.contains("win"), "the stubs are /bin/sh scripts")
@@ -408,7 +416,7 @@ class KoAgentBpfTest extends munit.FunSuite:
     val script = launchScript(
       "s1", settings("live,bpf"), facts, "/Users/me/My Project",
       "/Users/me/.local/state/ko-agent-sandbox/bpf/proof/id",
-      "/Users/me/.local/state/ko-agent-sandbox/bpf/placement/s1",
+      "/Users/me/.local/state/ko-agent-sandbox/tls/id/run-1a2b3c4d/placement",
       "host-view /Users\nread-only .vscode\n", "ko-agent-sandbox-persistent-id", Some("/Users/me/main/.git"),
       Vector("/Users/me/other"), "fs-id", "bpf-id", Os.Mac,
     )
@@ -679,6 +687,12 @@ class KoAgentBpfTest extends munit.FunSuite:
       assertEquals(awaitPlacement(report, seconds = 1), Some(written))
       assert(!Files.exists(report), "removed as it is read")
       assertEquals(awaitPlacement(report, seconds = 0), None)
+      // A watcher that outlasts its run's directory, as after a launch that failed and cleaned up, leaves nothing.
+      val removed = dir.resolve("removed")
+      val late = ProcessBuilder("/bin/sh", dir.resolve("watch").toString, placementFile(removed).toString, "s1")
+      late.environment.put("PATH", s"${dir.resolve("bin")}:/usr/bin:/bin")
+      assertNotEquals(late.redirectErrorStream(true).start().waitFor(), 0)
+      assert(!Files.exists(removed), "the watcher makes no directory")
     finally FileHelper.deleteRecursively(dir)
 
   test("the labels carry the settings, the volume, the raw mounts by identity and encoded path, and the cgroup"):
@@ -992,12 +1006,13 @@ class KoAgentBpfTest extends munit.FunSuite:
       Map("/Users/me/My Project" -> "36:1"),
     )
 
-  test("the proof fixture, placement report and launch lock lie under the state root the podman machine shares"):
+  test("the proof fixture and launch lock lie under the state root, and the placement report in the run's directory"):
     val root = Files.createTempDirectory("ko-agent-bpf-test")
     assertEquals(fixtureDir(root, "app-0123456789ab"), root.resolve("bpf").resolve("proof").resolve("app-0123456789ab"))
     assertEquals(fixtureRoot(root, "app-0123456789ab"), fixtureDir(root, "app-0123456789ab").resolve("tree"))
-    assertEquals(placementFile(root, "s1"), root.resolve("bpf").resolve("placement").resolve("s1"))
     assertEquals(launchLockFile(root), root.resolve("bpf").resolve("launch.lock"))
+    val runFiles = root.resolve("tls").resolve("app-0123456789ab").resolve("run-1a2b3c4d")
+    assertEquals(placementFile(runFiles).getParent, runFiles, "whatever removes the run's directory removes the report")
 
   test("a create that fails under the backend on Windows names the WSL setting"):
     val note = createFailureNote(Os.Windows, "crun: controller pids is not available")

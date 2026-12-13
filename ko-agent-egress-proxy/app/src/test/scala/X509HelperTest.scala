@@ -142,7 +142,7 @@ class X509HelperTest extends munit.FunSuite:
           val client = server.accept()
           try
             val hello = TlsClientHello.read(client.getInputStream, AgentEgressProxy.MaxClientHelloBytes)
-            validateTlsIdentity("docs.example", hello)
+            validateTlsIdentity("docs.example", hello, opaqueTunnel = false)
             inspection.accept(client, hello.wireBytes).close()
           finally client.close()
       def presented(): X509Certificate =

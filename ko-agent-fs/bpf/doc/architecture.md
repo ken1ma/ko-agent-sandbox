@@ -840,7 +840,8 @@ each session:
    proven cgroup.
    - `podman init` makes the container first, and the start waits for the podman machine to confirm
      the placement. A watcher, which the script of steps 1 to 3 leaves behind, reads the cgroup of
-     the process `State.Pid` names and reports it on the share (`KoAgentBpf.PlacementWatcher`). The
+     the process `State.Pid` names and reports it in the run's directory, on the share
+     (`KoAgentBpf.PlacementWatcher`; `KoAgentBpf.placementFile` has what removes the report). The
      launch ends unstarted when that cgroup does not lie below the attach cgroup, or cannot be read
      (`KoAgentBpf.placementVerdict`).
    - Why: the proof runs the launcher's own fixture in the attach cgroup, not the container. So the

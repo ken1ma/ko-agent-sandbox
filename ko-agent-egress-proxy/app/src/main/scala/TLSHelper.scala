@@ -14,11 +14,14 @@ import IPAddrHelper.normalizeHost
 
 object TLSHelper:
 
+  /** `opaqueTunnel` says that the origin receives this hello, which decides whether the hello may carry the ECH
+    * extension (TlsClientHello.EncryptedClientHelloExtension). */
   def validateTlsIdentity(
     connectHost: String,
     hello: TlsClientHello,
+    opaqueTunnel: Boolean,
   ): Unit =
-    if hello.echPresent then
+    if opaqueTunnel && hello.echPresent then
       throw Refusal("encrypted ClientHello", RefusalAdvice.clientHello)
 
     val sni =
@@ -139,13 +142,19 @@ object TLSHelper:
     val ServerNameExtension = 0x0000
 
     /*
-     * Encrypted ClientHello. Refusing ECH is what makes the SNI check mean anything. With ECH, the visible outer
-     * SNI is a public name that the CDN shares, and the name that actually selects a backend is encrypted. A
-     * connection whose outer SNI is an allowed host could then be served as any other host on the same CDN.
+     * Encrypted ClientHello. On an opaque tunnel, refusing ECH is what makes the SNI check mean anything. With ECH,
+     * the visible outer SNI is a public name that the CDN shares, and the name that actually selects a backend is
+     * encrypted. A connection whose outer SNI is an allowed host could then be served as any other host on the same
+     * CDN.
      *
-     * GREASE ECH (RFC 9849, 6.2) is the dummy extension that an ECH-capable client without a config sends, as
-     * browsers do by default. GREASE ECH is made indistinguishable from the real extension, so the proxy refuses
-     * both. doc/TODO.md has the narrowing that an inspected host would allow.
+     * GREASE ECH is the dummy extension that an ECH-capable client without a config sends, as browsers do by
+     * default and as agy 1.5.30 did when measured (RFC 9849, 6.2). GREASE ECH is made indistinguishable from the
+     * real extension, so the proxy refuses both on an opaque tunnel.
+     *
+     * On an inspected connection the proxy answers the hello itself and ignores the extension, as a server without
+     * ECH does. The origin receives the proxy's own hello (TlsInspection.connect), so the extension selects no
+     * backend. A GREASE client continues. A client with a real config ends the handshake before it sends
+     * application data (RFC 9849, 6.1.6).
      */
     val EncryptedClientHelloExtension = 0xfe0d
     val MaxTlsRecordPayloadBytes = 18 * 1024

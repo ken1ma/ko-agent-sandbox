@@ -607,18 +607,6 @@ SECURITY.md, "The supply chain", has npm's seven-day window and why uv gets none
   - The change revises `plan-login-brokering.md`'s "`api.anthropic.com` keeps its writes at the
     root" and SECURITY.md's statements that model hosts grant every method at their root.
 
-## Deferred — GREASE ECH on inspected hosts
-
-- [ ] Allow an ECH extension on an inspected host, only if a client that sends GREASE ECH —
-  a browser, a BoringSSL-based program — enters the image.
-  - The proxy is the TLS server there, so ignoring an extension it cannot decrypt is what every
-    non-ECH server does. A GREASE client continues, a real-ECH client aborts on its own when the
-    rejection is not confirmed, and the origin never sees the client's hello.
-  - On a `tunnel` host the refusal stays: GREASE and real ECH are indistinguishable by design
-    (RFC 9849, 6.2), and real ECH under a passing outer SNI is domain fronting through the allowed
-    host (`TLSHelper`, the extension constant).
-  - The change adds a second ECH step to SECURITY.md's handshake list and its tests.
-
 ## Deferred — inspected-connection keep-alive
 
 - [ ] Client-side keep-alive on inspected connections, only if the per-request TLS handshake ever

@@ -769,7 +769,6 @@ object KoAgentBpf:
          |printf %s "$$proved" > "$$marks/$ProofMarker"
          |${stepLine("placement")}
          |${assigningCommand("placement", placement)}
-         |mkdir -p "$$(dirname "$$placement")"
          |rm -f "$$placement"
          |${printingCommand(PlacementWatcher)} > "$$sess/watch-placement"
          |(nohup sh "$$sess/watch-placement" "$$placement" $session >/dev/null 2>&1 &)
@@ -813,9 +812,14 @@ object KoAgentBpf:
        |mv "$$out.tmp" "$$out"
        |""".stripMargin
 
-  /** Where PlacementWatcher reports for a session, under the state root the podman machine shares. */
-  def placementFile(stateRoot: Path, session: String): Path =
-    stateRoot.resolve("bpf").resolve("placement").resolve(session)
+  /**
+   * Where PlacementWatcher reports: in the run's directory, which the podman machine shares.
+   * - A launch that ends before it reads the report leaves the report to whatever removes the directory: the run's
+   *   cleanup, the workspace's next launch or a reset.
+   * - Neither the launch script nor the watcher makes the directory, so a watcher that outlasts the directory
+   *   writes nothing.
+   */
+  def placementFile(runFiles: Path): Path = runFiles.resolve("placement")
 
   /**
    * PlacementWatcher's report once it is there, removed as it is read; None after `seconds`, which

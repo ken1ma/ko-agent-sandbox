@@ -1933,6 +1933,93 @@ class AgentEgressProxyTest extends munit.FunSuite:
     clientContext.init(null, X509HelperTest.trusting(ca).getTrustManagers, null)
     (inspection, clientContext)
 
+  /**
+   * The ClientHello that a JDK client sends for `host`, with an ECH extension of GREASE's form appended (RFC 9849,
+   * 6.2.1). No client could finish a handshake from these bytes, whose transcript is not the JDK client's own, so a
+   * test reads only the server's first answer.
+   */
+  private def jdkClientHelloWithEch(host: String): Array[Byte] =
+    // A context of its own: a session that another test left in the default context would add pre_shared_key,
+    // which must stay the last extension.
+    val context = javax.net.ssl.SSLContext.getInstance("TLS")
+    context.init(null, null, null)
+    val engine = context.createSSLEngine(host, 443)
+    engine.setUseClientMode(true)
+    val wrapped = java.nio.ByteBuffer.allocate(engine.getSession.getPacketBufferSize)
+    engine.wrap(java.nio.ByteBuffer.allocate(0), wrapped)
+    val record = java.util.Arrays.copyOf(wrapped.array, wrapped.position)
+    def u16At(offset: Int): Int = ((record(offset) & 0xff) << 8) | (record(offset + 1) & 0xff)
+    // The record header (5 bytes), the handshake header (4), legacy_version (2) and random (32).
+    val sessionId = 5 + 4 + 2 + 32
+    val cipherSuites = sessionId + 1 + (record(sessionId) & 0xff)
+    val compressionMethods = cipherSuites + 2 + u16At(cipherSuites)
+    val extensions = compressionMethods + 1 + (record(compressionMethods) & 0xff)
+    assertEquals(extensions + 2 + u16At(extensions), record.length, "one record holds the whole ClientHello")
+    val echData =
+      Array[Byte](0) ++ u16(1) ++ u16(1) ++ Array[Byte](0x2a) ++  // outer, HKDF-SHA256, AES-128-GCM, config_id
+        u16(32) ++ Array.fill[Byte](32)(0x11) ++                  // enc
+        u16(208) ++ Array.fill[Byte](208)(0x22)                   // payload
+    val ech = u16(TlsClientHello.EncryptedClientHelloExtension) ++ u16(echData.length) ++ echData
+    record.slice(0, 3) ++ u16(u16At(3) + ech.length) ++
+      Array[Byte](1) ++ u24(record.length - 9 + ech.length) ++
+      record.slice(9, extensions) ++ u16(u16At(extensions) + ech.length) ++
+      record.drop(extensions + 2) ++ ech
+
+  test("a ClientHello with the ECH extension is answered on an inspected connection and closed on an opaque tunnel"):
+    val (inspection, _) = testTls()
+    val resolved = resolveRuleset(
+      Some("deny-unless-allowed"), None,
+      Some("allow https://docs.example/ read\nallow https://proxy.corp.example/ tunnel\n"),
+    )
+    assert(resolved.inspected("docs.example") && resolved.tunnelHosts("proxy.corp.example"), resolved.hosts.toString)
+    val established = "HTTP/1.1 200 Connection Established\r\n\r\n"
+
+    /** What the proxy sent after its 200: the first record's header and first byte, or nothing before a close. Then
+      * what the origin received, and the audit lines. */
+    def answered(host: String, run: Run): (Vector[Byte], Vector[Byte], Vector[String]) =
+      val (proxySide, clientSide) = socketPair()
+      val (transport, originSide) = socketPair()
+      val log = java.io.ByteArrayOutputStream()
+      val savedErr = System.err
+      System.setErr(java.io.PrintStream(log, true))
+      try
+        val origin = OriginSocket(transport, transport, InetAddress.getLoopbackAddress)
+        val proxy = Thread.startVirtualThread: () =>
+          try runEstablishedTunnel(proxySide, origin, host, run)
+          finally proxySide.close()
+        clientSide.setSoTimeout(10_000)
+        val status = clientSide.getInputStream.readNBytes(established.length)
+        assertEquals(String(status, StandardCharsets.US_ASCII), established)
+        clientSide.getOutputStream.write(jdkClientHelloWithEch(host))
+        clientSide.getOutputStream.flush()
+        val answer = clientSide.getInputStream.readNBytes(6).toVector
+        clientSide.close()
+        assert(proxy.join(java.time.Duration.ofSeconds(10)), "the proxy's side ended")
+        transport.close()
+        val reachedOrigin = originSide.getInputStream.readAllBytes().toVector
+        (answer, reachedOrigin, String(log.toByteArray, StandardCharsets.UTF_8).linesIterator.toVector)
+      finally
+        System.setErr(savedErr)
+        // Also after a failed assertion or a timeout, where the proxy's side would otherwise wait on its sockets.
+        Vector(proxySide, clientSide, transport, originSide).foreach(_.close())
+
+    // A handshake record (22) that begins with a ServerHello (2): the proxy's TLS server ignored the extension. The
+    // client's hello stays with the proxy.
+    val (inspectedAnswer, inspectedOrigin, inspectedLog) =
+      answered("docs.example", Run(resolved, Some(inspection), Direct))
+    assertEquals((inspectedAnswer.headOption, inspectedAnswer.lastOption), (Some(22.toByte), Some(2.toByte)))
+    assertEquals(inspectedOrigin, Vector.empty[Byte])
+    assert(!inspectedLog.exists(_.contains("encrypted ClientHello")), inspectedLog)
+
+    // A `tunnel` host, and every host of a run without inspection material: closed, with nothing sent to the origin.
+    Vector(
+      "proxy.corp.example" -> Run(resolved, Some(inspection), Direct),
+      "docs.example" -> Run(resolved, None, Direct),
+    ).foreach: (host, run) =>
+      val (answer, reachedOrigin, log) = answered(host, run)
+      assertEquals((answer, reachedOrigin), (Vector.empty[Byte], Vector.empty[Byte]), host)
+      assertEquals(log, Vector(s"deny $host CONNECT encrypted ClientHello"))
+
   test("the origin leg's TLS client verifies the origin's certificate against the inspected host"):
     val (inspection, clientContext) = testTls()
     def handshake(host: String): String =
@@ -2693,7 +2780,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       64 * 1024,
     )
 
-    validateTlsIdentity("api.anthropic.com", hello)
+    Vector(true, false).foreach(opaqueTunnel => validateTlsIdentity("api.anthropic.com", hello, opaqueTunnel))
 
   test("TLS identity validation rejects SNI mismatch"):
     val hello = TlsClientHello.read(
@@ -2701,10 +2788,11 @@ class AgentEgressProxyTest extends munit.FunSuite:
       64 * 1024,
     )
 
-    intercept[Refusal]:
-      validateTlsIdentity("api.anthropic.com", hello)
+    Vector(true, false).foreach: opaqueTunnel =>
+      intercept[Refusal]:
+        validateTlsIdentity("api.anthropic.com", hello, opaqueTunnel)
 
-  test("TLS identity validation rejects ECH"):
+  test("TLS identity validation rejects ECH on an opaque tunnel alone"):
     val hello = TlsClientHello.read(
       ByteArrayInputStream(
         clientHello("api.anthropic.com", ech = true),
@@ -2713,17 +2801,20 @@ class AgentEgressProxyTest extends munit.FunSuite:
     )
 
     intercept[Refusal]:
-      validateTlsIdentity("api.anthropic.com", hello)
+      validateTlsIdentity("api.anthropic.com", hello, opaqueTunnel = true)
+    validateTlsIdentity("api.anthropic.com", hello, opaqueTunnel = false)
 
   test("TLS identity validation rejects a ClientHello with no SNI"):
     // The third refusal beside the mismatch and the ECH above. The hello is built directly rather than read off the
     // wire: the identity check is under test, and a hello with no server_name extension is exactly the absence that
     // the case class already models.
-    intercept[Refusal]:
-      validateTlsIdentity(
-        "api.anthropic.com",
-        TlsClientHello(Array.emptyByteArray, None, echPresent = false),
-      )
+    Vector(true, false).foreach: opaqueTunnel =>
+      intercept[Refusal]:
+        validateTlsIdentity(
+          "api.anthropic.com",
+          TlsClientHello(Array.emptyByteArray, None, echPresent = false),
+          opaqueTunnel,
+        )
 
   test("TLS parser rejects a truncated ClientHello"):
     val bytes = clientHello("api.anthropic.com")
@@ -3754,19 +3845,19 @@ class AgentEgressProxyTest extends munit.FunSuite:
       ),
       RefusalRow(
         "validateTlsIdentity ECH", github, RefusalAdvice.clientHello,
-        () => validateTlsIdentity(github, hello(Some(github), ech = true)),
+        () => validateTlsIdentity(github, hello(Some(github), ech = true), opaqueTunnel = true),
       ),
       RefusalRow(
         "validateTlsIdentity invalid SNI", github, RefusalAdvice.clientHello,
-        () => validateTlsIdentity(github, hello(Some(""))),
+        () => validateTlsIdentity(github, hello(Some("")), opaqueTunnel = false),
       ),
       RefusalRow(
         "validateTlsIdentity no SNI", github, RefusalAdvice.clientHello,
-        () => validateTlsIdentity(github, hello(None)),
+        () => validateTlsIdentity(github, hello(None), opaqueTunnel = false),
       ),
       RefusalRow(
         "validateTlsIdentity mismatch", github, RefusalAdvice.clientHello,
-        () => validateTlsIdentity(github, hello(Some("evil.example"))),
+        () => validateTlsIdentity(github, hello(Some("evil.example")), opaqueTunnel = false),
       ),
     )
 

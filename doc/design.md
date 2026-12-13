@@ -88,7 +88,8 @@ here once:
 - **run** — the launch as the host sees it: the objects created for it.
   - The two networks and the proxy and sandbox containers are removed when the run ends.
   - The `run-<suffix>` directory holds the run's mount sources: the inspection leaf and its key,
-    the CA, the assembled instructions, the JDK trust files and the resolved file rules. A later
+    the CA, the assembled instructions, the JDK trust files and the resolved file rules. Under the
+    BPF backend it also holds the placement report, until the launch reads the report. A later
     launch or a reset sweeps it.
   - The run's audit log is written per run and kept until pruned (`egress-proxy.md`, "Audit what
     has been allowed or denied").

@@ -3390,7 +3390,7 @@ object AgentSandboxLauncher:
     def backendSteps(facts: KoAgentBpf.Facts): KoAgentBpf.Launched =
       def stateMountPath(path: Path): String = mountPathOf(os, path, MountedPath.StateEntry).fold(fail(_), identity)
       val fixture = stateMountPath(KoAgentBpf.fixtureRoot(stateRoot(os), workspaceId))
-      val placement = stateMountPath(KoAgentBpf.placementFile(stateRoot(os), sandboxContainer))
+      val placement = stateMountPath(KoAgentBpf.placementFile(runFiles))
       val script = KoAgentBpf.launchScript(
         sandboxContainer, workspaceSettings, facts, mountPath, fixture, placement, sessionRulesText, persistentVolume,
         gitdirSource, Vector.empty, bundledKoAgentFsSourceId(), KoAgentBpf.bundledSourceId(), os,
@@ -3528,7 +3528,7 @@ object AgentSandboxLauncher:
     launched.zip(initializing).foreach: (done, task) =>
       val initialized = timings.timed("waited for podman init")(task.get())
       val waiting = System.nanoTime()
-      val report = KoAgentBpf.placementFile(stateRoot(os), sandboxContainer)
+      val report = KoAgentBpf.placementFile(runFiles)
       val placed = KoAgentBpf.confirmPlacement(initialized, KoAgentBpf.awaitPlacement(report), done.cgroup)
       timings.since("waited for the placement report", waiting)
       placed match

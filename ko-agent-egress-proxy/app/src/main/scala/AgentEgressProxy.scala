@@ -553,11 +553,13 @@ object AgentEgressProxy:
           MaxClientHelloBytes,
         )
 
-      validateTlsIdentity(connectHost, hello)
-
       // A tunnel host is opaque. Every other allowed host is inspected with its lines' scopes (Ruleset.scopesOf),
       // unless this run has no material at all.
-      run.inspection.filter(_ => !run.resolved.tunnelHosts.contains(connectHost)) match
+      val inspecting = run.inspection.filter(_ => !run.resolved.tunnelHosts.contains(connectHost))
+
+      validateTlsIdentity(connectHost, hello, opaqueTunnel = inspecting.isEmpty)
+
+      inspecting match
         case Some(inspection) =>
           runInspectedConnection(
             client, origin, connectHost, hello, inspection,

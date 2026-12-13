@@ -5,7 +5,7 @@ package agentsandbox.launcher
 
 import java.io.{IOException, UncheckedIOException}
 import java.nio.charset.StandardCharsets
-import java.nio.file.{Files, LinkOption, Path, StandardCopyOption}
+import java.nio.file.{DirectoryNotEmptyException, Files, LinkOption, NoSuchFileException, Path, StandardCopyOption}
 import java.nio.file.attribute.{PosixFilePermission, PosixFilePermissions}
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
@@ -279,21 +279,53 @@ object FileHelper:
     try directoryEntries(path)
     catch case _: IOException => Vector.empty
 
-  /** Reports every failure as an IOException. `Files.walk` reports a directory it cannot open as an
-    * UncheckedIOException during iteration, which a caller's IOException handling, such as a counted
-    * reset step, would otherwise miss. */
-  def deleteRecursively(path: Path): Unit =
-    if Files.exists(path) then
-      try
-        Using.resource(Files.walk(path)): entries =>
-          entries.sorted(java.util.Comparator.reverseOrder()).iterator().asScala.foreach(deleteEntry)
-      catch case ex: UncheckedIOException => throw ex.getCause
+  /**
+   * How often deleteRecursively lists a tree that another process changes meanwhile: once, and once more for each
+   * of the two changes that one report written aside and renamed makes (KoAgentBpf.PlacementWatcher).
+   */
+  private val RemovalWalks = 3
+
+  /**
+   * Removes the tree at `path`, which a process of an ended run may still change: a placement watcher that outlasts
+   * its launch reports into the run's directory (KoAgentBpf.placementFile).
+   * - An entry that is gone when its turn comes counts as removed.
+   * - A tree is listed again when a directory gained an entry after its listing or vanished during it,
+   *   RemovalWalks times in all. After the last listing the failure is reported.
+   * - Every failure is reported as an IOException. `Files.walk` reports a directory it cannot open as an
+   *   UncheckedIOException during iteration, which a caller's IOException handling, such as a counted reset step,
+   *   would otherwise miss.
+   */
+  def deleteRecursively(path: Path): Unit = deleteRecursively(path, _ => ())
+
+  /** deleteRecursively, with `beforeEach` called on each entry before its removal, where a test changes the tree. */
+  private[launcher] def deleteRecursively(path: Path, beforeEach: Path => Unit): Unit =
+    @scala.annotation.tailrec
+    def removed(walksLeft: Int): Unit =
+      val changed: Option[IOException] =
+        try
+          Using.resource(Files.walk(path)): entries =>
+            entries.sorted(java.util.Comparator.reverseOrder()).iterator().asScala.foreach: entry =>
+              beforeEach(entry)
+              deleteEntry(entry)
+          None
+        catch
+          case ex: (NoSuchFileException | DirectoryNotEmptyException) => Some(ex)
+          case ex: UncheckedIOException =>
+            ex.getCause match
+              case gone: NoSuchFileException => Some(gone)
+              case cause                     => throw cause
+      changed match
+        // Only a root known to be absent counts as removed: `Files.exists` also answers false where it cannot tell.
+        case Some(ex) if !Files.notExists(path, LinkOption.NOFOLLOW_LINKS) =>
+          if walksLeft > 1 then removed(walksLeft - 1) else throw ex
+        case _ => ()
+    if Files.exists(path) then removed(RemovalWalks)
 
   /** Windows refuses to delete an entry with the read-only attribute, where POSIX checks only the
     * directory. A run's private copy of the prepared `cacerts` is such an entry: the store has no
     * write bit, and `podman cp` keeps that (JdkTrust). */
   private def deleteEntry(path: Path): Unit =
-    try Files.delete(path)
+    try Files.deleteIfExists(path)
     catch
       case ex: java.nio.file.AccessDeniedException =>
         val dos = Files.getFileAttributeView(
@@ -301,4 +333,4 @@ object FileHelper:
         )
         if dos == null || !dos.readAttributes().isReadOnly then throw ex
         dos.setReadOnly(false)
-        Files.delete(path)
+        Files.deleteIfExists(path)

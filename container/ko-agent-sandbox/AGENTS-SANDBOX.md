@@ -181,9 +181,10 @@ The appended section gives the egress profile and how to consult its rules.
 On a TLS-inspected host a write — `git push`, a `POST` or `PUT` no line grants at its path — is
 refused, and the `403` body says what to do next. If you cannot connect to a server, run
 `ko-sandbox-egress-check <host>` and report its lines to the user; do not look for another route.
-For TLS errors on allowed hosts, check the trust store (below). Connections without SNI or with
-Encrypted ClientHello, including browser GREASE, are closed. Inspected hosts require HTTP/1.1;
-HTTP/2-only clients fail. Plain `curl` and `git` have none of these incompatibilities.
+For TLS errors on allowed hosts, check the trust store (below). Connections without SNI are closed,
+and so are connections with Encrypted ClientHello, browser GREASE included, to a `tunnel` host.
+Inspected hosts require HTTP/1.1; HTTP/2-only clients fail. Plain `curl` and `git` have none of
+these incompatibilities.
 
 External DNS lookups fail by design; proxied requests use the proxy's DNS. A failed local lookup
 does not explain a failed proxied fetch.
