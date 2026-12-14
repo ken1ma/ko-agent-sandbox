@@ -183,15 +183,16 @@ port:
 These grants depend on how Seatbelt matches network rules, which [seatbelt.md](seatbelt.md),
 "Network", records. `src/probe/RunOnHostRunnerSession.scala` measures each consequence below:
 
-- The command's environment sets `-Djava.net.preferIPv4Stack=true`, because the `localhost` class
-  denies a JVM's dual-stack connect to `127.0.0.1`.
+- The command's environment sets `-Djava.net.preferIPv4Stack=true`, because on macOS 26 the
+  `localhost` class denies a JVM's dual-stack connect to `127.0.0.1`.
 - Without `(local unix-socket (subpath SESSION_TMP))`, sbt's server gets `EPERM` from `bind()` on
   its boot socket, and its client waits for the server forever ("The channel and the command" has
   the client's wait).
 - The mill daemon's `(local ip "localhost:*")` grants listeners on every port at every address of
   this host, because no rule confines a port-0 bind to one port or to loopback.
-- Only the JVM launcher connects under the mill client's one-port rule. The native image's connect
-  is dual-stack, and stays denied with the property on its command line (M2).
+- On macOS 26.4.1, only the JVM launcher connects under the mill client's one-port rule. The
+  native image's connect is dual-stack, and stays denied with the property on its command line
+  (M2).
   - That is why the supervisor runs the JVM launcher ("`mill`").
 - The sbt client's `(remote unix-socket (subpath <runner tmp>))` must reach the boot socket and
   the server socket exactly (S6).
@@ -406,13 +407,16 @@ The executable is the build directory's own bootstrap script ([run-on-host.md](r
 - A version whose JVM launcher the user never provisioned is a refusal naming the command to run.
 
 The launcher is the JVM one, not the native image that the bootstrap runs for a version with no
-suffix, because the image takes no `_JAVA_OPTIONS`:
+suffix, because the image takes no `_JAVA_OPTIONS`, which carry the command's proxy, trust store
+and `preferIPv4Stack` properties:
 
 - the environment's `preferIPv4Stack` never reaches the image;
-- the image's connect to the daemon is the dual-stack one that the "localhost" class denies
-  ("Network");
-- the property on the image's command line changes nothing (measured,
-  `src/probe/RunOnHostRunnerSession.scala` M2).
+- before Mill 1.2, the image's connect to the daemon is the dual-stack one that the "localhost"
+  class denies on macOS 26 ("Network");
+- with Mill 1.1.9, the property on the image's command line changes nothing (measured,
+  `src/probe/RunOnHostRunnerSession.scala` M2). From Mill 1.1.2 on, Mill builds the image with
+  `-H:-ParseRuntimeOptions` ([mill#6774](https://github.com/com-lihaoyi/mill/pull/6774)), so the
+  image hands a `-D` argument to Mill instead of setting the property.
 
 A Mill version `<v>-native` asks for that image by name, and is refused with the reason.
 
@@ -906,7 +910,7 @@ The `java -D` properties:
 | `sbt.ipcsocket.tmpdir` | `$TMPDIR`, for the client's native library extraction |
 | `https.proxyHost`, `http.proxyHost` | `127.0.0.1` |
 | `https.proxyPort`, `http.proxyPort` | `<port>` |
-| `java.net.preferIPv4Stack` | `true`: the loopback rule does not cover a v4-mapped IPv6 connect |
+| `java.net.preferIPv4Stack` | `true`: on macOS 26 the loopback rule denies a v4-mapped connect |
 | `javax.net.ssl.trustStore`, `javax.net.ssl.trustStoreType` | the proxy's CA certificate as a store, `PKCS12` |
 | `javax.net.ssl.trustStorePassword` | `changeit`, no secret: without it a JVM loads no certificate from a PKCS12 store |
 | `sbt.global.base` | `<run-on-host cache>/sbt-global` |
@@ -1263,7 +1267,8 @@ under a private action.
 - The proxy binds an ephemeral port on `127.0.0.1`. The codebase's wildcard `:3128` default is safe
   only in the container's own network namespace.
   - `preferIPv4Stack` is on the proxy's command line, as the command's environment sets it, since
-    the dual-stack bind is the v4-mapped one that the `localhost` class denies ("Network").
+    the dual-stack bind is the v4-mapped one that the `localhost` class denies on macOS 26
+    ("Network").
   - The proxy's starter reads the port from the same ready line that the container launcher waits
     for.
 

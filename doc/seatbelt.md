@@ -49,8 +49,23 @@ Measured, and none chosen from documentation (`src/probe/loopback-rule.sh`,
 
 - A network rule's host is `*` or `localhost`. The compiler refuses an ip-literal host ("host must
   be * or localhost"), so a rule for one port of this host is `(remote ip "localhost:<port>")`.
-- The `localhost` class covers native `127.0.0.1` and `::1`, but not a JVM's dual-stack connect.
-  That connect reaches `127.0.0.1` as the v4-mapped `::ffff:127.0.0.1` and dies with `EPERM`.
+- The `localhost` class covers native `127.0.0.1` and `::1`. Whether it covers a JVM's dual-stack
+  connect, which reaches `127.0.0.1` as the v4-mapped `::ffff:127.0.0.1`, differs by host:
+  - On macOS 26 that connect died with `EPERM` (`jvm-proxy-rule.sh`, 2026-08-31). A python3
+    connect under `(remote ip "localhost:*")` died the same way on macOS 26.6.2
+    ([openai/codex#42925](https://github.com/openai/codex/issues/42925)).
+  - On macOS 26.4.1, Mill 1.1.9's native launcher failed under its daemon's one-port rule (M2,
+    2026-09-10). M2 observes the command's failure, not the socket's family.
+  - On macOS 27.2.1 the proxy rule admits it from python3 (`loopback-rule.sh`) and from Temurin
+    25.0.5.1 (`jvm-proxy-rule.sh`'s `INFO` row), 2026-12-14. python3's connect is admitted with
+    the host's AWS VPN Client connected and disconnected alike. With no rule, or under a rule for
+    another port, the mapped connect is denied with `EPERM`.
+  - Not known: whether macOS 27 or another part of the host's configuration makes the difference.
+    The python3 row reproduces the admission without a JVM.
+  - The sandbox sees the mapped address. In XNU 12377 (macOS 26), `connectit` calls
+    `mac_socket_check_connect` with the caller's `AF_INET6` address before `soconnectlock`. TCP
+    converts the address to `AF_INET` only later (`tcp_usr_connect_common`, `in6_sin6_2_sin`).
+    No macOS 27 XNU source is published (apple-oss-distributions/xnu tags, read 2026-12-14).
 - Seatbelt counts a local socket as network: a UNIX-domain `bind()` or `connect()` needs a
   `unix-socket` rule.
 - `(local ip "localhost:*")` admits a port-0 bind and accept, and no rule confines a port-0 bind to

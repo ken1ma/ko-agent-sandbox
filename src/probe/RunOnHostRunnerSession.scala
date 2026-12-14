@@ -1267,8 +1267,8 @@ object RunOnHostRunnerSession:
             profile(mp / "neighbor.sb", s"""(allow network-outbound (remote ip "localhost:${number.toInt + 1}"))""")
           // M2: a client confined to the daemon's port. The native launcher is a GraalVM image and takes no
           // _JAVA_OPTIONS. So the environment's preferIPv4Stack never reaches the launcher, and the launcher's connect
-          // is dual-stack and v4-mapped, which the "localhost" class denies (seatbelt.md, "Network"). The row tries
-          // three candidates in order, and the first that runs is the client of the rows after:
+          // is dual-stack and v4-mapped, which the "localhost" class denies on macOS 26 (seatbelt.md, "Network").
+          // The row tries three candidates in order, and the first that runs is the client of the rows after:
           // - the native launcher as is;
           // - the native launcher with the property on its command line, for the image's runtime to consume;
           // - the JVM launcher, which takes the environment's options.

@@ -444,7 +444,8 @@ operability, since the caller is not interactive. A quoted section name in this 
 - **The client is the JVM launcher, never the native image — confinement.** The stock bootstrap
   runs the native image for a version with no suffix.
   - The supervisor sets `MILL_VERSION` to `<v>-jvm`, so that the client takes the environment's
-    `preferIPv4Stack` and connects under the one-port rule. The image cannot do either ("`mill`").
+    `preferIPv4Stack` and connects under the one-port rule. The image takes no `_JAVA_OPTIONS`,
+    and before Mill 1.2 its connect to the daemon is denied on macOS 26 ("`mill`").
   - The user provisions that launcher, and a Mill version `<v>-native` is refused with the reason.
   - From Mill 0.12.15 through 1.1.0-RC4, the launcher loads JLine's native library from
     `~/.cache/mill/jline` at every start, and writes it there when it is absent. The host run that

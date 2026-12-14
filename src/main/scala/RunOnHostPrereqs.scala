@@ -93,8 +93,9 @@ object RunOnHostPrereqs:
       s"mill's JVM launcher $launcherVersion is not provisioned under ${shown(downloadDir)}; run " +
         s"`MILL_VERSION=$launcherVersion ./mill version` once on the host"
     case Refusal.PrereqMillNativeLauncher(millVersion) =>
-      s"the build directory's mill version $millVersion names the native launcher, which cannot reach the " +
-        "launch's daemon: it takes no _JAVA_OPTIONS, so its connect is the dual-stack one the profile denies; " +
+      s"the build directory's mill version $millVersion names the native launcher, which the launch does not run: " +
+        "the image takes no _JAVA_OPTIONS, which carry the command's proxy, trust store and " +
+        "java.net.preferIPv4Stack settings; " +
         s"set the mill version to `${millVersion.stripSuffix("-native")}` or " +
         s"`${millVersion.stripSuffix("-native")}-jvm`"
     case Refusal.PrereqMillJvmUnreadable(found) =>
@@ -713,10 +714,8 @@ object RunOnHostPrereqs:
    * as the bootstrap spells it. A version `<v>` with no suffix and a version `<v>-jvm` give the same launcher.
    *
    *   - The bootstrap would run the native image for `<v>`, and that image cannot be the launch's client.
-   *   - The native image takes no `_JAVA_OPTIONS`, so the environment's `preferIPv4Stack` never reaches it. The image's
-   *     connect is the dual-stack one that the "localhost" class denies (run-on-host-internals.md, "Network").
-   *   - `-Djava.net.preferIPv4Stack=true` on the native image's command line changes nothing (measured,
-   *     src/probe/RunOnHostRunnerSession.scala M2).
+   *   - The native image takes no `_JAVA_OPTIONS`, which carry the command's proxy, trust store and `preferIPv4Stack`
+   *     properties (run-on-host-internals.md, "`mill`").
    *   - A version `<v>-native` asks for that one launcher by name, and is refused.
    */
   def millLauncherVersion(version: String): Either[Refusal, String] =

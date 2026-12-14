@@ -273,9 +273,9 @@ object SeatbeltProfile:
         lines += ""
         lines += ";; The command's own proxy, and no other destination."
         // Bazel's loopback spelling (DarwinSandboxedSpawnRunner, bazel#14828). "localhost" is the only host that the
-        // filter compiler accepts besides *. It covers native 127.0.0.1 and ::1, but not a dual-stack JVM's v4-mapped
-        // connect, which is why the command's environment sets preferIPv4Stack (src/probe/jvm-proxy-rule.sh measured
-        // all of this).
+        // filter compiler accepts besides *. It covers native 127.0.0.1 and ::1. On macOS 26 it does not cover a
+        // dual-stack JVM's v4-mapped connect, which is why the command's environment sets preferIPv4Stack (seatbelt.md,
+        // "Network").
         lines += s"""(allow network-outbound (remote ip "localhost:${inputs.proxyPort}"))"""
         // Seatbelt treats a UNIX-domain socket as network. Without this rule, sbt's server gets EPERM from bind() on
         // its boot socket, and the client waits for it forever. The rule is confined to the process's own `tmp/`,

@@ -1497,8 +1497,8 @@ object RunOnHostSandbox:
       "-Djavax.net.ssl.trustStoreType=PKCS12",
       s"-Djavax.net.ssl.trustStorePassword=${RunOnHostInspection.TrustStorePassword}",
       // Without this property, a JVM reaches 127.0.0.1 through a dual-stack AF_INET6 socket as v4-mapped
-      // ::ffff:127.0.0.1, which the profile's "localhost" class does not cover. The connect to the proxy then dies
-      // with EPERM (measured, src/probe/jvm-proxy-rule.sh).
+      // ::ffff:127.0.0.1, which the profile's "localhost" class does not cover on macOS 26. The connect to the proxy
+      // then dies with EPERM (seatbelt.md, "Network").
       "-Djava.net.preferIPv4Stack=true",
     )).mkString(" ")
     val own = Map(

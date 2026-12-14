@@ -201,7 +201,7 @@ object RunOnHostProxy:
       Files.writeString(profileFile, profile, UTF_8)
       // The command's environment sets the same property (RunOnHostSandbox.commandEnvironment). The proxy gets it on
       // the command line, since the proxy's environment is closed. A dual-stack JVM binds ::ffff:127.0.0.1, which the
-      // profile's "localhost" class does not cover (measured by the run-on-host checks' proxy rows).
+      // profile's "localhost" class does not cover on macOS 26 (measured by the run-on-host checks' proxy rows).
       val invocation = selfInvocation("--serve-proxy-on-host")
       val command = RunOnHostSession.registeredSpawn(
         record,
