@@ -2,7 +2,19 @@
 
 `--share-container` lets the launches of one workspace run their commands in one sandbox container,
 behind one proxy. Each launch otherwise creates its own sandbox container, proxy container and two
-networks (`design.md`, "Terminology", run). Nothing in this plan is implemented.
+networks (`design.md`, "Terminology", run).
+
+By the user's decision of 2026-12-14, the plan stops after its measurement, and nothing in it is
+built. In the runs measured, one shared sandbox used 24 MB less than separate sessions with two
+`claude` agents and 78 MB less with four ("Measure first"), which is small. A user who runs
+several sessions sets `--memory` on each launch instead:
+
+- The limits' sum counts each session's proxy at its 256 MiB limit (`ProxyMemoryLimit`).
+- The sum stays at least 1 GiB below the podman machine's memory. On a machine of 2 GiB or more,
+  the default limit leaves that 1 GiB to podman, the FUSE backend's daemon and the kernel
+  (`AgentSandboxLauncher.memoryLimit`).
+- Where the sessions' work does not fit, the user runs fewer sessions or gives the podman machine
+  more memory.
 
 The plan serves a host that is short of memory and a user who runs several sessions at once:
 
@@ -24,16 +36,17 @@ together, and a shared proxy still carries every session's requests.
   - as separate sessions, one launch for each agent;
   - as one session, whose further agents the user starts on the host with
     `podman exec -it <the session's sandbox container> <agent>`.
-- [ ] In each run, record every container's usage in bytes with
+  - The runs below did not record the agents' work, so whether it matched is unknown.
+- [x] In each run, record every container's usage in bytes with
   `podman stats --no-stream --format '{{.Name}} {{.ContainerStats.MemUsage}}'`, the figure that
-  `SandboxStats.StatsFormat` reads. The proxy's memory is unmeasured.
+  `SandboxStats.StatsFormat` reads.
   - Use the raw figures, because `--stats` rounds each usage in its limit's unit
     (`HostCommands.humanPair`).
   - The estimate is the difference between the two runs' sums. Neither figure shows what podman
     itself holds for a session's two containers and two networks.
   - Record the podman machine's `MemAvailable` beside them, as the kernel's own estimate and not
-    as a term of the difference.
-- [ ] Decide from the estimate:
+    as a term of the difference. The runs below did not record it.
+- [x] Decide from the estimate. The plan stops, as its opening records.
   - If it is small beside the sandbox containers' usage, the single memory limit is what the plan
     still gives. Weigh a `--memory` on each launch that keeps the limits' sum below the podman
     machine's memory, which needs no change to the launcher.
@@ -42,6 +55,43 @@ together, and a shared proxy still carries every session's requests.
     lists except the proxy's. Each sandbox then needs a network of its own, so that concurrent
     sessions still cannot reach one another through a network (SECURITY.md, "A session reaching
     another workspace, or persisting outside declared state").
+
+Measured on 2026-12-14, in bytes:
+
+- One agent in each form, on an Apple silicon Mac, each launch with
+  `--run-on-host=sbt,mill --clipboard=paste`. The first launch ran `claude`. The second ran `bash`
+  with `--egress-preset=anthropic`, and the user started `claude` in it with `podman exec`.
+- Two and then four separate `claude` sessions of this repository's workspace, on an M1 Ultra Mac
+  with 128 GB of memory. The first two sessions stayed running while the user launched
+  `feb92dbf` and `749f8950`.
+- One session of the same workspace on the same Mac that ran `bash`, alone and then with two and
+  four `claude` agents that `podman exec` started.
+
+| Run                | Session    |      Proxy |     Sandbox |
+| ------------------ | ---------- | ---------: | ----------: |
+| one, launched      | `246ae40c` | 16,105,472 |  65,110,016 |
+| one, `podman exec` | `d9cf1e79` | 15,626,240 |  58,425,344 |
+| two separate       | `4720225a` | 16,551,936 |  60,375,040 |
+|                    | `663d7d5b` | 15,937,536 |  58,552,320 |
+| four separate      | `4720225a` | 15,941,632 |  59,076,608 |
+|                    | `663d7d5b` | 15,974,400 |  60,211,200 |
+|                    | `feb92dbf` | 15,929,344 |  60,211,200 |
+|                    | `749f8950` | 16,109,568 |  59,146,240 |
+| shared, no agent   | `b1f05585` |  6,275,072 |   9,400,320 |
+| shared, two        | `b1f05585` | 16,252,928 | 111,230,976 |
+| shared, four       | `b1f05585` | 17,293,312 | 207,290,368 |
+
+- A proxy container uses 15.6 to 17.3 MB with one or more agents behind it, and 6.3 MB with none.
+  A separate sandbox container uses 58.4 to 65.1 MB. The shared one uses 9.4 MB without an agent,
+  and 49.5 to 50.9 MB more for each agent on average.
+- The difference between the forms is 24 MB for two agents and 78 MB for four, 16 % and 26 % of
+  the separate sums. The further proxies hold 60 to 68 % of it, the further sandbox containers the
+  rest.
+
+| Agents | Separate sum | Shared sum  | Difference |
+| -----: | -----------: | ----------: | ---------: |
+| two    |  151,416,832 | 127,483,904 | 23,932,928 |
+| four   |  302,600,192 | 224,583,680 | 78,016,512 |
 
 ## What a launch does
 
