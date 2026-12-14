@@ -137,6 +137,23 @@ class OptionsFileTest extends munit.FunSuite:
       fileOptions("--env=X\n--egress-cred=X@a.example").flatMap(merge(_, NoOptions)),
       Left("error: --env=X and --egress-cred=X@a.example:Authorization; pass X to one of them"),
     )
+    // A variable that the file expands where the name goes reaches no refusal.
+    val secret = "ghp_" + "s3cret" * 6
+    val expanded = fileOptions("--egress-preset-cred=${GH_TOKEN}@github", Map("GH_TOKEN" -> secret))
+    assert(expanded.isLeft && expanded.swap.forall(!_.contains("s3cret")), expanded)
+    // A preset credential's name meets the other options' across the file and the command line.
+    assertEquals(
+      fileOptions("--egress-preset-cred=GH_TOKEN@github").flatMap(merge(_, commandLine("--env=GH_TOKEN"))),
+      Left("error: --env=GH_TOKEN and --egress-preset-cred=GH_TOKEN@github; pass GH_TOKEN to one of them"),
+    )
+    assertEquals(
+      fileOptions("--egress-cred=GH_TOKEN@api.github.com")
+        .flatMap(merge(_, commandLine("--egress-preset-cred=GH_TOKEN@github"))),
+      Left(
+        "error: --egress-cred=GH_TOKEN@api.github.com:Authorization and --egress-preset-cred=GH_TOKEN@github; pass " +
+          "GH_TOKEN to one of them",
+      ),
+    )
     // An absent last newline and CRLF line ends are lines like any other.
     assertEquals(file("--memory=8g\r\n--nesting=same-uid").nesting, Some("same-uid"))
 
@@ -232,13 +249,14 @@ class OptionsFileTest extends munit.FunSuite:
         |--proxy-image=proxy:mine
         |--env=A=1
         |--egress-cred=X@a.example
+        |--egress-preset-cred=GH_TOKEN@github
         |--claude-plugin-dir=/mods/band
         |--cache-overlay=coursier""".stripMargin
     val defaults = Vector(
       "--workspace=live,bpf,no-unix-socket", "--egress=deny-unless-allowed", "--clipboard=off", "--audio=off",
       "--nesting=none", "--session-start=pause", "--env-aws-cred=", "--run-on-host=", "--egress-preset=",
       "--persistent-volume=", "--memory=", "--image=", "--proxy-image=", "--env=", "--egress-cred=",
-      "--claude-plugin-dir=", "--cache-overlay=",
+      "--egress-preset-cred=", "--claude-plugin-dir=", "--cache-overlay=",
     )
     // Each option the file can hold has its default value here.
     assertEquals(defaults.map(_.takeWhile(_ != '=')).toSet, FileOptionNames.toSet)
@@ -261,6 +279,7 @@ class OptionsFileTest extends munit.FunSuite:
       (reset.env, reset.credentialBindings, reset.claudePlugins, reset.presets, reset.cacheOverlays),
       (Vector.empty, Vector.empty, Vector.empty, Vector.empty, Vector.empty),
     )
+    assertEquals(reset.presetCredentials, Vector.empty)
     // --env-aws-cred alone keeps reading AWS_PROFILE.
     assertEquals(inForce("--env-aws-cred=team", "--env-aws-cred").awsCredential, Some(AwsCredential.Request(None)))
     // A repeatable option's empty value drops the file's entries; the entries after the empty value

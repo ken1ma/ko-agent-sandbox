@@ -8,7 +8,7 @@
 
 package agentsandbox.launcher
 
-import agentsandbox.egress.{CredentialBinding, CredentialGrammar, RulesetHelper}
+import agentsandbox.egress.{CredentialBinding, CredentialGrammar, PresetCredential, RulesetHelper}
 
 import AgentSandboxLauncher.*
 
@@ -307,6 +307,7 @@ object CommandLine:
     env: Vector[EnvForward] = Vector.empty,
     runOnHost: Option[Vector[String]] = None,
     credentialBindings: Vector[CredentialBinding] = Vector.empty,
+    presetCredentials: Vector[PresetCredential] = Vector.empty,
     /** `--env-aws-cred=`, as one source gives it, is `Request(Some(""))`. */
     awsCredential: Option[AwsCredential.Request] = None,
     clipboard: Option[String] = None,
@@ -423,6 +424,10 @@ object CommandLine:
       "--egress-cred", _.credentialBindings, (p, v) => p.copy(credentialBindings = v), _.name,
       binding => s"--egress-cred=${binding.spelled}",
     ),
+    Repeated[PresetCredential](
+      EgressCredentials.PresetCredentialOption, _.presetCredentials, (p, v) => p.copy(presetCredentials = v), _.name,
+      entry => s"${EgressCredentials.PresetCredentialOption}=${entry.spelled}",
+    ),
     Repeated[String](
       ClaudePlugins.OptionName, _.claudePlugins, (p, v) => p.copy(claudePlugins = v), identity,
       directory => s"${ClaudePlugins.OptionName}=$directory",
@@ -475,19 +480,30 @@ object CommandLine:
   def parseCommandLine(args: List[String]): Either[String, ParsedCommandLine] =
     parseArguments(args).flatMap(merge(NoOptions, _)).map(_._1)
 
+  /**
+   * Refuses a name that two of `--env`, `--egress-cred` and `--egress-preset-cred` pass, or that `--env-aws-cred`
+   * forwards itself. `--env=<name>` would forward the real value that a brokered credential keeps out of the sandbox.
+   */
   private def checkedAcross(parsed: ParsedCommandLine): Either[String, ParsedCommandLine] =
     val bindings = parsed.credentialBindings
+    val entries = parsed.presetCredentials
     val awsNames = parsed.awsCredential.map(_ => AwsCredential.Names).getOrElse(Vector.empty)
-    parsed.env.flatMap(forward => bindings.find(_.name == forward.name)).headOption match
-      case Some(binding) =>
-        val name = binding.name
-        Left(s"error: --env=$name and --egress-cred=${binding.spelled}; pass $name to one of them")
-      case None if bindings.size > CredentialGrammar.MaxBindings =>
-        Left(s"error: ${bindings.size} --egress-cred options; a launch takes at most ${CredentialGrammar.MaxBindings}")
+    val named = parsed.env.map(forward => s"--env=${forward.name}" -> forward.name)
+      ++ bindings.map(binding => s"--egress-cred=${binding.spelled}" -> binding.name)
+      ++ entries.map(entry => s"${EgressCredentials.PresetCredentialOption}=${entry.spelled}" -> entry.name)
+    val twice = named.zipWithIndex.collectFirst(Function.unlift((option, index) =>
+      named.take(index).find(_(1) == option(1)).map(earlier => (earlier, option)),
+    ))
+    val brokered = bindings.size + entries.size
+    twice match
+      case Some(((earlier, name), (later, _))) => Left(s"error: $earlier and $later; pass $name to one of them")
+      case None if brokered > CredentialGrammar.MaxBindings =>
+        Left(
+          s"error: $brokered --egress-cred and ${EgressCredentials.PresetCredentialOption} options; a launch takes " +
+            s"at most ${CredentialGrammar.MaxBindings}",
+        )
       case None =>
-        (parsed.env.map(forward => s"--env=${forward.name}" -> forward.name)
-          ++ bindings.map(binding => s"--egress-cred=${binding.spelled}" -> binding.name))
-          .find((_, name) => awsNames.contains(name)) match
+        named.find((_, name) => awsNames.contains(name)) match
           case Some((option, name)) =>
             Left(
               s"error: $option and ${AwsCredential.OptionName}; ${AwsCredential.OptionName} forwards $name itself, " +
@@ -508,7 +524,8 @@ object CommandLine:
     "--clipboard" -> "<mode>", AudioOption -> "off|<devices>", "--nesting" -> "none|user-namespace|same-uid",
     "--session-start" -> "pause|immediate", "--memory" -> "<size>", PersistentVolumeOption -> "<name>",
     "--image" -> "<reference>", ProxyImageOption -> "<reference>", "--env" -> "<name>[=<value>]",
-    "--egress-cred" -> "<name>@<host>", "--run-on-host" -> "<programs>", ClaudePlugins.OptionName -> "<dir>",
+    "--egress-cred" -> "<name>@<host>", EgressCredentials.PresetCredentialOption -> "<name>@<preset>",
+    "--run-on-host" -> "<programs>", ClaudePlugins.OptionName -> "<dir>",
     CacheOverlay.OptionName -> "<kind>[=<directory>]",
   )
 
@@ -601,6 +618,18 @@ object CommandLine:
                 if parsed.credentialBindings.exists(_.name == binding.name) then
                   Left(s"error: --egress-cred=${binding.spelled}; ${CredentialGrammar.boundTwice(binding.name)}")
                 else update(parsed.copy(credentialBindings = parsed.credentialBindings :+ binding))
+          },
+        () =>
+          valueOf(EgressCredentials.PresetCredentialOption).map {
+            case "" => drop(EgressCredentials.PresetCredentialOption)(_.copy(presetCredentials = Vector.empty))
+            case value =>
+              EgressCredentials.parsePresetOption(value).flatMap: entry =>
+                if parsed.presetCredentials.exists(_.name == entry.name) then
+                  Left(
+                    s"error: ${EgressCredentials.PresetCredentialOption}=${entry.spelled}; ${entry.name} is " +
+                      "selected twice",
+                  )
+                else update(parsed.copy(presetCredentials = parsed.presetCredentials :+ entry))
           },
         // The parser keeps the paths as spelled. ClaudePlugins.resolve reads the paths against the host at launch.
         () =>

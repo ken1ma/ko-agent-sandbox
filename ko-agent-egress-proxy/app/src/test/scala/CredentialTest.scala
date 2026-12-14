@@ -21,6 +21,14 @@ class CredentialTest extends munit.FunSuite:
 
   private val github = bound("GH_TOKEN@api.github.com", GhPlaceholder, GhValue)
 
+  private val NotARecord =
+    "a binding line is not <binding> <placeholder> <value> or preset <name>@<preset> <placeholder> <value>"
+
+  /** The image's GH_TOKEN@github entry, one credential per target, as a proxy reads it. */
+  private def ghPreset(placeholder: String, value: String): Vector[BrokeredCredential] =
+    val entry = CredentialCatalog.entry("GH_TOKEN@github").getOrElse(fail("the catalog lacks GH_TOKEN@github"))
+    entry.targets.map(BrokeredCredential(_, placeholder, value, Some(entry)))
+
   private def head(target: String, headers: (String, String)*): HttpRequestHead =
     HttpRequestHead("GET", target, ("Host" -> "api.github.com") +: headers.toVector)
 
@@ -155,8 +163,8 @@ class CredentialTest extends munit.FunSuite:
       "-1\n" -> "the bindings' count line is '-1', not a count up to 256",
       "+1\n" -> "the bindings' count line is '+1', not a count up to 256",
       "1\n" -> "the bindings ended before their count",
-      "1\nX@h.example PH\n" -> "a binding line is not <binding> <placeholder> <value>",
-      "1\nX@h.example PH sec ret\n" -> "a binding line is not <binding> <placeholder> <value>",
+      "1\nX@h.example PH\n" -> NotARecord,
+      "1\nX@h.example PH sec ret\n" -> NotARecord,
       "1\nX@h.example PH sec\u0001ret\n" -> "X contains a character outside visible ASCII, at offset 3",
       "1\nX@h.example PH secÿret\n" -> "X contains a character outside visible ASCII, at offset 3",
       "1\nX@h.example:Host PH secret\n" ->
@@ -204,6 +212,78 @@ class CredentialTest extends munit.FunSuite:
       refusal(AgentEgressProxy.readCredentials(tunnel, inspecting, input, _ => Some("stdin"))),
       "X@h.example:Authorization: this proxy does not inspect h.example, so nothing would be substituted there",
     )
+
+  test("a preset credential travels as one line naming its entry, and reads back as one credential per target"):
+    val credentials = bound("X@h.example", "PH", "v") +: ghPreset("GHPH", "ghvalue")
+    val text = CredentialGrammar.bindingInput(credentials)
+    assertEquals(text, "2\nX@h.example:Authorization PH v\npreset GH_TOKEN@github GHPH ghvalue\n")
+    val read = CredentialGrammar.readBindings(ByteArrayInputStream(text.getBytes(StandardCharsets.US_ASCII)))
+    assertEquals(read, Right(credentials))
+    assertEquals(
+      read.map(_.map(_.binding.spelled)),
+      Right(
+        Vector(
+          "X@h.example:Authorization", "GH_TOKEN@api.github.com:Authorization", "GH_TOKEN@github.com:Authorization",
+        ),
+      ),
+    )
+
+  test("a preset credential's line outside the catalog or beside a record of its name refuses the read"):
+    def read(text: String) =
+      CredentialGrammar.readBindings(ByteArrayInputStream(text.getBytes(StandardCharsets.ISO_8859_1)))
+    val cases = Vector(
+      "1\npreset GH_TOKEN@openai PH secret\n" -> "this proxy's catalog has no preset credential GH_TOKEN@openai",
+      "1\npreset GH_TOKEN@github PH\n" -> NotARecord,
+      "1\npreset GH_TOKEN@github PH sec\u0001ret\n" ->
+        "GH_TOKEN contains a character outside visible ASCII, at offset 3",
+      "2\nGH_TOKEN@h.example A secret\npreset GH_TOKEN@github B secret\n" ->
+        "GH_TOKEN is bound twice; bind each variable to one host",
+      "2\nX@h.example A secret\npreset GH_TOKEN@github A secret\n" -> "two bindings share a placeholder",
+    )
+    cases.foreach: (text, reason) =>
+      assertEquals(read(text), Left(reason), text.take(40))
+
+  test("a proxy keeps a preset credential's targets that it inspects, and refuses one whose hosts it inspects none of"):
+    val input = CredentialGrammar.bindingInput(ghPreset("GHPH", "ghvalue"))
+    def readUnder(rules: String) =
+      AgentEgressProxy.readCredentials(
+        resolveRuleset(Some("deny-unless-allowed"), None, Some(rules)), true,
+        ByteArrayInputStream(input.getBytes(StandardCharsets.US_ASCII)), _ => Some("stdin"),
+      )
+    assertEquals(readUnder("").map(_.binding.host), Vector("api.github.com", "github.com"))
+    assertEquals(
+      readUnder("deny defaults\nallow https://api.github.com/ read\n").map(_.binding.host),
+      Vector("api.github.com"),
+    )
+    assertEquals(
+      intercept[IllegalArgumentException](readUnder("deny defaults\nallow https://h.example/ read\n")).getMessage,
+      "GH_TOKEN@github: this proxy inspects none of api.github.com, github.com, so nothing would be substituted",
+    )
+
+  test("a preset credential's placeholder gets its value at each target, in that target's place"):
+    val credentials = ghPreset("GHPH", "ghvalue")
+    val api = head("/user", "Authorization" -> "Bearer GHPH").withCredentials("api.github.com", credentials)
+    assertEquals(api.head.headers.last, "Authorization" -> "Bearer ghvalue")
+    assertEquals(api.injected, Vector("GH_TOKEN"))
+    val git = head("/o/r.git/info/refs", "Authorization" -> basic("x-access-token:GHPH"))
+      .withCredentials("github.com", credentials)
+    assertEquals(git.head.headers.last, "Authorization" -> basic("x-access-token:ghvalue"))
+    val elsewhere = head("/", "Authorization" -> "Bearer GHPH").withCredentials("gitlab.com", credentials)
+    assertEquals(elsewhere.head.headers.last, "Authorization" -> "Bearer GHPH")
+
+  test("every catalog entry's placeholder gets its own value at each of its targets, beside every other entry"):
+    val selected = CredentialCatalog.Entries.zipWithIndex.flatMap: (entry, index) =>
+      entry.targets.map(BrokeredCredential(_, s"PH$index", s"value$index", Some(entry)))
+    for (entry, index) <- CredentialCatalog.Entries.zipWithIndex; target <- entry.targets do
+      val (header, sent, forwarded) = target.place match
+        case CredentialPlace.Header("Authorization") => ("Authorization", s"Bearer PH$index", s"Bearer value$index")
+        case CredentialPlace.Header(name)            => (name, s"PH$index", s"value$index")
+        case CredentialPlace.Parameter(name)         => fail(s"${entry.spelled} names the parameter $name")
+      val request = HttpRequestHead("POST", "/v1/x", Vector("Host" -> target.host, header -> sent))
+      val substituted = request.withCredentials(target.host, selected)
+      val shown = s"${entry.spelled} at ${target.host}${target.place.spelled}"
+      assertEquals(substituted.head.values(header), Vector(forwarded), shown)
+      assertEquals(substituted.injected, Vector(entry.name), shown)
 
   // --------------------------------------------------------------------------
   // The rewrite

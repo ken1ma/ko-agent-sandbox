@@ -1364,11 +1364,12 @@ object AgentSandboxLauncher:
    * The options that an action reads, from the command line and the options file alike. The action ignores the file's
    * other options, and refuses other options on its command line.
    * - `--reset` leaves the shared volume in place, as a launch mounts it.
-   * - `--egress-check` sends no credential, so it reads no `--egress-cred`.
+   * - `--egress-check` sends no credential, so it reads neither `--egress-cred` nor `--egress-preset-cred`.
    */
   val ResetReads: Set[String] = Set(PersistentVolumeOption)
-  val EgressEffectiveReads: Set[String] = Set("--egress", PresetOption, "--egress-cred", ProxyImageOption)
-  val EgressCheckReads: Set[String] = EgressEffectiveReads - "--egress-cred"
+  val EgressEffectiveReads: Set[String] =
+    Set("--egress", PresetOption, "--egress-cred", EgressCredentials.PresetCredentialOption, ProxyImageOption)
+  val EgressCheckReads: Set[String] = EgressEffectiveReads - "--egress-cred" - EgressCredentials.PresetCredentialOption
 
   /**
    * Whether KoAgentBpf.NoBpfOption is among an action's operands, which take nothing else. Native Linux refuses the
@@ -1477,6 +1478,7 @@ object AgentSandboxLauncher:
         requirePodman(currentOs)
         egressEffective(
           currentOs, parsed.egressProfile, parsed.presets, parsed.proxyImage, rest, parsed.credentialBindings,
+          parsed.presetCredentials,
         )
 
       case Some(("--egress-check", operands)) =>
@@ -1520,7 +1522,7 @@ object AgentSandboxLauncher:
   /** Each brokered name, set to its placeholder in the sandbox as an explicit value, since the host's value is the
     * secret. */
   def placeholderArgs(credentials: Seq[BrokeredCredential]): Vector[String] =
-    credentials.toVector.map(credential => s"--env=${credential.binding.name}=${credential.placeholder}")
+    credentials.toVector.map(credential => s"--env=${credential.binding.name}=${credential.placeholder}").distinct
 
   def proxyLogArgs(hostLogFile: Path, selinuxEnforcing: Boolean): Vector[String] =
     val containerLogFile = "/var/log/ko-agent-egress-proxy/proxy.log"
@@ -2063,7 +2065,8 @@ object AgentSandboxLauncher:
       Some("--egress"),
       Some(PresetOption),
       Option.when(parsed.env.nonEmpty)("--env"),
-      Option.when(settings.credentials.nonEmpty)("--egress-cred"),
+      Option.when(settings.credentials.exists(_.entry.isEmpty))("--egress-cred"),
+      Option.when(settings.credentials.exists(_.entry.isDefined))(EgressCredentials.PresetCredentialOption),
       Option.when(settings.awsCredential.nonEmpty)(AwsCredential.OptionName),
       Option.when(settings.clipboard != "off")("--clipboard"),
       Option.when(settings.mic.nonEmpty)(AudioOption),
@@ -2082,8 +2085,9 @@ object AgentSandboxLauncher:
     * says nothing more: git writes what the workspace mode lets it write, and the workspace may hold no repository. */
   final val GitVariable = "KO_AGENT_SANDBOX_GIT"
 
-  /** The `--egress-cred` bindings, one per line as the option spells them, without their values. The launcher sets
-    * the variable only when the launch has a binding. */
+  /** The brokered credentials' targets, one per line as `--egress-cred` spells a binding, without their values: a
+    * preset credential gives a line per target of its entry. The launcher sets the variable only when the launch has
+    * a brokered credential. */
   final val EgressCredVariable = "KO_AGENT_SANDBOX_EGRESS_CRED"
 
   /** The host's platform: `linux`, `macos` or `windows`. */
@@ -2124,9 +2128,11 @@ object AgentSandboxLauncher:
     // the values are in this process's memory, and no process that it starts inherits them
     // (EgressCredentials.withhold).
     val credentials =
-      EgressCredentials.resolve(parsed.credentialBindings, name => Option(System.getenv(name))).fold(fail(_), identity)
+      EgressCredentials.resolve(
+        parsed.credentialBindings, name => Option(System.getenv(name)), entries = parsed.presetCredentials,
+      ).fold(fail(_), identity)
     EgressCredentials.withholdingRefusal(credentials.map(_.binding), os).foreach(fail(_))
-    EgressCredentials.withhold(credentials.map(_.binding.name), os)
+    EgressCredentials.withhold(credentials.map(_.binding.name).distinct, os)
 
     val (image, imageOverridden) = sandboxImageChoice(parsed.image)
     val (proxyImage, proxyImageOverridden) = proxyImageChoice(parsed.proxyImage)
@@ -2621,6 +2627,11 @@ object AgentSandboxLauncher:
       programRules.map((program, hosts) => program.name -> RunOnHostSandbox.credentialHosts(program, hosts)).toMap,
       egressProfile,
     ).fold(fail(_), identity)
+    checkCredentialCatalog(rulesetText, parsed.presetCredentials, settings.proxyImageOverridden).fold(fail(_), identity)
+    EgressCredentials.checkPresetHosts(
+      parsed.presetCredentials, inspectedHosts.toSet, tunnelHostsOf(rulesetText).toSet, egressProfile,
+      presets.toVector.flatMap(_.split(",")).toSet,
+    ).fold(fail(_), identity)
     val sessionCredentials = EgressCredentials.bindingsFor(credentials, inspectedHosts.toSet)
     LaunchRules(
       ruleFiles, workspaceFileRules, fileRuleLines, fileRulesInForce, fileRulesText, readOnlyFileRules, presets,
@@ -2804,7 +2815,7 @@ object AgentSandboxLauncher:
           sessionDocFile,
           appendedSection(
             mountPath, workspaceMode, rulesetText, runOnHost, os == Os.Mac, gitInstruction,
-            parsed.credentialBindings,
+            settings.credentials.map(_.binding),
             backend = workspaceSettings.backend,
             unixSocket = workspaceSettings.unixSocket,
             windowsShare = os == Os.Windows,
@@ -2999,8 +3010,13 @@ object AgentSandboxLauncher:
       System.err.println(ClaudePlugins.bannerLine(workspace.claudePlugins, sourceOf))
     if credentials.nonEmpty then
       val fromFile = options.fileValues("--egress-cred").toSet
+      val presetsFromFile = options.fileValues(EgressCredentials.PresetCredentialOption).toSet
       val source = options.from("--egress-cred", os)
-      val sourceOf = (credential: BrokeredCredential) => if fromFile(credential.binding.spelled) then source else ""
+      val presetSource = options.from(EgressCredentials.PresetCredentialOption, os)
+      val sourceOf = (credential: BrokeredCredential) =>
+        credential.entry match
+          case Some(entry) => if presetsFromFile(entry.spelled) then presetSource else ""
+          case None        => if fromFile(credential.binding.spelled) then source else ""
       EgressCredentials.bannerLines(credentials, sourceOf).foreach(System.err.println)
       System.err.println(s"note: ${EgressCredentials.SubstitutionNote}")
     // The line is loud as a loosening: the session reads a host directory outside the workspace.
@@ -3097,7 +3113,7 @@ object AgentSandboxLauncher:
 
     // The settings are the mount's, which the container's label also carries, never the parsed ones.
     val sessionFacts =
-      sessionFactArguments(mount.settings, mountedGitdir.nonEmpty, git.noGit.nonEmpty, parsed.credentialBindings, os)
+      sessionFactArguments(mount.settings, mountedGitdir.nonEmpty, git.noGit.nonEmpty, credentials.map(_.binding), os)
 
     // The launch prints the nesting line in every session to which a nesting loosening applies, because the weaker
     // boundary must never be the silent one.
@@ -3519,7 +3535,7 @@ object AgentSandboxLauncher:
           // A brokered name reaches a host command as the sandbox has the name: with its placeholder.
           forwards = parsed.env ++ awsCredential.toVector.flatMap(_.forwards) ++ credentials.map(credential =>
             EnvForward(credential.binding.name, Some(credential.placeholder)),
-          ),
+          ).distinct,
           fileRules = resolvedFileRules.map(_ => runnerFileRules),
           credentials = credentials,
         ))

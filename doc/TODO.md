@@ -1079,16 +1079,58 @@ binary identity, and the installed FUSE backend's mount self-test.
 
   Until then a changed key ends in the "rebuild with --build" refusal, so the exposure is bounded.
 
-## Deferred — the egress proxy as a published image and a standalone gateway
+## Deferred — the egress proxy as a gateway, and as a published image
 
-The goal is a proxy that runs on a gateway between the internet and the agents' subnet, deployed
-apart from the launcher. A registry image fits that deployment better than a binary in the
-launcher jar. `--build` builds every image locally from the jar's bundle.
+A gateway sits between the internet and the agents' subnet, and serves the machines there, with or
+without a sandbox of their own. The model below would work; nothing about it is decided yet.
 
-- [ ] Decide how a gateway holds its CA key. design.md ("No profile that allows hosts no rule
-  names") keeps the key out of the proxy, the process facing the internet.
+- [ ] Decide whether a gateway is this model: an ordinary launch on a host with podman, whose proxy
+  also serves the subnet's machines.
+
+In that model:
+
+- An idle session keeps the proxy running. The gateway's administrator restarts the session after
+  a reboot.
+- Every client shares the credentials that the gateway's launch selects and the logins that it
+  declares. At each refusing host, the refusal accepts those placeholders alone
+  (`plan-login-brokering.md`, "Selection and the refusal"), whichever machine sends them. Any
+  machine on the subnet can therefore use every such credential.
+- The administrator provisions a static credential by launching the gateway with
+  `--egress-preset-cred`. The gateway's volume keeps the placeholder
+  (`plan-preset-credential-proxy.md`, "The volume's store"), and the value stays in the launch's
+  proxy, so a restart or a rotated value keeps the placeholder.
+- The administrator signs in to an agent's account inside the gateway's own sandbox. The volume's
+  `store` keeps the real tokens. A new sign-in replaces the login's placeholders, and a revoke
+  retires them (`plan-login-brokering.md`, "The login's account" and "The store"). Clients then
+  take the credential file of the administrator's next sign-in.
+- Clients take a static credential's placeholder from the gateway's banner, and a signed-in
+  agent's credential file from the agent's directory under the volume's `home`, which holds
+  placeholders alone. The `store` stays on the gateway.
+- Every client gets the gateway workspace's egress rules, and an agent in the gateway's own
+  sandbox shares the proxy with the clients.
+
+The model needs these:
+
+- [ ] Add a launch option that publishes the proxy's port on one address of the gateway, the
+  subnet's side, and on no other interface. Today the launcher publishes no proxy port on the host,
+  and the proxy listens on every address inside its container, which joins the run's internal and
+  egress networks.
+- [ ] Refuse a sign-in request from a client, so that no client can replace a shared login with
+  another account's.
+  - Open: whether the proxy tells the clients' requests apart by a listener of their own, which
+    only the published port reaches.
+- [ ] Name the client's address in each audit line, so that the log tells the clients apart.
+  - Measure, on each host that can run a gateway, whether the proxy sees each client's own address
+    through the published port. Some podman networking modes rewrite the source address, and the
+    peer would then name the forwarder for every client.
+- [ ] Decide how a gateway's clients keep trusting its CA. Each run creates a CA whose key is never
+  written (SECURITY.md, "Who holds the CA key"), so every client must trust a new CA after each
+  restart of the gateway's session. design.md ("No profile that allows hosts no rule names") keeps
+  the key out of the proxy, the process facing the internet.
   - One shape keeps the serving process keyless: a startup step issues the leaf and drops the
     key, as `RunOnHostInspection.create` does.
+The published image, apart from the gateway:
+
 - [ ] Publish the proxy image from CI, built on each shipping architecture ("Before the first
   release — continuous integration").
   - The image's registry name belongs to the published identity's decision (above).

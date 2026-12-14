@@ -1,6 +1,7 @@
-// `--egress-cred` brokers credentials (doc/egress-proxy.md, "Brokered credentials"). This file handles:
+// `--egress-cred` brokers credentials (doc/egress-proxy.md, "Brokered credentials"), and `--egress-preset-cred` brokers
+// the catalog's (doc/plan-preset-credential-proxy.md). This file handles:
 //
-// - the bindings that the command line names;
+// - the bindings and the catalog entries that the command line names;
 // - the values, which the launcher reads from the host environment;
 // - the placeholders that the sandbox and host commands see instead of the values;
 // - which proxy of the launch receives each binding;
@@ -12,13 +13,17 @@ package agentsandbox.launcher
 
 import java.security.SecureRandom
 
-import agentsandbox.egress.{BrokeredCredential, CredentialBinding, CredentialGrammar, RulesetHelper}
+import agentsandbox.egress.{
+  BrokeredCredential, CredentialBinding, CredentialCatalog, CredentialGrammar, PresetCredential, RulesetHelper,
+}
 
 import HostCommands.{chosen, colorStderr}
 
 object EgressCredentials:
 
   val OptionPrefix = "--egress-cred="
+
+  val PresetCredentialOption = "--egress-preset-cred"
 
   /** Token prefixes that programs check for. A value that starts with one of them gets a placeholder in
     * the value's format, so the check still passes (placeholderFor). */
@@ -45,27 +50,55 @@ object EgressCredentials:
         Left(s"error: --egress-cred=$shown; the launcher sets $refusedPrefix* itself")
       case Right(binding) => Right(binding)
 
+  /** One `--egress-preset-cred=` value, or why the launcher refuses the value. A refusal never echoes the value: a
+    * value outside the catalog may hold the secret, written on the command line or expanded by the options file
+    * (OptionsFile), whatever its shape. */
+  def parsePresetOption(spelled: String): Either[String, PresetCredential] =
+    if spelled.contains('=') then
+      Left(
+        s"error: $PresetCredentialOption holds '='; a credential's value is not given on the command line; set " +
+          "the variable for the launch and pass <name>@<preset>",
+      )
+    else
+      CredentialCatalog.entry(spelled).toRight:
+        val entries = CredentialCatalog.Entries.map(_.spelled).mkString(", ")
+        s"error: $PresetCredentialOption names no entry of the catalog; the entries are $entries"
+
   /**
-   * The values, each with a placeholder of its own. The launcher reads each value from the environment
-   * variable that its binding names, and checks the value against the grammar. Refusals name the
-   * variable, never its value.
+   * The values, each with a placeholder of its own. A selected preset credential becomes one credential per target of
+   * its entry, all with one placeholder.
+   *
+   * - The launcher reads each value from the environment variable that its binding or entry names, and checks the
+   *   value against the grammar. Refusals name the variable, never its value.
+   * - A preset credential's placeholder lasts this launch alone. TODO(plan-preset-credential-proxy.md, "Selection"):
+   *   keep one per persistent volume in the volume's store.
    */
   def resolve(
     bindings: Vector[CredentialBinding],
     hostEnv: String => Option[String],
     random: SecureRandom = SecureRandom(),
+    entries: Vector[PresetCredential] = Vector.empty,
   ): Either[String, Vector[BrokeredCredential]] =
-    bindings.foldLeft[Either[String, Vector[BrokeredCredential]]](Right(Vector.empty)): (resolved, binding) =>
-      resolved.flatMap: done =>
-        hostEnv(binding.name) match
-          case None =>
-            Left(s"error: --egress-cred=${binding.spelled}; ${binding.name} is not set on the host")
-          case Some(value) =>
-            CredentialGrammar.valueProblem(binding.name, value) match
-              case Some(problem) => Left(s"error: --egress-cred=${binding.spelled}; $problem")
-              case None =>
-                val taken = done.map(_.placeholder).toSet + value
-                Right(done :+ BrokeredCredential(binding, placeholderFor(value, taken, random), value))
+    val selections = bindings.map(binding => (binding.name, s"--egress-cred=${binding.spelled}", Left(binding)))
+      ++ entries.map(entry => (entry.name, s"$PresetCredentialOption=${entry.spelled}", Right(entry)))
+    selections.foldLeft[Either[String, Vector[BrokeredCredential]]](Right(Vector.empty)):
+      case (resolved, (name, option, selection)) =>
+        resolved.flatMap: done =>
+          hostEnv(name) match
+            case None => Left(s"error: $option; $name is not set on the host")
+            case Some(value) =>
+              CredentialGrammar.valueProblem(name, value) match
+                case Some(problem) => Left(s"error: $option; $problem")
+                case None =>
+                  val taken = done.map(_.placeholder).toSet + value
+                  selection match
+                    case Left(binding) =>
+                      Right(done :+ BrokeredCredential(binding, placeholderFor(value, taken, random), value))
+                    case Right(entry) =>
+                      val placeholder =
+                        if entry.placeholderPrefix.isEmpty then placeholderFor(value, taken, random)
+                        else prefixedPlaceholder(entry.placeholderPrefix, taken, random)
+                      Right(done ++ entry.targets.map(BrokeredCredential(_, placeholder, value, Some(entry))))
 
   /**
    * The minimum randomness of a placeholder in its value's format. Code in the workspace sees the
@@ -102,6 +135,13 @@ object EgressCredentials:
 
   private def recognizedPrefix(value: String): String =
     RecognizedPrefixes.find(known => value.startsWith(known) && value.length > known.length).getOrElse("")
+
+  /** `prefix` and UnformattedPlaceholderLength letters and digits, equal to none of `taken`, for a catalog entry
+    * whose client reads a value by its prefix (CredentialCatalog). */
+  def prefixedPlaceholder(prefix: String, taken: Set[String], source: SecureRandom): String =
+    val placeholder =
+      prefix + String(Array.fill(UnformattedPlaceholderLength)(LettersAndDigits(source.nextInt(LettersAndDigits.size))))
+    if taken.contains(placeholder) then prefixedPlaceholder(prefix, taken, source) else placeholder
 
   /**
    * A fresh random placeholder for `value` that equals none of `taken`.
@@ -175,6 +215,44 @@ object EgressCredentials:
           )
     )).toLeft(())
 
+  /**
+   * Refuses a selected entry with a host that the session's proxy does not inspect. A run-on-host program's rules do
+   * not help, unlike for a binding: the plan refuses such an entry, since a tunnel at one of the entry's hosts would
+   * pass the foreign key that the entry's refusal stops (doc/plan-preset-credential-proxy.md, "Selection"). Selecting
+   * an entry selects no preset and adds no host.
+   *
+   * The refusal names the step that admits the host under `profile` with the `selected` presets.
+   */
+  def checkPresetHosts(
+    entries: Vector[PresetCredential],
+    sessionInspected: Set[String],
+    sessionTunnels: Set[String],
+    profile: String,
+    selected: Set[String],
+  ): Either[String, Unit] =
+    entries.collectFirst(Function.unlift(entry =>
+      entry.hosts.find(host => !sessionInspected(host)).map: host =>
+        val subject = s"error: $PresetCredentialOption=${entry.spelled}; the session's proxy"
+        val inPreset = RulesetHelper.PresetHosts(entry.preset).contains(host)
+        val admittedByDefaults = profile == RulesetHelper.DenyUnlessAllowed && RulesetHelper.CatalogHosts(host)
+        val admittedByPreset = inPreset && selected(entry.preset)
+        val ruleFile = RulesetHelper.WorkspaceRuleFile
+        if sessionTunnels(host) then
+          s"$subject makes $host an opaque tunnel, where nothing can be substituted; remove the tunnel rule or drop " +
+            "the option"
+        else if profile == RulesetHelper.DenyAll then
+          s"$subject allows no host under --egress=${RulesetHelper.DenyAll}; launch under another profile, or drop " +
+            "the option"
+        else if admittedByDefaults || admittedByPreset then
+          s"$subject does not allow $host, which $ruleFile denies; remove that denial, or drop the option"
+        else if inPreset then
+          s"$subject does not allow $host; select it with ${CommandLine.PresetOption}=${entry.preset} and remove " +
+            s"any denial of it in $ruleFile, or drop the option"
+        else
+          s"$subject does not allow $host, which only --egress=${RulesetHelper.DenyUnlessAllowed} allows; launch " +
+            "under that profile, or drop the option"
+    )).toLeft(())
+
   /** What a proxy inspecting `inspected` is given: the bindings for those hosts, and no other. */
   def bindingsFor(credentials: Seq[BrokeredCredential], inspected: String => Boolean): Vector[BrokeredCredential] =
     credentials.filter(credential => inspected(credential.binding.host)).toVector
@@ -182,18 +260,26 @@ object EgressCredentials:
   /** The banner's line per binding: the variable as the sandbox sees it, where its value goes, and the
     * placeholder, which is in the sandbox anyway. The line tints the variable and its target as what the
     * user chose (HostCommands.chosen). `source` is what the line adds when the options file supplied the
-    * binding (OptionsInForce.from). */
+    * binding (OptionsInForce.from). A preset credential gets one line, which names its entry and each target. */
   def bannerLines(
     credentials: Seq[BrokeredCredential],
     source: BrokeredCredential => String = _ => "",
     color: Boolean = colorStderr,
   ): Vector[String] =
-    credentials.toVector.map: credential =>
+    val presetLines = credentials.toVector.flatMap(_.entry).distinct.map: entry =>
+      val targets = credentials.filter(_.entry.contains(entry))
+      val credential = targets.head
+      val fromFile = source(credential).nonEmpty
+      val shown = targets.map(target => s"${target.binding.host} (${target.binding.place.shown})").mkString(", ")
+      s"preset credential: ${chosen(entry.spelled, color, fromFile)} -> $shown, " +
+        s"placeholder ${credential.placeholder}${source(credential)}"
+    val bindingLines = credentials.filter(_.entry.isEmpty).toVector.map: credential =>
       val binding = credential.binding
       val fromFile = source(credential).nonEmpty
       s"brokered credential: ${chosen(binding.name, color, fromFile)} -> ${chosen(binding.target, color, fromFile)} " +
         s"(${binding.place.shown}), " +
         s"placeholder ${credential.placeholder}${source(credential)}"
+    bindingLines ++ presetLines
 
   /** `--egress-effective`'s line per binding: where its value would go under this ruleset. A launch
     * refuses a binding that the session's proxy does not inspect, unless a selected program's rules allow
@@ -209,6 +295,21 @@ object EgressCredentials:
         else if sessionTunnels(binding.host) then "a tunnel here: refused unless a run-on-host program's rules allow it"
         else "not allowed here: refused unless a run-on-host program's rules allow it"
       s"brokered credential: ${binding.name} -> ${binding.target} (${binding.place.shown}); $where"
+
+  /** `--egress-effective`'s line per selected entry: where its value would go under this ruleset. A launch refuses an
+    * entry with a host that the session's proxy does not inspect (checkPresetHosts). */
+  def effectivePresetLines(
+    entries: Seq[PresetCredential],
+    sessionInspected: Set[String],
+    sessionTunnels: Set[String],
+  ): Vector[String] =
+    entries.toVector.map: entry =>
+      val targets = entry.targets.map(target => s"${target.host} (${target.place.shown})").mkString(", ")
+      val where = entry.hosts.find(host => !sessionInspected(host)) match
+        case None                                => "substituted by the session's proxy"
+        case Some(host) if sessionTunnels(host) => s"refused: $host is a tunnel here"
+        case Some(host)                          => s"refused: $host is not allowed here"
+      s"preset credential: ${entry.spelled} -> $targets; $where"
 
   val SubstitutionNote = "brokered values are substituted in the bound header or parameter only"
 

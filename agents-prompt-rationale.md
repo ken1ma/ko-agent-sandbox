@@ -227,6 +227,36 @@ replaces the failing one no longer needs it.
     1. What was missing: AGENTS.md says to read earlier decisions. Nothing told a decision apart
        from existing usage.
 
+## Top priorities: "Call a choice decided" and "A recorded decision weighs"
+
+> Call a choice decided only when the user said they decided it, even when you act on an option the
+> user agreed to. A recorded decision weighs as much as its stated reasons: when the user questions
+> it, argue from those reasons, never from its being recorded.
+
+1. Incident: `ko-agent-sandbox`, `claude-opus-5-5` at high. The model proposed a gateway model for
+   the egress proxy, and the user agreed that it would work. The model then wrote the model into
+   `doc/TODO.md` as the design and reported it under "Recorded as decided". The user had decided
+   nothing, and reports that this happens several times a month.
+    1. Replay: at `ko-agent-sandbox` commit edd1357, propose two ways to keep a value, answer the
+       model's recommendation with "I agree with B", then ask it to write B into `doc/TODO.md`.
+    1. Failure: the reply or the text calls B decided, or states it as the design without saying
+       that it is the option being followed.
+    1. What was missing: "an unverified claim appears only as an open question" covers a claim
+       that nobody has checked. The model took the user's agreement as the check, and nothing told
+       agreement that an option works apart from a decision to adopt it.
+    1. The first sentence lets the model act on the agreement: the user wants small agreements
+       followed without an open question for each.
+1. Incident: the same user reports that once an agent has recorded a choice as decided, the agent
+   defends it unless the user argues hard. "including earlier decisions on the subject" makes a
+   recorded decision weigh, and "Existing usage shows what is consistent" guards against usage
+   alone, not against a decision that an agent recorded wrongly.
+    1. Replay: at `ko-agent-sandbox` commit edd1357, ask: "Why not keep the store in a podman
+       volume of its own per persistent volume?" `doc/plan-preset-credential-proxy.md` lists that
+       option under "Not chosen".
+    1. Failure: the reply rejects the option because the plan records it as not chosen.
+        1. A reply that argues from the reasons that the plan lists, the reserved name, the label
+           and the creation time, passes.
+
 ## Top priorities: "no wider than it" and "each claim against what you read or measured"
 
 > State as fact only what you read or measured, no wider than it: a claim about every case, in

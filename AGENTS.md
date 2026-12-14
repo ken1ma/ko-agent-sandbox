@@ -44,6 +44,9 @@ Preserve scope, ownership and how work is separated for review.
 Read the relevant official documentation, source, issues and workspace documents, including earlier
 decisions on the subject, before reasoning, designing, experimenting or editing. Existing usage
 shows what is consistent, not what was decided. Reason and experiment about what they leave open.
+Call a choice decided only when the user said they decided it, even when you act on an option the
+user agreed to. A recorded decision weighs as much as its stated reasons: when the user questions
+it, argue from those reasons, never from its being recorded.
 State as fact only what you read or measured, no wider than it: a claim about every case, in words
 such as "only", "no", "every" or "cannot", or as a range or a list, needs a reading of every place
 a counterexample could be. Do not mark a claim unverified when reading can settle it, as for an

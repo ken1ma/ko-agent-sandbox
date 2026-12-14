@@ -15,7 +15,9 @@ package agentsandbox.launcher
 
 import java.nio.file.{Files, Path}
 
-import agentsandbox.egress.{AgentEgressProxy, CredentialBinding, RepositoryDocument, RulesetHelper}
+import agentsandbox.egress.{
+  AgentEgressProxy, CredentialBinding, CredentialCatalog, PresetCredential, RepositoryDocument, RulesetHelper,
+}
 
 import AgentSandboxLauncher.*
 import HostCommands.*
@@ -79,10 +81,29 @@ object EgressRules:
         case rule => rule
       .distinct
 
-  /** The prefixes of the lines that the proxy prints after the ruleset lines: the summary line, then the
-    * widening line. These lines describe the ruleset's size and the workspace's file rather than the
-    * ruleset. Everything from the first of them on is metadata (RulesetHelper.metadataLines). */
-  val MetadataPrefixes: Vector[String] = Vector(RulesetHelper.SummaryLineHead, RulesetHelper.WideningLineHead)
+  /** The prefixes of the lines that the proxy prints after the ruleset lines: the summary line, the widening line,
+    * then the credential catalog's digest. These lines describe the ruleset's size, the workspace's file and the
+    * image's catalog rather than the ruleset. Everything from the first of them on is metadata
+    * (RulesetHelper.metadataLines, CredentialCatalog.DigestLine). */
+  val MetadataPrefixes: Vector[String] =
+    Vector(RulesetHelper.SummaryLineHead, RulesetHelper.WideningLineHead, CredentialCatalog.DigestLineHead)
+
+  /** Refuses a dry run whose image names another credential catalog than this launcher's, when `entries` select a
+    * preset credential. The launch checks and shows the hosts of its own catalog, while the image substitutes at the
+    * hosts of the image's. An image from before the catalog prints no digest, and is refused alike. */
+  def checkCredentialCatalog(
+    dryRunOutput: String,
+    entries: Seq[PresetCredential],
+    proxyImageOverridden: Boolean,
+  ): Either[String, Unit] =
+    entries.headOption.filterNot(_ => dryRunOutput.linesIterator.contains(CredentialCatalog.DigestLine)) match
+      case None => Right(())
+      case Some(entry) =>
+        Left(
+          s"error: ${EgressCredentials.PresetCredentialOption}=${entry.spelled}; the proxy image's credential " +
+            "catalog is not this launcher's, so the image could send the value to hosts that this launch does not " +
+            s"check\n${otherBuildImageStep(CommandLine.ProxyImageOption, proxyImageOverridden)}",
+        )
 
   /** Removes the metadata about the workspace's file from the resolved rules. The launcher exports the
     * result in `KO_AGENT_SANDBOX_EGRESS_RULESET`, and selects the inspection certificate's hosts from it. */
@@ -521,6 +542,7 @@ object EgressRules:
     proxyImage: Option[String],
     operands: List[String],
     bindings: Vector[CredentialBinding] = Vector.empty,
+    entries: Vector[PresetCredential] = Vector.empty,
   ): Nothing =
     val (workspaceId, proxyImageId, ruleFiles, selection) =
       egressPreflight(os, profile, presets, proxyImage, operands)
@@ -530,8 +552,12 @@ object EgressRules:
     System.out.flush()
     if !resolved.ok then
       fail(rulesetRefusal(resolved))
-    val inspected = inspectedHostsOf(resolved.text, proxyImageChoice(proxyImage)._2).fold(fail(_), identity).toSet
-    EgressCredentials.effectiveLines(bindings, inspected, tunnelHostsOf(resolved.text).toSet).foreach(println)
+    val overridden = proxyImageChoice(proxyImage)._2
+    val inspected = inspectedHostsOf(resolved.text, overridden).fold(fail(_), identity).toSet
+    checkCredentialCatalog(resolved.text, entries, overridden).fold(fail(_), identity)
+    val tunnels = tunnelHostsOf(resolved.text).toSet
+    EgressCredentials.effectiveLines(bindings, inspected, tunnels).foreach(println)
+    EgressCredentials.effectivePresetLines(entries, inspected, tunnels).foreach(println)
     resolved.err.linesIterator.filter(_.startsWith("warning:")).foreach(line => System.err.println(emphasized(line)))
 
     System.err.println(pathLine("egress log dir", logStateRoot(os).resolve(workspaceId), os))

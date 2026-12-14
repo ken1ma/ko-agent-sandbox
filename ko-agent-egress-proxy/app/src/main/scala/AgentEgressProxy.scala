@@ -129,6 +129,7 @@ object AgentEgressProxy:
       val resolved = configuredRuleset()
       rulesetLines(resolved).foreach(println)
       metadataLines(resolved).foreach(println)
+      println(CredentialCatalog.DigestLine)
       if provenance then provenanceLines(resolved).foreach(println)
       resolved.warnings.foreach(warning => System.err.println(s"warning: $warning"))
     catch
@@ -303,6 +304,7 @@ object AgentEgressProxy:
     // compares across runs without diffing the lines above.
     System.err.println(s"ruleset digest: ${sha256Hex(lines.mkString("\n"))}")
     metadataLines(run.resolved).foreach(System.err.println)
+    System.err.println(CredentialCatalog.DigestLine)
     run.resolved.warnings.foreach(warning => System.err.println(s"warning: $warning"))
     System.err.println(run.inspectionSummary)
     if run.credentials.nonEmpty then
@@ -347,6 +349,10 @@ object AgentEgressProxy:
    * before the ready line. A binding whose host this proxy does not inspect is refused, and so is a binding without the
    * material to inspect its host. Either binding would show as a 401 inside the sandbox, with nothing in the log to
    * explain it.
+   *
+   * A preset credential keeps the targets whose host this proxy inspects: a run-on-host proxy receives an entry when
+   * its program's rules allow one of the entry's hosts (RunOnHostSandbox.credentialsFor). The launch refuses an entry
+   * with a host that the session's proxy does not inspect, so that proxy keeps every target.
    */
   def readCredentials(
     resolved: ResolvedEgress,
@@ -360,16 +366,25 @@ object AgentEgressProxy:
         val credentials = CredentialGrammar.readBindings(in) match
           case Right(bindings) => bindings
           case Left(reason) => throw IllegalArgumentException(s"cannot read the brokered credentials: $reason")
-        credentials.find(credential => !resolved.inspected.contains(credential.binding.host)).foreach: credential =>
+        val (preset, bound) = credentials.partition(_.entry.isDefined)
+        bound.find(credential => !resolved.inspected.contains(credential.binding.host)).foreach: credential =>
           throw IllegalArgumentException(
             s"${credential.binding.spelled}: this proxy does not inspect ${credential.binding.host}, " +
               "so nothing would be substituted there",
+          )
+        val kept = credentials.filter(credential =>
+          credential.entry.isEmpty || resolved.inspected.contains(credential.binding.host),
+        )
+        preset.flatMap(_.entry).distinct.find(entry => !kept.exists(_.entry.contains(entry))).foreach: entry =>
+          throw IllegalArgumentException(
+            s"${entry.spelled}: this proxy inspects none of ${entry.hosts.mkString(", ")}, so nothing would be " +
+              "substituted",
           )
         if credentials.nonEmpty && !inspecting then
           throw IllegalArgumentException(
             s"brokered credentials need TLS inspection; set $CertificateVariable and $PrivateKeyVariable",
           )
-        credentials
+        kept
       case Some(other) =>
         throw IllegalArgumentException(
           s"${CredentialGrammar.StdinVariable} is '$other'; " +

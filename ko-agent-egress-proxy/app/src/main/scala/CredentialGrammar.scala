@@ -2,7 +2,7 @@
 //
 // - what a brokered credential may be (doc/egress-proxy.md, "Where the value goes");
 // - the binding, which says where the credential goes;
-// - the lines from which a proxy reads its bindings.
+// - the lines from which a proxy reads its bindings and its preset credentials.
 //
 // The launcher's jar compiles this file too, so `--egress-cred` and the proxy's start-up run the same checks
 // (build.sbt).
@@ -44,8 +44,14 @@ case class CredentialBinding(name: String, host: String, prefix: String, place: 
     requestHost == host
       && (prefix == RulePath.Root || RulePath.literalPathProblem(path).isEmpty && RulePath.contains(prefix, path))
 
-/** A binding with what the sandbox holds for it and what the origin receives in its place. */
-case class BrokeredCredential(binding: CredentialBinding, placeholder: String, value: String):
+/** A binding with what the sandbox holds for it and what the origin receives in its place. A preset credential
+  * becomes one per target of its `entry`, all with the entry's name, placeholder and value. */
+case class BrokeredCredential(
+  binding: CredentialBinding,
+  placeholder: String,
+  value: String,
+  entry: Option[PresetCredential] = None,
+):
   override def toString: String = s"BrokeredCredential(${binding.spelled})"
 
 object CredentialGrammar:
@@ -184,13 +190,21 @@ object CredentialGrammar:
     else if folded == "authorization" then Right(DefaultPlace)
     else Right(CredentialPlace.Header(name))
 
-  /** One binding's line: the binding, the placeholder and the value, each without a space. */
-  private def bindingLine(credential: BrokeredCredential): String =
-    s"${credential.binding.spelled} ${credential.placeholder} ${credential.value}"
+  /** The word that starts a preset credential's line. A binding's line cannot start with it: a binding contains `@`. */
+  private val PresetRecord = "preset"
 
-  /** The whole input a proxy reads: a count line, then one line per binding, nothing after them. */
+  /** One record's line, each field without a space: a binding's, with the binding, the placeholder and the value; or
+    * a preset credential's, which names its entry in place of the binding. Each reader expands the entry from its
+    * own catalog, so a run-on-host proxy can keep the targets that it inspects. */
+  private def recordLine(credential: BrokeredCredential): String =
+    val rest = s"${credential.placeholder} ${credential.value}"
+    credential.entry.fold(s"${credential.binding.spelled} $rest")(entry => s"$PresetRecord ${entry.spelled} $rest")
+
+  /** The whole input a proxy reads: a count line, then one line per record, nothing after them. The targets of one
+    * preset credential share one line. */
   def bindingInput(credentials: Seq[BrokeredCredential]): String =
-    (credentials.size.toString +: credentials.map(bindingLine)).map(_ + "\n").mkString
+    val lines = credentials.map(recordLine).distinct
+    (lines.size.toString +: lines).map(_ + "\n").mkString
 
   /** bindingInput as written to a pipe: every byte is ASCII, which the value grammar guarantees. */
   def bindingBytes(credentials: Seq[BrokeredCredential]): Array[Byte] =
@@ -198,17 +212,18 @@ object CredentialGrammar:
 
   /**
    * Reads what bindingInput wrote, one byte at a time and no further, so the read neither waits for the end of
-   * input nor takes a byte that belongs to another reader. Every binding passes the launcher's checks again. A
-   * refusal names the binding, never the value.
+   * input nor takes a byte that belongs to another reader. Every binding passes the launcher's checks again, and
+   * every preset credential becomes one credential per target of its entry in this reader's catalog. A refusal names
+   * the binding or the entry, never the value.
    */
   def readBindings(in: InputStream): Either[String, Vector[BrokeredCredential]] =
     readLine(in).flatMap: countText =>
       HTTPHelper.parseDecimal(countText).filter(_ <= MaxBindings).map(_.toInt) match
         case None => Left(s"the bindings' count line is '$countText', not a count up to $MaxBindings")
         case Some(count) =>
-          val read = (1 to count).foldLeft[Either[String, Vector[BrokeredCredential]]](Right(Vector.empty)):
-            (credentials, _) => credentials.flatMap(done => readLine(in).flatMap(parseBindingLine).map(done :+ _))
-          read.flatMap(checkDistinct)
+          val read = (1 to count).foldLeft[Either[String, Vector[Vector[BrokeredCredential]]]](Right(Vector.empty)):
+            (records, _) => records.flatMap(done => readLine(in).flatMap(parseRecordLine).map(done :+ _))
+          read.flatMap(checkDistinct).map(_.flatten)
 
   private def readLine(in: InputStream): Either[String, String] =
     val bytes = java.io.ByteArrayOutputStream()
@@ -223,20 +238,32 @@ object CredentialGrammar:
           loop()
     loop()
 
-  private def parseBindingLine(line: String): Either[String, BrokeredCredential] =
+  /** One record's credentials: a binding's one, or one per target of a preset credential's entry. */
+  private def parseRecordLine(line: String): Either[String, Vector[BrokeredCredential]] =
+    def checked(name: String, placeholder: String, value: String) =
+      valueProblem(s"the placeholder of $name", placeholder).orElse(valueProblem(name, value)).toLeft(())
     line.split(" ", -1) match
-      case Array(spelled, placeholder, value) =>
+      case Array(PresetRecord, spelled, placeholder, value) =>
+        for
+          entry <- CredentialCatalog.entry(spelled).toRight(s"this proxy's catalog has no preset credential $spelled")
+          _ <- checked(entry.name, placeholder, value)
+        yield entry.targets.map(BrokeredCredential(_, placeholder, value, Some(entry)))
+      case Array(spelled, placeholder, value) if spelled != PresetRecord =>
         for
           binding <- parseBinding(spelled)
-          _ <- valueProblem(s"the placeholder of ${binding.name}", placeholder).toLeft(())
-          _ <- valueProblem(binding.name, value).toLeft(())
-        yield BrokeredCredential(binding, placeholder, value)
-      case _ => Left("a binding line is not <binding> <placeholder> <value>")
+          _ <- checked(binding.name, placeholder, value)
+        yield Vector(BrokeredCredential(binding, placeholder, value))
+      case _ =>
+        Left(s"a binding line is not <binding> <placeholder> <value> or $PresetRecord <name>@<preset> <placeholder> " +
+          "<value>")
 
-  private def checkDistinct(credentials: Vector[BrokeredCredential]): Either[String, Vector[BrokeredCredential]] =
-    val names = credentials.map(_.binding.name)
-    val placeholders = credentials.map(_.placeholder)
+  /** Each record holds one name and one placeholder, whatever its count of targets. */
+  private def checkDistinct(
+    records: Vector[Vector[BrokeredCredential]],
+  ): Either[String, Vector[Vector[BrokeredCredential]]] =
+    val names = records.map(_.head.binding.name)
+    val placeholders = records.map(_.head.placeholder)
     names.diff(names.distinct).headOption match
       case Some(duplicate) => Left(boundTwice(duplicate))
       case None if placeholders.distinct.size != placeholders.size => Left("two bindings share a placeholder")
-      case None => Right(credentials)
+      case None => Right(records)

@@ -499,6 +499,10 @@ client's requests there.
 
 ## The store
 
+In a gateway model under consideration, a gateway keeps the logins that every client shares in
+its own volume's store, and its administrator signs in inside the gateway's sandbox alone
+(`TODO.md`, "Deferred — the egress proxy as a gateway, and as a published image").
+
 - The store is the persistent volume's `store` subdirectory (`plan-preset-credential-proxy.md`,
   "The volume's store"), so every launch whose agents share one credentials file shares the
   store. Two launches in one workspace share its volume, and so do a linked worktree that reuses

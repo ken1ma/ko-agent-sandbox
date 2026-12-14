@@ -188,7 +188,7 @@ object RulesetHelper:
   def ruleTokens(line: String): Vector[String] =
     line.split("\\s+").toVector.filter(_.nonEmpty).takeWhile(!_.startsWith("#"))
 
-  private def tokenized(file: String, text: String): Vector[Vector[String]] =
+  private[egress] def tokenized(file: String, text: String): Vector[Vector[String]] =
     text.linesIterator
       .map(ruleTokens)
       .filter(_.nonEmpty)
@@ -301,12 +301,7 @@ object RulesetHelper:
    */
   private def readDefault(name: String): Vector[Line] =
     val file = s"defaults/$name"
-    val stream = getClass.getResourceAsStream(s"/defaults/$name")
-    if stream == null then throw IllegalStateException(s"the defaults file $file is missing from the proxy jar")
-    val text =
-      try String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
-      finally stream.close()
-    val lines = parseRules(file, text)
+    val lines = parseRules(file, defaultText(file))
     lines.foreach: line =>
       line.rule match
         case Rule.Allow(_, _, _) => ()
@@ -315,6 +310,13 @@ object RulesetHelper:
             s"$file contains '${line.text}'; a defaults file holds allow https:// lines only",
           )
     lines
+
+  /** The text of a defaults file, such as `defaults/host`, from the proxy's jar. */
+  private[egress] def defaultText(file: String): String =
+    val stream = getClass.getResourceAsStream(s"/$file")
+    if stream == null then throw IllegalStateException(s"the defaults file $file is missing from the proxy jar")
+    try String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
+    finally stream.close()
 
   val CatalogLines: Vector[Line] =
     val lines = readDefault("host")
@@ -335,7 +337,9 @@ object RulesetHelper:
   val PresetHosts: Map[String, Vector[String]] =
     PresetLines.view.mapValues(_.collect { case Line(_, _, Rule.Allow(host, _, _)) => host }.distinct).toMap
 
-  private val CatalogHosts: Set[String] = CatalogLines.collect { case Line(_, _, Rule.Allow(host, _, _)) => host }.toSet
+  /** The hosts that defaults/host names. */
+  val CatalogHosts: Set[String] =
+    CatalogLines.collect { case Line(_, _, Rule.Allow(host, _, _)) => host }.toSet
 
   /** The presets whose rules name the host, for a host that the catalog does not name. */
   def presetsAlone(host: String): Vector[String] =

@@ -7,7 +7,9 @@ import java.security.SecureRandom
 
 import scala.util.Using
 
-import agentsandbox.egress.{BrokeredCredential, CredentialBinding, CredentialGrammar}
+import agentsandbox.egress.{
+  BrokeredCredential, CredentialBinding, CredentialCatalog, CredentialGrammar, PresetCredential,
+}
 import AgentSandboxLauncher.*
 import CommandLine.*
 import LaunchMessages.*
@@ -18,6 +20,9 @@ class EgressCredentialsTest extends munit.FunSuite:
     CredentialGrammar.parseBinding(spelled).fold(fail(_), identity)
 
   private val ghValue = "ghp_" + "r" * 36
+
+  private def entry(spelled: String): PresetCredential =
+    CredentialCatalog.entry(spelled).getOrElse(fail(s"the catalog lacks $spelled"))
 
   test("option parsing: --egress-cred binds a name to a host, each name once, and never beside --env"):
     assertEquals(
@@ -48,7 +53,7 @@ class EgressCredentialsTest extends munit.FunSuite:
       List("--egress-cred=X@a.example?a&b") ->
         "error: --egress-cred=X@a.example?a&b; 'a&b' is not a query parameter name: visible ASCII without &, =, # or +",
       List.tabulate(CredentialGrammar.MaxBindings + 1)(index => s"--egress-cred=X$index@a.example") ->
-        "error: 257 --egress-cred options; a launch takes at most 256",
+        "error: 257 --egress-cred and --egress-preset-cred options; a launch takes at most 256",
       List("--egress-cred", "X@a.example") ->
         "error: --egress-cred takes its value after an =; spell it --egress-cred=<name>@<host>",
     )
@@ -91,6 +96,179 @@ class EgressCredentialsTest extends munit.FunSuite:
       assert(refusal.contains("contains a character outside visible ASCII, at offset 6"), refusal)
       assert(!refusal.contains("cret"), refusal)
     assertEquals(resolved(Some(ghValue)).map(_.map(_.value)), Right(Vector(ghValue)))
+
+  test("option parsing: --egress-preset-cred selects a catalog entry, each name once, beside no other option's name"):
+    assertEquals(
+      parseCommandLine(List("--egress-preset-cred=GH_TOKEN@github", "--egress-preset-cred=CODEX_API_KEY@openai"))
+        .map(_.presetCredentials.map(_.spelled)),
+      Right(Vector("GH_TOKEN@github", "CODEX_API_KEY@openai")),
+    )
+    val entries = CredentialCatalog.Entries.map(_.spelled).mkString(", ")
+    val noEntry = s"error: --egress-preset-cred names no entry of the catalog; the entries are $entries"
+    val refusals = Vector(
+      List("--egress-preset-cred=GH_TOKEN@openai") -> noEntry,
+      List("--egress-preset-cred=GH_TOKEN") -> noEntry,
+      List("--egress-preset-cred=GH_TOKEN=ghp_secret@github") ->
+        ("error: --egress-preset-cred holds '='; a credential's value is not given on the command line; set the " +
+          "variable for the launch and pass <name>@<preset>"),
+      List("--egress-preset-cred=GH_TOKEN@github", "--egress-preset-cred=GH_TOKEN@github") ->
+        "error: --egress-preset-cred=GH_TOKEN@github; GH_TOKEN is selected twice",
+      List("--env=GH_TOKEN", "--egress-preset-cred=GH_TOKEN@github") ->
+        "error: --env=GH_TOKEN and --egress-preset-cred=GH_TOKEN@github; pass GH_TOKEN to one of them",
+      List("--egress-preset-cred=GH_TOKEN@github", "--egress-cred=GH_TOKEN@api.github.com") ->
+        ("error: --egress-cred=GH_TOKEN@api.github.com:Authorization and --egress-preset-cred=GH_TOKEN@github; " +
+          "pass GH_TOKEN to one of them"),
+      (List.tabulate(CredentialGrammar.MaxBindings)(index => s"--egress-cred=X$index@a.example")
+        :+ "--egress-preset-cred=GH_TOKEN@github") ->
+        "error: 257 --egress-cred and --egress-preset-cred options; a launch takes at most 256",
+      List("--egress-preset-cred", "GH_TOKEN@github") ->
+        "error: --egress-preset-cred takes its value after an =; spell it --egress-preset-cred=<name>@<preset>",
+    )
+    refusals.foreach: (args, refusal) =>
+      assertEquals(parseCommandLine(args), Left(refusal), args.take(2).mkString(" "))
+    // No refusal echoes the value: a secret can stand anywhere in it, in the name's place too
+    // (OptionsFileTest has the options file's expansion there).
+    val secret = "ghp_" + "s3cret" * 6
+    for spelled <- Vector(
+        s"GH_TOKEN=$secret@github", s"GH_TOKEN@github=$secret", secret, s"$secret@github", s"x@$secret.y", s"$secret=x",
+      )
+    do
+      val refusal = parseCommandLine(List(s"--egress-preset-cred=$spelled")).swap.getOrElse(fail(spelled))
+      assert(!refusal.contains("s3cret"), refusal)
+
+  test("a preset credential resolves to one credential per target, all with one placeholder"):
+    val env = Map("GH_TOKEN" -> ghValue, "CODEX_ACCESS_TOKEN" -> "at-value", "X" -> "xvalue")
+    val resolved = EgressCredentials.resolve(
+      Vector(binding("X@a.example")), env.get,
+      entries = Vector(entry("GH_TOKEN@github"), entry("CODEX_ACCESS_TOKEN@openai")),
+    ).fold(fail(_), identity)
+    assertEquals(
+      resolved.map(credential => (credential.binding.spelled, credential.entry.map(_.spelled), credential.value)),
+      Vector(
+        ("X@a.example:Authorization", None, "xvalue"),
+        ("GH_TOKEN@api.github.com:Authorization", Some("GH_TOKEN@github"), ghValue),
+        ("GH_TOKEN@github.com:Authorization", Some("GH_TOKEN@github"), ghValue),
+        ("CODEX_ACCESS_TOKEN@chatgpt.com:Authorization", Some("CODEX_ACCESS_TOKEN@openai"), "at-value"),
+        ("CODEX_ACCESS_TOKEN@auth.openai.com:Authorization", Some("CODEX_ACCESS_TOKEN@openai"), "at-value"),
+      ),
+    )
+    val placeholders = resolved.map(_.placeholder)
+    assertEquals(placeholders(1), placeholders(2))
+    assertEquals(placeholders(3), placeholders(4))
+    assertEquals(placeholders.distinct.size, 3)
+    // A recognized prefix keeps the value's format, as for a binding; an entry's prefix comes with letters and digits.
+    assert(EgressCredentials.keepsFormat(ghValue) && placeholders(1).startsWith("ghp_"), placeholders(1))
+    assertEquals(placeholders(1).length, ghValue.length)
+    val prefixed = s"at-[A-Za-z0-9]{${EgressCredentials.UnformattedPlaceholderLength}}"
+    assert(placeholders(3).matches(prefixed), placeholders(3))
+    def ghResolved(value: Option[String]) =
+      EgressCredentials.resolve(Vector.empty, _ => value, entries = Vector(entry("GH_TOKEN@github")))
+    assertEquals(ghResolved(None), Left("error: --egress-preset-cred=GH_TOKEN@github; GH_TOKEN is not set on the host"))
+    assertEquals(
+      ghResolved(Some("a b")),
+      Left(
+        "error: --egress-preset-cred=GH_TOKEN@github; GH_TOKEN contains a character outside visible ASCII, at offset 1",
+      ),
+    )
+
+  test("a preset credential needs every host of its entry inspected by the session's proxy"):
+    def checked(
+      entries: Vector[PresetCredential],
+      inspected: Set[String],
+      tunnels: Set[String] = Set.empty,
+      profile: String = "deny-unless-allowed",
+      selected: Set[String] = Set.empty,
+    ) = EgressCredentials.checkPresetHosts(entries, inspected, tunnels, profile, selected)
+    val codex = Vector(entry("CODEX_API_KEY@openai"))
+    // An entry's host that only defaults/host names, which no first entry has.
+    val catalogOnly = CredentialCatalog.parse("test", "credential T@anthropic api.github.com")
+    assertEquals(checked(Vector(entry("GH_TOKEN@github")), Set("api.github.com", "github.com")), Right(()))
+    val refusals = Vector(
+      checked(codex, Set("api.openai.com"), Set("chatgpt.com")) ->
+        ("error: --egress-preset-cred=CODEX_API_KEY@openai; the session's proxy makes chatgpt.com an opaque tunnel, " +
+          "where nothing can be substituted; remove the tunnel rule or drop the option"),
+      checked(codex, Set.empty, profile = "deny-all") ->
+        ("error: --egress-preset-cred=CODEX_API_KEY@openai; the session's proxy allows no host under " +
+          "--egress=deny-all; launch under another profile, or drop the option"),
+      checked(codex, Set("api.openai.com"), profile = "deny-unless-selected") ->
+        ("error: --egress-preset-cred=CODEX_API_KEY@openai; the session's proxy does not allow chatgpt.com; select " +
+          "it with --egress-preset=openai and remove any denial of it in .ko-agent-sandbox/egress/rule, or drop " +
+          "the option"),
+      // defaults/host admits api.github.com under deny-unless-allowed, whatever the presets.
+      checked(Vector(entry("GH_TOKEN@github")), Set("github.com")) ->
+        ("error: --egress-preset-cred=GH_TOKEN@github; the session's proxy does not allow api.github.com, which " +
+          ".ko-agent-sandbox/egress/rule denies; remove that denial, or drop the option"),
+      checked(codex, Set("api.openai.com"), selected = Set("openai")) ->
+        ("error: --egress-preset-cred=CODEX_API_KEY@openai; the session's proxy does not allow chatgpt.com, which " +
+          ".ko-agent-sandbox/egress/rule denies; remove that denial, or drop the option"),
+      checked(catalogOnly, Set("api.anthropic.com")) ->
+        ("error: --egress-preset-cred=T@anthropic; the session's proxy does not allow api.github.com, which " +
+          ".ko-agent-sandbox/egress/rule denies; remove that denial, or drop the option"),
+      checked(catalogOnly, Set("api.anthropic.com"), profile = "deny-unless-selected", selected = Set("anthropic")) ->
+        ("error: --egress-preset-cred=T@anthropic; the session's proxy does not allow api.github.com, which only " +
+          "--egress=deny-unless-allowed allows; launch under that profile, or drop the option"),
+    )
+    refusals.foreach((refused, expected) => assertEquals(refused, Left(expected)))
+
+  test("a launch hands a preset credential only to an image whose dry run names this launcher's catalog"):
+    val entries = Vector(entry("GH_TOKEN@github"))
+    val dryRun = s"egress profile: deny-unless-allowed\nruleset summary: 1 inspected hosts; 0 tunnel hosts; 0 " +
+      s"widening lines\n${CredentialCatalog.DigestLine}"
+    assertEquals(EgressRules.checkCredentialCatalog(dryRun, entries, proxyImageOverridden = false), Right(()))
+    val other = dryRun.replace(CredentialCatalog.DigestLine, s"${CredentialCatalog.DigestLineHead}${"0" * 64}")
+    val older = dryRun.linesIterator.take(2).mkString("\n")
+    for (output, overridden, step) <- Vector(
+        (other, false, "Rebuild the image with --build."),
+        (older, true, "Drop --proxy-image to run the image this launcher builds."),
+      )
+    do
+      assertEquals(
+        EgressRules.checkCredentialCatalog(output, entries, overridden),
+        Left(
+          "error: --egress-preset-cred=GH_TOKEN@github; the proxy image's credential catalog is not this " +
+            s"launcher's, so the image could send the value to hosts that this launch does not check\n$step",
+        ),
+      )
+      assertEquals(EgressRules.checkCredentialCatalog(output, Vector.empty, overridden), Right(()))
+    // The digest line is metadata, outside the ruleset that the sandbox's variable carries.
+    assertEquals(EgressRules.rulesetLinesOf(s"allow https://a.example/ read\n${CredentialCatalog.DigestLine}"),
+      "allow https://a.example/ read")
+
+  test("--egress-effective names each selected entry's targets, and whether the session's proxy substitutes there"):
+    assertEquals(
+      EgressCredentials.effectivePresetLines(
+        Vector(entry("GH_TOKEN@github"), entry("CODEX_API_KEY@openai")), Set("api.github.com", "github.com"),
+        Set("chatgpt.com"),
+      ),
+      Vector(
+        "preset credential: GH_TOKEN@github -> api.github.com (Authorization), github.com (Authorization); " +
+          "substituted by the session's proxy",
+        "preset credential: CODEX_API_KEY@openai -> api.openai.com (Authorization), chatgpt.com (Authorization); " +
+          "refused: api.openai.com is not allowed here",
+      ),
+    )
+
+  test("a preset credential gives the sandbox its name once and the banner one line naming each target"):
+    val github = entry("GH_TOKEN@github")
+    val credentials = BrokeredCredential(binding("X@a.example"), "PHx", "vx")
+      +: github.targets.map(BrokeredCredential(_, "PHgh", ghValue, Some(github)))
+    assertEquals(placeholderArgs(credentials), Vector("--env=X=PHx", "--env=GH_TOKEN=PHgh"))
+    assertEquals(
+      EgressCredentials.bannerLines(
+        credentials, credential => if credential.entry.isDefined then " (from F)" else "", color = false,
+      ),
+      Vector(
+        "brokered credential: X -> a.example (Authorization), placeholder PHx",
+        "preset credential: GH_TOKEN@github -> api.github.com (Authorization), github.com (Authorization), " +
+          "placeholder PHgh (from F)",
+      ),
+    )
+    // A run-on-host proxy is given the targets that its program allows, and the pipe carries the entry once.
+    val forProgram = EgressCredentials.bindingsFor(credentials, Set("github.com"))
+    assertEquals(forProgram.map(_.binding.host), Vector("github.com"))
+    assertEquals(CredentialGrammar.bindingInput(forProgram), s"1\npreset GH_TOKEN@github PHgh $ghValue\n")
+    for line <- placeholderArgs(credentials) ++ EgressCredentials.bannerLines(credentials) do
+      assert(!line.contains(ghValue), line)
 
   test("a recognized token's placeholder keeps its prefix, length and separators, each other character's class"):
     val random = SecureRandom()

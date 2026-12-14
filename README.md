@@ -459,6 +459,14 @@ restore permission prompts and set the Claude Code status line.
                          --run-on-host program's. Repeatable, each name once.
                          See doc/egress-proxy.md "Brokered credentials" and SECURITY.md
                          "Who holds a brokered value".
+      --egress-preset-cred=<name>@<preset>
+                         give environment variable <name> to the egress proxy, which
+                         puts its value where the proxy image's catalog says that
+                         <preset>'s services take it, on each host the catalog names.
+                         The sandbox and --run-on-host commands see <name> set to a
+                         placeholder. The session's rules must inspect every host of
+                         the entry. Repeatable, each name once; an unknown entry's
+                         refusal lists the catalog's entries
       --cache-overlay=<kind>[=<directory>]
                          let the session read a host cache through a podman overlay. Its
                          writes there go to a private layer that podman discards with the
@@ -491,8 +499,8 @@ restore permission prompts and set the Claude Code status line.
     session or Claude Code option per line, spelled as above; # starts a comment, "..." quotes a
     value, ${NAME} expands a variable of the launcher's environment. Every launch prints each
     option it supplies. A command-line option replaces the file's; --workspace replaces the parts
-    it states, --env and --egress-cred the file's entry of the same name, and --egress-preset adds
-    its names to the file's. Three
+    it states, --env, --egress-cred and --egress-preset-cred the file's entry of the same name, and
+    --egress-preset adds its names to the file's. Three
     actions also read some of the file's options, to match what a launch would do. See README.md
     "Options file"
       --no-options-file  before the command: skip the options file for this launch or action
@@ -611,24 +619,24 @@ command line:
 
     1. `--workspace` replaces the parts it states: `--workspace=read-only` keeps the file's
        `fuse`.
-    1. `--env` and `--egress-cred` replace the file's entry of the same name, and
-       `--cache-overlay` the file's entry of the same kind; `--claude-plugin-dir` loads a directory
-       both spell alike once, and `--egress-preset` adds its names to the file's.
+    1. `--env`, `--egress-cred` and `--egress-preset-cred` replace the file's entry of the same
+       name, and `--cache-overlay` the file's entry of the same kind; `--claude-plugin-dir` loads a
+       directory both spell alike once, and `--egress-preset` adds its names to the file's.
     1. An empty value returns an option to its default: `--memory=`, `--run-on-host=`. A closed
        choice names its default instead: `--clipboard=off`, `--nesting=none`.
-    1. The empty value of `--env`, `--egress-cred`, `--cache-overlay`, `--claude-plugin-dir` or
-       `--egress-preset` drops the file's entries of that option; those after it on the command
-       line still add.
+    1. The empty value of `--env`, `--egress-cred`, `--egress-preset-cred`, `--cache-overlay`,
+       `--claude-plugin-dir` or `--egress-preset` drops the file's entries of that option; those
+       after it on the command line still add.
 
 1. `--no-options-file`, before the command, skips the file for one launch or action.
 1. Three actions also read the file, to match what a launch would do; the other actions read
    none.
 
     1. `--reset` reads `--persistent-volume` and leaves that shared volume in place.
-    1. `--egress-effective` reads `--egress`, `--egress-preset`, `--egress-cred` and
-       `--proxy-image`, and prints the ruleset a launch would enforce.
-    1. `--egress-check` reads the same options except `--egress-cred`, because it sends no
-       credential.
+    1. `--egress-effective` reads `--egress`, `--egress-preset`, `--egress-cred`,
+       `--egress-preset-cred` and `--proxy-image`, and prints the ruleset a launch would enforce.
+    1. `--egress-check` reads the same options except `--egress-cred` and `--egress-preset-cred`,
+       because it sends no credential.
 1. Forward a secret as `--env=<name>`, with the value in the launcher's environment. A value in the
    file, as `--env=<name>=<value>` or `--env=<name>=${SECRET}`, ends up in podman's arguments
    and in the create command that podman records for the container.

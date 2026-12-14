@@ -86,6 +86,9 @@ image ships, not in an option that each user writes.
   - a `<name>` that `--env`, an `--egress-cred` binding or another `--egress-preset-cred` also
     names, after the options file and the command line merge. `--env=<name>` would forward the real
     value that the selection keeps out.
+  - a proxy image whose `--print-ruleset` names another catalog digest than the launcher's own
+    (`EgressRules.checkCredentialCatalog`). The launch checks and shows the hosts of its own
+    catalog, while the image substitutes at the hosts of the image's.
 - Nothing else selects a credential: not the agent command, the selected presets or the variable's
   presence in the environment. Docker Sandboxes let unrelated service state change the selected
   mechanism (docker/sbx-releases #344).
@@ -97,6 +100,9 @@ image ships, not in an option that each user writes.
 The proxy keeps per-volume state in the persistent volume itself, in a subdirectory that the
 sandbox cannot see. Removing the volume, `--reset` included, removes that state, so nothing
 outlives the volume or needs a record of it. `plan-login-brokering.md` keeps its logins there too.
+In a gateway model under consideration, a launch's proxy also serves other machines, and its
+volume's store holds the placeholders that every client shares; the values stay in that launch's
+proxy (`TODO.md`, "Deferred — the egress proxy as a gateway, and as a published image").
 
 - The volume's root holds `ko-agent-sandbox-volume.json`, which names the layout version, and two
   subdirectories, neither of which a container of the other kind sees:
@@ -203,8 +209,9 @@ outlives the volume or needs a record of it. `plan-login-brokering.md` keeps its
 
 ## The catalog
 
-The catalog is a closed image resource beside the presets
-(`ko-agent-egress-proxy/app/src/main/resources/defaults/preset/`). Each entry holds:
+The catalog is a closed image resource beside the presets,
+`ko-agent-egress-proxy/app/src/main/resources/defaults/credential`, which `CredentialCatalog`
+parses. Each entry holds:
 
 - the preset and the variable name;
 - its targets: an exact host and one place that `--egress-cred`'s grammar admits, with the
@@ -282,8 +289,7 @@ entry says otherwise:
   - Codex reads a value without the `at-` prefix as an agent identity JWT, and checks nothing
     else of the value (`codex-rs/login/src/auth/access_token.rs`,
     `classify_codex_access_token`). So the placeholder is `at-` followed by 22 random letters and
-    digits, whatever the token's length. `EgressCredentials` gives no placeholder a fixed prefix
-    yet.
+    digits, whatever the token's length: the catalog's `placeholder-prefix` line.
   - `auth.openai.com` refuses other credentials, since the `openai` preset grants writes there
     beyond the sign-in requests. Codex's whoami `GET` carries the placeholder. The measured
     sign-in requests there carry their codes and tokens in bodies, with no credential header
@@ -457,6 +463,13 @@ alone (`RunOnHostPrereqs.egressRuleText`).
 2. Add the volume's layout and store, the catalog, `--egress-preset-cred`, the placeholder per
    volume and substitution at each entry's hosts, without the refusal. Reuse `CredentialGrammar`
    and `EgressCredentials`.
+   - The catalog holds each entry's targets and placeholder prefix. Its authentication forms,
+     sign-in requests and writes without a credential come with step 3, whose refusal alone reads
+     them.
+   - Delivered: the catalog, `--egress-preset-cred` with its launch checks, the record line, and
+     substitution in the session's proxy and the run-on-host proxies. Left: the volume's layout
+     and store, and the placeholder per volume; until then a launch creates the placeholder
+     (`EgressCredentials.resolve`).
    - Measure the store's lock across two proxy containers on one volume, on macOS, Windows and
      Linux, including a proxy killed while it holds the lock; and whether podman's `subpath` mount
      needs its subdirectory to exist, and which owner each subdirectory needs. Measure what the

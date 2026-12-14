@@ -227,6 +227,92 @@ class ProxyContainerTest extends munit.FunSuite:
       upstream.close()
       discard(workspace)
 
+  /** The value appears nowhere that podman records: the containers' inspections and logs, and the launch's output. */
+  private def assertNotRecorded(live: Session, value: String): Unit =
+    for container <- Vector(live.proxy, live.container) do
+      val inspected = run(podman, "inspect", container)
+      assert(inspected.ok && !inspected.text.contains(value), s"$container's inspection holds the value")
+      val logged = run(podman, "logs", container)
+      assert(!logged.text.contains(value) && !logged.err.contains(value), s"$container's logs hold the value")
+    assert(!live.output.contains(value), live.output)
+
+  /** After the stopped session `live`, no file under the state root, in the workspace or in the persistent volume
+    * holds the value. The assertion is the openai/codex #30971 check, over every agent's state directory. */
+  private def assertNotKept(live: Session, workspace: java.nio.file.Path, value: String): Unit =
+    val bytes = value.getBytes(StandardCharsets.US_ASCII)
+    def holding(root: java.nio.file.Path): Vector[java.nio.file.Path] =
+      if !java.nio.file.Files.exists(root) then Vector.empty
+      else
+        val walked = java.nio.file.Files.walk(root)
+        try
+          walked.iterator.asScala.filter(java.nio.file.Files.isRegularFile(_))
+            .filter(file => contains(java.nio.file.Files.readAllBytes(file), bytes)).toVector
+        finally walked.close()
+    assertEquals(holding(LauncherState.stateRoot(currentOs)), Vector.empty)
+    assertEquals(holding(workspace), Vector.empty)
+    val volume = run(podman, "volume", "export", s"ko-agent-sandbox-persistent-${live.id}")
+    assert(volume.ok, volume.err)
+    assert(!contains(volume.out, bytes), "the persistent volume holds the value")
+
+  test("a preset credential reaches the proxy as its entry, which the proxy substitutes at each target"):
+    requireTestWithPodman()
+
+    val workspace = scratchWorkspace()
+    var session: Option[Session] = None
+    val value = "ghp_" + "s3cret" * 6
+    try
+      val live = launchWith(
+        workspace, workspace.resolve("session.log"),
+        Vector("--egress=deny-unless-allowed", "--egress-preset-cred=GH_TOKEN@github"),
+        "GH_TOKEN" -> value,
+      )
+      session = Some(live)
+
+      val placeholder = execSh(live, "printf %s \"$GH_TOKEN\"").text
+      assertEquals(placeholder.length, value.length)
+      assertNotEquals(placeholder, value)
+      val bannerLine = "preset credential: GH_TOKEN@github -> api.github.com (Authorization), github.com " +
+        s"(Authorization), placeholder $placeholder"
+      assert(live.output.contains(bannerLine), live.output)
+
+      // GitHub answers the made-up token with 401; the audit line shows that the value replaced the placeholder.
+      val requested = execSh(
+        live,
+        "curl -sS -o /dev/null -w '%{http_code}' -H \"Authorization: Bearer $GH_TOKEN\" https://api.github.com/user",
+      )
+      assert(requested.ok, s"${requested.text}\n${requested.err}")
+      // Git sends the token as Basic's password at github.com, the entry's other target.
+      val fetched = execSh(
+        live,
+        "curl -sS -o /dev/null -w '%{http_code}' -u \"x-access-token:$GH_TOKEN\" " +
+          "'https://github.com/octocat/Hello-World.git/info/refs?service=git-upload-pack'",
+      )
+      assert(fetched.ok, s"${fetched.text}\n${fetched.err}")
+      val audit = run(podman, "logs", live.proxy).err
+      assert(
+        audit.contains(
+          "brokered credentials: GH_TOKEN@api.github.com:Authorization GH_TOKEN@github.com:Authorization",
+        ),
+        audit,
+      )
+      assert(audit.linesIterator.exists(line => line.contains("allow api.github.com GET /user inject=GH_TOKEN")), audit)
+      assert(
+        audit.linesIterator.exists(line =>
+          line.contains("allow github.com GET /octocat/Hello-World.git/info/refs?service=git-upload-pack ")
+            && line.contains("inject=GH_TOKEN"),
+        ),
+        audit,
+      )
+      assert(!audit.contains(value) && !audit.contains(placeholder), audit)
+      assertNotRecorded(live, value)
+
+      stop(live)
+      session = None
+      assertNotKept(live, workspace, value)
+    finally
+      session.foreach(stop)
+      discard(workspace)
+
   test("a brokered value reaches the proxy by its attached start alone, and the proxy runs on without that client"):
     requireTestWithPodman()
 
@@ -248,14 +334,7 @@ class ProxyContainerTest extends munit.FunSuite:
       val environment = inspect(live.proxy, "{{range .Config.Env}}{{println .}}{{end}}")
       assert(environment.linesIterator.contains("EGRESS_CREDS=stdin"), environment)
 
-      // The value appears nowhere that podman records: the containers' inspections and logs, and the
-      // launch's output.
-      for container <- Vector(live.proxy, live.container) do
-        val inspected = run(podman, "inspect", container)
-        assert(inspected.ok && !inspected.text.contains(value), s"$container's inspection holds the value")
-        val logged = run(podman, "logs", container)
-        assert(!logged.text.contains(value) && !logged.err.contains(value), s"$container's logs hold the value")
-      assert(!live.output.contains(value), live.output)
+      assertNotRecorded(live, value)
 
       // The sandbox holds the placeholder, which the proxy substitutes on the bound host alone.
       val placeholder = execSh(live, "printf %s \"$BROKERED_TOKEN\"").text
@@ -277,24 +356,9 @@ class ProxyContainerTest extends munit.FunSuite:
       assert(audit.linesIterator.exists(_.matches(substituted)), audit)
       assert(!audit.contains(value) && !audit.contains(placeholder), audit)
 
-      // After the session, no file under the state root, in the workspace or in the persistent volume holds
-      // the value. The assertion is the openai/codex #30971 check, over every agent's state directory.
       stop(live)
       session = None
-      val bytes = value.getBytes(StandardCharsets.US_ASCII)
-      def holding(root: java.nio.file.Path): Vector[java.nio.file.Path] =
-        if !java.nio.file.Files.exists(root) then Vector.empty
-        else
-          val walked = java.nio.file.Files.walk(root)
-          try
-            walked.iterator.asScala.filter(java.nio.file.Files.isRegularFile(_))
-              .filter(file => contains(java.nio.file.Files.readAllBytes(file), bytes)).toVector
-          finally walked.close()
-      assertEquals(holding(LauncherState.stateRoot(currentOs)), Vector.empty)
-      assertEquals(holding(workspace), Vector.empty)
-      val volume = run(podman, "volume", "export", s"ko-agent-sandbox-persistent-${live.id}")
-      assert(volume.ok, volume.err)
-      assert(!contains(volume.out, bytes), "the persistent volume holds the value")
+      assertNotKept(live, workspace, value)
     finally
       session.foreach(stop)
       discard(workspace)
