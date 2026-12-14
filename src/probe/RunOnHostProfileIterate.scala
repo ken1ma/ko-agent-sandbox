@@ -108,11 +108,16 @@ object RunOnHostProfileIterate:
 
     // --- Running under a profile ------------------------------------------------------------------------------
 
+    /** Runs the emitter in an unconfined sbt in this worktree. `--server` keeps that sbt from leaving a server here:
+      * the run-on-host checks refuse a workspace that has one (RunOnHostChecks.preflight). */
+    def runEmitter(arguments: String): Output =
+      HostDriver.run(Seq("sbt", "--server", "-batch",
+        s"Test/runMain agentsandbox.launcher.EmitRunOnHostProfile $arguments"))
+
     /** Renders the sbt command profile for this worktree from the system-paths file given, or says why it failed. */
     def emit(paths: Path): Option[Emitted] =
       Files.deleteIfExists(work / "command.env")
-      val output = HostDriver.run(Seq("sbt", "-batch",
-        s"Test/runMain agentsandbox.launcher.EmitRunOnHostProfile \"$commandProfile\" \"$paths\""))
+      val output = runEmitter(s"\"$commandProfile\" \"$paths\"")
       Files.writeString(work / "emit.log", output.text)
       if !output.ok then
         println("emit failed:")
@@ -125,8 +130,6 @@ object RunOnHostProfileIterate:
           .map(tmp => Emitted(output.text, Path.of(tmp)))
 
     def emitOrExit(): Emitted = emit(systemPaths).getOrElse(sys.exit(1))
-
-    def endSbtServer(): Unit = HostDriver.run(Seq("sbt", "--jvm-client", "-batch", "shutdown"))
 
     /**
      * Runs an sbt command under the profile, writing both streams to the log.
@@ -576,9 +579,6 @@ object RunOnHostProfileIterate:
 
     def mach(): Unit =
       val emitted = emitOrExit()
-      // End emit's own sbt server, which holds this project's portfile; the run-on-host checks end it for the same
-      // reason.
-      endSbtServer()
       val bound = sys.env.get("MACH_BOUND").flatMap(_.toIntOption).getOrElse(600)
       // The probe builds a project of its own inside the workspace that the profile grants. This worktree's target/
       // links into the store of the unconfined sbt that emit ran, and the profile denies that store
@@ -627,8 +627,7 @@ object RunOnHostProfileIterate:
         path.toRealPath()
       val proxyProfile = work / "proxy.sb"
       def emitProxy(form: String*): Unit =
-        val output = HostDriver.run(Seq("sbt", "-batch", (Seq("Test/runMain agentsandbox.launcher.EmitRunOnHostProfile",
-          s"\"$proxyProfile\"", s"\"$systemPaths\"") ++ form).mkString(" ")))
+        val output = runEmitter((Seq(s"\"$proxyProfile\"", s"\"$systemPaths\"") ++ form).mkString(" "))
         Files.writeString(work / "emit-proxy.log", output.text)
         if !output.ok then
           fail(s"emit failed for the proxy:\n${output.text.linesIterator.toSeq.takeRight(20).mkString("\n")}")
@@ -640,7 +639,6 @@ object RunOnHostProfileIterate:
           val cp = emitOrExit().value("classpath: ").getOrElse(fail("emit printed no classpath"))
           emitProxy("proxy", s"\"$javaHome\"", s"\"$cp\"")
           Some(cp)
-      endSbtServer()
       val proxyLog = work / "mach-proxy.log"
       val attemptProfilePath = work / "mach.sb"
       val listening = """.*ko-agent-egress-proxy listening on :(\d+).*""".r

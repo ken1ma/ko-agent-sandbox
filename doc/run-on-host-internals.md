@@ -643,7 +643,7 @@ The host run that provisions the launcher also provisions the JDK ([run-on-host.
 
 Measured under the command profile with no proxy running (`src/probe/MillJvmId.scala`,
 `temurin:21`; macOS 26.4.1 with Mill 1.1.10, 2026-10-02; macOS 27.2 with Mill 1.3.1, 2026-11-17,
-and with Mill 1.4.0, 2026-11-30):
+and with Mill 1.4.0, 2026-11-30; macOS 27.2.1 with Mill 1.4.1, 2026-12-14):
 
 - With the file present and its home granted, Mill runs that JDK, fetches nothing and leaves the
   file as it is.

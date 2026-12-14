@@ -57,6 +57,16 @@ measurement.
     "failed to connect to server" (2026-10-03).
   - `narrow` runs the same function in this worktree; `mach` runs it in its fixture.
 
+## A JVM's dual-stack connect to the command's proxy
+
+- [ ] Find why a JVM without `java.net.preferIPv4Stack` fetches through the proxy under the
+  rendered profile, where `seatbelt.md`, "Network", records that its connect dies with `EPERM`.
+  - The `INFO` row of `src/probe/jvm-proxy-rule.sh` fetched in three runs on macOS 27.2.1 with
+    Temurin 25.0.5.1 (2026-12-14).
+  - Not known: whether macOS, the JDK or the host's IPv6 configuration accounts for the difference.
+  - Then state in `seatbelt.md` where the `EPERM` holds, and decide whether a command's environment
+    still needs the property (`run-on-host-internals.md`, "Network").
+
 ## Forked sbt tests under `--run-on-host`
 
 sbt 2 reaches a forked test JVM on JDK 16 or later through a Unix socket under `$XDG_RUNTIME_DIR`,

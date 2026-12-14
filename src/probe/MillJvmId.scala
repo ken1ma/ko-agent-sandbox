@@ -109,11 +109,12 @@ object MillJvmId:
     // add that grant themselves.
     println(s"emitting the mill profile, for $fixture")
     val baseProfile = work / "base.sb"
-    val emit = HostDriver.run(Seq("sbt", "-batch",
+    // --server keeps the emitter's sbt from leaving a server in this worktree (RunOnHostProfileIterate.scala,
+    // runEmitter).
+    val emit = HostDriver.run(Seq("sbt", "--server", "-batch",
       s"Test/runMain agentsandbox.launcher.EmitRunOnHostProfile \"$baseProfile\" $SystemPathsFile mill \"$fixture\""))
     Files.writeString(work / "emit.log", emit.text)
     if !emit.ok then fail(s"emit failed:\n${emit.text.linesIterator.toSeq.takeRight(20).mkString("\n")}")
-    HostDriver.run(Seq("sbt", "--jvm-client", "-batch", "shutdown"))
     def emitted(prefix: String): Option[String] =
       emit.text.linesIterator.collectFirst { case line if line.startsWith(prefix) => line.stripPrefix(prefix) }
     sessionTmp = Files.readAllLines(work / "base.sb.env").asScala

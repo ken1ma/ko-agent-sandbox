@@ -59,7 +59,8 @@ dist=ko-agent-egress-proxy/app/target/dist/ko-agent-egress-proxy.jar
 proxy_src=ko-agent-egress-proxy/app/src/main/scala/AgentEgressProxy.scala
 if [ ! -f "$dist" ] || [ "$proxy_src" -nt "$dist" ]; then
     echo "building the proxy dist (absent or older than its source)"
-    ( cd ko-agent-egress-proxy/app && sbt dist ) >"$work/dist.log" 2>&1 \
+    # --server keeps this build from starting a background sbt server (ko-agent-egress-proxy/Containerfile).
+    ( cd ko-agent-egress-proxy/app && sbt --server dist ) >"$work/dist.log" 2>&1 \
         || { echo "proxy dist build failed:"; tail -20 "$work/dist.log"; exit 1; }
 fi
 

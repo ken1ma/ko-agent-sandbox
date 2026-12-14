@@ -47,7 +47,8 @@ Compile / packageBin / packageOptions += {
 // application jar gets a stable name, and the library jars keep the names that the Class-Path references.
 lazy val dist = taskKey[Unit]("Assemble the runtime jars under target/dist")
 
-dist := {
+// Uncached, so that dist always copies: sbt 2 tracks no file outside its output directory.
+dist := Def.uncached {
   val converter = fileConverter.value
   val directory = baseDirectory.value / "target" / "dist"
 

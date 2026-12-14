@@ -12,7 +12,10 @@ COPY --chown=nonroot:nonroot app /build/app
 WORKDIR /build/app
 
 RUN set -euxo pipefail; \
-    sbt -batch dist; \
+    # --server runs the build in one JVM, which exits with the command. sbt 2's default client leaves its server \
+    # running after the command. That JVM holds 1.6 GiB of resident memory after dist (measured on aarch64), and \
+    # native-image would run beside it. \
+    sbt --server -batch dist; \
     # -J-Xmx caps the builder's heap. In a container, the default heap is 85% of the *total* memory of the podman \
     # machine or Linux host. Running sandbox sessions hold part of that memory, so the default exceeds the free \
     # memory, and every session pays for the excess. \
