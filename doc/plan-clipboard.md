@@ -13,7 +13,8 @@ access that SECURITY.md grants ("Clipboard"). This plan extends that access by o
 the primary selection on Linux hosts under `bidirectional` ("Documentation").
 
 The agents' clipboard paths below were read from the installed binaries and the upstream source on
-2026-09-28. What a terminal or a live agent does with them is unmeasured. "Tests" lists each check.
+2026-09-28, except where an entry names a measurement of the live agent in the sandbox. What a
+terminal or a host clipboard does with them is unmeasured. "Tests" lists each check.
 
 ## Permissions, today and after the change
 
@@ -72,17 +73,26 @@ Claude Code 2.1.332:
   - The shim serves those forms and the relay lists `image/png` alone, so image paste works under
     `paste` and `bidirectional`.
   - A list command that the shim refuses reads as "no image in clipboard".
-  - `AgentClipboardCommandsTest` reads these commands and the `wl-copy` forms from the image's
-    Claude Code and runs each through the image's shim.
+  - Claude Code 2.1.346 runs the same image paste commands (measured 2026-12-14).
+  - `AgentClipboardCommandsTest` presses Ctrl+V in the image's Claude Code, with and without
+    `WAYLAND_DISPLAY`, and checks that the image's shim serves each command that lists types or
+    reads an image.
 - Copy writes OSC 52 and also runs a native copy. The native copy is `wl-copy` when
   `WAYLAND_DISPLAY` is set, `xclip` or `xsel` on both selections when `DISPLAY` is set, and
   otherwise the `clipboard-napi` addon when either variable is set.
   - Under `off` and `paste`: OSC 52 alone.
   - Under `bidirectional`: OSC 52 and `wl-copy`, which reaches the host through the shim.
     - In a VTE-based terminal, Claude Code writes no OSC 52 once it has started a native copy.
+  - Under a WSL kernel, as on a Windows host's podman machine, Claude Code 2.1.346 writes OSC 52
+    and runs no command, so its copies reach the host only through a terminal that honors OSC 52.
+    With `/proc/version` unreadable, the same copy runs `wl-copy` (measured 2026-12-14).
+  - `AgentClipboardCommandsTest` runs `/copy` on a stored conversation with `WAYLAND_DISPLAY` set,
+    and checks that the shim serves each copy, or under a WSL kernel that no command runs.
 - A screenshot copy runs `xclip -selection clipboard -t image/png -i <file>` and no other command.
   The shim serves the form: under `bidirectional` the PNG reaches the host, and under `paste` the
-  relay drops it and the copy reads as done. `AgentClipboardCommandsTest` reads this form too.
+  relay drops it and the copy reads as done.
+- No test runs the screenshot copy: Ctrl+S in `/stats`, sent through a pseudo-terminal, ran no
+  command in 2.1.346. `ClipboardRelayTest` runs the form above through the shim.
 
 Codex 0.157.1 (`codex-rs/tui/src/clipboard_paste.rs`, `clipboard_copy.rs`):
 

@@ -26,6 +26,10 @@ import threading
 import time
 import unittest
 
+# `python3 -I` leaves the script's directory off sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pseudo_terminal import Terminal  # noqa: E402
+
 PROJECT = Path(__file__).resolve().parents[3]
 PROGRAM = PROJECT / "container/ko-agent-sandbox/mic/ko-sandbox-mic"
 # The tests load the program as a module without its bytecode cache, which would land in the image's build context.
@@ -717,79 +721,6 @@ RECORDER_CONFIG = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claud
 # The arguments with which `/voice` records through SoX: raw signed 16-bit mono at 16 kHz from the default device, in
 # 1024-byte buffers (doc/mic.md, "Claude Code").
 REC_RECORDING = ["-q", "--buffer", "1024", "-t", "raw", "-r", "16000", "-e", "signed", "-b", "16", "-c", "1", "-"]
-
-
-def screen_text(screen):
-    """A pseudo-terminal's bytes without the escape sequences, its words separated by single spaces."""
-    text = re.sub(r"\x1b\[[0-9;?<>=]*[A-Za-z~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][A-Z0-9]|\x1b[=>]", "",
-                  screen.decode("utf-8", "replace"))
-    return " ".join(text.split())
-
-
-class Terminal:
-    """A command in a pseudo-terminal, read until a condition holds. Each read names the stage it waits for, and fails
-    with that stage and the screen's end when the command ends or the stage times out."""
-
-    def __init__(self, command, cwd, env):
-        self.leader, follower = os.openpty()
-        self.process = subprocess.Popen(
-            command, cwd=cwd, env=env, stdin=follower, stdout=follower, stderr=follower, start_new_session=True,
-        )
-        os.close(follower)
-        self.screen = bytearray()
-
-    def read(self, stage, seconds):
-        """Reads what the command printed within `seconds`."""
-        if select.select([self.leader], [], [], seconds)[0]:
-            try:
-                chunk = os.read(self.leader, 65536)
-            except OSError:
-                chunk = b""
-            if not chunk:
-                raise AssertionError(f"{stage}: the CLI ended first; the screen ends: {self.tail()}")
-            self.screen.extend(chunk)
-
-    def wait(self, stage, done, seconds, key=None):
-        """Reads until `done()` holds; with `key`, types it meanwhile at a held key's repeat rate."""
-        deadline = time.monotonic() + seconds
-        while not done():
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise AssertionError(f"{stage}: not seen after {seconds}s; the screen ends: {self.tail()}")
-            if key is None:
-                self.read(stage, min(remaining, 0.2))
-            else:
-                self.type(key)
-                time.sleep(0.03)
-                self.read(stage, 0)
-
-    def pause(self, stage, seconds):
-        """Reads for `seconds` while the CLI settles."""
-        deadline = time.monotonic() + seconds
-        while (remaining := deadline - time.monotonic()) > 0:
-            self.read(stage, min(remaining, 0.2))
-
-    def type(self, text):
-        """Types `text`, and gives the screen's length before it, from which `shows` searches."""
-        since = len(self.screen)
-        os.write(self.leader, text.encode())
-        return since
-
-    def shows(self, text, since=0):
-        """Whether the screen printed `text` from byte `since` on. The CLI's redraws drop spaces between words, so the
-        match ignores spaces."""
-        return text.replace(" ", "") in screen_text(bytes(self.screen[since:])).replace(" ", "")
-
-    def tail(self):
-        return screen_text(bytes(self.screen))[-600:]
-
-    def close(self):
-        try:
-            os.killpg(self.process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        self.process.wait()
-        os.close(self.leader)
 
 
 def recorder_execs(trace, stand_ins):

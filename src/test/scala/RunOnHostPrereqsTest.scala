@@ -371,6 +371,7 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
     assertEquals(millJLineGrant(jline, workspace, Os.Mac, _ => None), None)
 
   test("mill's JLine library directory is the one each launcher's JLineNativeLoader opens in the command"):
+    PosixPaths.assume()
     val xdg = env("HOME" -> home, "XDG_CACHE_HOME" -> "/opt/xdg")
     for version <- Seq("1.0.0-M1-jvm", "1.0.6-jvm", "1.1.0-RC4-jvm") do
       assertEquals(millJLineNativeDir(version, env("HOME" -> home)), Some(Paths.get(s"$home/.cache/mill/jline")))

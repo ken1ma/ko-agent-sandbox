@@ -4,7 +4,7 @@
 
 package agentsandbox.launcher
 
-import java.nio.file.{Files, LinkOption, Path, Paths}
+import java.nio.file.{Files, FileSystems, LinkOption, Path, Paths}
 import scala.jdk.CollectionConverters.*
 
 import java.time.ZoneId
@@ -2997,6 +2997,7 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     assertEquals(unbindableStateRootReason(HostCommands.Os.Windows, "C:\\Users\\me\\AppData\\Local"), None)
 
   test("a state root under HOME that cannot be inspected names XDG_STATE_HOME as the variable to set"):
+    assume(FileSystems.getDefault.supportedFileAttributeViews.contains("posix"), "the test removes POSIX permissions")
     val locked = Files.createTempDirectory("locked-root")
     Files.setPosixFilePermissions(locked, java.util.Set.of())
     try
