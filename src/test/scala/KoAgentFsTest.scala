@@ -847,7 +847,7 @@ class KoAgentFsTest extends munit.FunSuite:
     // Content, a rename, and an added file each change the identity.
     assertNotEquals(bundleSourceId(Seq(base(0), "Cargo.toml" -> bytes("[patch]"))), id)
     assertNotEquals(bundleSourceId(Seq(base(0), "Cargo.lock" -> bytes("[package]"))), id)
-    assertNotEquals(bundleSourceId(base :+ ("deny.toml" -> bytes(""))), id)
+    assertNotEquals(bundleSourceId(base :+ ("build.rs" -> bytes(""))), id)
     // File boundaries cannot shift: a name that eats into its content gives a different identity.
     assertNotEquals(
       bundleSourceId(Seq("ab" -> bytes("c"))),

@@ -5,9 +5,9 @@
 - Use the Linux musl target to test the binaries as they ship. A glibc build misses the
   static-link constraint documented at `fuse/src/fs.rs`'s `rename` implementation.
 
-`--build` compiles the image and checks dependencies with `cargo deny`. It does not run these
-suites. The [Containerfile](../Containerfile) explains why the image build compiles only the release
-profile.
+`--build` compiles the image. It runs neither these suites nor `cargo deny`, which the self-test
+image's build runs (below). The [Containerfile](../Containerfile) explains why the image build
+compiles only the release profile.
 
 
 ## Unprivileged — no mount needed
@@ -37,6 +37,10 @@ What the launcher does:
 
 - It builds `ko-agent-self-test` on top of the sandbox image, from the bundled source and the
   pinned toolchain.
+- The image's build first checks the dependency trees of both Cargo workspaces with `cargo deny`:
+  `ko-agent-fs`, and the sandbox image's Rust programs
+  (`../../container/ko-agent-self-test/deny.toml`). A tree that the policy file refuses fails the
+  build, and no suite runs.
 - It runs both suites, ignored tests included, in a container with `/dev/fuse` and
   `CAP_SYS_ADMIN` and no host bind mounts. The container is removed on exit.
 - It ends the suites' output with a summary: the total counts, then one row per test binary.

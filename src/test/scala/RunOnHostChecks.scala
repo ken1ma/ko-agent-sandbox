@@ -42,7 +42,7 @@ object RunOnHostChecks:
     * Mill and again on a copy whose .mill-version names this release. */
   val DaemonMill = "1.1.10"
 
-  /** The last Gradle 8 release (run-on-host-evidence.md, "Gradle releases"). The gradle rows run on the fixture's
+  /** The last Gradle 8 release (doc/evidence/run-on-host.md, "Gradle releases"). The gradle rows run on the fixture's
     * Gradle and again on a copy whose wrapper names this release. */
   val OlderGradle = "8.14.9"
 

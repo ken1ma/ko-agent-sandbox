@@ -144,7 +144,7 @@ object HostCommands:
   private def needsPowerShellLiteral(path: String): Boolean =
     path.exists("$`%!\"\u201c\u201d\u201e".contains(_))
 
-  private def powerShellPathArgument(path: String): String =
+  private[launcher] def powerShellPathArgument(path: String): String =
     // PowerShell treats curly apostrophes as single-quote delimiters too.
     val escaped = path.flatMap: char =>
       if "'\u2018\u2019\u201a\u201b".contains(char) then s"$char$char" else char.toString

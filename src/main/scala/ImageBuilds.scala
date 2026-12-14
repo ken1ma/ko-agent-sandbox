@@ -62,7 +62,7 @@ object ImageBuilds:
       if noBpf then System.err.println(KoAgentBpf.noBpfNote(os))
       val context = unpackBuildContext()
       val fsSourceId = koAgentFsSourceId(context)
-      val selfTestSourceId = contextSourceId(context, "ko-agent-self-test")
+      val selfTestSourceId = LauncherImages.selfTestSourceId(context)
       val bpfSourceId = contextSourceId(context, KoAgentBpf.SourceDir)
       val sandboxBundleId = contextSourceId(context, "ko-agent-sandbox")
       val proxyBundleId = egressProxyBundleId(
@@ -226,7 +226,7 @@ object ImageBuilds:
       )
       val context = unpackBuildContext()
       val fsSourceId = koAgentFsSourceId(context)
-      val selfTestSourceId = contextSourceId(context, "ko-agent-self-test")
+      val selfTestSourceId = LauncherImages.selfTestSourceId(context)
       val bpfSourceId = contextSourceId(context, KoAgentBpf.SourceDir)
       val sandboxBundleId = contextSourceId(context, "ko-agent-sandbox")
       val readContainerfile = buildContextReader(context)
@@ -604,7 +604,7 @@ object ImageBuilds:
       val rustVersion = pinnedRustVersion(context)
       val bundleId = selfTestBundleId(
         fsSourceId,
-        contextSourceId(context, "ko-agent-self-test"),
+        selfTestSourceId(context),
         contextSourceId(context, KoAgentBpf.SourceDir),
         sandboxImageId,
       )

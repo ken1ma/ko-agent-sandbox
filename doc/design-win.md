@@ -71,3 +71,42 @@ A `podman machine ssh` typed in Git Bash still finds Git's `ssh`, and leaves `NU
 directory.
 
 Revisit if podman runs its `ssh` by a path of its own choosing.
+
+### A copied PNG is stored with a bitmap, which the sandbox converts
+
+Under `--clipboard=bidirectional`, the Windows relay stores a copied PNG as the registered `PNG`
+format and, beside it, as a `CF_DIBV5` bitmap (`ClipboardRelay.copyPng`). Paint and Edge paste
+nothing from the `PNG` format alone.
+
+- The image's converter, `ko-sandbox-png-to-dibv5`, decodes the PNG inside the sandbox, because
+  the relay decodes no sandbox-supplied bytes on the host (SECURITY.md, "Clipboard"). The relay
+  sends the PNG back in through a `podman exec` and reads the bitmap from that exec.
+- The relay stores a bitmap only with the one header that the relay builds itself
+  (`ClipboardRelay.isStorableBitmap`). The header is the one Chromium writes, which
+  `ClipboardRelay.bitmapHeader` and `copyPng` cite.
+- A bitmap may take 64 MiB (`ClipboardRelay.MaxBitmapBytes`), which holds a 5120×2880 image's
+  56.3 MiB. A PNG whose bitmap is larger, or whose conversion fails, is stored alone.
+
+Measured in sessions on a Windows host, with
+`xclip -selection clipboard -t image/png -i <file>` in the sandbox (2026-12-13):
+
+- The copy exited 0 for a 2560×1440, a 3840×2160 and a 5120×2880 PNG. After each, the shim's
+  `types` listed `image/png`, and `get image/png` read the PNG back unchanged.
+- The copies took 3.1 to 4.2 s, 3.6 to 4.2 s and 3.5 to 5.1 s, over three or four copies each. The
+  shim waits 10 s for a copy's answer.
+- Paint pasted the 3840×2160 and the 5120×2880 image, and so did Edge.
+- On 2026-12-14, a 2560×1440 copy took 2.2 to 3.4 s over six copies and read back unchanged, and
+  Paint pasted the image.
+- Under a limit of 16 MiB on a bitmap, the relay stored a 3840×2160 PNG as the `PNG` format
+  alone, in 2.6 to 3.0 s. Neither Paint nor Edge pasted anything from it.
+  - Under that limit, copies of a 1920×1080 and a 2560×1440 PNG took 2.6 to 2.9 s and 3.0 to
+    3.5 s. Paint pasted the 2560×1440 image, and so did Edge on pasteboard.co and on
+    imagepaste.org.
+  - In the same session, a text copy with `wl-copy` took 0.9 to 1.8 s, and `types` 1.8 s.
+- No run pasted into Word, which the measuring host lacks. Chromium stores the `PNG` format first
+  because Word reads `CF_DIBV5` wrongly, and `copyPng` keeps that order.
+
+Measured in the sandbox container on x86_64 (2026-12-13), over five runs each: the converter took
+35 to 72 ms for a 1920×1080 PNG and 42 to 119 ms for a 2560×1440 one, for a screenshot of text and
+for noise. It took 166 to 275 ms for a 3840×2160 PNG of text, and 333 to 495 ms for a 5120×2880
+one.

@@ -368,6 +368,70 @@ class ClipboardRelayTest extends munit.FunSuite:
     for body <- Seq(Array.empty[Byte], Image, Array.fill[Byte](32)(0x16), png.drop(1)) do
       assert(!ClipboardRelay.startsAsPng(body), body.toSeq)
 
+  test("the Windows relay stores a bitmap only with its one header and exactly the pixels that the header announces"):
+    import ClipboardRelay.{BitmapHeaderBytes, bitmapHeader, isStorableBitmap}
+    val stored = ClipboardBitmaps.bitmap(3, 2)((x, y) => 0xff000000 | (x << 8) | y)
+    assert(isStorableBitmap(stored))
+    for other <- Seq(stored.dropRight(1), stored :+ 0.toByte, stored.take(BitmapHeaderBytes), Array.empty[Byte]) do
+      assert(!isStorableBitmap(other), other.length)
+    // A changed width or height no longer announces the length, and any other changed field is another header.
+    for offset <- 0 until BitmapHeaderBytes; bit <- 0 until 8 do
+      assert(!isStorableBitmap(stored.updated(offset, (stored(offset) ^ (1 << bit)).toByte)), s"byte $offset bit $bit")
+    // Rows top-down, which a negative height says, no pixel, and a size that passes an Int.
+    for (width, height) <- Seq((3, -2), (-3, -2), (0, 2), (3, 0), (0x10000, 0x10000)) do
+      assert(!isStorableBitmap(bitmapHeader(width, height) ++ stored.drop(BitmapHeaderBytes)), s"$width x $height")
+
+  test("the Windows relay takes a copied PNG's bitmap from the image's converter, and nothing else that it prints"):
+    assume(onPath("sh"), "the stand-in for podman is a shell script")
+    import ClipboardRelay.{MaxBitmapBytes, sandboxBitmap}
+    val dir = Files.createTempDirectory("podman")
+    val stored = ClipboardBitmaps.bitmap(3, 2)((x, y) => 0xff000000 | (x << 8) | y)
+    /** A podman that records its arguments and stdin, prints `output` and exits `status`. */
+    def answering(output: String, status: Int): Path =
+      val script = dir.resolve("podman")
+      Files.writeString(script, s"#!/bin/sh\necho \"$$*\" > $dir/arguments\ncat > $dir/stdin\n$output\nexit $status\n")
+      script.toFile.setExecutable(true)
+      script
+    try
+      Files.write(dir.resolve("bitmap"), stored)
+      assertEquals(sandboxBitmap(answering(s"cat $dir/bitmap", 0).toString, "sandbox", Image).toVector, stored.toVector)
+      assertEquals(Files.readAllBytes(dir.resolve("stdin")).toVector, Image.toVector)
+      assertEquals(
+        Files.readString(dir.resolve("arguments")),
+        s"exec -i --detach-keys= sandbox timeout 5 ko-sandbox-png-to-dibv5 $MaxBitmapBytes\n",
+      )
+      // A 3840×2160 image's bitmap passes the limit on requests and pastes, and is stored.
+      val large = ClipboardRelay.bitmapHeader(3840, 2160) ++ Array.fill[Byte](3840 * 2160 * 4)(0x7f)
+      assert(large.length > ClipboardRelay.MaxPasteBytes && large.length <= MaxBitmapBytes)
+      Files.write(dir.resolve("large"), large)
+      assert(sandboxBitmap(answering(s"cat $dir/large", 0).toString, "sandbox", Image).sameElements(large))
+      // An exec that failed after printing, such as a converter that `timeout` cut, an image without the converter,
+      // bytes that are no storable bitmap, and more bytes than the relay reads.
+      // A podman that cannot start is no failure of the copy either.
+      assertEquals(sandboxBitmap(dir.resolve("absent").toString, "sandbox", Image).toVector, Vector.empty)
+      val refused = Seq(
+        s"cat $dir/bitmap" -> 124, "" -> 127, s"head -c ${stored.length - 1} $dir/bitmap" -> 0,
+        s"cat $dir/bitmap; head -c $MaxBitmapBytes /dev/zero" -> 0,
+      )
+      for (output, status) <- refused do
+        val found = sandboxBitmap(answering(output, status).toString, "sandbox", Image)
+        assertEquals(found.toVector, Vector.empty, output)
+    finally deleteRecursively(dir)
+
+  test("the Windows relay's PNG copy takes both lengths, and stores the PNG before a bitmap that arrived whole"):
+    // No PowerShell runs here: ClipboardRelayWindowsCheck runs the command against a Windows clipboard.
+    val command = ClipboardRelay.copyPng(4321, 987)
+    assert(command.contains("$n = 4321; $b = 987; "), command)
+    // The bitmap's handle exists only when stdin held both counts whole.
+    assert(command.contains("if ($b -gt 0 -and $length -eq $n + $b) { try { $bitmap = & $handle $n $b }"), command)
+    val pngStored = command.indexOf("SetClipboardData($f, $png)")
+    val bitmapStored = command.indexOf("SetClipboardData(17, $bitmap)")
+    assert(pngStored > 0 && bitmapStored > pngStored, command)
+    // Zero-filled handles, made before the clipboard is emptied.
+    val allocated = command.indexOf("GlobalAlloc(0x42, ")
+    val emptied = command.indexOf("[KoSandbox.Clip]::EmptyClipboard()")
+    assert(allocated > 0 && emptied > 0 && command.indexOf("$png = & $handle 0 $n") < emptied, command)
+
   test("the Windows relay reads a host command's output up to MaxPasteBytes, and nothing of a longer one"):
     assume(onPath("head"), "needs head")
     import ClipboardRelay.{MaxPasteBytes, host}

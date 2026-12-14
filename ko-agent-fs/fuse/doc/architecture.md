@@ -311,7 +311,8 @@ This section is the build and installation steps:
 
    - One image builds both binaries under that one digest. `ko-agent-fs-fuse` links the policy
      package, so a policy edit rebuilds both either way.
-   - The build checks licenses (`../../deny.toml`) before it produces the binaries.
+   - The build does not check the dependency tree. The `ko-agent-self-test` image's build does
+     (`../../../container/ko-agent-self-test/deny.toml`).
    - The test suites run in the separately built `ko-agent-self-test` image
      (`../../doc/testing.md`).
 3. **Extract the binaries.** The image's final stage is `scratch`, holding only `/ko-agent-fs`, the

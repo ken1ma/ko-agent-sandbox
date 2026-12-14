@@ -9,6 +9,7 @@
 package agentsandbox.launcher
 
 import java.io.IOException
+import java.nio.{ByteBuffer, ByteOrder}
 import java.nio.charset.StandardCharsets.{UTF_16LE, UTF_8}
 import java.nio.file.Path
 
@@ -61,6 +62,18 @@ object ClipboardRelay:
    * - The POSIX relay streams the clipboard program's output into the response exec and holds none of it.
    */
   val MaxPasteBytes = MaxRequestBytes
+
+  /**
+   * The most that the Windows relay reads of the bitmap that the sandbox converts a copied PNG to ([[sandboxBitmap]]).
+   *
+   * - A bitmap takes four bytes a pixel, whatever the PNG's size: a 3840×2160 image takes 31.6 MiB and a 5120×2880
+   *   image 56.3 MiB. A limit at [[MaxRequestBytes]] would refuse both bitmaps, and Paint and Edge paste nothing
+   *   from a PNG stored alone (doc/design-win.md, "A copied PNG is stored with a bitmap, which the sandbox converts").
+   * - Anything in the sandbox can answer the converter's exec. This limit bounds what the resident launcher holds
+   *   of the answer, beside the PNG, and what PowerShell then stores.
+   * - A bitmap past this limit is not stored, and the PNG is stored alone.
+   */
+  val MaxBitmapBytes = 64 * 1024 * 1024
 
   // Both functions take the directory rather than read the constant, so a test can serve a channel of
   // its own. A suite on the live channel would delete the FIFOs that this session's relay holds.
@@ -276,7 +289,7 @@ object ClipboardRelay:
           )
 
   // The registered "PNG" format comes first, as stored, and a bitmap is encoded as PNG otherwise. Windows synthesizes
-  // no bitmap from "PNG", so a copy through CopyPng, or from a browser, would otherwise read as no image.
+  // no bitmap from "PNG", so a "PNG" that copyPng stored without a bitmap would otherwise read as no image.
   private val HasImage =
     "Add-Type -AssemblyName System.Windows.Forms; " +
       "if ([System.Windows.Forms.Clipboard]::ContainsData('PNG') -or " +
@@ -290,12 +303,16 @@ object ClipboardRelay:
   //
   // A handle past MaxPasteBytes is not copied, and the bitmap is encoded into a stream that cannot grow past it, whose
   // bytes go out only once the encoding succeeds. OpenClipboard fails while another window holds the clipboard
-  // (Microsoft's OpenClipboard remarks), and the bitmap fallback cannot recover a PNG that CopyPng wrote, which has no
-  // bitmap format, so the open gets ten attempts 100 ms apart.
+  // (Microsoft's OpenClipboard remarks), and the bitmap fallback cannot recover a PNG that copyPng stored without a
+  // bitmap, so the open gets ten attempts 100 ms apart.
   private[launcher] val ClipboardDeclarations =
     Seq(
       """[DllImport("user32.dll")] public static extern bool OpenClipboard(IntPtr owner);""",
       """[DllImport("user32.dll")] public static extern bool CloseClipboard();""",
+      """[DllImport("user32.dll")] public static extern bool EmptyClipboard();""",
+      """[DllImport("user32.dll")] public static extern IntPtr SetClipboardData(uint format, IntPtr handle);""",
+      """[DllImport("kernel32.dll")] public static extern IntPtr GlobalAlloc(uint flags, UIntPtr bytes);""",
+      """[DllImport("kernel32.dll")] public static extern IntPtr GlobalFree(IntPtr handle);""",
       """[DllImport("user32.dll", CharSet = CharSet.Unicode)] """ +
         """public static extern uint RegisterClipboardFormat(string name);""",
       """[DllImport("user32.dll")] public static extern bool IsClipboardFormatAvailable(uint format);""",
@@ -335,13 +352,61 @@ object ClipboardRelay:
       "[System.Console]::InputEncoding = [System.Text.Encoding]::UTF8; " +
       "try { Set-Clipboard -Value ([System.Console]::In.ReadToEnd()) } catch { exit 1 }"
 
-  // The PNG goes on the clipboard as the registered "PNG" format, and is not decoded here: Clipboard.SetImage would
-  // decode sandbox-supplied bytes in a host process. Edge pastes nothing from that format (doc/TODO-win.md).
-  private[launcher] val CopyPng =
+  /**
+   * Stores a PNG copy: stdin holds the PNG's `pngBytes`, then the `bitmapBytes` of the bitmap that [[sandboxBitmap]]
+   * gave, which are none when it gave no bitmap.
+   *
+   * - The PNG goes on the clipboard as the registered "PNG" format, and is not decoded here: Clipboard.SetImage
+   *   would decode sandbox-supplied bytes in a host process.
+   * - The bitmap goes on as `CF_DIBV5` (17), because some programs read only a bitmap format and others only "PNG".
+   *   Windows converts a `CF_DIBV5` to `CF_DIB` and `CF_BITMAP` for a program that asks for either
+   *   (https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats#synthesized-clipboard-formats),
+   *   and Chromium offers a page an image only when `CF_DIB` is available (`GetStandardFormatsInternal` in
+   *   `ui/base/clipboard/clipboard_win.cc`).
+   * - "PNG" is stored first, as Chromium's `ClipboardWin::WriteBitmap` stores it in the same file: a program may
+   *   take the first format it reads, and Word reads `CF_DIBV5` wrongly.
+   * - The bitmap is stored only when stdin held exactly both counts. A launcher that ended while it wrote the bitmap
+   *   would otherwise leave a bitmap shorter than the pixels its header announces, which a program that pastes it
+   *   would read past.
+   * - Each handle is zero-filled when allocated (`GHND`, 0x42), as Chromium's are. GlobalAlloc may give more bytes
+   *   than asked (Microsoft's GlobalSize remarks), and [[Png]] returns a handle's whole size to the sandbox, so
+   *   bytes that this process left there would reach the sandbox.
+   * - Both handles are filled before the clipboard is emptied, so a copy that fails for want of memory leaves the
+   *   clipboard as it was.
+   * - The formats are stored with SetClipboardData, which keeps their order, under a window of this process:
+   *   EmptyClipboard on a clipboard opened without a window leaves it without an owner, and SetClipboardData then
+   *   fails (Microsoft's OpenClipboard remarks). The open is retried as [[Png]]'s is.
+   * - A bitmap that cannot be stored leaves the PNG stored alone, as a PNG without a bitmap is.
+   */
+  private[launcher] def copyPng(pngBytes: Int, bitmapBytes: Int): String =
     "$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.Windows.Forms; " +
+      s"Add-Type -Namespace KoSandbox -Name Clip -MemberDefinition '$ClipboardDeclarations'; " +
       "try { $m = New-Object System.IO.MemoryStream; [System.Console]::OpenStandardInput().CopyTo($m); " +
-      "$m.Position = 0; $d = New-Object System.Windows.Forms.DataObject; $d.SetData('PNG', $m); " +
-      "[System.Windows.Forms.Clipboard]::SetDataObject($d, $true) } catch { exit 1 }"
+      // The stream's own buffer, which is longer than what the stream holds, and not a copy of it.
+      s"$$a = $$m.GetBuffer(); $$length = $$m.Length; $$n = $pngBytes; $$b = $bitmapBytes; " +
+      "if ($length -lt $n) { throw 'stdin ended before the PNG did' }; " +
+      "$f = [KoSandbox.Clip]::RegisterClipboardFormat('PNG'); if ($f -eq 0) { throw 'no PNG format' }; " +
+      "$handle = { param($from, $count) " +
+      "$h = [KoSandbox.Clip]::GlobalAlloc(0x42, [UIntPtr]::new([uint64]$count)); " +
+      "if ($h -eq [IntPtr]::Zero) { throw 'no memory' }; " +
+      "$p = [KoSandbox.Clip]::GlobalLock($h); " +
+      "if ($p -eq [IntPtr]::Zero) { [void][KoSandbox.Clip]::GlobalFree($h); throw 'no lock' }; " +
+      "[System.Runtime.InteropServices.Marshal]::Copy($a, $from, $p, $count); " +
+      "[void][KoSandbox.Clip]::GlobalUnlock($h); $h }; " +
+      "$png = & $handle 0 $n; $bitmap = [IntPtr]::Zero; " +
+      "try { if ($b -gt 0 -and $length -eq $n + $b) { try { $bitmap = & $handle $n $b } catch { } }; " +
+      "$w = New-Object System.Windows.Forms.Form; $open = $false; " +
+      "for ($t = 0; -not $open -and $t -lt 10; $t++) { if ($t -gt 0) { Start-Sleep -Milliseconds 100 }; " +
+      "$open = [KoSandbox.Clip]::OpenClipboard($w.Handle) }; if (-not $open) { throw 'clipboard held' }; " +
+      "try { if (-not [KoSandbox.Clip]::EmptyClipboard()) { throw 'not emptied' }; " +
+      // The clipboard owns a handle that it accepted, and this process frees one that it still holds.
+      "if ([KoSandbox.Clip]::SetClipboardData($f, $png) -eq [IntPtr]::Zero) { throw 'not stored' }; " +
+      "$png = [IntPtr]::Zero; " +
+      "if ($bitmap -ne [IntPtr]::Zero -and [KoSandbox.Clip]::SetClipboardData(17, $bitmap) -ne [IntPtr]::Zero) { " +
+      "$bitmap = [IntPtr]::Zero } } " +
+      "finally { [void][KoSandbox.Clip]::CloseClipboard() } } " +
+      "finally { foreach ($h in @($png, $bitmap)) { " +
+      "if ($h -ne [IntPtr]::Zero) { [void][KoSandbox.Clip]::GlobalFree($h) } } } } catch { exit 1 }"
 
   private val Ok = "ok".getBytes(UTF_8)
 
@@ -355,9 +420,72 @@ object ClipboardRelay:
 
   private val PngSignature = Array[Byte](0x89.toByte, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n')
 
-  /** Whether a copied body starts with the PNG signature. CopyPng stores only such a body, so the "PNG" format that
+  /** Whether a copied body starts with the PNG signature. copyPng stores only such a body, so the "PNG" format that
     * the relay writes holds a PNG for every program that reads it, WinForms' GetData among them (Png). */
   private[launcher] def startsAsPng(body: Array[Byte]): Boolean = body.startsWith(PngSignature)
+
+  private[launcher] val BitmapHeaderBytes = 124
+
+  /**
+   * The `BITMAPV5HEADER` of the one bitmap that the relay stores: 32 bits a pixel, uncompressed (`BI_RGB`), the
+   * alpha in each pixel's high byte, the Windows color space (`LCS_WINDOWS_COLOR_SPACE`) and rows bottom-up, which a
+   * positive height says. Every other field is zero.
+   *
+   * - The layout is the one Chromium writes (`CreateBitmapV5HeaderForARGB8888` in `skia/ext/skia_utils_win.cc`),
+   *   which programs that paste an image copied in a browser already read.
+   * - The image's converter writes the same header, in Rust (`container/ko-agent-sandbox/programs/png-to-dibv5`).
+   *   `ClipboardBitmapTest` compares the converter's output with this one.
+   */
+  private[launcher] def bitmapHeader(width: Int, height: Int): Array[Byte] =
+    val header = ByteBuffer.allocate(BitmapHeaderBytes).order(ByteOrder.LITTLE_ENDIAN)
+    header.putInt(0, BitmapHeaderBytes) // bV5Size
+    header.putInt(4, width) // bV5Width
+    header.putInt(8, height) // bV5Height
+    header.putShort(12, 1) // bV5Planes
+    header.putShort(14, 32) // bV5BitCount
+    header.putInt(52, 0xff000000) // bV5AlphaMask
+    header.putInt(56, 0x57696e20) // bV5CSType: LCS_WINDOWS_COLOR_SPACE, the characters `Win `
+    header.putInt(108, 4) // bV5Intent: LCS_GM_IMAGES
+    header.array()
+
+  /**
+   * Whether the sandbox's bytes are a bitmap that copyPng may store: [[bitmapHeader]] for a width and a height, then
+   * exactly the four bytes a pixel that the two announce.
+   *
+   * Anything in the sandbox can answer the converter's exec, and Windows and the pasting program read the header.
+   * So the relay compares every header byte and the length, and stores no other header. The pixels need no check:
+   * each value of each byte is a color.
+   */
+  private[launcher] def isStorableBitmap(bitmap: Array[Byte]): Boolean =
+    bitmap.length > BitmapHeaderBytes && {
+      val fields = ByteBuffer.wrap(bitmap).order(ByteOrder.LITTLE_ENDIAN)
+      val (width, height) = (fields.getInt(4), fields.getInt(8))
+      width > 0 && height > 0 && BitmapHeaderBytes + width.toLong * height * 4 == bitmap.length
+      && bitmap.startsWith(bitmapHeader(width, height))
+    }
+
+  /** The seconds that the image's converter may take. A PNG whose bitmap the relay stores converts within 0.5 s
+    * (doc/design-win.md), and the shim waits 10 s for the copy's answer. */
+  private val BitmapSeconds = 5
+
+  /** The image's converter of a PNG on stdin to its bitmap on stdout, which refuses a bitmap past [[MaxBitmapBytes]]
+    * before it decodes. `timeout` bounds it from inside the sandbox, as the response writer is bounded. */
+  private[launcher] def bitmapCommand(podman: String, sandboxContainer: String): Vector[String] =
+    (podman +: ExecWithInput :+ sandboxContainer) ++
+      Vector("timeout", BitmapSeconds.toString, "ko-sandbox-png-to-dibv5", MaxBitmapBytes.toString)
+
+  /**
+   * The bitmap of a copied PNG, or nothing when the sandbox gives none that [[isStorableBitmap]] accepts.
+   *
+   * The relay decodes no PNG on the host, so the PNG goes back into the sandbox, where the image's converter decodes
+   * it. Nothing is a failure of the copy: an exec that cannot start or be read, an image without the converter, a
+   * PNG that does not decode, a bitmap past the limit and a converter that is cut all leave the PNG stored alone.
+   */
+  private[launcher] def sandboxBitmap(podman: String, sandboxContainer: String, png: Array[Byte]): Array[Byte] =
+    val (bitmap, status) =
+      try bounded(bitmapCommand(podman, sandboxContainer), Seq(png), MaxBitmapBytes)
+      catch case _: IOException => (Array.empty[Byte], -1)
+    if status == 0 && isStorableBitmap(bitmap) then bitmap else Array.empty
 
   def startResident(powershell: Path, podman: String, sandboxContainer: String, mode: String): Unit =
     if mode != "off" then
@@ -431,7 +559,10 @@ object ClipboardRelay:
         val copied = mode != "bidirectional" || host(powershell, Copy, body)._2 == 0
         respond(podman, sandboxContainer, if copied then Ok else Array.empty[Byte])
       case Request.SetPng(body) =>
-        val copied = mode != "bidirectional" || startsAsPng(body) && host(powershell, CopyPng, body)._2 == 0
+        val copied = mode != "bidirectional" || startsAsPng(body) && {
+          val bitmap = sandboxBitmap(podman, sandboxContainer, body)
+          host(powershell, copyPng(body.length, bitmap.length), body, bitmap)._2 == 0
+        }
         respond(podman, sandboxContainer, if copied then Ok else Array.empty[Byte])
       case Request.Types => respond(podman, sandboxContainer, types(powershell))
       case Request.Get(mime) =>
@@ -439,23 +570,36 @@ object ClipboardRelay:
         respond(podman, sandboxContainer, png)
     found.nonEmpty
 
-  /** The command's stdout and its exit status: Types and Get read the bytes, Set and SetPng the status. Output past
-    * [[MaxPasteBytes]] ends the command, and the result is no bytes and status -1. */
-  private[launcher] def host(powershell: Path, command: String, stdin: Array[Byte]): (Array[Byte], Int) =
-    val process = hostProcess(powershellCommand(powershell, command))
+  /** The PowerShell command's stdout and its exit status: Types and Get read the bytes, Set and SetPng the status. */
+  private[launcher] def host(powershell: Path, command: String, stdin: Array[Byte]*): (Array[Byte], Int) =
+    bounded(powershellCommand(powershell, command), stdin, MaxPasteBytes)
+
+  /** The command's stdout and its exit status, with `stdin`'s parts written in order. Output past `mostBytes` ends
+    * the command, and the result is no bytes and status -1. A read that fails ends the command too, before the
+    * failure reaches the caller. */
+  private def bounded(command: Seq[String], stdin: Seq[Array[Byte]], mostBytes: Int): (Array[Byte], Int) =
+    val process = hostProcess(command)
       .redirectError(ProcessBuilder.Redirect.DISCARD)
       .start()
+    def end(): Unit =
+      process.destroyForcibly()
+      process.waitFor()
+      ()
     val feeder = Thread(() =>
       try
-        process.getOutputStream.write(stdin)
+        stdin.foreach(process.getOutputStream.write)
         process.getOutputStream.close()
       catch case _: IOException => (),
     )
     feeder.start()
-    val out = process.getInputStream.readNBytes(MaxPasteBytes + 1)
-    if out.length > MaxPasteBytes then
-      process.destroyForcibly()
-      process.waitFor()
+    val out =
+      try process.getInputStream.readNBytes(mostBytes + 1)
+      catch
+        case ex: IOException =>
+          end()
+          throw ex
+    if out.length > mostBytes then
+      end()
       (Array.empty[Byte], -1)
     else (out, process.waitFor())
 

@@ -1,7 +1,7 @@
 # Run on Host — recorded measurements
 
 This document records the measurements that a new release of a program, of macOS or of podman can
-change. [run-on-host-internals.md](run-on-host-internals.md) keeps each measurement that a
+change. [run-on-host-internals.md](../run-on-host-internals.md) keeps each measurement that a
 mechanism depends on beside that mechanism.
 
 ## The run-on-host checks
@@ -25,7 +25,7 @@ Temurin 25.0.5.1, sbt 2.1.2, Mill 1.4.1 and 1.1.10, Gradle 9.9.4 and 8.14.9, Mav
 ## Memory
 
 An `sbt test` of this project takes about 2 GB inside the podman machine. That measurement is why
-`--run-on-host` exists ([run-on-host.md](run-on-host.md), "Why use it").
+`--run-on-host` exists ([run-on-host.md](../run-on-host.md), "Why use it").
 
 - The podman machine's total memory is fixed when the machine is created, and every other session on
   the machine shares it.

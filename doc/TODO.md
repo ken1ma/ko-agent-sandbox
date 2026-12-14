@@ -253,7 +253,10 @@ shell: `ko-sandbox-run-on-host` traps four signals and runs a startup watchdog, 
   protocols, and point `RunOnHostChannelTest` and `ClipboardRelayTest` at the ports. The ports'
   tests stay in these Scala suites (`design.md`).
   - The suites rewrite each shim's `dir=` line. A binary needs another way to take the suites'
-    FIFO directory, and the suites need a build of the binary.
+    FIFO directory.
+  - The ports join the workspace of the image's Rust programs,
+    `container/ko-agent-sandbox/programs`, and the suites build their binaries as
+    `ClipboardBitmapTest` builds the converter.
   - A `req` replaced by another FIFO fails every call until a relaunch (`Podman.fifoRequestReader`).
     The port should recover from it without killing a reader that is about to open the current
     `req`. ENXIO on an `O_NONBLOCK` open only says that no reader holds `req` open at that
@@ -1041,13 +1044,21 @@ back to its path; the run-on-host caches.
 ## Before the first release — continuous integration
 
 There is no CI. [development.md](development.md#tests) gives the launcher, proxy and FUSE backend
-test commands. `--self-test` runs the FUSE backend's suites on demand. A user's `--build` instead
-performs the checks whose results depend on that artifact and host: `cargo deny check licenses
-bans sources`, compilation, binary identity, and the installed FUSE backend's mount self-test.
+test commands. `--self-test` runs the FUSE backend's suites on demand, and its image's build checks
+the dependency trees of both Cargo workspaces (`cargo deny check licenses bans sources`). A user's
+`--build` instead performs the checks whose results depend on that artifact and host: compilation,
+binary identity, and the installed FUSE backend's mount self-test.
 
 - [ ] Add CI for the launcher's and proxy's `sbt testFull`, and `ko-agent-fs`'s pure and binary
-  suites on both shipping architectures. Add `cargo deny check advisories` there: `deny.toml`
-  records why its moving external database must not block installation.
+  suites on both shipping architectures. Add `cargo deny check advisories` there:
+  `container/ko-agent-self-test/deny.toml` records why its moving external database must not fail
+  the self-test.
+- [ ] Run `--build` and `--self-test` in CI. Until then, the dependency check runs only when a
+  developer runs `--self-test` after changing a Cargo workspace's manifests or its `Cargo.lock`
+  (`development.md`, "ko-agent-fs").
+  - Open question: whether the CI runner can run the mounted suite, which needs `/dev/fuse` and
+    `CAP_SYS_ADMIN`. The dependency check does not depend on the answer: it runs in the image's
+    build, before any suite.
 - [ ] Keep the checks above in `--build`, and keep the FUSE backend's mounted suites in
   `--self-test`; CI does not prove the FUSE backend on a user's own host.
 - [ ] Repeat, on the image CI builds, the measurement of each agent whose model hosts the defaults

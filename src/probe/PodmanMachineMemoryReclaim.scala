@@ -4,7 +4,7 @@
 
 /*
   Measures whether the podman machine gives a build's memory back to the host, on macOS and on Windows. The section
-  "Memory" of doc/run-on-host-evidence.md records the answers. Run this probe after a podman, libkrun, WSL, macOS or
+  "Memory" of doc/evidence/run-on-host.md records the answers. Run this probe after a podman, libkrun, WSL, macOS or
   Windows upgrade, and update that section.
 
   Run the probe on the HOST, from the repository root, on a freshly started podman machine with no session on it.

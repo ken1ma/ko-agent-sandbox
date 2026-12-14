@@ -41,7 +41,7 @@ This document tells you how to set up and use host commands. Other documents cov
 - `SECURITY.md` "Run on host" states the security properties and their costs.
 - [run-on-host-internals.md](run-on-host-internals.md) describes how host commands work.
 - [seatbelt.md](seatbelt.md) records the Seatbelt behavior that the profiles depend on.
-- [run-on-host-evidence.md](run-on-host-evidence.md) has the run-on-host checks' recorded
+- [evidence/run-on-host.md](evidence/run-on-host.md) has the run-on-host checks' recorded
   results and the other measurements that a new release can change.
 
 ## Why use it
@@ -54,7 +54,7 @@ On macOS, the podman machine limits a build's memory, and keeps the memory that 
 - containers.conf (`[machine]` `memory`) or `--memory` sets the podman machine's memory when the
   machine is created.
 - The podman machine keeps the memory that a build grew until macOS runs short of memory
-  ([run-on-host-evidence.md](run-on-host-evidence.md), "Memory").
+  ([evidence/run-on-host.md](evidence/run-on-host.md), "Memory").
 
 On the host, the same build uses the host's memory, which macOS reclaims when the build exits. The
 build also runs at host speed. Linux gains nothing from host commands. On Windows, the podman
@@ -164,7 +164,7 @@ runs. A globally installed `gradle` is not used.
   `systemProp.gradle.user.home` out of the build directory's `gradle.properties`. A build that
   sets any of them is refused.
 - Use Gradle 8.14.4 or later: earlier releases fail on JDK 25, which the launcher requires
-  ([run-on-host-evidence.md](run-on-host-evidence.md), "Gradle releases").
+  ([evidence/run-on-host.md](evidence/run-on-host.md), "Gradle releases").
 - A nested build directory with a wrapper of its own is another build.
 
 ### Maven

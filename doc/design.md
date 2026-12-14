@@ -1125,6 +1125,9 @@ binary data is Rust, and so is the port of a shell program that grows past that 
 - A Rust program's tests are Scala suites that run its binary, and a port moves a Python suite to
   Scala. The launcher's side of each channel is Scala, and a suite that runs both sides holds the
   contract between them, as `ClipboardRelayTest` does.
+- The Rust programs are one Cargo workspace, `container/ko-agent-sandbox/programs`. The image's
+  build compiles it, and a suite builds the binary that it runs with `cargo`, as
+  `ClipboardBitmapTest` does.
 
 In the sandbox container on aarch64 (2026-11-29), opening a FIFO that nobody reads with
 `O_NONBLOCK` took, as the median of 10 runs:

@@ -9,7 +9,7 @@ part:
 | setup, configuration and the differences from the stock programs | [run-on-host.md](run-on-host.md) |
 | the security properties and their costs | `SECURITY.md` "Run on host" |
 | the Seatbelt behavior that the profiles depend on, measured | [seatbelt.md](seatbelt.md) |
-| the run-on-host checks' recorded results and other measurements | [run-on-host-evidence.md](run-on-host-evidence.md) |
+| the run-on-host checks' recorded results and other measurements | [evidence/run-on-host.md](evidence/run-on-host.md) |
 | the remaining work | [TODO-run-on-host.md](TODO-run-on-host.md) |
 | option syntax and write access | [README.md](../README.md#reference), `--run-on-host` |
 | the channel protocol and its teardown | `RunOnHostChannel.scala`, `ko-sandbox-run-on-host` |
@@ -53,10 +53,10 @@ sandbox container instead of taking the host down.
 On Windows, host commands would gain less than on macOS, because the podman machine is WSL's:
 
 - The WSL podman machine has half the host's memory by default, where the default macOS podman
-  machine has 2 GiB ([run-on-host-evidence.md](run-on-host-evidence.md), "Memory").
+  machine has 2 GiB ([evidence/run-on-host.md](evidence/run-on-host.md), "Memory").
 - WSL returned a build's memory to Windows within ten minutes, without host pressure, where the
   macOS podman machine keeps what a build grew until macOS runs short of memory
-  ([run-on-host-evidence.md](run-on-host-evidence.md), "Memory").
+  ([evidence/run-on-host.md](evidence/run-on-host.md), "Memory").
   - Microsoft documents a reclaim as `autoMemoryReclaim`, default `dropCache`, under
     `[experimental]` (https://learn.microsoft.com/en-us/windows/wsl/wsl-config).
   - The control run with that setting disabled is not measured, so the return is not attributed
@@ -611,7 +611,7 @@ daemon. The build directory's only runtime is its proxy (`RunOnHostPrereqs.millR
     window. The supervisor then names the lock's holder and says to retry
     (`reportMillOutLockTaken`).
 - Each command starts its own JVM, and the supervisor says so on the command's stderr.
-  [run-on-host-evidence.md](run-on-host-evidence.md), "Mill without a daemon", has the times.
+  [evidence/run-on-host.md](evidence/run-on-host.md), "Mill without a daemon", has the times.
 
 #### A JVM id in `mill-jvm-version`
 
@@ -1331,7 +1331,7 @@ What the starter creates:
   that runtime's `tmp/` and proxy port, so its commands trust the proxy they use
   (`RunnerRuntimes`, the attachment).
 
-Measured by the run-on-host checks ([run-on-host-evidence.md](run-on-host-evidence.md) has the
+Measured by the run-on-host checks ([evidence/run-on-host.md](evidence/run-on-host.md) has the
 recorded runs):
 
 - The checks' supervisor and channel rows start each proxy under a profile that reads the leaf's
@@ -1340,7 +1340,7 @@ recorded runs):
 - A `PUT` to `repo1.maven.org` gets `403`, and the supervisor names the request.
 
 Measured through a sandbox session's proxy, which inspects the same hosts with a handshake per
-request ([run-on-host-evidence.md](run-on-host-evidence.md), "Fetches through an inspecting proxy",
+request ([evidence/run-on-host.md](evidence/run-on-host.md), "Fetches through an inspecting proxy",
 has what each program fetched):
 
 - Gradle and Maven fail with `PKIX path building failed` under a `javax.net.ssl.trustStore` naming

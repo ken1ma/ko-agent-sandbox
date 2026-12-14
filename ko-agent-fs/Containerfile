@@ -38,14 +38,9 @@ RUN set -eux; \
 RUN set -eux; \
     rustup target add "$(uname -m)-unknown-linux-musl"
 
-# The license check (`deny.toml`).
-ARG CARGO_DENY_VERSION=0.22.3
-RUN set -eux; \
-    cargo install cargo-deny --version "${CARGO_DENY_VERSION}" --locked
-
 WORKDIR /build
 # Copy named paths, not the whole context: bpf/ belongs to the BPF backend's image.
-COPY Cargo.toml Cargo.lock deny.toml expire-build-cache.sh ./
+COPY Cargo.toml Cargo.lock expire-build-cache.sh ./
 COPY policy policy
 COPY fuse fuse
 
@@ -53,20 +48,21 @@ COPY fuse fuse
 ARG KO_AGENT_FS_SOURCE_ID=unstamped
 ENV KO_AGENT_FS_SOURCE_ID=${KO_AGENT_FS_SOURCE_ID}
 
-# `cargo deny` runs here because its license and source checks apply to the
-# artifact this step produces, and it takes seconds.
-#
-# `cargo test` deliberately does not run here:
+# `cargo test` and `cargo deny` deliberately do not run here:
 #
 # - This step runs on every user's --build. A test proves a property of the
 #   source, and the developer proves it once: the toolchain is pinned above,
 #   `--locked` fixes the dependencies, and the source id ties the binary to the
 #   bundle the suites covered.
-# - Here it would compile the dependency tree a second time, in the test
-#   profile, and show test output to a user who can do nothing about it.
+# - `cargo test` here would compile the dependency tree a second time, in the
+#   test profile, and show test output to a user who can do nothing about it.
+# - The manifests, Cargo.lock and the policy file decide what `cargo deny`
+#   answers, so a user's run would repeat the developer's, after compiling
+#   cargo-deny.
 # - The suites run on the developer's host (`doc/testing.md`) and, on any
 #   host with podman, in the ko-agent-self-test image that the launcher's
-#   `--self-test` builds.
+#   `--self-test` builds. That image's build runs `cargo deny`
+#   (`../container/ko-agent-self-test/deny.toml`).
 # - What differs per host is checked on each host: `ko-agent-fs-fuse`'s
 #   own `--self-test` runs at install and before every session that mounts it.
 #
@@ -118,7 +114,6 @@ RUN --mount=type=cache,target=/build/target \
     flock 9; \
     sh expire-build-cache.sh /build/target /usr/local/cargo/registry; \
     triple="$(uname -m)-unknown-linux-musl"; \
-    cargo deny --locked check licenses bans sources; \
     cargo build --locked --release --target "${triple}"; \
     mkdir /out; \
     for bin in ko-agent-fs ko-agent-fs-fuse; do \

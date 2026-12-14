@@ -3,7 +3,8 @@
 # ---------------------------------------------------------------------------
 #
 # The launcher's `--self-test` runs the ko-agent-fs workspace's suites in this container, and the BPF backend's corpus
-# in containers of this image (`ko-agent-fs/doc/testing.md`).
+# in containers of this image (`ko-agent-fs/doc/testing.md`). The image's build also checks the dependency trees of
+# both Cargo workspaces, ko-agent-fs and the sandbox image's Rust programs (`deny.toml`).
 # - The suites' mounted half needs /dev/fuse and CAP_SYS_ADMIN, which no image build has, so the suites compile here
 #   and run later. `--no-run` in the builder means that verification compiles nothing and fetches nothing.
 # - The launcher's `--self-test` also builds the image (ImageBuilds.selfTestBuildCommands).
@@ -23,8 +24,14 @@ RUN set -eux; \
 
 RUN set -eux; rustup target add "$(uname -m)-unknown-linux-musl"
 
+# cargo-deny compiles before any source arrives, so an edit to a source keeps this layer.
+ARG CARGO_DENY_VERSION=0.22.3
+RUN set -eux; cargo install cargo-deny --version "${CARGO_DENY_VERSION}" --locked
+
 WORKDIR /build
 COPY ko-agent-fs .
+COPY ko-agent-self-test/deny.toml /deny/deny.toml
+COPY ko-agent-sandbox/programs /deny/programs
 
 # The identity that the installed binaries report. The suites run against the same source that the launcher bundles,
 # so the digest travels here too rather than stay unstamped.
@@ -44,6 +51,8 @@ ENV KO_AGENT_FS_SOURCE_ID=${KO_AGENT_FS_SOURCE_ID}
 #   own names drop the package and the kind, so the two packages' tests/binary.rs, and a package's lib and bin unit
 #   tests, would look alike.
 # - A cache mount is not a layer, so the RUN lifts the artifacts out of the mount.
+# - `cargo deny` comes first and reads each workspace's Cargo.lock: a tree that `deny.toml` refuses fails the build
+#   before anything compiles. It downloads the crates it reads into the registry mount.
 # - The mounts are the ones that ko-agent-fs/Containerfile's build step uses, and that file says what the locks and
 #   expire-build-cache.sh are for.
 RUN --mount=type=cache,target=/build/target \
@@ -54,6 +63,10 @@ RUN --mount=type=cache,target=/build/target \
     flock 9; \
     sh expire-build-cache.sh /build/target /usr/local/cargo/registry; \
     triple="$(uname -m)-unknown-linux-musl"; \
+    for workspace in /build /deny/programs; do \
+        cargo deny --manifest-path "${workspace}/Cargo.toml" --config /deny/deny.toml --locked \
+            check licenses bans sources; \
+    done; \
     mkdir -p /suite/tests; \
     cargo test --locked --no-run --target "${triple}" --message-format=json > /tmp/artifacts.json; \
     jq -r 'select(.reason == "compiler-artifact" and .executable != null) \

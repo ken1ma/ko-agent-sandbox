@@ -1911,6 +1911,47 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
         s"$path: $step",
       )
 
+  test("the self-test image's build checks the dependency tree of every bundled Cargo workspace"):
+    // No build that a user runs checks the trees (ko-agent-self-test/deny.toml), so a workspace that this step does
+    // not name ships unchecked.
+    val index = BundledBuildContext.resource("INDEX").linesIterator.toVector
+    val workspaces = index.filter(_.endsWith("/Cargo.lock")).map(_.stripSuffix("/Cargo.lock")).toSet
+    assertEquals(workspaces, Set("ko-agent-fs", SandboxProgramsDir))
+    val selfTest = Files.readString(Paths.get("container/ko-agent-self-test/Containerfile"))
+    Vector(
+      "COPY ko-agent-fs .\n",
+      s"COPY $SandboxProgramsDir /deny/programs\n",
+      "COPY ko-agent-self-test/deny.toml /deny/deny.toml\n",
+      "for workspace in /build /deny/programs; do \\\n" +
+        "        cargo deny --manifest-path \"${workspace}/Cargo.toml\" --config /deny/deny.toml --locked \\\n" +
+        "            check licenses bans sources; \\\n",
+    ).foreach: step =>
+      assert(selfTest.contains(step), step)
+    // The policy file is the self-test image's, so an edit to it leaves the installed FUSE backend's identity alone.
+    assert(index.contains("ko-agent-self-test/deny.toml"))
+    assert(!index.exists(path => path.startsWith("ko-agent-fs/") && path.endsWith("deny.toml")), index)
+    bundledContainerfiles.filterNot(_.startsWith(Paths.get("container/ko-agent-self-test"))).foreach: path =>
+      assert(!Files.readString(path).linesIterator.exists(_.trim.startsWith("cargo deny")), path)
+
+  test("the self-test image's source id covers its directory and the sandbox image's Rust programs"):
+    val context = Files.createTempDirectory("self-test-source-id")
+    def write(path: String, content: String): Unit =
+      Files.createDirectories(context.resolve(path).getParent)
+      Files.writeString(context.resolve(path), content)
+    try
+      write("ko-agent-self-test/deny.toml", "[licenses]")
+      write(s"$SandboxProgramsDir/Cargo.lock", "version = 4")
+      write("ko-agent-sandbox/ko-sandbox-entrypoint", "set -eu")
+      val original = selfTestSourceId(context)
+      write("ko-agent-sandbox/ko-sandbox-entrypoint", "set -u")
+      assertEquals(selfTestSourceId(context), original)
+      write(s"$SandboxProgramsDir/Cargo.lock", "version = 5")
+      val relocked = selfTestSourceId(context)
+      assertNotEquals(relocked, original)
+      write("ko-agent-self-test/deny.toml", "[bans]")
+      assertNotEquals(selfTestSourceId(context), relocked)
+    finally FileHelper.deleteRecursively(context)
+
   test("the self-test identity covers its source, ko-agent-fs, BPF probe, and actual inherited sandbox image"):
     val original = selfTestBundleId("fs-source-1", "self-test-source-1", "bpf-source-1", "sandbox-image-1")
     assert(selfTestBundleId("fs-source-2", "self-test-source-1", "bpf-source-1", "sandbox-image-1") != original)
@@ -2112,10 +2153,16 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     // sources, not only its Containerfile, have to travel in the jar. The policy core matters most.
     Vector(
       "ko-agent-fs/policy/src/policy.rs", "ko-agent-fs/fuse/src/fs.rs",
-      "ko-agent-fs/Cargo.toml", "ko-agent-fs/Cargo.lock", "ko-agent-fs/deny.toml",
+      "ko-agent-fs/Cargo.toml", "ko-agent-fs/Cargo.lock",
     ).foreach: path =>
       assert(index.contains(path), s"INDEX missing $path")
     assert(BundledBuildContext.resource("ko-agent-fs/policy/src/policy.rs").contains("is_dotgit_name"))
+    // The sandbox image compiles its Rust programs the same way.
+    Vector(
+      "ko-agent-sandbox/programs/Cargo.toml", "ko-agent-sandbox/programs/Cargo.lock",
+      "ko-agent-sandbox/programs/png-to-dibv5/Cargo.toml", "ko-agent-sandbox/programs/png-to-dibv5/src/main.rs",
+    ).foreach: path =>
+      assert(index.contains(path), s"INDEX missing $path")
     // The egress proxy's image compiles its build the same way.
     Vector(
       "ko-agent-egress-proxy/app/build.sbt", "ko-agent-egress-proxy/app/project/build.properties",

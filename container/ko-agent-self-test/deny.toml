@@ -1,0 +1,48 @@
+# What the dependency trees of both Cargo workspaces must satisfy: `ko-agent-fs`, and the sandbox
+# image's Rust programs (`../ko-agent-sandbox/programs`).
+#
+# - `--self-test` checks both trees while it builds its image (`Containerfile`), so a dependency
+#   under an unexpected license fails the self-test. Run it after changing a `Cargo.toml` or the
+#   Cargo.lock of either workspace, or this file (`doc/development.md`, "ko-agent-fs").
+# - A user's `--build` does not run the check: a workspace's manifests, its Cargo.lock and this
+#   file decide what it answers, and the builds compile with `--locked`.
+# - Only permissive licenses, and only the ones a tree actually has. cargo-deny warns about an
+#   allowed license that the tree it checks does not use, so each check warns once for each license
+#   that only the other tree has, and a speculative entry would add a warning to both. Extend the
+#   list when a dependency actually arrives under a new (still permissive) license.
+# - Copyleft is left out deliberately, weak copyleft such as MPL-2.0 included: these binaries ship
+#   inside a user's environment, and `SECURITY.md` ("The FUSE backend, on the platforms where it is
+#   unverified") says this check allows only permissive licenses.
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Unicode-3.0",
+    "Unlicense",
+]
+confidence-threshold = 0.9
+
+[bans]
+# A duplicate major version of a dependency is noise, not an error, in a tree this small.
+multiple-versions = "allow"
+# Nothing here should need a C toolchain beyond the linker. Neither crate is in either Cargo.lock
+# today. This makes the self-test fail the day a dependency brings one in; it says nothing about
+# the current trees.
+deny = ["cc", "bindgen"]
+
+[advisories]
+# The self-test image's build runs `check licenses bans sources` and deliberately not `advisories`.
+# - A workspace's manifests and its Cargo.lock decide those three checks, so they give the same
+#   answer today and next year. The advisory database is an external input that keeps changing.
+# - Failing the build on it would make a self-test that passed yesterday fail today with no source
+#   change, on a user's host as on the developer's.
+# - Advisories belong in a scheduled run instead: the CI row in `doc/TODO.md` at the repository
+#   root. Nothing runs them today.
+yanked = "warn"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

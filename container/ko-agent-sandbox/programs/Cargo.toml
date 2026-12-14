@@ -1,0 +1,12 @@
+# The sandbox image's Rust programs (doc/design.md, "The image's programs: shell while simple, Rust otherwise").
+# The image's build compiles them (../Containerfile, "The image's Rust programs"), and `--self-test` checks their
+# dependency tree (../../ko-agent-self-test/deny.toml).
+[workspace]
+members = ["png-to-dibv5"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false

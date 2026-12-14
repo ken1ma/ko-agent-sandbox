@@ -26,6 +26,9 @@ Run the commands in this section from the repository root.
    Inside that session, run `sbt testFull`, which also runs `SessionBoundaryTest`.
 
 1. `testFull` runs every test every time, while `test` is incremental.
+1. `ClipboardBitmapTest` builds the sandbox image's PNG converter with `cargo`, and is skipped
+   where `cargo` is absent. Its first build downloads the crates that
+   `container/ko-agent-sandbox/programs/Cargo.lock` names.
 1. `-- --tests=REGEX` after a suite runs only the tests whose names match. Write each space in the
    name as `.`, since sbt splits the argument at spaces:
    `sbt "testOnly agentsandbox.launcher.SandboxWorkspaceTest -- --tests=a.session.without.git.*"`.
@@ -48,6 +51,13 @@ image runs:
    suite that mounts the real FUSE backend in a privileged container. On macOS and Windows it then
    runs the BPF backend's corpus against the installed backend.
 1. [testing.md](../ko-agent-fs/doc/testing.md) documents how to run either suite directly.
+1. After changing a `Cargo.toml` or the `Cargo.lock` of `ko-agent-fs` or of
+   `container/ko-agent-sandbox/programs`, or `container/ko-agent-self-test/deny.toml`, run
+   `sbt dist` and then `--self-test`.
+    1. The self-test image's build is the one step that checks the two dependency trees with
+       `cargo deny`, and no build that a user runs repeats the check.
+    1. `--self-test` builds from the sources that the jar bundles, so a run without `sbt dist`
+       checks the trees as they were when the jar was assembled.
 
 
 # Probes

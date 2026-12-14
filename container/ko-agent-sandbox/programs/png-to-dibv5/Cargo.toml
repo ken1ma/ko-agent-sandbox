@@ -1,0 +1,17 @@
+[package]
+name = "ko-sandbox-png-to-dibv5"
+description = "Converts a PNG to the bitmap that the Windows clipboard relay stores beside it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# png decodes; its dependencies are Rust alone. The bitmap is one fixed header and the pixel rows, written here
+# (src/main.rs).
+# - rclip-dib 0.1.0 encodes a `CF_DIBV5`, but with one header only (`encode_v5_into`): `BI_BITFIELDS`, three color
+#   masks and `LCS_sRGB`. This program writes Chromium's header instead, `BI_RGB` with the alpha mask alone and
+#   `LCS_WINDOWS_COLOR_SPACE`, because programs already paste that one from a browser's copy.
+# - The relay builds the same header to check what the sandbox gives it (`ClipboardRelay.bitmapHeader`), so a crate
+#   would not remove the header from this repository.
+[dependencies]
+png = "0.18"

@@ -335,8 +335,8 @@ Specific checks:
   what `p` and `p!` do on macOS.
 - Codex's and Copilot's image paste fails in every mode. Record what each agent shows the user.
 - Claude Code's screenshot copy under `bidirectional` puts the PNG on the clipboard of a macOS, a
-  Linux and a Windows host. Record which programs paste it on Windows, where the relay sets only
-  the registered `PNG` format.
+  Linux and a Windows host. Record which programs paste it on Windows, where the relay stores the
+  registered `PNG` format and a `CF_DIBV5` bitmap.
 - wl-clipboard-rs 0.9.5, which Copilot 1.0.117 holds, binds `ext-data-control-v1` first, as 0.9.3
   does.
 - kiro-cli: `/paste` and `/copy` fail in every mode. Record what `kiro-cli`'s "Copy to clipboard"

@@ -653,8 +653,11 @@ What an auditor trusts, and how each link is checked:
 - **The source.** No binary is shipped. The Rust source travels inside the launcher jar, readable in
   this repository, and `--build` compiles it in a pinned `rust:slim` container on the user's own
   host.
-- **The dependency tree**, pinned by `Cargo.lock` (`--locked` at every cargo step). A pinned
-  `cargo-deny` checks the tree, permissive licenses only, before any binary exists.
+- **The dependency tree**, pinned by `Cargo.lock` (`--locked` at every cargo step). `--self-test`
+  checks the tree with a pinned `cargo-deny`, permissive licenses only, while it builds its image.
+  - `--build` does not run the check. The workspace's manifests, `Cargo.lock` and the policy file,
+    `container/ko-agent-self-test/deny.toml`, decide what it answers, so a user's run would repeat
+    the developer's.
 - **The installed binaries' source version.** The launcher digests the bundled source, passes the
   digest into the image build, and checks each installed binary's `--version` against the digest.
   A mismatch fails `--build`.
@@ -1589,6 +1592,8 @@ The enabled channel has these properties:
     The relay reads requests through a `podman exec` on the FIFO
     `~/.local/state/ko-agent-sandbox/clipboard/req` in the sandbox. The relay answers each request
     through another exec, on `rsp` beside `req`.
+  - On Windows, a PNG copy under `bidirectional` runs one more exec, the image's converter
+    ("`bidirectional` adds writes" below).
   - The channel has no host listener, no port, no proxy rule and no file in the workspace. Nothing
     moves until a clipboard call from inside (`ClipboardRelay`, the image's `ko-sandbox-clipboard`
     shim).
@@ -1617,8 +1622,22 @@ The enabled channel has these properties:
   select this mode.
   - The relay stores a PNG's bytes as the host's PNG type and decodes nothing on the host. The
     program that the user pastes into decodes the image.
-  - On Windows that type is the registered `PNG` format. Edge pastes nothing from it, and which
-    programs paste it is an open question (`doc/TODO-win.md`).
+  - On Windows that type is the registered `PNG` format, and the relay stores a bitmap beside it,
+    as `CF_DIBV5`: Paint and Edge paste nothing from the `PNG` format alone (`doc/design-win.md`).
+    - The image's converter decodes the PNG inside the sandbox. The relay sends the PNG back in
+      through a `podman exec` and reads the bitmap from that exec.
+    - The relay stores the bitmap only when its 124-byte header equals, byte for byte, the one
+      header that the relay itself builds for the bitmap's width and height, and the pixels are
+      exactly the four bytes a pixel that the two announce (`ClipboardRelay.isStorableBitmap`).
+    - The relay stores the PNG alone when the sandbox gives no such bitmap, or one over
+      `ClipboardRelay.MaxBitmapBytes` (64 MiB). That limit bounds what the resident launcher holds
+      of the exec's answer, whatever the sandbox prints there.
+    - Windows and the pasting program read the header and the pixels, both of which the sandbox
+      supplies. Windows also converts the bitmap to `CF_DIB` and `CF_BITMAP` for a program that
+      asks for either
+      (https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats#synthesized-clipboard-formats).
+    - Paint and Edge paste an image that has its bitmap, and Word is unmeasured
+      (`doc/design-win.md`).
 - **The channel lasts for the session.**
   - The FIFOs are in the container's own home, which is removed with the container, and the relay
     ends with the sandbox. The shim holds a copy's text or PNG in a file under the container's

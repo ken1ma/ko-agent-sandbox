@@ -60,6 +60,18 @@ object LauncherImages:
   def managedImageTags(version: String): Vector[String] =
     buildImageTags(version) ++ KoAgentBpfImageTags ++ SelfTestImageTags
 
+  /** The workspace of the sandbox image's Rust programs, by its path in the build context. */
+  val SandboxProgramsDir = "ko-agent-sandbox/programs"
+
+  /**
+   * The source id of what the self-test image's build reads besides ko-agent-fs and the BPF backend: its own
+   * directory, and the workspace of the sandbox image's Rust programs, whose dependency tree the build checks
+   * (ko-agent-self-test/deny.toml).
+   */
+  def selfTestSourceId(context: Path): String =
+    bundleSourceId(Vector("ko-agent-self-test", SandboxProgramsDir).map: dir =>
+      dir -> contextSourceId(context, dir).getBytes(StandardCharsets.UTF_8))
+
   /** `bpfSourceId` is the bundled `ko-agent-fs/bpf`'s source id; the image compiles its classifier for the suite. */
   def selfTestBundleId(
     fsSourceId: String,
