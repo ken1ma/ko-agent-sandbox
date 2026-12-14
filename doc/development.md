@@ -241,6 +241,15 @@ Alternatively, on the host: copy the worktree
 
     1. Java 25: sbt crashed twice with QEMU, probably due to JDK-8358821
 
+1. Configure subordinate UIDs and GIDs for rootless Podman.
+   Lima's `--plain` mode does not configure them
+   ([lima#3001](https://github.com/lima-vm/lima/issues/3001)).
+
+       sudo usermod \
+           --add-subuids 100000-165535 \
+           --add-subgids 100000-165535 \
+           "$(id -un)"
+
 1. The remaining steps should be the same as Fedora.
 
     1. Use `sbt --server dist` for the initial build to bypass the thin client's 300s server startup timeout.
