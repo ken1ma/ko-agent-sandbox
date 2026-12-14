@@ -222,12 +222,11 @@ Why the refusals cover more than the creation:
 ## `src/probe/`: the shell probes as Scala CLI scripts
 
 `development.md`, "Probes", says to write a host-side probe as a standalone Scala CLI script.
-Five probes in `src/probe/` are shell scripts. Four run on the macOS host, and
+Three probes in `src/probe/` are shell scripts. Two run on the macOS host, and
 `podman-attach-stdin.sh` runs on any host with podman.
 
 - [ ] Rewrite each shell probe as a Scala CLI script, and update the documents and code comments
-  that cite its path: `jvm-proxy-rule.sh`, `loopback-rule.sh`, `podman-attach-stdin.sh`,
-  `seatbelt-semantics.sh` and `session-recovery.sh`.
+  that cite its path: `podman-attach-stdin.sh`, `seatbelt-semantics.sh` and `session-recovery.sh`.
 
 ## A failed clipboard copy that names no cause
 
