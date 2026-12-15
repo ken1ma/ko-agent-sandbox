@@ -54,6 +54,10 @@ class ClipboardRelayTest extends munit.FunSuite:
     Files.writeString(path, body)
     Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rwxr-xr-x"))
 
+  /** A file of zeros for a stand-in script to print: the run-on-host Seatbelt profile denies reading /dev/zero. */
+  private def zeros(dir: Path, bytes: Int): Path =
+    Files.write(dir.resolve(s"zeros-$bytes"), Array.ofDim[Byte](bytes))
+
   // Calls the shim by its symlink name, as Claude Code invokes it. ProcessBuilder resolves a bare name
   // through the parent's PATH, so this method spells the name absolute.
   private def sandboxCall(sandboxBin: Path, stdin: Array[Byte], command: String*): (Int, Array[Byte]) =
@@ -411,7 +415,7 @@ class ClipboardRelayTest extends munit.FunSuite:
       assertEquals(sandboxBitmap(dir.resolve("absent").toString, "sandbox", Image).toVector, Vector.empty)
       val refused = Seq(
         s"cat $dir/bitmap" -> 124, "" -> 127, s"head -c ${stored.length - 1} $dir/bitmap" -> 0,
-        s"cat $dir/bitmap; head -c $MaxBitmapBytes /dev/zero" -> 0,
+        s"cat $dir/bitmap ${zeros(dir, MaxBitmapBytes)}" -> 0,
       )
       for (output, status) <- refused do
         val found = sandboxBitmap(answering(output, status).toString, "sandbox", Image)
@@ -433,12 +437,12 @@ class ClipboardRelayTest extends munit.FunSuite:
     assert(allocated > 0 && emptied > 0 && command.indexOf("$png = & $handle 0 $n") < emptied, command)
 
   test("the Windows relay reads a host command's output up to MaxPasteBytes, and nothing of a longer one"):
-    assume(onPath("head"), "needs head")
+    assume(onPath("sh"), "the stand-in for PowerShell is a shell script")
     import ClipboardRelay.{MaxPasteBytes, host}
     val dir = Files.createTempDirectory("powershell")
     def printing(bytes: Int): Path =
       val script = dir.resolve(s"powershell-$bytes")
-      Files.writeString(script, s"#!/bin/sh\nhead -c $bytes /dev/zero\n")
+      Files.writeString(script, s"#!/bin/sh\ncat ${zeros(dir, bytes)}\n")
       script.toFile.setExecutable(true)
       script
     try
