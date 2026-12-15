@@ -647,8 +647,10 @@ object Benchmark:
       case Workload.Walk => Command(Seq("python3", "walk-cost.py"))
       case Workload.Build =>
         // The image's global sbt settings send the output outside the mount. Another global base keeps
-        // it in the workspace, as in the 604s row of the verification log.
-        val build = s"cd ${buildDir(stack)} && sbt -Dsbt.global.base=/tmp/sbt-global 'testOnly *SandboxTextWidthTest'"
+        // it in the workspace, as in the 604s row of the verification log. --server keeps sbt 2's client
+        // from leaving a background server (ko-agent-egress-proxy/Containerfile).
+        val build = s"cd ${buildDir(stack)} && " +
+          "sbt --server -batch -Dsbt.global.base=/tmp/sbt-global 'testOnly *SandboxTextWidthTest'"
         Command(Seq("sh", "-c", build), network = true)
 
     def runWorkload(runOn: Runner, workload: Workload, stack: Stack, round: Int): Run =

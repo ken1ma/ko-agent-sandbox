@@ -928,29 +928,31 @@ kernel 7.2.7-200.fc44, podman 6.1.4, crun 1.30, clang 19.1.7.
 
 ### Policy on WSL
 
-Measured on 2026-11-09 with `../test/podman/policy/Policy.scala` on the Windows podman machine that
-podman 6.1 had created ("Environment evidence"), kernel 6.18.54.1, podman 6.1.4 under the cgroupfs
-manager, crun 1.28, clang 19.1.7.
+Measured on 2026-12-15 with `../test/podman/policy/Policy.scala` on the Windows podman machine of
+"Environment evidence", kernel 6.18.58.1, podman 6.2.1 under the systemd manager, crun 1.31, clang
+19.1.7.
 
 - The object: `policy.bpf.o` of SHA-256
-  `f8cd2eae6c890ad1e29ee0af77cb55cacbd07f98e2b4a964d4bfa55001f021b7`, built against that kernel's
+  `fe2665ce88ea5a9fb499461143d9ce711dda02afa52ea3ce81029441972a45a0`, built against that kernel's
   BTF from sources of code digest
-  `5096f1ee9fece15f1f9633cfee032ba7a463982091c356cbe237f3879297a46d`, the sources "Policy on
-  macOS" measures: the program with the FIFO rules.
+  `209f3017a7121444a78637bfe34e4292461c66527c5edcf6484a95d29ad2030f`.
 - Every one of the 54 rows passes. The rows below name what differs from macOS and give this run's
   figures; every other row passed as there.
 - Figures of earlier runs are kept where they are the reason for a rule or the only measurement of
   their kind, and are named as such: the runs of 2026-10-24, under the revision before the FIFO
-  rules; the run of 2026-10-27; and the run of 2026-11-01, under the suite's own controller.
+  rules; the run of 2026-10-27; the run of 2026-11-01, under the suite's own controller; and the
+  run of 2026-11-09, on the podman machine that podman 6.1 had created (kernel 6.18.54.1, podman
+  6.1.4 under the cgroupfs manager, crun 1.28).
 
 | row                      | measured                                                              |
 | ------------------------ | --------------------------------------------------------------------- |
 | preemption               | `none`, 4 CPUs                                                        |
 | verifier, per program    | 59,324 to 64,391 insns of the 1,000,000 limit, the walk and position  |
-|                          | 55,145 of them, 1.4 times the count on 7.2.7; each level of the walk  |
+|                          | 55,145 of them, the counts of the run of 2026-11-09, whose walk and   |
+|                          | position were 1.4 times the count on 7.2.7; each level of the walk    |
 |                          | 248 and of its snapshot 39, the rule match 1,955, the alias           |
 |                          | activation 689 and the symlink judgment 4,450; stack 352 to 384       |
-|                          | bytes; at most 29 states per insn; 106 to 166ms each, 866ms for all   |
+|                          | bytes; at most 29 states per insn; 127 to 193ms each, 1,132ms for all |
 |                          | nine. The runs of 2026-10-24 counted the walk and position at 109,037 |
 |                          | insns, 2.7 times 7.2.7's, and 919,220 with the loop bodies inlined    |
 |                          | (24.7s for all nine)                                                  |
@@ -973,38 +975,42 @@ manager, crun 1.28, clang 19.1.7.
 |                          | stand in, and `GIT~1` names the pointer file's inode in the podman    |
 |                          | machine                                                               |
 | race                     | no descriptor held, since 9p refuses to move a directory with an open |
-|                          | handle below it, and no exchange; 844 moves of the outer directory    |
-|                          | and 229 of the inner against 3,072 writes: 375 refused, 2,697 absent, |
-|                          | 0 succeeded; a path's answer changed between refused and absent 377   |
-|                          | times; 1 walk read a torn name and was made again (2 on 2026-11-01, 1 |
+|                          | handle below it, and no exchange; 696 moves of the outer directory    |
+|                          | and 214 of the inner against 2,640 writes: 307 refused, 2,333 absent, |
+|                          | 0 succeeded; a path's answer changed between refused and absent 327   |
+|                          | times; no walk read a torn name (1 on 2026-11-09, 2 on 2026-11-01, 1  |
 |                          | on 2026-10-27; 2, 1, 4, 1, 0, 2 and 4 in the runs of 2026-10-24, in   |
 |                          | one of which the outer renamer's first failed move answered `EACCES`) |
-| storm                    | 16 processes, 9,996 decisions in the 5s a 9p operation's 10ms         |
-|                          | allows, 0 wrong, 0 reentry; walk means 27 to 45µs, 2.0ms at most      |
+| storm                    | 16 processes, 8,398 decisions in the 5s a 9p operation's 10ms         |
+|                          | allows, 0 wrong, 0 reentry; walk means 25 to 45µs, 1.8ms at most      |
 | short name, real volume  | NTFS serves `.vscode` as `VSCODE~1`; under the flag a write through   |
 |                          | it is refused and the host sees no file in `.vscode`                  |
-| walk cost, in program    | `file_open` over the pairs' 10,000 opens for writing at depth 10:     |
-|                          | 35.4µs mean, 2.28ms at most                                           |
-| walk cost, syscall       | five pairs as on macOS, policy minus bare: the open for writing −107, |
-|                          | +250, −32, +141 and −321µs, median −32; the open for reading −301 to  |
-|                          | +417, median −120; `lstat` −288 to +302, median +153; the bare write  |
-|                          | open 9.92 to 10.56ms (the runs of 2026-10-24: medians −202 and −564   |
-|                          | µs for the write open), so 9p's jitter within a pair exceeds the      |
-|                          | walk's cost in every run and the program's timer alone gives it       |
-| container start          | with `file_receive` attached, the runtime passes 10 descriptors, all  |
-|                          | passed, and the first process holds no descriptor beyond the standard |
-|                          | three. In the runs of 2026-10-24 the volume mountpoint arrived as an  |
-|                          | `open_tree` clone, an anonymous namespace whose root is the volume    |
-|                          | directory and whose inode number is 0xEFFFFFF7, the receiver `crun`   |
-|                          | still at the host's root                                              |
+| walk cost, in program    | `file_open` over the pairs' 10,000 opens for writing at depth 11:     |
+|                          | 45.5µs mean, 2.54ms at most                                           |
+| walk cost, syscall       | five pairs at the clone's deepest file, depth 11, policy minus bare:  |
+|                          | the open for writing +448, −227, +437, +74 and +590µs, median +437;   |
+|                          | the open for reading −1,147 to +766, median +400; `lstat` −586 to     |
+|                          | +966, median +69; the bare write open 11.19 to 11.99ms. The three     |
+|                          | pairs that ran the policy first gave +437 to +590µs for the write     |
+|                          | open, the two that ran it second −227 and +74, so the pairs differ by |
+|                          | more than the 45.5µs that the program's timer gives, and the timer    |
+|                          | alone gives the walk's cost                                           |
+| container start          | with `file_receive` attached, the runtime passes 16 descriptors, all  |
+|                          | allowed as outside the policy before any walk, and the first process  |
+|                          | holds no descriptor beyond the standard three. In the runs of         |
+|                          | 2026-10-24 the volume mountpoint arrived as an `open_tree` clone, an  |
+|                          | anonymous namespace whose root is the volume directory and whose      |
+|                          | inode number is 0xEFFFFFF7, the receiver `crun` still at the host's   |
+|                          | root                                                                  |
 | container start, refused | the runs of 2026-10-24 before that number was known: the clone's      |
 |                          | namespace was neither the controller's nor pid 1's, which are one on  |
 |                          | this podman machine, and carried neither anonymity field the program  |
 |                          | looked for                                                            |
 | second share             | no `D:` drive on the podman machine; not measured                     |
 | descriptors              | every row as on macOS but the host FIFO's, skipped as 9p made no      |
-|                          | FIFO; B's `file_receive` over the rows: 87 calls, 80 of the           |
-|                          | runtime's, 4 allowed, 3 denied                                        |
+|                          | FIFO; B's `file_receive` over the rows: 135 calls, 128 allowed as     |
+|                          | outside the policy before any walk, 4 allowed by the policy and 3     |
+|                          | denied                                                                |
 
 
 ### Lifecycle on macOS
@@ -1125,17 +1131,17 @@ Measured on 2026-11-09 with `../test/podman/lifecycle/Lifecycle.scala` on the po
 
 ### Lifecycle on WSL
 
-Measured on 2026-11-29 with `../test/podman/lifecycle/Lifecycle.scala` on the Windows podman machine
+Measured on 2026-12-15 with `../test/podman/lifecycle/Lifecycle.scala` on the Windows podman machine
 of "Environment evidence", kernel 6.18.58.1, podman 6.2.1 under the systemd manager, crun 1.31,
 clang 19.1.7.
 
 - The objects: `policy.bpf.o` of SHA-256
-  `2eebf9ea3fab63466af54ad2e46956baa77f60cf30da446b2d5d4a792dcd9a41`; beside it `other.bpf.o` of
-  SHA-256 `e9e43e7e4a8c725ea3eaa3b37a2da9ddbd7768e9db883b3d9e4671f446105aeb` and `other-data.bpf.o`
-  of SHA-256 `920f0531cca0b7bc034b2be58d2daf5c0efa75966eb9df9922eb6ed6a4cad735`.
+  `fe2665ce88ea5a9fb499461143d9ce711dda02afa52ea3ce81029441972a45a0`, the object "Policy on WSL"
+  measures; beside it `other.bpf.o` of SHA-256
+  `9315fd9029e94890a29d78fe1896d1513c066876d6ffcf64d7ca70b829abc1b6` and `other-data.bpf.o` of
+  SHA-256 `ea71833cd3652f7df661dd7868fd2c2fa2cb8bfa53814df8b3d355f58917c6cd`.
 - All were built from sources of code digest
-  `f5c0bffc3ac03342b8a8f9f41ae2bd31b7131f3eb4fe9aeaa88c90445c21509a`, the sources "Lifecycle on
-  macOS" measures.
+  `fd161ee47c9d629cf48a34eaa1afde2b72064323e08a7bac381f63b5a2dc2a2b`.
 - Every one of the 76 rows passes in one run, the four rows that restart the podman machine among
   them.
 - The rows below name what differs from macOS; every other row passed as there.
@@ -1147,14 +1153,14 @@ clang 19.1.7.
 
 | row                      | measured                                                              |
 | ------------------------ | --------------------------------------------------------------------- |
-| install                  | the tags and the read-only data recorded in 1,071ms                   |
-| step 2 at launch         | over the twenty-four attaches that loaded, the load 0.85 to 1.07s,    |
-|                          | filling and freezing 0.1 to 0.7ms, the attaches 12.4 to 20.1ms in     |
-|                          | the first twelve and 0.2 to 2.0ms in the other twelve; the first      |
+| install                  | the tags and the read-only data recorded in 1,081ms                   |
+| step 2 at launch         | over the twenty-four attaches that loaded, the load 0.92 to 1.27s,    |
+|                          | filling and freezing 0.1 to 0.5ms, the attaches 15.1 to 22.1ms in     |
+|                          | the first twelve and 0.3 to 1.8ms in the other twelve; the first      |
 |                          | launch's query lists its own eight links alone                        |
-| step 2 at a recreate     | the pins checked in 40ms and attached in 17ms                         |
-| step 3                   | the read-back 35 to 51ms; the proof's 68 operations (69 under         |
-|                          | `unix-socket`, 67 under the launcher's defaults alone) 344 to 438ms   |
+| step 2 at a recreate     | the pins checked in 42ms and attached in 16ms                         |
+| step 3                   | the read-back 40 to 55ms; the proof's 68 operations (69 under         |
+|                          | `unix-socket`, 67 under the launcher's defaults alone) 389 to 464ms   |
 |                          | on 9p, 0 mismatches, in a scope under the slice; its `mkfifo` and     |
 |                          | `bind` answer `EPERM`, the policy's, since 9p answers both after the  |
 |                          | hooks                                                                 |
@@ -1171,9 +1177,11 @@ clang 19.1.7.
 |                          | directories itself                                                    |
 | sockets and mounts       | `rename` of the socket's directory into the volume (ext4) and into    |
 |                          | the workspace (9p) answers `EXDEV`                                    |
-| machine restart          | `podman machine stop` 2s, `start` 6s; the rows as on macOS. After the |
-|                          | boot, `systemctl is-system-running` answers `degraded`: on 2026-11-30 |
-|                          | its one failed unit was `rhsmcertd.service`, exit status 1            |
+| machine restart          | `podman machine stop` 4s, `start` 6s; the rows as on macOS. After the |
+|                          | boot, `systemctl is-system-running` answers `running` and             |
+|                          | `systemctl --user is-system-running` answers `degraded`. The run of   |
+|                          | 2026-11-29 found the system manager `degraded`, and on 2026-11-30 its |
+|                          | one failed unit was `rhsmcertd.service`, exit status 1                |
 
 
 ### Benchmark on macOS
@@ -1277,78 +1285,85 @@ Measured on 2026-11-09 with `../test/podman/benchmark/Benchmark.scala` on the po
 
 ### Benchmark on WSL
 
-Measured on 2026-11-09 with `../test/podman/benchmark/Benchmark.scala` (`scala shebang`) on the
-Windows podman machine of "Policy on WSL", kernel 6.18.54.1, podman 6.1.4 under the cgroupfs
-manager, crun 1.28, clang 19.1.7.
+Measured on 2026-12-15 with `../test/podman/benchmark/Benchmark.scala` (`scala shebang`) on the
+Windows podman machine of "Environment evidence", kernel 6.18.58.1, podman 6.2.1 under the systemd
+manager, crun 1.31, clang 19.1.7.
 
 - The object: `policy.bpf.o` of SHA-256
-  `f8cd2eae6c890ad1e29ee0af77cb55cacbd07f98e2b4a964d4bfa55001f021b7`, the object "Policy on WSL"
-  and the run of 2026-11-09 of "Lifecycle on WSL" measure, built again byte for byte, from sources
-  of code digest `ed7d58fa8a1d656031f2ecb60261c3e64ebe3c9c265754843a6335efe254e6d9`, the sources
-  "Benchmark on macOS" measures.
-- The tree is sbt/sbt at `0fc33066`, 4,537 tracked files; the corpus and the build are as on
-  macOS. The podman machine has four CPUs and 7.8 GB, and the tree is on the 9p share.
-- Every one of the 26 rows passes in one run. Its workloads took 2h 25min, the fuse stack's
-  `walk-cost.py` 81min of it.
-- Before the launch, bpffs held only this suite's pin root, so the bare round is the shim's control.
-- The rows below name what differs from macOS; the stacks and the rounds are the same.
+  `fe2665ce88ea5a9fb499461143d9ce711dda02afa52ea3ce81029441972a45a0`, the object "Policy on WSL"
+  and "Lifecycle on WSL" measure, built again byte for byte, from sources of code digest
+  `775d7e156a6a88aa66e93404f87f4f79ff21571e585090c41f3518e5880bd7a3`.
+- The tree is sbt/sbt at `c770dbb7`, 4,609 tracked files at mean depth 7.0 among 8,200 entries, on
+  the 9p share. The podman machine has four CPUs and 7.8 GB.
+- Every one of the 21 rows passes in one run. Its eleven workload runs took 38 minutes; the stacks
+  were the bind and the policy, without the FUSE backend.
+- The build row is from a rerun of the same day with `--workloads build`, whose 12 rows pass, after
+  the build changed to `sbt --server -batch`.
+- Before the launch, bpffs held only this suite's pin root. The podman machine has no `bpftool`, so
+  attachments without a pin were not checked.
+- The rows below name what differs from macOS; the rounds are the same.
+- The run of 2026-11-09 on the podman machine that podman 6.1 had created (kernel 6.18.54.1,
+  podman 6.1.4 under the cgroupfs manager, crun 1.28), on sbt/sbt at `0fc33066`, also ran the FUSE
+  backend's stack. Its figures for that stack are kept and named with that date, with their
+  ratio to that run's bind.
 
 | row                      | measured                                                              |
 | ------------------------ | --------------------------------------------------------------------- |
-| the launch               | load 916ms, fill 0.2ms, attach 17.0ms, read-back 68.5ms, the          |
-|                          | proof's 67 operations 328ms on 9p, 0 mismatches; the attach cgroup a  |
-|                          | directory under `app.slice`                                           |
-| the bare bind, µs an     | before the launch, no link of any session attached: `find` 712,       |
-| entry                    | `find -printf` 1,625, `ls -lR` 3,199, `cp -r` 14,760, `rm -rf` 1,817; |
-|                          | inside the range of the bind's rounds for `ls -lR`, below it for      |
-|                          | `rm -rf`, and 1 to 13 % above its top for the others, in this first   |
-|                          | round after the clone: the shim the first attach installs costs tasks |
-|                          | outside the cgroup nothing the rounds' spread shows                   |
-| `entry-cost.py`, µs an   | `find`: bind 620 (609 to 630), policy 672 (656 to 686), fuse 3,832;   |
-| entry, bind / policy /   | `find -printf`: 1,493 (1,462 to 1,531), 1,603 (1,521 to 1,662),       |
-| fuse                     | 12,350; `ls -lR`: 3,099 (2,895 to 3,306), 3,356 (3,339 to 3,387),     |
-|                          | 102,167; `cp -r`: 14,230 (13,820 to 14,659), 14,738 (14,528 to        |
-|                          | 15,033), 78,313; `rm -rf`: 2,010 (1,939 to 2,072), 2,015 (1,957 to    |
-|                          | 2,106), 20,475. Policy over bind 1.00 to 1.07 times over overlapping  |
-|                          | ranges in three rows; `find` 1.08 times over disjoint ranges, the     |
-|                          | policy above the bind in each round by 65, 66 and 26µs, and `ls -lR`  |
-|                          | 1.08 times, by 444, 290 and 37µs. The program judges neither          |
-|                          | command: it leaves an open for reading before any walk, and no hook   |
-|                          | sees `lookup` or `getattr`. Fuse over bind 5.5 to 33.0 times          |
-| the program's share of a | the same 3,600 judged calls a hook, 7, 10 and 0 answered at the       |
-| `entry-cost.py` round    | superblock check, every walk 4 deep, the suite's own hook file        |
-|                          | refused once a round; 10.5 to 13.4µs mean from entry to decision,     |
-|                          | 1.02ms at most once: 132 to 135ms of a round's 79 to 82s. The         |
-|                          | excess of `cp -r` over the bind, 1.5 and 1.7s in two rounds over      |
-|                          | 2,101 entries, exceeds the 47 to 48ms that the program's timer gives  |
-|                          | all of the round's `inode_create` calls; in the third the policy ran  |
-|                          | 6µs an entry below the bind                                           |
-| the build                | bind 352s wall, sbt's own 285s; policy 303s, 237s; 10 of 10 tests     |
-|                          | under both. The policy judged 1,929 opens, 1,976 creates, 218 renames |
-|                          | (436 walks), 113 unlinks and 953 attribute changes, walks up to 20    |
-|                          | deep, 35 to 83µs mean a call and 78 for a rename, 2.3ms at most; it   |
-|                          | refused 4 symlinks at most 7 deep; the podman machine 37 and 39 %     |
-|                          | busy mean, 94 and 92 % max, memory used rising from 0.6 to 2.6 GB     |
-|                          | under both                                                            |
-| `walk-cost.py`, bind /   | `lstat` by path: depth 1 1.05 / 1.17 / 4.59ms, depth 7 5.31 / 6.03 /  |
-| policy / fuse            | 52.8ms, depth 15 11.7 / 12.1 / 199.2ms; every tracked file by path    |
-|                          | 5.46 / 6.14 / 54.8ms a file, through a directory fd 1.03 / 1.12 /     |
-|                          | 16.5ms; `find . -type f` 15.1 / 17.3 / 172.5s; `git status` 22.0 /    |
-|                          | 22.8 / 711s, `--untracked-files=no` 10.7 / 10.6 / 409s. Policy over   |
-|                          | bind 1.03 to 1.15 times on the depth rows, 1.12 and 1.09 per file,    |
-|                          | 0.99 to 1.15 on the commands, in one run each; the policy judged 4    |
-|                          | opens, 4 creates and 4 unlinks, 15 to 16µs each; the bare 9p bind     |
-|                          | costs 6 to 19 times the macOS virtiofs bind, and the FUSE backend 4.4 |
-|                          | to 38 times the bind on top                                           |
-| the podman machine       | four CPUs: bind 14 % busy mean, 35 % max over 356s; policy 16 %, 35   |
-| during the stat storm    | % over 267s; fuse 14 %, 58 % over 4,795s; iowait at most 5, 4 and     |
-|                          | 49 %; memory used 0.54 to 0.74 GB of 7.8 GB under each, memory        |
-|                          | pressure `some avg10` 0.00 throughout; io pressure at most 1.9, 1.1   |
-|                          | and 13.1                                                              |
-| the podman machine       | bind and policy 13 to 14 % busy mean, 15 to 17 % max over 74 to 83s   |
-| during `entry-cost.py`   | a round, the bare round 80s; fuse 14 % mean, 55 to 60 % max over 610  |
-|                          | to 667s a round, with iowait peaks of 19 to 53 %; memory pressure     |
-|                          | 0.00 throughout                                                       |
+| the launch               | load 879ms, fill 0.1ms, attach 15.9ms, read-back 38.8ms, the          |
+|                          | proof's 67 operations 329ms on 9p, 0 mismatches; the attach cgroup a  |
+|                          | slice under the user manager's `ko.slice`                             |
+| the bare bind, µs an     | before the launch, with no session's pin in bpffs (other attachments  |
+| entry                    | not checked): `find` 781, `find -printf` 1,815, `ls -lR` 3,332,       |
+|                          | `cp -r` 16,579, `rm -rf` 2,133; inside the range of the bind's rounds |
+|                          | for `find -printf` and `rm -rf`, below it for `ls -lR`, and 1 to 3 %  |
+|                          | above its top for `find` and `cp -r`, in this first round after the   |
+|                          | clone. The rounds show no cost of the shim, which the first attach    |
+|                          | installs, to tasks outside the cgroup                                 |
+| `entry-cost.py`, µs an   | `find`: bind 729 (712 to 759), policy 755 (701 to 829);               |
+| entry, bind / policy     | `find -printf`: 1,735 (1,645 to 1,851), 1,773 (1,674 to 1,906);       |
+|                          | `ls -lR`: 3,606 (3,457 to 3,781), 3,531 (3,409 to 3,729); `cp -r`:    |
+|                          | 15,903 (15,249 to 16,398), 16,336 (15,645 to 16,959); `rm -rf`: 2,112 |
+|                          | (2,079 to 2,136), 2,224 (2,085 to 2,330). Policy over bind 0.98 to    |
+|                          | 1.05 times, over overlapping ranges in every row. On 2026-11-09 the   |
+|                          | FUSE backend took 3,832, 12,350, 102,167, 78,313 and 20,475, 5.5 to   |
+|                          | 33.0 times that run's bind                                            |
+| the program's share of a | 3,600 allowed calls a round in each of `file_open`, `inode_create`    |
+| `entry-cost.py` round    | and `inode_unlink`, and one create refused, the hook file by which    |
+|                          | `entry-cost.py` labels the stack; these hooks walk at most 4 deep;    |
+|                          | 11.9 to 17.4µs mean from entry to decision, 1.93ms at most once: 166  |
+|                          | to 167ms of a round's 86 to 91s. The excess of `cp -r` over the bind, |
+|                          | 3.6 and 0.7s in two rounds over 2,101 entries, exceeds the 61 to 63ms |
+|                          | that the program's timer gives all of the round's `inode_create`      |
+|                          | calls; in the first the policy ran 753µs an entry below the bind      |
+| the build                | bind 450s wall, sbt's own 71s; policy 436s, 62s; 10 of 10 tests under |
+|                          | both. The wall time, 374 to 379s past sbt's own, also holds the       |
+|                          | container's start, sbt's boot, in which its launcher fetched sbt      |
+|                          | 2.1.2 and Scala 3.9.0, and the project's loading; sbt's elapsed time  |
+|                          | leaves those out, and the run does not split them. The policy judged  |
+|                          | 2,452 opens, 2,514 creates, 253 renames (506 walks), 126 unlinks and  |
+|                          | 985 attribute changes, walks up to 20 deep, 42 to 58µs mean a call    |
+|                          | and 90 for a rename, 2.3ms at most; it refused 4 symlinks at most 7   |
+|                          | deep; the podman machine 38 and 39 % busy mean, 98 and 99 % max,      |
+|                          | memory used rising from under 0.6 GB to 2.5 and 2.6 GB                |
+| `walk-cost.py`, bind /   | `lstat` by path: depth 1 1.32 / 1.10ms, depth 7 7.31 / 6.26ms, depth  |
+| policy                   | 15 15.5 / 13.3ms; every tracked file by path 7.20 / 6.34ms a file,    |
+|                          | through a directory fd 1.25 / 1.18ms; `find . -type f` 20.4 / 18.7s;  |
+|                          | `git status` 26.0 / 25.7s, `--untracked-files=no` 11.9 / 12.5s.       |
+|                          | Policy over bind 0.79 to 1.05 times, in one run each, the policy's    |
+|                          | after the bind's; the policy judged 4 opens, 4 creates and 4 unlinks, |
+|                          | 14 to 17µs each, too little to give the difference, whose cause the   |
+|                          | run does not isolate. The bare 9p bind costs 7 to 25 times the        |
+|                          | virtiofs bind of "Benchmark on macOS". On 2026-11-09 the FUSE backend |
+|                          | took 4.59, 52.8 and 199.2ms at depths 1, 7 and 15, 54.8 and 16.5ms a  |
+|                          | file, 172.5s, 711s and 409s, 4.4 to 38 times that run's bind          |
+| the podman machine       | four CPUs: bind 15 % busy mean, 37 % max over 439s; policy 17 %, 37   |
+| during the stat storm    | % over 293s; iowait at most 7 and 4 %; memory used 0.52 to 0.58 GB of |
+|                          | 7.8 GB under each, memory pressure `some avg10` 0.00 throughout; io   |
+|                          | pressure at most 1.9 and 1.1                                          |
+| the podman machine       | bind and policy 14 to 15 % busy mean, 17 to 19 % max over 84 to 91s   |
+| during `entry-cost.py`   | a round, the bare round 90s; iowait at most 13 % in the bind's and    |
+|                          | the policy's rounds and 17 % in the bare one; memory pressure 0.00    |
+|                          | throughout                                                            |
 
 
 ### Launcher on macOS
@@ -1424,14 +1439,14 @@ Measured on 2026-11-09 with `../test/podman/launcher/Launcher.scala` on the podm
 
 ### Launcher on WSL
 
-Measured on 2026-11-29 with `../test/podman/launcher/Launcher.scala` (`scala shebang`) on the
+Measured on 2026-12-15 with `../test/podman/launcher/Launcher.scala` (`scala shebang`) on the
 Windows podman machine of "Environment evidence", kernel 6.18.58.1, podman 6.2.1 under the systemd
 manager, crun 1.31, through the launcher's jar from `sbt dist` and its `--build`.
 
 - The installed `policy.bpf.o` has SHA-256
-  `2eebf9ea3fab63466af54ad2e46956baa77f60cf30da446b2d5d4a792dcd9a41`, the object "Lifecycle on WSL"
+  `fe2665ce88ea5a9fb499461143d9ce711dda02afa52ea3ce81029441972a45a0`, the object "Lifecycle on WSL"
   builds, from sources of code digest
-  `e8850a90ed6f32c4acb533975112dc43a30ad0b859b057a3841f53a4d8c1b516`.
+  `39b36000de3895731045c18f954018bdc361c9277e800a247a11a72c9ef4a2ac`.
 - Every one of the 42 rows passes in one run of 30 launches.
 - The rows below name what differs from macOS; every other row passed as there.
 - The run of 2026-11-23 under the cgroupfs manager, on the podman machine that podman 6.1 had
@@ -1441,8 +1456,17 @@ manager, crun 1.31, through the launcher's jar from `sbt dist` and its `--build`
 | row                      | measured                                                              |
 | ------------------------ | --------------------------------------------------------------------- |
 | the preloaded set        | the six launches whose steps the suite read each took one; the four   |
-|                          | whose steps it prints attached in 0.1ms, read back in 22 to 128ms and |
-|                          | tested in 258 to 367ms on 9p                                          |
+|                          | whose steps it prints attached in 0.1ms, read back in 34 to 51ms and  |
+|                          | tested in 344 to 417ms on 9p                                          |
+| a skipped proof          | outside the suite, at two launches of this repository's workspace on  |
+|                          | the same day and build: the proof step took 15ms in the podman        |
+|                          | machine where the proof was skipped, and 422ms where it ran           |
+| the earlier layout's     | outside the suite, at the second of those launches, whose fixture had |
+| cleanup                  | been moved by hand into the earlier layout, the tree directly in      |
+|                          | `bpf/proof/<id>`: the launch left only `tree`, `laid` and `proved`    |
+|                          | there. Laying the tree out again took 1,350ms, against 50ms for that  |
+|                          | step at the launch that found it laid out. The cleanup itself runs    |
+|                          | before the first timed step                                           |
 | the proof's cgroup       | as on macOS, through a scope under the attach slice. On 2026-11-23,   |
 |                          | under cgroupfs, the first launch's own proof joined the leaf below    |
 |                          | the attach cgroup from a transient scope of the user manager, as      |
@@ -1463,7 +1487,7 @@ manager, crun 1.31, through the launcher's jar from `sbt dist` and its `--build`
 |                          | share rows measure the share, not the policy. A launch took the       |
 |                          | preloaded set, attached in 0.1ms, read back in 20.3ms, proved in      |
 |                          | 269.2ms                                                               |
-| the kernel's memory      | 1,515 to 1,516 KiB a set (`memory.current` 217,088 bytes before,      |
-|                          | 12,632,064 at eight), and 225,280 after their removal                 |
+| the kernel's memory      | 1,515 to 1,516 KiB a set (`memory.current` 208,896 bytes before,      |
+|                          | 12,623,872 at eight), and 208,896 after their removal                 |
 
 

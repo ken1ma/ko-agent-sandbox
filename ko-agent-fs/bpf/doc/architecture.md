@@ -823,8 +823,8 @@ each session:
    - The read-back runs at every launch. The fixture runs on the first launch after a boot, after
      `--build`, after a change of the rules or of the settings that choose the hooks, and after a
      failed proof (`KoAgentBpf.launchScript`).
-     - Why: the fixture costs 344 to 438ms on WSL in the lifecycle suite's fixture and 258 to
-       367ms in the launcher suite's ("Lifecycle on WSL", "Launcher on WSL"). The user,
+     - Why: the fixture costs 389 to 464ms on WSL in the lifecycle suite's fixture and 344 to
+       417ms in the launcher suite's ("Lifecycle on WSL", "Launcher on WSL"). The user,
        2026-10-26: 0.4s on Windows matters.
      - The marker `proved`, beside the fixture's tree, holds the passed proof's installed tags and
        install id, rules, records, hook settings and boot id. `--build` writes a new install id.

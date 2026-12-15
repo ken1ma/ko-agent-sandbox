@@ -255,14 +255,16 @@ Gained:
   - The `sbt` row's direct-bind and bpf figures keep the build output in the workspace, as the
     fuse figure does. The 43s of "an sbt build, by where its output goes" had it outside.
   - "Benchmark on macOS" and "Benchmark on WSL" measure the policy's own cost over the direct bind:
-    - `entry-cost.py`'s rounds overlap the bind's in three rows on each podman machine. On macOS
-      `cp -r` runs 1.09 times the bind's and `rm -rf` 1.07 times, above it in each round; on WSL
-      `find` and `ls -lR` run 1.08 times, and the program judges neither;
+    - on macOS `entry-cost.py`'s `cp -r` runs 1.09 times the bind's and `rm -rf` 1.07 times, above
+      it in each round, and the other three rows 0.98 to 1.01 times. On WSL the five rows run 0.98
+      to 1.05 times, and no row is above the bind in every round;
     - the single runs of the walk and the build lie within 5 % of the bind's on macOS, on the
-      per-file rows, `find`, `git status` and the build, and within 15 % either way on WSL;
-    - on the depth rows, 200 `lstat` calls of 0.08 to 12ms each, the policy runs 1.00 to 1.15
-      times the bind;
-    - the program itself takes 10 to 13µs per judged call on either kernel, and 33 to 83µs at
+      per-file rows, `find`, `git status` and the build. On WSL sbt's own time for the build runs
+      0.87 times the bind's, and the walk's rows 0.79 to 1.05 times, the policy's runs after the
+      bind's;
+    - on the depth rows, 200 `lstat` calls of 0.08 to 0.65ms each on macOS, the policy runs 1.00
+      to 1.13 times the bind; on WSL, of 1.1 to 15.5ms each, 0.82 to 0.95 times;
+    - the program itself takes 12 to 17µs per judged call on either kernel, and 33 to 90µs at
       the build's depth of 20.
   - The program runs on mutations and opens, never on `lookup` or `getattr`, the operations that
     dominate those columns.

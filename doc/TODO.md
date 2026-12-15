@@ -296,17 +296,10 @@ shell: `ko-sandbox-run-on-host` traps four signals and runs a startup watchdog, 
 The suites whose sources changed since their evidence was measured. One rerun of a suite clears
 its item (`../ko-agent-fs/bpf/doc/evidence.md` has the procedure).
 
-- [ ] Rerun the policy suite on macOS and on WSL, and rewrite "Policy on macOS" and "Policy on WSL"
-  from the reruns.
-- [ ] Rerun the lifecycle suite on macOS and on WSL, and rewrite "Lifecycle on macOS" and
-  "Lifecycle on WSL" from the reruns.
-- [ ] Rerun the benchmark suite on macOS and on WSL, and rewrite "Benchmark on macOS" and
-  "Benchmark on WSL" from the reruns.
-- [ ] Rerun the launcher suite on macOS and on WSL, and rewrite "Launcher on macOS" and
-  "Launcher on WSL" from the reruns.
-  - Record a launch that skips the proof fixture beside the 258 to 367ms that a launch with the
-    fixture pays on WSL, and the first launch's cleanup of a fixture in the earlier layout, which
-    held the tree directly in `bpf/proof/<id>` (`KoAgentBpf.launchScript`).
+- [ ] Rerun the policy suite on macOS, and rewrite "Policy on macOS" from the rerun.
+- [ ] Rerun the lifecycle suite on macOS, and rewrite "Lifecycle on macOS" from the rerun.
+- [ ] Rerun the benchmark suite on macOS, and rewrite "Benchmark on macOS" from the rerun.
+- [ ] Rerun the launcher suite on macOS, and rewrite "Launcher on macOS" from the rerun.
 
 ## The BPF backend's later versions
 
@@ -726,9 +719,13 @@ unreachable from a session. If such a site is ever needed, this design keeps the
   elsewhere.
   - Any resolver keeps the all-answers-public check for origins: an internal mirror for a public
     name is a refusal naming the non-public answer, never a private address allowed.
-- [ ] On native Linux and in the macOS and Windows podman machines, check whether an address the
-  host has on its network reaches a loopback helper such as cntlm under rootless podman.
+- [ ] On native Linux and in the macOS podman machine, check whether an address the host has on its
+  network reaches a loopback helper such as cntlm under rootless podman.
   - `ProxyContainerTest`'s upstream proxy binds on every interface, so its pass leaves this open.
+  - In the Windows podman machine under WSL's default networking it does not (WSL2 6.18.58.1, podman
+    6.2.1; 2026-12-15). With the firewall rule of `egress-proxy.md`, "Through an upstream proxy", a
+    container's request to `host.containers.internal`, 172.20.96.1, reached a listener on that
+    address and timed out when the listener was on 127.0.0.1.
 
 ## Deferred — `--explain-request`, the ordered rules traced for one request
 
@@ -841,9 +838,9 @@ global fails fast on hosts without podman and kills the test JVM.
 ## The workspace root mounted at its own path
 
 - [ ] Run `sbt "testWithPodman *MountPathTest"` on Linux; all Linux cases must pass.
-- [ ] On Windows, run the launcher inside a WSL distribution — as a Linux program, with Java and
-  rootless podman installed there — from `/mnt/c/Users/<me>/src/app`: `bash -c pwd` must print
-  that path, the one a PowerShell launch of the same directory prints.
+- [ ] Deferred until a user is expected to run the launcher inside a WSL distribution: run it there,
+  as a Linux program with Java and rootless podman installed, from `/mnt/c/Users/<me>/src/app`.
+  `bash -c pwd` must print that path, the one a PowerShell launch of the same directory prints.
 
 Recorded macOS results (2026-09-18):
 

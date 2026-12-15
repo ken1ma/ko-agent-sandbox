@@ -646,11 +646,18 @@ origin connection of the session's proxy through that upstream proxy.
   - in the macOS podman machine (podman 6.2.1, kernel 7.2.11; 2026-12-15);
   - in the Windows podman machine (WSL2 6.18.58.1, podman 6.2.0; 2026-11-24);
   - on native Linux (Fedora 45, kernel 7.3.8, podman 6.2.1; 2026-12-13).
-- On a Windows host, the upstream proxy needs an inbound firewall rule for its port on the WSL
-  interface (`-InterfaceAlias 'vEthernet (WSL*)'`):
-  - The firewall drops connections from the podman machine to a host listener that no rule allows,
-    and every origin connection then fails with `Connect timed out`.
+- On a Windows host under WSL's default networking, that name is the address of the
+  `vEthernet (WSL*)` interface:
+  - The upstream proxy must listen on that address. A connection to one that listens only on the
+    host's `127.0.0.1` times out.
+  - The upstream proxy needs an inbound firewall rule for its port on that interface
+    (`-InterfaceAlias 'vEthernet (WSL*)'`). The firewall drops connections from the podman machine
+    to a host listener that no rule allows, and every origin connection then fails with
+    `Connect timed out`.
   - A rule that names the program let no connection through (`development.md`, "On Windows x64").
+- A podman machine made with `--user-mode-networking` is not measured. gvproxy, which serves that
+  mode, maps `host.containers.internal` to the Windows host's `127.0.0.1`:
+  https://github.com/containers/gvisor-tap-vsock/blob/v0.9.0/cmd/gvproxy/config.go
 
 The upstream proxy changes only how the session's proxy reaches an allowed address:
 
