@@ -148,6 +148,7 @@ object AgentEgressProxy:
       rulesetLines(resolved).foreach(println)
       metadataLines(resolved).foreach(println)
       println(CredentialCatalog.DigestLine)
+      println(CredentialCatalog.lockedLine(resolved.scopesOf))
       if provenance then provenanceLines(resolved).foreach(println)
       resolved.warnings.foreach(warning => System.err.println(s"warning: $warning"))
     catch
@@ -329,6 +330,7 @@ object AgentEgressProxy:
     System.err.println(run.inspectionSummary)
     if run.credentials.nonEmpty then
       System.err.println(s"brokered credentials: ${run.credentials.map(_.binding.spelled).mkString(" ")}")
+    CredentialLock.logLine(run.locks, CredentialCatalog.Image).foreach(System.err.println)
     run.credentials.flatMap(credential => credential.entry.map(entry => (entry.spelled, credential.placeholder)))
       .distinct.foreach((entry, placeholder) => System.err.println(VolumeLayout.placeholderLine(entry, placeholder)))
 
@@ -476,6 +478,10 @@ object AgentEgressProxy:
     credentials: Vector[BrokeredCredential] = Vector.empty,
     audit: RequestAudit = RequestAudit(),
   ):
+    /** The refusal at each credential-locked host of this run (CredentialLock.locks). */
+    lazy val locks: Map[String, CredentialLock] =
+      CredentialLock.locks(CredentialCatalog.Image, resolved.scopesOf, credentials)
+
     /**
      * Refuses for the rest of the run once a line failed to be written to the log: a log that resumed would lack
      * the lines between, and nothing in the log would say so.
@@ -644,6 +650,7 @@ object AgentEgressProxy:
             run.requireAuditLog,
             run.credentials,
             run.audit,
+            run.locks.get(connectHost),
           )
 
         case None =>
@@ -714,6 +721,7 @@ object AgentEgressProxy:
     requireAuditLog: () => Unit,
     credentials: Vector[BrokeredCredential] = Vector.empty,
     audit: RequestAudit = RequestAudit(),
+    lock: Option[CredentialLock] = None,
   ): Unit =
     val clientTls = inspection.accept(client, hello.wireBytes)
 
@@ -731,16 +739,19 @@ object AgentEgressProxy:
         // The credentials are substituted before authorization and framing, so the decision and the origin see the
         // same head: a bound `service` parameter is read as what it becomes (GitHelper). Keep the substitution first:
         // a check that read the head before the substitution would judge a request that the origin never receives.
+        // The credential lock is the exception: it judges the credentials that the sandbox sent, and the substitution
+        // changes only a placeholder, never the method, the path or an Upgrade that the lock also reads.
         // A read failure is rethrown as handle() rethrows an unreadable CONNECT: the failure is the client's, not an
         // origin's.
         val raw =
           try readHttpHeader(clientTls.getInputStream, MaxHttpHeaderBytes)
           catch case ex: IOException => throw BadRequest(s"unreadable request head: ${ex.getMessage}")
         val asSent = HttpRequestHead.parse(raw)
+        method = asSent.method
+        target = asSent.printedTarget(credentials)
+        lock.foreach(_.check(asSent))
         val substituted = asSent.withCredentials(host, credentials)
         val head = substituted.head
-        method = head.method
-        target = substituted.printedTarget
 
         authorizeInspectedRequest(host, head, hostScopes, allowed)
 

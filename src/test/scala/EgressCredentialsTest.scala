@@ -181,7 +181,8 @@ class EgressCredentialsTest extends munit.FunSuite:
     ) = EgressCredentials.checkPresetHosts(entries, inspected, tunnels, profile, selected)
     val codex = Vector(entry("CODEX_API_KEY@openai"))
     // An entry's host that only defaults/host names, which no first entry has.
-    val catalogOnly = CredentialCatalog.parse("test", "credential T@anthropic api.github.com")
+    val catalogOnly =
+      CredentialCatalog.parse("test", "credential T@anthropic api.github.com\naccepts api.github.com").entries
     assertEquals(checked(Vector(entry("GH_TOKEN@github")), Set("api.github.com", "github.com")), Right(()))
     val refusals = Vector(
       checked(codex, Set("api.openai.com"), Set("chatgpt.com")) ->
@@ -230,9 +231,25 @@ class EgressCredentialsTest extends munit.FunSuite:
         ),
       )
       assertEquals(EgressRules.checkCredentialCatalog(output, Vector.empty, overridden), Right(()))
-    // The digest line is metadata, outside the ruleset that the sandbox's variable carries.
+    // The digest line and the locked line are metadata, outside the ruleset that the sandbox's variable carries.
     assertEquals(EgressRules.rulesetLinesOf(s"allow https://a.example/ read\n${CredentialCatalog.DigestLine}"),
       "allow https://a.example/ read")
+    assertEquals(
+      EgressRules.rulesetLinesOf(s"allow https://a.example/ read\n${CredentialCatalog.LockedLineHead}a.example"),
+      "allow https://a.example/ read",
+    )
+
+  test("the dry run's locked line names the hosts that the launch shows as credential-locked"):
+    val dryRun = s"allow https://a.example/ read\n${CredentialCatalog.DigestLine}\n" +
+      s"${CredentialCatalog.LockedLineHead}api.anthropic.com chatgpt.com"
+    assertEquals(CredentialCatalog.lockedHostsOf(dryRun), Set("api.anthropic.com", "chatgpt.com"))
+    assertEquals(CredentialCatalog.lockedHostsOf(s"${CredentialCatalog.LockedLineHead}"), Set.empty[String])
+    assertEquals(CredentialCatalog.lockedHostsOf("allow https://a.example/ read"), Set.empty[String])
+    // --egress-effective leaves the line out: without a selected entry, no host is locked.
+    assertEquals(
+      EgressRules.effectiveRulesetText(dryRun.getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+      s"allow https://a.example/ read\n${CredentialCatalog.DigestLine}\n",
+    )
 
   test("--egress-effective names each selected entry's targets, and whether the session's proxy substitutes there"):
     assertEquals(
@@ -245,6 +262,16 @@ class EgressCredentialsTest extends munit.FunSuite:
           "substituted by the session's proxy",
         "preset credential: CODEX_API_KEY@openai -> api.openai.com (Authorization), chatgpt.com (Authorization); " +
           "refused: api.openai.com is not allowed here",
+      ),
+    )
+    assertEquals(
+      EgressCredentials.effectivePresetLines(
+        Vector(entry("CODEX_API_KEY@openai")), Set("api.openai.com", "chatgpt.com"), Set.empty,
+        locked = Set("chatgpt.com", "auth.openai.com"),
+      ),
+      Vector(
+        "preset credential: CODEX_API_KEY@openai -> api.openai.com (Authorization), chatgpt.com (Authorization); " +
+          "substituted by the session's proxy; credential-locked at chatgpt.com",
       ),
     )
 
@@ -261,6 +288,11 @@ class EgressCredentialsTest extends munit.FunSuite:
         "brokered credential: X -> a.example (Authorization), placeholder PHx",
         "preset credential: GH_TOKEN@github -> api.github.com (Authorization), github.com (Authorization) (from F)",
       ),
+    )
+    assertEquals(
+      EgressCredentials.bannerLines(credentials, color = false, locked = Set("github.com")).last,
+      "preset credential: GH_TOKEN@github -> api.github.com (Authorization), github.com (Authorization); " +
+        "credential-locked at github.com",
     )
     // A run-on-host proxy is given the targets that its program allows, and the pipe carries the entry once.
     val forProgram = EgressCredentials.bindingsFor(credentials, Set("github.com"))

@@ -276,19 +276,22 @@ object EgressCredentials:
   /** The banner's line per binding: the variable as the sandbox sees it, where its value goes, and the
     * placeholder, which is in the sandbox anyway. The line tints the variable and its target as what the
     * user chose (HostCommands.chosen). `source` is what the line adds when the options file supplied the
-    * binding (OptionsInForce.from). A preset credential gets one line, which names its entry and each target, and no
-    * placeholder: the session's proxy reports the placeholder that the volume keeps after the banner prints. */
+    * binding (OptionsInForce.from). A preset credential gets one line, which names its entry, each target and its
+    * credential-locked hosts among `locked`, and no placeholder: the session's proxy reports the placeholder that the
+    * volume keeps after the banner prints. */
   def bannerLines(
     credentials: Seq[BrokeredCredential],
     source: BrokeredCredential => String = _ => "",
     color: Boolean = colorStderr,
+    locked: Set[String] = Set.empty,
   ): Vector[String] =
     val presetLines = credentials.toVector.flatMap(_.entry).distinct.map: entry =>
       val targets = credentials.filter(_.entry.contains(entry))
       val credential = targets.head
       val fromFile = source(credential).nonEmpty
       val shown = targets.map(target => s"${target.binding.host} (${target.binding.place.shown})").mkString(", ")
-      s"preset credential: ${chosen(entry.spelled, color, fromFile)} -> $shown${source(credential)}"
+      s"preset credential: ${chosen(entry.spelled, color, fromFile)} -> $shown${lockedClause(entry, locked)}" +
+        source(credential)
     val bindingLines = credentials.filter(_.entry.isEmpty).toVector.map: credential =>
       val binding = credential.binding
       val fromFile = source(credential).nonEmpty
@@ -312,17 +315,25 @@ object EgressCredentials:
         else "not allowed here: refused unless a run-on-host program's rules allow it"
       s"brokered credential: ${binding.name} -> ${binding.target} (${binding.place.shown}); $where"
 
-  /** `--egress-effective`'s line per selected entry: where its value would go under this ruleset. A launch refuses an
-    * entry with a host that the session's proxy does not inspect (checkPresetHosts). */
+  /** What a preset credential's line adds for the entry's hosts among `locked`, the dry run's credential-locked hosts
+    * (CredentialCatalog.lockedHostsOf). */
+  private def lockedClause(entry: PresetCredential, locked: Set[String]): String =
+    val hosts = entry.hosts.filter(locked)
+    if hosts.isEmpty then "" else s"; credential-locked at ${hosts.mkString(", ")}"
+
+  /** `--egress-effective`'s line per selected entry: where its value would go under this ruleset, and its
+    * credential-locked hosts among `locked`. A launch refuses an entry with a host that the session's proxy does not
+    * inspect (checkPresetHosts). */
   def effectivePresetLines(
     entries: Seq[PresetCredential],
     sessionInspected: Set[String],
     sessionTunnels: Set[String],
+    locked: Set[String] = Set.empty,
   ): Vector[String] =
     entries.toVector.map: entry =>
       val targets = entry.targets.map(target => s"${target.host} (${target.place.shown})").mkString(", ")
       val where = entry.hosts.find(host => !sessionInspected(host)) match
-        case None                                => "substituted by the session's proxy"
+        case None                                => s"substituted by the session's proxy${lockedClause(entry, locked)}"
         case Some(host) if sessionTunnels(host) => s"refused: $host is a tunnel here"
         case Some(host)                          => s"refused: $host is not allowed here"
       s"preset credential: ${entry.spelled} -> $targets; $where"

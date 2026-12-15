@@ -193,6 +193,12 @@ object HTTPHelper:
         BodyFraming.Length(declared.head)
       else BodyFraming.Empty
 
+    /** Whether toOriginBytes forwards a header of the name to the origin, rather than removing it as this hop's. The
+      * head builds its set of removed names once and answers every name from it. */
+    lazy val forwards: String => Boolean =
+      val drops = dropsHeader(headers, ConnectionProtectedHeaders)
+      name => !drops(name)
+
     /** HTTP/1.1, with this hop's headers removed and `Connection: close` added. This hop's headers are the fixed
       * hop-by-hop set plus whatever the message's own Connection header names. End-of-stream then frames the
       * response. */
@@ -260,9 +266,13 @@ object HTTPHelper:
   /** The headers less this hop's: the fixed hop-by-hop set and whatever the Connection header names, except
     * `carried`, the headers that this hop read and forwards the message by (ConnectionProtectedHeaders). */
   private def endToEnd(headers: Vector[(String, String)], carried: Set[String]): Vector[(String, String)] =
-    val connectionNamed = connectionNamedHeaders(headerValues(headers, "Connection")) -- carried
-    val dropped = HopByHopHeaders ++ connectionNamed
-    headers.filterNot((name, _) => dropped.contains(name.toLowerCase(Locale.ROOT)))
+    val drops = dropsHeader(headers, carried)
+    headers.filterNot((name, _) => drops(name))
+
+  /** Whether endToEnd removes a header of the name from `headers`. */
+  private def dropsHeader(headers: Vector[(String, String)], carried: Set[String]): String => Boolean =
+    val dropped = HopByHopHeaders ++ (connectionNamedHeaders(headerValues(headers, "Connection")) -- carried)
+    name => dropped.contains(name.toLowerCase(Locale.ROOT))
 
   /** The header names a message's own Connection header declares hop-by-hop (RFC 9110 §7.6.1):
     * those are this hop's to remove too, not just HopByHopHeaders. */

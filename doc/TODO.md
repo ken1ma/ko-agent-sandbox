@@ -42,7 +42,7 @@ FUSE backend's, the launcher's side included.
     and its placeholder would then show the password's length and character classes.
   - No program is known to check a value that has no prefix.
 - [ ] Implement `plan-preset-credential-proxy.md` in its delivery order. At a selected credential's
-  refusing hosts, the refusal stops uploads under a foreign key in a form that the catalog
+  credential-locked hosts, the refusal stops uploads under a foreign key in a form that the catalog
   declares (SECURITY.md, "Exfiltration through allowed network traffic").
 - [ ] Implement `plan-login-brokering.md` in its delivery order, after the preset plan's step 2.
   It keeps the agents' own login tokens out of the sandbox, and lets the refusal cover a
@@ -1098,7 +1098,7 @@ In that model:
 - An idle session keeps the proxy running. The gateway's administrator restarts the session after
   a reboot.
 - Every client shares the credentials that the gateway's launch selects and the logins that it
-  declares. At each refusing host, the refusal accepts those placeholders alone
+  declares. At each credential-locked host, the refusal accepts those placeholders alone
   (`plan-login-brokering.md`, "Selection and the refusal"), whichever machine sends them. Any
   machine on the subnet can therefore use every such credential.
 - The administrator provisions a static credential by launching the gateway with

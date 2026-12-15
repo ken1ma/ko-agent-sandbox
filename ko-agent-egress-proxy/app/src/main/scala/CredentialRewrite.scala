@@ -14,9 +14,8 @@ import scala.annotation.tailrec
 
 import HTTPHelper.HttpRequestHead
 
-/** A head with brokered values substituted, the names of the bindings whose value it carries, and its
-  * target as the audit line prints it. */
-case class Substituted(head: HttpRequestHead, injected: Vector[String], printedTarget: String)
+/** A head with brokered values substituted, and the names of the bindings whose value it carries. */
+case class Substituted(head: HttpRequestHead, injected: Vector[String])
 
 object CredentialRewrite:
 
@@ -35,37 +34,24 @@ object CredentialRewrite:
      */
     def withCredentials(host: String, credentials: Seq[BrokeredCredential]): Substituted =
       val bound = credentials.filter(_.binding.covers(host, head.path))
-      def boundTo(fitsPlace: CredentialPlace => Boolean) =
-        bound.filter(credential => fitsPlace(credential.binding.place))
 
       val headerResults = head.headers.map: (spelledName, value) =>
-        val candidates = boundTo:
-          case CredentialPlace.Header(name) => name.equalsIgnoreCase(spelledName)
-          case _                            => false
-        val replaced =
-          if candidates.isEmpty then None
-          else if spelledName.equalsIgnoreCase("Authorization") then authorizationWith(value, candidates)
-          else candidates.find(_.placeholder == value).map(credential => (credential.value, credential))
+        // A header that this hop removes never reaches the origin, so its value is left, and no inject= names it.
+        val replaced = if head.forwards(spelledName) then headerWith(spelledName, value, bound) else None
         replaced match
           case Some((newValue, credential)) => (spelledName -> newValue, Some(credential.binding.name))
           case None                         => (spelledName -> value, None)
 
       val parameterResults = head.query.split("&", -1).toVector.map: piece =>
-        val (spelledName, value) = piece.span(_ != '=')
-        val candidates = boundTo:
-          case CredentialPlace.Parameter(name) => name == percentDecoded(spelledName)
-          case _                               => false
-        candidates.find(credential => value.nonEmpty && credential.placeholder == percentDecoded(value.drop(1))) match
-          case Some(credential) =>
-            (s"$spelledName=${percentEncoded(credential.value)}", Some(credential.binding.name))
-          case None => (piece, None)
+        parameterWith(piece, bound) match
+          case Some((newPiece, credential)) => (newPiece, Some(credential.binding.name))
+          case None                         => (piece, None)
       val rewrittenQuery = parameterResults.map(_(0)).mkString("&")
 
       val rewrittenTarget = if head.target.contains('?') then s"${head.path}?$rewrittenQuery" else head.target
       Substituted(
         head.copy(target = rewrittenTarget, headers = headerResults.map(_(0))),
         (headerResults ++ parameterResults).flatMap(_(1)).distinct,
-        head.printedTarget(credentials),
       )
 
     /** The target as the audit line prints it. Each parameter whose value is a placeholder prints that value as
@@ -85,6 +71,30 @@ object CredentialRewrite:
             case Some(credential) => s"$name=${credential.binding.name}"
             case None             => named(piece)
         s"${named(head.path)}?${pieces.mkString("&")}"
+
+  /** The header's value with a credential of `bound` substituted, and that credential, when the header is a
+    * credential's place and its token is that credential's placeholder. */
+  def headerWith(
+    spelledName: String,
+    value: String,
+    bound: Seq[BrokeredCredential],
+  ): Option[(String, BrokeredCredential)] =
+    val candidates = bound.filter:
+      _.binding.place match
+        case CredentialPlace.Header(name) => name.equalsIgnoreCase(spelledName)
+        case _                            => false
+    if candidates.isEmpty then None
+    else if spelledName.equalsIgnoreCase("Authorization") then authorizationWith(value, candidates)
+    else candidates.find(_.placeholder == value).map(credential => (credential.value, credential))
+
+  /** One query piece, `<name>=<value>` as sent, with a credential of `bound` substituted, and that credential, when
+    * the decoded name is a credential's place and the decoded value is its placeholder. */
+  def parameterWith(piece: String, bound: Seq[BrokeredCredential]): Option[(String, BrokeredCredential)] =
+    val (spelledName, value) = piece.span(_ != '=')
+    bound.find: credential =>
+      credential.binding.place == CredentialPlace.Parameter(percentDecoded(spelledName))
+        && value.nonEmpty && credential.placeholder == percentDecoded(value.drop(1))
+    .map(credential => (s"$spelledName=${percentEncoded(credential.value)}", credential))
 
   /** An `Authorization` value split into its scheme, the spaces after the scheme, and its token. None when one of
     * the three is empty. */
@@ -130,7 +140,7 @@ object CredentialRewrite:
    *   otherwise reads a name or a value that this pass did not match. The value is then not substituted, and the
    *   origin answers the placeholder with 401.
    */
-  private def percentDecoded(text: String): String =
+  def percentDecoded(text: String): String =
     val out = StringBuilder()
     @tailrec
     def loop(index: Int): String =

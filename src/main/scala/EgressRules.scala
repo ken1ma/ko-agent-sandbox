@@ -13,6 +13,7 @@
 
 package agentsandbox.launcher
 
+import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 
 import agentsandbox.egress.{
@@ -82,11 +83,14 @@ object EgressRules:
       .distinct
 
   /** The prefixes of the lines that the proxy prints after the ruleset lines: the summary line, the widening line,
-    * then the credential catalog's digest. These lines describe the ruleset's size, the workspace's file and the
-    * image's catalog rather than the ruleset. Everything from the first of them on is metadata
-    * (RulesetHelper.metadataLines, CredentialCatalog.DigestLine). */
+    * the credential catalog's digest, then its credential-locked hosts. These lines describe the ruleset's size, the
+    * workspace's file and the image's catalog rather than the ruleset. Everything from the first of them on is
+    * metadata (RulesetHelper.metadataLines, CredentialCatalog.DigestLine, CredentialCatalog.lockedLine). */
   val MetadataPrefixes: Vector[String] =
-    Vector(RulesetHelper.SummaryLineHead, RulesetHelper.WideningLineHead, CredentialCatalog.DigestLineHead)
+    Vector(
+      RulesetHelper.SummaryLineHead, RulesetHelper.WideningLineHead, CredentialCatalog.DigestLineHead,
+      CredentialCatalog.LockedLineHead,
+    )
 
   /** Refuses a dry run whose image names another credential catalog than this launcher's, when `entries` select a
     * preset credential. The launch checks and shows the hosts of its own catalog, while the image substitutes at the
@@ -548,7 +552,7 @@ object EgressRules:
       egressPreflight(os, profile, presets, proxyImage, operands)
 
     val resolved = resolvedRuleset(podman, proxyImageId, profile, selection, ruleFiles, provenance = true)
-    System.out.write(resolved.out)
+    System.out.print(effectiveRulesetText(resolved.out))
     System.out.flush()
     if !resolved.ok then
       fail(rulesetRefusal(resolved))
@@ -557,11 +561,19 @@ object EgressRules:
     checkCredentialCatalog(resolved.text, entries, overridden).fold(fail(_), identity)
     val tunnels = tunnelHostsOf(resolved.text).toSet
     EgressCredentials.effectiveLines(bindings, inspected, tunnels).foreach(println)
-    EgressCredentials.effectivePresetLines(entries, inspected, tunnels).foreach(println)
+    EgressCredentials.effectivePresetLines(entries, inspected, tunnels, CredentialCatalog.lockedHostsOf(resolved.text))
+      .foreach(println)
     resolved.err.linesIterator.filter(_.startsWith("warning:")).foreach(line => System.err.println(emphasized(line)))
 
     System.err.println(pathLine("egress log dir", logStateRoot(os).resolve(workspaceId), os))
     sys.exit(0)
+
+  /** The dry run's output as `--egress-effective` prints it. The locked line names each catalog host that the rules
+    * would lock for a selected entry, so it stays out: the preset credential lines name the hosts that the
+    * selection locks (EgressCredentials.effectivePresetLines). */
+  def effectiveRulesetText(dryRunOutput: Array[Byte]): String =
+    String(dryRunOutput, StandardCharsets.UTF_8).linesWithSeparators
+      .filterNot(_.startsWith(CredentialCatalog.LockedLineHead)).mkString
 
   /**
    * Reports one host's ruleset decision and current DNS resolution. A one-shot proxy container answers

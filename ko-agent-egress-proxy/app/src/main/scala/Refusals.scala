@@ -134,6 +134,15 @@ object RefusalAdvice:
     s"No line grants a WebSocket here. Use a plain request; if the work needs this WebSocket, ask the user to add " +
       s"'${RulesetHelper.allowLine(host, path, RulesetHelper.Grant.WebSocket)}' to ${RulesetHelper.WorkspaceRuleFile}."
 
+  val credentialForeign =
+    "This host is credential-locked: send one credential, from the variable that the sandbox sets for the launch's " +
+      "--egress-preset-cred or --egress-cred, and no other. For another key, ask the user to relaunch with " +
+      "--egress-cred=<name>@<host>."
+
+  val credentialMissing =
+    "This host is credential-locked: a write here carries the credential from the variable that the sandbox sets " +
+      "for the launch's --egress-preset-cred. Send it."
+
   val originForm = "Send the path, not the absolute URL."
 
   val hostHeader = "The Host header must name the host the tunnel was opened to."

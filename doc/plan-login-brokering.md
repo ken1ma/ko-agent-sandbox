@@ -604,8 +604,8 @@ its own volume's store, and its administrator signs in inside the gateway's sand
 - Brokering is on by default for every login that the catalog names. A problem found in delivery
   reopens this. Codex's login is on by default once the Codex TUI passes the production-image
   check (Verification).
-- The refusal is decided per launch. At each refusing host, it accepts one set: the placeholders
-  of the launch's preset entries and `--egress-cred` bindings there
+- The refusal is decided per launch. At each credential-locked host, it accepts one set: the
+  placeholders of the launch's preset entries and `--egress-cred` bindings there
   (`plan-preset-credential-proxy.md`, "Refusing another credential"), and the access placeholder
   of each login that the launch declares, while the store's login names the declared address. It
   applies once the set holds a preset entry, or once the launch declares a login with an API host
@@ -810,8 +810,8 @@ its own volume's store, and its administrator signs in inside the gateway's sand
   token is refused. In a launch that selects the preset entry and declares no login, the login's
   placeholder is refused there and the refusal names `--egress-login`, and a sign-in in that
   launch replaces the login as in any other.
-- A launch that declares a login and binds a refusing host with `--egress-cred` starts, and the
-  binding's placeholder passes there as the login's does; a foreign token is refused.
+- A launch that declares a login and binds a credential-locked host with `--egress-cred` starts,
+  and the binding's placeholder passes there as the login's does; a foreign token is refused.
 - No workspace file declares a login. A declaration for a login whose entry names no email field,
   or cites no evidence that the provider verifies the address, is refused. So is one for a login
   whose provider verifies the address but whose entry cites no evidence that it keeps the address

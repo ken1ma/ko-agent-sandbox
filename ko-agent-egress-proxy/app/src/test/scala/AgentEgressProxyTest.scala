@@ -2386,6 +2386,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     request: String,
     credentials: Vector[BrokeredCredential],
     scopes: Map[String, Set[String]] = Map("/" -> Set("read")),
+    lock: Option[CredentialLock] = None,
   ): (String, Vector[String]) =
     val received = java.util.concurrent.atomic.AtomicReference("")
     val log = inspectedExchange(
@@ -2398,6 +2399,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       serve = tls =>
         received.set(String(readHttpHeader(tls.getInputStream, 64 * 1024), StandardCharsets.ISO_8859_1))
         tls.getOutputStream.write(ascii("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")),
+      lock,
     )
     (received.get, log)
 
@@ -2455,6 +2457,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     scopes: Map[String, Set[String]],
     send: java.net.Socket => Unit,
     serve: java.net.Socket => Unit,
+    lock: Option[CredentialLock] = None,
   ): Vector[String] =
     val (inspection, clientContext) = testTls()
     val (proxySide, clientSide) = socketPair()
@@ -2480,7 +2483,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       runInspectedConnection(
         proxySide, OriginSocket(transport, transport, InetAddress.getLoopbackAddress), host,
         TlsClientHello(Array.emptyByteArray, Some(host), echPresent = false), inspection, scopes, _ => false,
-        () => (), credentials,
+        () => (), credentials, lock = lock,
       )
     finally
       javax.net.ssl.SSLContext.setDefault(savedDefault)
@@ -2573,6 +2576,42 @@ class AgentEgressProxyTest extends munit.FunSuite:
     )
     val (_, denied) = brokeredExchange("docs.example", request, Vector(docsToken))
     assertEquals(denied, Vector("deny docs.example POST /v1/messages POST not granted"))
+
+  test("a credential-locked host refuses a foreign key before the origin hears of it, and forwards the placeholder"):
+    val posting = Map("/" -> Set("read", "POST"))
+    val lock = CredentialLock(
+      "docs.example", Vector(CredentialGrammar.DefaultPlace, CredentialPlace.Header("x-api-key")), Vector(docsToken),
+      Set("POST" -> "/batch"), posting,
+    )
+    def post(path: String, headers: String) =
+      s"POST $path HTTP/1.1\r\nHost: docs.example\r\n${headers}Content-Length: 2\r\n\r\nhi"
+    val withPlaceholder = s"Authorization: Bearer ${docsToken.placeholder}\r\n"
+    val (beside, besideLog) = brokeredExchange(
+      "docs.example", post("/v1/files", s"${withPlaceholder}x-api-key: sk-foreign\r\n"), Vector(docsToken), posting,
+      Some(lock),
+    )
+    assertEquals(beside, "")
+    assertEquals(besideLog, Vector(s"deny docs.example POST /v1/files ${CredentialLock.MoreThanOne}"))
+    val (bare, bareLog) =
+      brokeredExchange("docs.example", post("/v1/files", ""), Vector(docsToken), posting, Some(lock))
+    assertEquals(bare, "")
+    assertEquals(bareLog, Vector(s"deny docs.example POST /v1/files ${CredentialLock.WriteWithoutCredential}"))
+    // A header that the Connection header names never reaches the origin, so its placeholder authorizes no write.
+    val (hopped, hoppedLog) = brokeredExchange(
+      "docs.example", post("/v1/files", s"Connection: Authorization\r\n$withPlaceholder"), Vector(docsToken), posting,
+      Some(lock),
+    )
+    assertEquals(hopped, "")
+    assertEquals(hoppedLog, Vector(s"deny docs.example POST /v1/files ${CredentialLock.WriteWithoutCredential}"))
+    val (listed, _) = brokeredExchange("docs.example", post("/batch", ""), Vector(docsToken), posting, Some(lock))
+    assert(listed.startsWith("POST /batch HTTP/1.1\r\n"), listed)
+    val (substituted, substitutedLog) =
+      brokeredExchange("docs.example", post("/v1/files", withPlaceholder), Vector(docsToken), posting, Some(lock))
+    assert(substituted.contains(s"\r\nAuthorization: Bearer ${docsToken.value}\r\n"), substituted)
+    assertEquals(
+      substitutedLog,
+      Vector("allow docs.example POST /v1/files inject=DOCS_TOKEN content-length=2 id=1 cred=1 -> 127.0.0.1"),
+    )
 
   test("a chunked request's allow line and its chunked-end line hold one id"):
     val request =
@@ -3859,7 +3898,33 @@ class AgentEgressProxyTest extends munit.FunSuite:
         "validateTlsIdentity mismatch", github, RefusalAdvice.clientHello,
         () => validateTlsIdentity(github, hello(Some("evil.example")), opaqueTunnel = false),
       ),
+      RefusalRow(
+        "CredentialLock.check", copilot, credentialMissing,
+        () => copilotLock.check(head(s"POST /responses HTTP/1.1\r\nHost: $copilot\r\n\r\n")),
+      ),
+      RefusalRow(
+        "CredentialLock.check", copilot, credentialForeign,
+        () => copilotLock.check(head(s"GET /models HTTP/1.1\r\nHost: $copilot\r\nAuthorization: Bearer x\r\n\r\n")),
+      ),
+      RefusalRow(
+        "CredentialLock.check", copilot, credentialForeign,
+        () =>
+          copilotLock.check(
+            head(
+              s"GET /models HTTP/1.1\r\nHost: $copilot\r\nAuthorization: Bearer PH\r\n" +
+                "Authorization: Bearer PH\r\n\r\n",
+            ),
+          ),
+      ),
     )
+
+  /** The lock at api.githubcopilot.com of a launch that selects COPILOT_GITHUB_TOKEN@github, with the placeholder
+    * `PH`. */
+  private lazy val copilotLock: CredentialLock =
+    val entry = CredentialCatalog.entry("COPILOT_GITHUB_TOKEN@github").get
+    val credentials = entry.targets.map(BrokeredCredential(_, "PH", "value", Some(entry)))
+    CredentialLock.locks(CredentialCatalog.Image, rulesetOf(preset = "github").scopesOf, credentials)
+      .getOrElse("api.githubcopilot.com", fail("api.githubcopilot.com is not credential-locked"))
 
   /** A hostname as it would appear in advice: dotted lowercase labels. */
   private val HostToken = """[a-z0-9-]+(?:\.[a-z0-9-]+)+""".r

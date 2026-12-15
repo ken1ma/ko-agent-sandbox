@@ -117,7 +117,8 @@ import java.nio.file.{Files, Path, Paths, StandardCopyOption}
 import java.time.{Instant, ZoneId, ZoneOffset}
 import java.time.format.DateTimeFormatter
 import agentsandbox.egress.{
-  AgentEgressProxy, BrokeredCredential, CredentialBinding, CredentialGrammar, RepositoryDocument, X509Helper,
+  AgentEgressProxy, BrokeredCredential, CredentialBinding, CredentialCatalog, CredentialGrammar, RepositoryDocument,
+  X509Helper,
 }
 import agentsandbox.egress.LogHelper.sha256Hex
 
@@ -3042,7 +3043,8 @@ object AgentSandboxLauncher:
         credential.entry match
           case Some(entry) => if presetsFromFile(entry.spelled) then presetSource else ""
           case None        => if fromFile(credential.binding.spelled) then source else ""
-      EgressCredentials.bannerLines(credentials, sourceOf).foreach(System.err.println)
+      EgressCredentials.bannerLines(credentials, sourceOf, locked = CredentialCatalog.lockedHostsOf(rulesetText))
+        .foreach(System.err.println)
       System.err.println(s"note: ${EgressCredentials.SubstitutionNote}")
     // The line is loud as a loosening: the session reads a host directory outside the workspace.
     cacheOverlays.foreach: overlay =>

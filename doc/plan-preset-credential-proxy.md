@@ -5,14 +5,14 @@
 A launch selects a credential by the environment variable that a client reads and by a preset, a
 named set of default rules in the proxy image (`egress-proxy.md`, "Choosing an egress profile").
 The proxy substitutes the value at every host that the preset's catalog entry names for that
-variable. On some of those hosts, the entry's refusing hosts, the proxy also refuses a request
-that carries any other credential.
+variable. On some of those hosts, the entry's credential-locked hosts, the proxy also refuses a
+request that carries any other credential.
 
-At the refusing hosts, the refusal stops one attack in SECURITY.md, "Exfiltration through allowed
-network traffic", for keys in the forms that the catalog declares: an injected instruction supplies
-an attacker's API key, and a process uploads workspace files under that key to storage the attacker
-retrieves later. The section's other channels, such as data in an allowed URL, header or body, stay
-open.
+At the credential-locked hosts, the refusal stops one attack in SECURITY.md, "Exfiltration through
+allowed network traffic", for keys in the forms that the catalog declares: an injected instruction
+supplies an attacker's API key, and a process uploads workspace files under that key to storage the
+attacker retrieves later. The section's other channels, such as data in an allowed URL, header or
+body, stay open.
 
 Anthropic closed the same attack in Cowork with a proxy that "only passes requests carrying the
 VM's own provisioned session token; an attacker-embedded key is rejected by the proxy"
@@ -84,9 +84,10 @@ image ships, not in an option that each user writes.
 - The launch refuses each of these, and names what to change:
   - a `<name>@<preset>` that the catalog lacks;
   - an entry with a host that the session's resolved ruleset does not inspect, such as a host that
-    a workspace made a tunnel or a profile does not admit. A tunnel at a refusing host would pass
-    the foreign key that the entry refuses, and `design.md` says why brokering never terminates a
-    tunnel host. A credential never adds a host, and selecting one does not select its preset;
+    a workspace made a tunnel or a profile does not admit. A tunnel at a credential-locked host
+    would pass the foreign key that the entry refuses, and `design.md` says why brokering never
+    terminates a tunnel host. A credential never adds a host, and selecting one does not select
+    its preset;
   - a `<name>` that `--env`, an `--egress-cred` binding or another `--egress-preset-cred` also
     names, after the options file and the command line merge. `--env=<name>` would forward the real
     value that the selection keeps out.
@@ -97,7 +98,7 @@ image ships, not in an option that each user writes.
   presence in the environment. Docker Sandboxes let unrelated service state change the selected
   mechanism (docker/sbx-releases #344).
 - The banner, `--egress-effective` and the agent instructions name each selected `<name>@<preset>`
-  with its hosts and places, and name its refusing hosts. None shows the value.
+  with its hosts and places, and name its credential-locked hosts. None shows the value.
 
 ## The volume's store
 
@@ -226,23 +227,32 @@ parses. Each entry holds:
   binding's meaning (`egress-proxy.md`, "Where the value goes"). The default place is the token of
   `Authorization` under `Bearer` or `token`, or the password of `Basic`, so one target covers both
   `gh` and Git. An entry may name one host in several targets, one per place;
-- every authentication form that the service accepts at each of its hosts, since any of them
-  refuses other credentials when the session's rules grant writes there ("Refusing another
-  credential");
-- the preset's sign-in requests by method and path, as the measurements list them, whose grants
-  make no host refusing;
 - at each host, the writes, by method and path, that the client sends without a credential, which
-  a refusing host forwards without one ("Refusing another credential").
-  - The two lists differ in what they prove. A sign-in request never carries a credential header.
-    A write of the second list was seen without one and may carry one in another run, as Claude
-    Code's `/api/event_logging/v2/batch` does (`anthropic-evidence.md`), so its grant leaves the
-    host refusing.
+  a credential-locked host forwards without one ("Refusing another credential").
+
+Two lists belong to a host, whichever entry names it:
+
+- every authentication form that the service accepts there, since a credential-locked host refuses
+  other credentials in any of them ("Refusing another credential");
+  - The forms describe the service, not a client: a launch that selects only
+    `CLAUDE_CODE_OAUTH_TOKEN@anthropic` still counts a foreign key in `x-api-key`. Forms listed
+    per entry would make that count depend on which entry a launch selects.
+- the sign-in requests by method and path, as the measurements list them, whose grants lock no
+  host, and which a credential-locked host forwards without a credential.
+  - The two request lists differ in what they prove. A sign-in request never carries a credential
+    header. A write of the entry's list was seen without one and may carry one in another run, as
+    Claude Code's `/api/event_logging/v2/batch` does (`anthropic-evidence.md`), so its grant locks
+    the host.
 
 The catalog's parser and tests require:
 
 - every host in the entry's preset or in the inspected catalog (`defaults/host`);
 - a host in an entry only when the service documents the host as a recipient of that credential,
-  or a measurement shows the client sending that credential there. Convenience is not evidence.
+  or a measurement shows the client sending that credential there. Convenience is not evidence;
+- each target's place among its host's forms, so the refusal counts the place that the entry
+  substitutes;
+- a form or a sign-in request only at a host that an entry names, and an entry's write without a
+  credential only at one of the entry's hosts.
 
 The first entries. The preset evidence files hold their measurements of 2026-11-21, unless an
 entry says otherwise:
@@ -298,10 +308,10 @@ entry says otherwise:
     else of the value (`codex-rs/login/src/auth/access_token.rs`,
     `classify_codex_access_token`). So the placeholder is `at-` followed by 22 random letters and
     digits, whatever the token's length: the catalog's `placeholder-prefix` line.
-  - `auth.openai.com` refuses other credentials, since the `openai` preset grants writes there
-    beyond the sign-in requests. Codex's whoami `GET` carries the placeholder. The measured
-    sign-in requests there carry their codes and tokens in bodies, with no credential header
-    (`openai-evidence.md`), so the entry lists them as writes without a credential.
+  - `auth.openai.com` is credential-locked, since the `openai` preset grants writes there beyond
+    the sign-in requests. Codex's whoami `GET` carries the placeholder. The measured sign-in
+    requests there carry their codes and tokens in bodies, with no credential header
+    (`openai-evidence.md`), so the lock forwards them as the catalog's sign-in requests.
 - `COPILOT_GITHUB_TOKEN@github` at the four `githubcopilot.com` hosts and `api.github.com`.
   - The variable holds a fine-grained personal access token with the "Copilot Requests" permission
     (https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli).
@@ -312,9 +322,9 @@ entry says otherwise:
     character's class, and sent it to `api.github.com` and its plan host.
 - `GH_TOKEN@github` at `api.github.com` and `github.com`, both in the default place, so that `gh`
   and a Git credential helper returning `$GH_TOKEN` share one placeholder. Under the defaults the
-  entry has no refusing host: the defaults grant neither host a write beyond `github.com`'s
-  device-sign-in `POST`s, which the entry lists as sign-in requests, and a Git fetch of a public
-  repository sends no credential.
+  entry has no credential-locked host: the defaults grant neither host a write beyond
+  `github.com`'s device-sign-in `POST`s, which the catalog lists as `github.com`'s sign-in
+  requests, and a Git fetch of a public repository sends no credential.
 - agy has no entry: its sign-in is OAuth with a refresh exchange, and a `GEMINI_API_KEY` session may
   send the key in the query (`ko-agent-egress-proxy/doc/preset/google-evidence.md`).
   kiro-cli has none either: its sign-in token is refreshed at expiry
@@ -327,11 +337,12 @@ cannot take.
 
 ## Refusing another credential
 
-An entry's refusing hosts are its hosts where the proxy's resolved rules grant a write: a
-`method=` or an `upgrade=websocket` grant, whichever file gave it. A host whose only write grants
-are the sign-in requests that the catalog lists, by method and path, is not refusing, such as
-`github.com` with its device-sign-in `POST`s. Any other write grant at a sign-in path makes it
-refusing.
+An entry's credential-locked hosts are its hosts where the proxy's resolved rules grant a write:
+a `method=` or an `upgrade=websocket` grant, whichever file gave it. A host whose only write grants
+are the sign-in requests that the catalog lists, by method and path, is not credential-locked,
+such as `github.com` with its device-sign-in `POST`s. Any other write grant at a sign-in path,
+or a write grant at a tree that holds one, such as `/login/`, locks it
+(`Catalog.credentialLocked`).
 
 - The rule decides by what the rules grant, not by what the service stores, and rests on two
   assumptions that the proxy does not check:
@@ -339,16 +350,16 @@ refusing.
   - a measured sign-in request carries its codes and tokens in its body, not in a credential
     header (`github-evidence.md`, `openai-evidence.md`).
 - `git-fetch` grants a `POST` to `git-upload-pack` for fetching alone, and is no write grant here.
-- Under the defaults, the first entries' refusing hosts are `api.anthropic.com`,
+- Under the defaults, the first entries' credential-locked hosts are `api.anthropic.com`,
   `api.openai.com`, `chatgpt.com`, `auth.openai.com` and the four `githubcopilot.com` hosts.
 - `api.github.com`, where the defaults grant reads alone, gets substitution only, so `gh`'s own
   token and a forge binding still reach it.
-- A workspace rule that grants writes at an entry's host makes that host refusing. Otherwise an
+- A workspace rule that grants writes at an entry's host locks that host. Otherwise an
   attacker's GitHub token could create a gist of workspace files on an `api.github.com` that the
   workspace opened to `POST`. A session that needs its own token there selects it as an entry's
   credential or binds it with `--egress-cred`; `gh` with a token of its own stops working at that
   host.
-- Selected entries that share a refusing host share one refusal there, which accepts each
+- Selected entries that share a credential-locked host share one refusal there, which accepts each
   entry's placeholder and the placeholder of each `--egress-cred` binding to that host. Every
   accepted value is one that the user selected, so a foreign key stays refused.
   - A Copilot user with private organization repositories needs two tokens: the organization's
@@ -358,7 +369,7 @@ refusing.
   - A refusal per entry would refuse the other entry's placeholder, and the user would have to
     drop one of the two clients.
 
-- A foreign key reaches storage that its owner reads back at two of the refusing hosts:
+- A foreign key reaches storage that its owner reads back at two of the credential-locked hosts:
   - `api.anthropic.com`: uploads under a foreign key are a reported attack (SECURITY.md). An
     uploaded file serves later requests by `file_id`, and code execution can produce a file that the
     account downloads (https://platform.claude.com/docs/en/build-with-claude/files).
@@ -371,12 +382,15 @@ refusing.
 
 The rule:
 
-- The proxy forwards a request to a refusing host when the request carries no credential in any
-  declared form, or exactly one, which is the placeholder of an entry selected at that host or of
-  a binding to that host, in a place that the entry or binding substitutes. The proxy counts each
-  occurrence of a repeated header or parameter, and checks before it substitutes.
-  - A selected binding's place counts as a declared form at its host, so a binding in a header that
-    the catalog does not declare can write there, and a foreign value in that header is refused.
+- The proxy forwards a request to a credential-locked host when the request carries no credential
+  in any declared form, or exactly one, which is the placeholder of an entry selected at that host
+  or of a binding to that host, in a place that the entry or binding substitutes. The proxy counts
+  each occurrence of a repeated header or parameter, and checks before it substitutes.
+  - A selected binding's place counts as a declared form at every path of its host, so a binding in
+    a header that the catalog does not declare can write there, and a foreign value in that header
+    is refused. The binding's placeholder passes only under its prefix, where it is substituted.
+  - Any value in a declared form counts as a credential: an empty one, a token that is not a
+    placeholder, and an `Authorization` under a scheme that the rewrite does not substitute.
   - `--egress-cred` rewrites each occurrence that holds the placeholder and forwards the others
     (`CredentialTest`). So a foreign key in a second field would otherwise pass beside the
     placeholder.
@@ -394,9 +408,13 @@ The rule:
     without a credential").
   - Git's first ref discovery for a private repository sends no credential (`egress-proxy.md`,
     "Brokered credentials"), and a public clone none at all, so both pass at a `github.com` that a
-    workspace's write grant made refusing.
+    workspace's write grant locked.
 - A write without a credential in a declared form is forwarded only at a method and path that the
-  entry lists.
+  entry lists, or at one of the host's sign-in requests.
+  - A sign-in request carries no credential header, so it uploads nothing under a foreign key. A
+    token that the attacker's approval of a device sign-in yields is foreign at every
+    credential-locked host. So `copilot login` still signs in at a `github.com` that a workspace's
+    `POST` grant locked.
   - A route qualifies when its audit line has no `cred=` and the client's source or documentation
     shows the request carrying no cookie, query parameter or header that the service accepts as a
     credential: `cred=` counts only the headers that `RequestAudit` knows.
@@ -407,8 +425,8 @@ The rule:
     measurement adds the route. Delivery step 4 adds that comparison to each release's
     measurement (`agent-measurement.md`).
 - The proxy refuses every other request at every path, with a fixed reason and a `deny` audit line.
-- The entry declares every form that the service accepts, not only the one that the client sends:
-  a request without the client's header is not thereby unauthenticated.
+- The catalog declares every form that the service accepts at a host, not only the one that the
+  client sends: a request without the client's header is not thereby unauthenticated.
   - The tests send a foreign key in each declared form, alone and beside the placeholder, and in a
     second occurrence of the placeholder's own header, in both orders.
   - A form that the service accepts and the catalog does not declare reopens the attack in a write
@@ -429,8 +447,8 @@ The rule:
 ## Run-on-host proxies
 
 A host command sees the placeholder too (`egress-proxy.md`, "Brokered credentials"), so its
-proxy substitutes the value. That proxy has no refusing host: each program's rules grant `read`
-alone (`RunOnHostPrereqs.egressRuleText`).
+proxy substitutes the value. That proxy has no credential-locked host: each program's rules grant
+`read` alone (`RunOnHostPrereqs.egressRuleText`).
 
 - The launcher sends a record to a run-on-host proxy only when the entry names a host that the
   program's rules allow, as it sends a binding only to the proxy that inspects its host
@@ -538,6 +556,15 @@ alone (`RunOnHostPrereqs.egressRuleText`).
      `<name>@<preset>` as a binding to a dotless host. Names and placeholders stay distinct across
      both kinds.
 3. Add the refusal.
+   - Delivered: the catalog's forms, sign-in requests and writes without a credential; the
+     refusal at each credential-locked host of the session's proxy (`CredentialLock`), before the
+     substitution; the dry run's `credential-locked hosts:` line, from which the banner and
+     `--egress-effective` name each entry's credential-locked hosts. `CredentialLockTest` covers
+     the Verification's "Refusal" items on request heads, and `AgentEgressProxyTest` one lock on the
+     inspected path.
+   - Left: a session in the production image with a foreign key, in each form, at each first
+     entry's credential-locked hosts, and each client's turn with its entry selected
+     (Verification).
 4. Update SECURITY.md ("Exfiltration through allowed network traffic", "Who holds a brokered
    value"), the README, the launcher help, the agent instructions and the `--egress-effective`
    reference. Delete each plan fact once the code or those documents record it.
@@ -545,7 +572,7 @@ alone (`RunOnHostPrereqs.egressRuleText`).
      `ANTHROPIC_API_KEY`.
    - Add to `agent-measurement.md`'s manual items a turn under each entry, which fails when a
      release moves the entry's header or rejects its placeholder.
-   - Add to `agent-measurement.md`'s checks every write without `cred=` at a refusing host,
+   - Add to `agent-measurement.md`'s checks every write without `cred=` at a credential-locked host,
      compared with the routes that the entry lists. A new route is a lead for the source reading
      that "Refusing another credential" requires, not evidence that the request carries no
      credential.
@@ -581,11 +608,11 @@ alone (`RunOnHostPrereqs.egressRuleText`).
     token, and the two placeholders in one request, are refused. With `GH_TOKEN@github` and an
     `--egress-cred=FORGE@api.github.com` binding, the binding's placeholder passes there too. A
     binding in an undeclared header writes there, and a foreign value in that header is refused.
-  - An entry's host that does not refuse forwards a foreign token.
+  - An entry's host that is not credential-locked forwards a foreign token.
   - A workspace rule that grants `POST` at `api.github.com` makes it refuse a foreign token, and so
-    does an `upgrade=websocket` grant there; the banner names it as refusing.
-  - Under the defaults, `github.com` does not refuse, and `auth.openai.com` does. A `DELETE` or
-    an `upgrade=websocket` grant at `github.com`'s device-sign-in path makes `github.com` refuse.
+    does an `upgrade=websocket` grant there; the banner names it as credential-locked.
+  - Under the defaults, `github.com` is not credential-locked, and `auth.openai.com` is. A `DELETE`
+    or an `upgrade=websocket` grant at `github.com`'s device-sign-in path locks `github.com`.
 - Layout:
   - A volume without `ko-agent-sandbox-volume.json` keeps every root entry, `home` and `store`
     included, under `home` after its first launch, with an empty `store` and the file naming

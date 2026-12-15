@@ -383,13 +383,12 @@ class CredentialTest extends munit.FunSuite:
 
   test("a bound parameter: its decoded value equal to the placeholder, the value written percent-encoded"):
     val sas = bound("SAS_SIG@acct.blob.core.windows.net?sig", "PLACEHOLDERsig", "a&b=c%d#e+f/g")
-    def substituted(target: String) =
-      HttpRequestHead("GET", target, Vector.empty)
-        .withCredentials("acct.blob.core.windows.net", Vector(sas))
+    def request(target: String) = HttpRequestHead("GET", target, Vector.empty)
+    def substituted(target: String) = request(target).withCredentials("acct.blob.core.windows.net", Vector(sas))
     val one = substituted("/c/b?sv=1&sig=PLACEHOLDERsig&sp=r")
     assertEquals(one.head.target, "/c/b?sv=1&sig=a%26b%3Dc%25d%23e%2Bf%2Fg&sp=r")
     assertEquals(one.injected, Vector("SAS_SIG"))
-    assertEquals(one.printedTarget, "/c/b?sv=1&sig=SAS_SIG&sp=r")
+    assertEquals(request("/c/b?sv=1&sig=PLACEHOLDERsig&sp=r").printedTarget(Vector(sas)), "/c/b?sv=1&sig=SAS_SIG&sp=r")
     assertEquals(substituted("/c/b?%73ig=PLACEHOLDER%73ig").head.target, "/c/b?%73ig=a%26b%3Dc%25d%23e%2Bf%2Fg")
     Vector("/c/b?sig=x", "/c/b?sig", "/c/b?other=PLACEHOLDERsig").foreach: target =>
       assertEquals(substituted(target).head.target, target)
@@ -400,13 +399,21 @@ class CredentialTest extends munit.FunSuite:
     assertEquals(twice.head.target, "/c/b?sig=a%26b%3Dc%25d%23e%2Bf%2Fg&sig=x&sig=a%26b%3Dc%25d%23e%2Bf%2Fg")
     assertEquals(twice.injected, Vector("SAS_SIG"))
     assertEquals(
-      substituted("/c/b?sig=PLACEHOLDERsig&sig=PLACEHOLDERsig").printedTarget,
+      request("/c/b?sig=PLACEHOLDERsig&sig=PLACEHOLDERsig").printedTarget(Vector(sas)),
       "/c/b?sig=SAS_SIG&sig=SAS_SIG",
     )
 
+  test("a header that the Connection header names is not substituted, since the origin never receives it"):
+    val key = bound("K@api.example.com:x-api-key", "KEYPH", "keyvalue")
+    val request = HttpRequestHead("GET", "/", Vector("Host" -> "api.example.com", "Connection" -> "X-Api-Key",
+      "x-api-key" -> "KEYPH"))
+    val substituted = request.withCredentials("api.example.com", Vector(key))
+    assertEquals(substituted.head.headers, request.headers)
+    assertEquals(substituted.injected, Vector.empty)
+
   test("the printed target carries no placeholder spelled as issued, wherever the request put it"):
     val request = head(s"/a/$GhPlaceholder?x=$GhPlaceholder&y=z")
-    assertEquals(request.withCredentials("gitlab.com", Vector(github)).printedTarget, "/a/GH_TOKEN?x=GH_TOKEN&y=z")
+    assertEquals(request.printedTarget(Vector(github)), "/a/GH_TOKEN?x=GH_TOKEN&y=z")
 
   test("authorization reads the rewritten head: a bound service parameter is classified as what it becomes"):
     val push = bound("SERVICE@github.com?service", "PLACEHOLDERservice", "git-receive-pack")
@@ -414,7 +421,7 @@ class CredentialTest extends munit.FunSuite:
       "GET", "/o/r.git/info/refs?service=PLACEHOLDERservice", Vector("Host" -> "github.com"),
     )
     val substituted = request.withCredentials("github.com", Vector(push))
-    assertEquals(substituted.printedTarget, "/o/r.git/info/refs?service=SERVICE")
+    assertEquals(request.printedTarget(Vector(push)), "/o/r.git/info/refs?service=SERVICE")
     val refused = intercept[Refusal](
       authorizeInspectedRequest("github.com", substituted.head, Map("/" -> Set("read", "git-fetch"))),
     )
