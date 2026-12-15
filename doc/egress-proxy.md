@@ -553,9 +553,14 @@ origin connection of the session's proxy through that upstream proxy.
   does on its own.
 - Of a session's containers, only the proxy receives the one selected variable. The sandbox
   receives none of the variables.
-- An upstream proxy running on a Windows host is `host.containers.internal` in `HTTPS_PROXY`. The
-  upstream proxy needs an inbound firewall rule for its port on the WSL interface
-  (`-InterfaceAlias 'vEthernet (WSL*)'`):
+- An upstream proxy running on the host is `host.containers.internal` in `HTTPS_PROXY`.
+  `ProxyContainerTest`'s upstream case, whose proxy listens on every host interface, passes through
+  that name:
+  - in the macOS podman machine (podman 6.2.1, kernel 7.2.11; 2026-12-15);
+  - in the Windows podman machine (WSL2 6.18.58.1, podman 6.2.0; 2026-11-24);
+  - on native Linux (Fedora 45, kernel 7.3.8, podman 6.2.1; 2026-12-13).
+- On a Windows host, the upstream proxy needs an inbound firewall rule for its port on the WSL
+  interface (`-InterfaceAlias 'vEthernet (WSL*)'`):
   - The firewall drops connections from the podman machine to a host listener that no rule allows,
     and every origin connection then fails with `Connect timed out`.
   - A rule that names the program let no connection through (`development.md`, "On Windows x64").

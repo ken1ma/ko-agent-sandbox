@@ -144,10 +144,17 @@ object Podman:
   /** README.md's prerequisite. */
   val MinimumPodman = "6.2.0"
 
-  /** The warning for a podman older than MinimumPodman, or None. An answer that fails or does not parse gets no
-    * warning. */
-  def podmanUpgradeWarning(result: Option[Run]): Option[String] =
+  /** The version in a `podman --version` answer, or None for an answer that fails or does not parse. */
+  def versionOf(result: Option[Run]): Option[String] =
     result.filter(_.ok).map(_.text.trim).collect { case PodmanVersion(value) => value }
+
+  /** The version of the podman that every launcher command runs, as versionOf reads it. */
+  def podmanVersionNumber: Option[String] = versionOf(podmanResolution._2.toOption)
+
+  /** The warning for a podman older than MinimumPodman, or None. An answer that fails or does not parse gets no
+    * warning; PersistentVolume.podmanRefusal refuses such an answer at a launch. */
+  def podmanUpgradeWarning(result: Option[Run]): Option[String] =
+    versionOf(result)
       .filter(olderVersion(_, MinimumPodman))
       .map: value =>
         s"podman $value is older than $MinimumPodman; upgrade it"

@@ -8,7 +8,7 @@ import java.security.SecureRandom
 import scala.util.Using
 
 import agentsandbox.egress.{
-  BrokeredCredential, CredentialBinding, CredentialCatalog, CredentialGrammar, PresetCredential,
+  BrokeredCredential, CredentialBinding, CredentialCatalog, CredentialGrammar, PresetCredential, VolumeLayout,
 }
 import AgentSandboxLauncher.*
 import CommandLine.*
@@ -259,8 +259,7 @@ class EgressCredentialsTest extends munit.FunSuite:
       ),
       Vector(
         "brokered credential: X -> a.example (Authorization), placeholder PHx",
-        "preset credential: GH_TOKEN@github -> api.github.com (Authorization), github.com (Authorization), " +
-          "placeholder PHgh (from F)",
+        "preset credential: GH_TOKEN@github -> api.github.com (Authorization), github.com (Authorization) (from F)",
       ),
     )
     // A run-on-host proxy is given the targets that its program allows, and the pipe carries the entry once.
@@ -269,6 +268,20 @@ class EgressCredentialsTest extends munit.FunSuite:
     assertEquals(CredentialGrammar.bindingInput(forProgram), s"1\npreset GH_TOKEN@github PHgh $ghValue\n")
     for line <- placeholderArgs(credentials) ++ EgressCredentials.bannerLines(credentials) do
       assert(!line.contains(ghValue), line)
+
+  test("the sandbox gets the placeholder that the session's proxy reports for a preset credential"):
+    val github = entry("GH_TOKEN@github")
+    val credentials = BrokeredCredential(binding("X@a.example"), "PHx", "vx")
+      +: github.targets.map(BrokeredCredential(_, "proposed", ghValue, Some(github)))
+    val log = s"2026-12-15T00:00:00Z ${VolumeLayout.placeholderLine("GH_TOKEN@github", "kept")}\n"
+    assertEquals(
+      EgressCredentials.withReported(credentials, log).map(_.map(_.placeholder)),
+      Right(Vector("PHx", "kept", "kept")),
+    )
+    assertEquals(EgressCredentials.withReported(credentials.take(1), ""), Right(credentials.take(1)))
+    val unreported = EgressCredentials.withReported(credentials, "")
+    assert(unreported.left.exists(_.contains("reported no placeholder for --egress-preset-cred=GH_TOKEN@github")),
+      unreported)
 
   test("a recognized token's placeholder keeps its prefix, length and separators, each other character's class"):
     val random = SecureRandom()

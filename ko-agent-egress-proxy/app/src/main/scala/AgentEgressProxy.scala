@@ -9,6 +9,7 @@
 // - TLSHelper.scala: TLS handling;
 // - GitHelper.scala: git protocol knowledge;
 // - CredentialGrammar.scala: brokered credentials; CredentialRewrite.scala: their rewrite;
+// - VolumeLayout.scala: the persistent volume's layout, which SettleFlag settles, and the store;
 // - IPAddrHelper.scala: hostname and address vetting;
 // - TransportHelper.scala: how a vetted address is reached, directly or through the upstream proxy that
 //   HTTPS_PROXY names.
@@ -105,13 +106,30 @@ object AgentEgressProxy:
       case PrintRulesetFlag :: Nil                   => printRuleset(provenance = false)
       case PrintRulesetFlag :: ProvenanceFlag :: Nil => printRuleset(provenance = true)
       case CheckHostFlag :: host :: Nil              => checkHost(host)
+      case VolumeLayout.SettleFlag :: root :: Nil    => settleVolume(Path.of(root))
       case _ =>
         System.err.println(
           s"ko-agent-egress-proxy takes no arguments, $PrintRulesetFlag [$ProvenanceFlag] to " +
-            s"resolve the ruleset, print it, and exit, or $CheckHostFlag <host> to report " +
-            "one host's ruleset decision and current DNS resolution",
+            s"resolve the ruleset, print it, and exit, $CheckHostFlag <host> to report " +
+            s"one host's ruleset decision and current DNS resolution, or ${VolumeLayout.SettleFlag} <directory> to " +
+            "settle the persistent volume's layout there",
         )
         sys.exit(2)
+
+  /** The layout container's run (VolumeLayout.settle): prints nothing once the layout is settled, or the refusal,
+    * and exits with the refusal's status. A failed step exits 1 with the step's error. */
+  def settleVolume(root: Path): Unit =
+    val settled =
+      try VolumeLayout.settle(root)
+      catch
+        case ex: IOException =>
+          System.err.println(s"could not settle the persistent volume's layout: ${VolumeLayout.described(ex)}")
+          sys.exit(1)
+    settled match
+      case Right(())    => ()
+      case Left(refusal) =>
+        System.err.println(refusal.reason)
+        sys.exit(refusal.exit)
 
   /*
    * The dry run behind --egress-effective and every launch: no port, no log. The launcher runs this pure
@@ -270,7 +288,9 @@ object AgentEgressProxy:
       try
         val resolved = configuredRuleset()
         val inspection = loadInspection(resolved)
-        val credentials = readCredentials(resolved, inspection.isDefined, FileInputStream(java.io.FileDescriptor.in))
+        val credentials = keepStoredPlaceholders(
+          readCredentials(resolved, inspection.isDefined, FileInputStream(java.io.FileDescriptor.in)),
+        )
         // Last, so a variable's refusal is reported before an endpoint that the proxy cannot resolve.
         val transport =
           try originTransport(variable => Option(System.getenv(variable)))
@@ -309,6 +329,8 @@ object AgentEgressProxy:
     System.err.println(run.inspectionSummary)
     if run.credentials.nonEmpty then
       System.err.println(s"brokered credentials: ${run.credentials.map(_.binding.spelled).mkString(" ")}")
+    run.credentials.flatMap(credential => credential.entry.map(entry => (entry.spelled, credential.placeholder)))
+      .distinct.foreach((entry, placeholder) => System.err.println(VolumeLayout.placeholderLine(entry, placeholder)))
 
     logFailure.foreach: ex =>
       System.err.println(s"${auditLogFailure(ex)}; not starting")
@@ -390,6 +412,45 @@ object AgentEgressProxy:
           s"${CredentialGrammar.StdinVariable} is '$other'; " +
             s"the only value it accepts is ${CredentialGrammar.StdinValue}",
         )
+
+  /**
+   * The credentials with each preset credential's placeholder as the volume's store keeps it, where EGRESS_STORE
+   * names the store (VolumeLayout.keepPlaceholders). The launcher proposes each placeholder, and the store keeps the
+   * first one proposed on the volume, so a copy that a client kept from an earlier session still works.
+   *
+   * - Without the variable, as in a run-on-host proxy, which receives the placeholders that the session's proxy
+   *   reported, each proposed placeholder stays.
+   * - A stored placeholder equal to another credential's is refused: the proxy could not tell which value it stands
+   *   for.
+   */
+  def keepStoredPlaceholders(
+    credentials: Vector[BrokeredCredential],
+    read: String => Option[String] = variable => Option(System.getenv(variable)),
+  ): Vector[BrokeredCredential] =
+    val proposed = credentials.flatMap(credential => credential.entry.map(_.spelled -> credential.placeholder)).distinct
+    read(VolumeLayout.StoreVariable).filter(_.nonEmpty) match
+      case Some(store) if proposed.nonEmpty =>
+        val kept =
+          try VolumeLayout.keepPlaceholders(Path.of(store), proposed)
+          catch
+            case ex: IOException =>
+              throw IllegalArgumentException(
+                s"cannot keep the preset credentials' placeholders in $store: ${VolumeLayout.described(ex)}",
+              )
+        val replaced = credentials.map(credential =>
+          credential.entry.fold(credential)(entry => credential.copy(placeholder = kept(entry.spelled))),
+        )
+        val byRecord = replaced.map(credential =>
+          credential.entry.fold(credential.binding.name)(_.spelled) -> credential.placeholder,
+        ).distinct
+        byRecord.groupBy(_(1)).collectFirst { case (_, records) if records.size > 1 => records.map(_(0)) }.foreach:
+          records =>
+            throw IllegalArgumentException(
+              s"${records.mkString(" and ")} would share one placeholder, which the volume's store keeps; launch " +
+                "without one of them",
+            )
+        replaced
+      case _ => credentials
 
   /**
    * What loadInspection throws for material that cannot be read or parsed. A missing file and a denied one get

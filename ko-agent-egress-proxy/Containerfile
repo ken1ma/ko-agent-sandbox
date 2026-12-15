@@ -43,6 +43,17 @@ RUN set -euxo pipefail; \
     install -d -o nonroot -g nonroot -m 0755 /build/var-log; \
     install -o nonroot -g nonroot -m 0644 /dev/null /build/var-log/proxy.log
 
+# The mount points of the persistent volume, for the same reasons: the whole volume in the layout container, and its
+# `store` in the serving proxy (VolumeLayout.scala).
+# - Each is owned by nonroot. Podman gives a new volume, at its first mount, the owner and mode of the mount point in
+#   the image, and the layout container is the first to mount a new volume. A root-owned /volume leaves the volume's
+#   root unwritable for uid 65532.
+# - COPY of a directory copies its contents and creates the destination as root. So each mount point is a copied
+#   entry, which keeps its owner: /build/mounts holds `volume` alone, since its destination is /, and /build/var-lib
+#   holds `store`.
+RUN set -euxo pipefail; \
+    install -d -o nonroot -g nonroot -m 0755 /build/mounts/volume /build/var-lib/store
+
 
 # ---------------------------------------------------------------------------
 # Runtime
@@ -79,6 +90,11 @@ COPY --from=build /build/tls /etc/ko-agent-egress-proxy
 
 # The proxy writes the per-run audit log here. The log is a bind-mounted host file that outlives the container.
 COPY --from=build /build/var-log /var/log/ko-agent-egress-proxy
+
+# The layout container mounts the persistent volume at /volume, and the serving proxy mounts the volume's store at
+# /var/lib/ko-agent-egress-proxy/store.
+COPY --from=build /build/mounts /
+COPY --from=build /build/var-lib /var/lib/ko-agent-egress-proxy
 
 # EXPOSE only documents the port. The launch publishes no port, so a workstation process cannot borrow the
 # sandbox's egress rules.

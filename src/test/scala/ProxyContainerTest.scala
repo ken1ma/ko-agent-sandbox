@@ -16,6 +16,8 @@ import java.util.Base64
 import java.util.concurrent.atomic.AtomicReference
 import scala.jdk.CollectionConverters.*
 
+import agentsandbox.egress.{LogHelper, VolumeLayout}
+
 import HostCommands.*
 import Podman.*
 import WithPodman.*
@@ -78,9 +80,10 @@ class ProxyContainerTest extends munit.FunSuite:
         .linesIterator.map(_.trim).filter(_.nonEmpty).toVector.sorted
       assertEquals(attached, Vector(live.egressNetwork, live.sandboxNetwork).sorted)
 
-      // The mounts are the leaf certificate with its own key, and this run's audit log. The run's CA
-      // key is never written, because "Who holds the CA key" is the whole of SECURITY.md's argument.
-      // An earlier run's log would hand this proxy a record that the proxy never wrote.
+      // The mounts are the leaf certificate with its own key, this run's audit log, and the persistent
+      // volume's store, which the proxy writes (VolumeLayout.keepPlaceholders). The run's CA key is never
+      // written, because "Who holds the CA key" is the whole of SECURITY.md's argument. An earlier run's
+      // log would hand this proxy a record that the proxy never wrote.
       val binds = inspect(proxy, "{{range .HostConfig.Binds}}{{println .}}{{end}}")
         .linesIterator.map(_.trim).filter(_.nonEmpty).toVector
       val sources = binds.map(_.takeWhile(_ != ':'))
@@ -92,7 +95,10 @@ class ProxyContainerTest extends munit.FunSuite:
       assert(!sources.exists(_.endsWith("ca.key")), s"a CA key is mounted under the default profile: $binds")
       val written = writtenCaKeys(live)
       assert(written.isEmpty, s"SECURITY: a CA private key is written on the host: $written")
-      assertEquals(writableMounts, Vector("/var/log/ko-agent-egress-proxy/proxy.log"))
+      assertEquals(
+        writableMounts.sorted,
+        Vector(VolumeLayout.StoreMountPoint, "/var/log/ko-agent-egress-proxy/proxy.log").sorted,
+      )
 
       val logs = sources.filter(_.endsWith(".log"))
       assertEquals(logs.size, 1, s"expected exactly this run's audit log, got $logs")
@@ -272,7 +278,7 @@ class ProxyContainerTest extends munit.FunSuite:
       assertEquals(placeholder.length, value.length)
       assertNotEquals(placeholder, value)
       val bannerLine = "preset credential: GH_TOKEN@github -> api.github.com (Authorization), github.com " +
-        s"(Authorization), placeholder $placeholder"
+        "(Authorization)"
       assert(live.output.contains(bannerLine), live.output)
 
       // GitHub answers the made-up token with 401; the audit line shows that the value replaced the placeholder.
@@ -303,12 +309,63 @@ class ProxyContainerTest extends munit.FunSuite:
         ),
         audit,
       )
-      assert(!audit.contains(value) && !audit.contains(placeholder), audit)
+      // The placeholder appears on the line that reports it to the launcher alone (VolumeLayout.placeholderLine).
+      assert(!audit.contains(value), audit)
+      assertEquals(
+        audit.linesIterator.filter(_.contains(placeholder)).map(line => LogHelper.unstamped(line).getOrElse(line))
+          .toVector,
+        Vector(VolumeLayout.placeholderLine("GH_TOKEN@github", placeholder)),
+      )
       assertNotRecorded(live, value)
 
       stop(live)
       session = None
       assertNotKept(live, workspace, value)
+
+      // A rotated value keeps the placeholder that the volume's store holds, so a copy that a client kept still works.
+      val rotated = launchWith(
+        workspace, workspace.resolve("session-2.log"),
+        Vector("--egress=deny-unless-allowed", "--egress-preset-cred=GH_TOKEN@github"),
+        "GH_TOKEN" -> ("ghp_" + "r0tated" * 5 + "x"),
+      )
+      session = Some(rotated)
+      assertEquals(execSh(rotated, "printf %s \"$GH_TOKEN\"").text, placeholder)
+    finally
+      session.foreach(stop)
+      discard(workspace)
+
+  test("the sandbox sees the volume's home at ~/persistent-volume, and the proxy's store sits beside it unseen"):
+    requireTestWithPodman()
+
+    val workspace = scratchWorkspace()
+    var session: Option[Session] = None
+    try
+      val volume = SandboxWorkspace.persistentVolumeName(launcherId(workspace))
+      // A volume of the layout before: the sandbox's files at the root, among them entries named home and store.
+      assert(runOk(podman, "volume", "create", volume))
+      val seeded = run(
+        podman, "run", "--rm", "--pull=never", AgentSandboxLauncher.UidGidMapping, "--entrypoint=sh",
+        "--mount", s"type=volume,src=$volume,dst=/volume", LauncherImages.SandboxImage,
+        "-c", "mkdir -p /volume/.claude /volume/home /volume/store && echo kept > /volume/home/marker",
+      )
+      assert(seeded.ok, seeded.err)
+      val live = launch(workspace, workspace.resolve("session.log"))
+      session = Some(live)
+      val listed = execSh(live, "ls -A ~/persistent-volume; cat ~/persistent-volume/home/marker")
+      assert(listed.ok, listed.err)
+      assert(listed.text.linesIterator.contains(".claude"), listed.text)
+      assert(listed.text.linesIterator.contains("kept"), listed.text)
+      assert(!listed.text.contains(VolumeLayout.VersionFile), listed.text)
+      assertEquals(
+        inspect(live.proxy, s"{{index .Config.Labels `${VolumeLayout.Label}`}}"), VolumeLayout.Version,
+      )
+      assertEquals(
+        inspect(live.container, s"{{index .Config.Labels `${VolumeLayout.Label}`}}"), VolumeLayout.Version,
+      )
+      // podman refuses to remove the volume while the launch's containers use it.
+      assert(!runOk(podman, "volume", "rm", volume), "podman removed the volume of a running session")
+      stop(live)
+      session = None
     finally
       session.foreach(stop)
       discard(workspace)

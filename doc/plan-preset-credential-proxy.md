@@ -53,10 +53,14 @@ image ships, not in an option that each user writes.
 - The value comes from the launcher's environment, as an `--egress-cred` value does, and the
   sandbox and the `--run-on-host` commands see `<name>` set to the placeholder.
 - The placeholder lasts as long as the persistent volume: the volume's store holds one random
-  placeholder per `<name>@<preset>` ("The volume's store"). The launch's proxy reads it, or creates
-  it under the store's lock, so that launches that start together agree. The proxy reports it to the
-  launcher, which sets `<name>` to it in the sandbox and passes it to the run-on-host proxies before
-  either starts.
+  placeholder per `<name>@<preset>` ("The volume's store"). The launcher proposes a placeholder, as
+  it makes one for a binding, and the launch's proxy keeps the stored one or stores the proposal,
+  under the store's lock, so that launches that start together agree. The proxy reports the
+  placeholder in its log before its ready line, and the launcher sets `<name>` to it in the sandbox
+  and passes it to the run-on-host proxies before either starts
+  (`AgentEgressProxy.keepStoredPlaceholders`, `EgressCredentials.withReported`).
+  - The launcher proposes, so one generator makes every placeholder in the value's format, and
+    the record line keeps its grammar.
   - Clients keep the value: interactive Claude Code asks to approve each new `ANTHROPIC_API_KEY`,
     with "No (recommended)" preselected (`anthropic-evidence.md`), and Codex's TUI uses the key
     that `codex login --with-api-key` stored. A changed placeholder breaks each kept copy, as
@@ -104,8 +108,9 @@ In a gateway model under consideration, a launch's proxy also serves other machi
 volume's store holds the placeholders that every client shares; the values stay in that launch's
 proxy (`TODO.md`, "Deferred — the egress proxy as a gateway, and as a published image").
 
-- The volume's root holds `ko-agent-sandbox-volume.json`, which names the layout version, and two
-  subdirectories, neither of which a container of the other kind sees:
+- The volume's root holds `ko-agent-sandbox-volume.json`, which names the layout version, the lock
+  `ko-agent-sandbox-volume.lock`, and two subdirectories, neither of which a container of the other
+  kind sees:
   - `home`, which the sandbox mounts at `~/persistent-volume` with podman's `subpath` mount option,
     so the paths inside the sandbox stay as they are;
   - `store`, which the proxy alone uses.
@@ -113,11 +118,8 @@ proxy (`TODO.md`, "Deferred — the egress proxy as a gateway, and as a publishe
   above is `0.1`. The file lets a later layout change find each volume's version.
   - A launcher refuses a volume whose layout version it does not know, and says to update the
     launcher.
-- Each launch creates the persistent volume before its proxy starts, with `podman volume create
-  --ignore`, so that concurrent first launches share one volume. Today the volume can appear
-  after the proxy has started: the BPF backend's launch script creates it under the launch lock,
-  after the start prompt (`KoAgentBpf.launchScript`), and on native Linux podman creates it with
-  the sandbox's container.
+- Each launch creates the persistent volume before its proxy's create, with `podman volume create
+  --ignore`, so that concurrent first launches share one volume (`PersistentVolume.settle`).
   - `--ignore` covers only podman's first lookup: a create that loses the race still fails with
     "already exists" (podman 6.1.4, `libpod/runtime_volume_common.go`, `newVolume`). The launch
     goes on with the volume on that error; any other failure ends the launch.
@@ -133,7 +135,7 @@ proxy (`TODO.md`, "Deferred — the egress proxy as a gateway, and as a publishe
     (`pkg/specgenutil/volumes.go`, `parseMountOptions`). No launcher could then start a session on
     that volume: one with the layout fails at the mount, and one from before the layout ends at
     its entrypoint (below).
-  - The launch checks the client's version alone (`Podman.podmanResolution`). On macOS and
+  - The launch checks the client's version alone (`PersistentVolume.podmanRefusal`). On macOS and
     Windows the podman server in the podman machine mounts what the client parses, and
     `podman version` reports the server's version apart from the client's.
     - podman supports only a server of the client's version: "A configuration where the Podman
@@ -142,11 +144,17 @@ proxy (`TODO.md`, "Deferred — the egress proxy as a gateway, and as a publishe
       that release, by joining the path. A 5.3.0 server resolves it through `safeMountSubPath`
       (`libpod/container_internal_common.go`).
 - Each launch settles the layout in a short-lived container of the proxy image, which mounts the
-  volume whole and holds an exclusive lock on the volume's root. The serving proxy mounts only
-  `store`, with `subpath`, so it never sees `home` (`TODO.md`, "The layout container").
-  - On a `0.0` volume, the container moves every root entry into the staging directory
+  volume whole and holds an exclusive lock on `ko-agent-sandbox-volume.lock` at the root. The
+  serving proxy mounts only `store`, with `subpath`, so it never sees `home` (`TODO.md`, "The
+  layout container"; `VolumeLayout.settle`).
+  - The lock is a file because the JDK locks a file exclusively only through a descriptor open for
+    writing, which a directory cannot have. A file of that name that a session wrote under layout
+    `0.0` stays at the root as the lock, out of the sandbox's view.
+  - On a `0.0` volume, the container moves every root entry but the lock into the staging directory
     `ko-agent-sandbox-volume-staging`, writes the file, creates `store`, and renames the staging
     directory to `home` last.
+    - The file is written under a temporary name and renamed. A stop before the rename leaves the
+      temporary file at an unversioned root, and the next move takes it into `home`.
   - A container that finds the staging directory without the file moves the remaining root
     entries; with the file, it creates `store` and renames the staging directory where either is
     missing. Only the move precedes the file, so a stop at any step completes at the next launch.
@@ -155,8 +163,8 @@ proxy (`TODO.md`, "Deferred — the egress proxy as a gateway, and as a publishe
   - Before it moves any entry, the container refuses when a root entry's name is already in the
     staging directory, names both paths and says to rename one. Its own move renames each entry
     out of the root, so only a planted staging directory collides, and nothing is overwritten.
-  - Every root entry but the staging directory counts as the sandbox's, `home` and `store`
-    included, so no file that a session wrote becomes the store. A legacy `home` ends at
+  - Every root entry but the staging directory and the lock counts as the sandbox's, `home` and
+    `store` included, so no file that a session wrote becomes the store. A legacy `home` ends at
     `home/home`, where the sandbox sees it as `~/persistent-volume/home`.
   - The launcher starts the serving proxy and creates the sandbox's container only after the
     layout container exits, since podman refuses a `subpath` mount of a missing subdirectory
@@ -466,10 +474,10 @@ alone (`RunOnHostPrereqs.egressRuleText`).
    - The catalog holds each entry's targets and placeholder prefix. Its authentication forms,
      sign-in requests and writes without a credential come with step 3, whose refusal alone reads
      them.
-   - Delivered: the catalog, `--egress-preset-cred` with its launch checks, the record line, and
-     substitution in the session's proxy and the run-on-host proxies. Left: the volume's layout
-     and store, and the placeholder per volume; until then a launch creates the placeholder
-     (`EgressCredentials.resolve`).
+   - Delivered: the catalog, `--egress-preset-cred` with its launch checks, the record line,
+     substitution in the session's proxy and the run-on-host proxies, the volume's layout and
+     store, and the placeholder per volume (`VolumeLayout`, `PersistentVolume`). Left: the
+     measurements below that record no result.
    - Measure the store's lock across two proxy containers on one volume, on macOS, Windows and
      Linux, including a proxy killed while it holds the lock; and whether podman's `subpath` mount
      needs its subdirectory to exist, and which owner each subdirectory needs. Measure what the
@@ -484,6 +492,11 @@ alone (`RunOnHostPrereqs.egressRuleText`).
        held the lock and 0 after the holder was killed.
      - Windows, podman 6.2.0, 2026-11-22: the same results.
      - Native Linux, Fedora 45, podman 6.2.1, 2026-12-13: the same results.
+     - These measurements took `flock` locks. The store and the layout container take `fcntl`
+       record locks (`FileChannel.lock`), which Linux keeps apart from `flock` locks
+       (flock(2)). Both act within one kernel, where every proxy on a volume runs, and
+       `VolumeLayoutTest` holds the store's lock in one JVM against another: a proposal waits
+       until the holder is killed, and concurrent proposals keep one placeholder.
      - macOS, 2026-11-23: a `subpath` mount of a missing subdirectory failed the container's start
        with `securejoin.OpenInRoot home: openat2 …/_data/home: no such file or directory`. A
        subdirectory created by uid 65532 under the sandbox's `--userns=keep-id:uid=65532,gid=65532`,
@@ -505,12 +518,22 @@ alone (`RunOnHostPrereqs.egressRuleText`).
      - macOS, podman 6.2.1, 2026-12-13: the same launch under `--workspace=live,bpf` ended the same
        way, with the root at mode `555` and `store`'s file kept.
      - Windows, podman 6.2.1 on WSL2, 2026-12-13: the same as on macOS.
+     - macOS, podman 6.2.1, 2026-12-15: a volume that `podman volume create` made takes, at its
+       first mount, the owner of that container's mount point. Under the sandbox's uid mapping,
+       a layout container whose image had a root-owned `/volume` could not create the lock at
+       the root; one that mounted the volume after a container of the sandbox image could. So
+       the proxy image's `/volume` is owned by nonroot (`ko-agent-egress-proxy/Containerfile`).
+     - macOS, podman 6.2.1, 2026-12-15: a launch under `--workspace=live,bpf` mounted the volume's
+       `_data/home` at `~/persistent-volume`, by the session's `/proc/self/mountinfo`, and its
+       `SessionBoundaryTest` passed. On the settled volume, the launch's `launch.log` recorded
+       452 ms for the layout step, which runs beside the rules and the run's files, and 54 ms
+       that the proxy's create waited for it.
    - The launcher sends each proxy that has a recipient one record per selected `<name>@<preset>`,
-     with its value, and to a run-on-host proxy also the placeholder that the launch's proxy
-     reported. The proxy expands the entry's targets from its own catalog ("Run-on-host
-     proxies"). Expanding in the launcher would send one name and
-     placeholder several times, which the record parser refuses (`CredentialGrammar.checkDistinct`),
-     and would copy the host table out of the image.
+     with its value and a placeholder: to the session's proxy its proposal, and to a run-on-host
+     proxy the placeholder that the session's proxy reported. The proxy expands the entry's targets
+     from its own catalog ("Run-on-host proxies"). Expanding in the launcher would send one name
+     and placeholder several times, which the record parser refuses
+     (`CredentialGrammar.checkDistinct`), and would copy the host table out of the image.
    - The record is a line kind of its own, not a binding line: the binding grammar would read
      `<name>@<preset>` as a binding to a dotless host. Names and placeholders stay distinct across
      both kinds.

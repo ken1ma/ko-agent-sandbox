@@ -77,6 +77,19 @@ launch to settle the persistent volume's layout, so that the serving proxy mount
 
 - [ ] Skip that container on a settled volume. A new volume and a `0.0` volume need it; the launch
   must still refuse a layout version that it does not know, which today only that container reads.
+- [ ] Run `sbt testWithPodman` on Windows and on native Linux, which mount the volume's `home` and
+  `store` by `subpath` and run the layout container at every launch. macOS passes (podman 6.2.1;
+  2026-12-15).
+  - On Windows, also record in `plan-preset-credential-proxy.md`, Delivery order, step 2, whether
+    a launch under the BPF backend mounts `_data/home`, and the two layout lines of its
+    `launch.log`.
+- [ ] In spring 2027, remove the move of a `0.0` volume's root entries into `home`
+  (`VolumeLayout.moveIntoStaging` and the staging directory). The layout container then lays out
+  an unversioned volume as a new one, and its refusal of extra root entries names the old entries;
+  reword that refusal for a volume that nothing moved, and README's `--persistent-volume` text.
+  - Keep the label check, the root's mode `0555` and that refusal: they keep a session of a
+    launcher from before the layout from reaching the store, and such a launcher can still run
+    once the move is gone.
 
 ## Server tools that connect where a request says
 
@@ -697,13 +710,6 @@ unreachable from a session. If such a site is ever needed, this design keeps the
   elsewhere.
   - Any resolver keeps the all-answers-public check for origins: an internal mirror for a public
     name is a refusal naming the non-public answer, never a private address allowed.
-- [ ] Run `ProxyContainerTest`'s upstream case in the macOS podman machine, and record whether it
-  can route to a private endpoint.
-  - The Windows podman machine can (WSL2 6.18.58.1, podman 6.2.0; 2026-11-24). A container
-    resolves `host.containers.internal` to 172.20.96.1, and the upstream case passes through it,
-    with the firewall rule of `egress-proxy.md`, "Through an upstream proxy".
-  - Native Linux can (Fedora 45, kernel 7.3.8, podman 6.2.1; 2026-12-13): the upstream case passes.
-  - A platform that cannot must fail the launch, never bypass the upstream proxy.
 - [ ] On native Linux and in the macOS and Windows podman machines, check whether an address the
   host has on its network reaches a loopback helper such as cntlm under rootless podman.
   - `ProxyContainerTest`'s upstream proxy binds on every interface, so its pass leaves this open.

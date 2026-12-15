@@ -126,7 +126,7 @@ object WithPodman extends munit.Assertions:
 
   /** The id the launcher gives a directory: the real path, less the macOS data-volume alias
     * (SandboxWorkspace.canonicalWorkspaceRoot), hashed. */
-  private def launcherId(workspace: Path): String =
+  def launcherId(workspace: Path): String =
     val workspaceRoot = SandboxWorkspace.canonicalWorkspaceRoot(workspace.toRealPath(), currentOs)
     SandboxWorkspace.workspaceIdOf(workspaceRoot, currentOs)
 

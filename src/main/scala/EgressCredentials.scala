@@ -15,6 +15,7 @@ import java.security.SecureRandom
 
 import agentsandbox.egress.{
   BrokeredCredential, CredentialBinding, CredentialCatalog, CredentialGrammar, PresetCredential, RulesetHelper,
+  VolumeLayout,
 }
 
 import HostCommands.{chosen, colorStderr}
@@ -70,8 +71,8 @@ object EgressCredentials:
    *
    * - The launcher reads each value from the environment variable that its binding or entry names, and checks the
    *   value against the grammar. Refusals name the variable, never its value.
-   * - A preset credential's placeholder lasts this launch alone. TODO(plan-preset-credential-proxy.md, "Selection"):
-   *   keep one per persistent volume in the volume's store.
+   * - A preset credential's placeholder is a proposal: the session's proxy keeps the one that the persistent volume's
+   *   store holds, or stores this one, and reports which it substitutes (withReported).
    */
   def resolve(
     bindings: Vector[CredentialBinding],
@@ -253,6 +254,21 @@ object EgressCredentials:
             "under that profile, or drop the option"
     )).toLeft(())
 
+  /** The credentials with each preset credential's placeholder that the session's proxy reported in `log`
+    * (VolumeLayout.reportedPlaceholders), or the refusal of a selected entry that the log does not report. */
+  def withReported(credentials: Vector[BrokeredCredential], log: String): Either[String, Vector[BrokeredCredential]] =
+    val reported = VolumeLayout.reportedPlaceholders(log)
+    credentials.flatMap(_.entry).distinct.find(entry => !reported.contains(entry.spelled)) match
+      case Some(entry) =>
+        Left(
+          s"error: the egress proxy reported no placeholder for $PresetCredentialOption=${entry.spelled}, so its " +
+            "image is not this launcher's build; rebuild the image with --build, or drop --proxy-image",
+        )
+      case None =>
+        Right(credentials.map(credential =>
+          credential.entry.fold(credential)(entry => credential.copy(placeholder = reported(entry.spelled))),
+        ))
+
   /** What a proxy inspecting `inspected` is given: the bindings for those hosts, and no other. */
   def bindingsFor(credentials: Seq[BrokeredCredential], inspected: String => Boolean): Vector[BrokeredCredential] =
     credentials.filter(credential => inspected(credential.binding.host)).toVector
@@ -260,7 +276,8 @@ object EgressCredentials:
   /** The banner's line per binding: the variable as the sandbox sees it, where its value goes, and the
     * placeholder, which is in the sandbox anyway. The line tints the variable and its target as what the
     * user chose (HostCommands.chosen). `source` is what the line adds when the options file supplied the
-    * binding (OptionsInForce.from). A preset credential gets one line, which names its entry and each target. */
+    * binding (OptionsInForce.from). A preset credential gets one line, which names its entry and each target, and no
+    * placeholder: the session's proxy reports the placeholder that the volume keeps after the banner prints. */
   def bannerLines(
     credentials: Seq[BrokeredCredential],
     source: BrokeredCredential => String = _ => "",
@@ -271,8 +288,7 @@ object EgressCredentials:
       val credential = targets.head
       val fromFile = source(credential).nonEmpty
       val shown = targets.map(target => s"${target.binding.host} (${target.binding.place.shown})").mkString(", ")
-      s"preset credential: ${chosen(entry.spelled, color, fromFile)} -> $shown, " +
-        s"placeholder ${credential.placeholder}${source(credential)}"
+      s"preset credential: ${chosen(entry.spelled, color, fromFile)} -> $shown${source(credential)}"
     val bindingLines = credentials.filter(_.entry.isEmpty).toVector.map: credential =>
       val binding = credential.binding
       val fromFile = source(credential).nonEmpty

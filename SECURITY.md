@@ -819,6 +819,12 @@ lifecycle, benchmark and launcher suites binds its figures to the digest of its 
   - `--reset` removes the workspace's default agent-state volume. Use it if that state is suspect.
   - Nothing signals when the state is suspect. `doc/plan-executable-agent-configuration.md` closes
     that gap in two phases.
+- The sandbox mounts the volume's `home` at `~/persistent-volume`. The egress proxy alone mounts
+  the volume's `store`, which keeps the placeholder of each preset credential that a launch on the
+  volume selected (`doc/plan-preset-credential-proxy.md`, "The volume's store").
+  - A session of a launcher from before this layout mounts the volume's root, store included. A
+    launch refuses while such a container uses the volume, and the root's mode `0555` ends such a
+    session at its entrypoint.
 - `--persistent-volume` lets workspaces share a named volume. State written by one workspace becomes
   input to every other workspace that uses that volume.
   - Each launch with the option says so, and names the options file when the option came from

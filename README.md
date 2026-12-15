@@ -409,7 +409,9 @@ restore permission prompts and set the Claude Code status line.
                          The sandbox never swaps
       --persistent-volume=<name>
                          a podman volume name; every workspace launched with it shares that
-                         volume as its agent state, and --reset leaves it alone
+                         volume as its agent state, and --reset leaves it alone. Name a
+                         volume that only the launcher uses: its first launch moves what
+                         the volume holds into a home directory beside the egress proxy's store
       --image=<reference>
                          sandbox image (default ko-agent-sandbox:latest)
       --proxy-image=<reference>
@@ -464,9 +466,10 @@ restore permission prompts and set the Claude Code status line.
                          puts its value where the proxy image's catalog says that
                          <preset>'s services take it, on each host the catalog names.
                          The sandbox and --run-on-host commands see <name> set to a
-                         placeholder. The session's rules must inspect every host of
-                         the entry. Repeatable, each name once; an unknown entry's
-                         refusal lists the catalog's entries
+                         placeholder, which the persistent volume keeps across launches.
+                         The session's rules must inspect every host of the entry.
+                         Repeatable, each name once; an unknown entry's refusal lists the
+                         catalog's entries
       --cache-overlay=<kind>[=<directory>]
                          let the session read a host cache through a podman overlay. Its
                          writes there go to a private layer that podman discards with the

@@ -24,6 +24,8 @@
 //   KoAgentBpf.scala            the BPF cgroup-LSM backend of --workspace=<mode>,bpf: build, install, the
 //                               probe, the launch's attach and proof, the teardown and the reconcile
 //   SandboxWorkspace.scala      the workspace root: real path, refusals, identity, mount guards
+//   PersistentVolume.scala      the persistent volume's layout: the podman it needs, the layout container, the
+//                               mounts of `home` and the egress proxy's `store`
 //   InspectionCa.scala          the CAs the launcher creates; the proxy's CertificateHelper checks them
 //   JdkTrust.scala              making the image's JVM reach the proxy: locate, prepare, mount
 //   FFMHelper.scala             the downcalls into libc and kernel32
@@ -60,11 +62,13 @@
 //    |      workspace mode keeps a session from writing the next session's
 //    |      rules.
 //    |
-//    +-- podman named volume -----------> ~/persistent-volume RW/persistent
+//    +-- podman named volume's home ----> ~/persistent-volume RW/persistent
 //    |                                       (~/.claude, ~/.config/anthropic, ~/.codex,
 //    |                                        ~/.gemini, ~/.kiro, ~/.local/share/kiro-cli,
 //    |                                        ~/.copilot and opencode's XDG directories
-//    |                                        are symlinks into it)
+//    |                                        are symlinks into it). The volume's store,
+//    |                                        beside home, is the egress proxy's alone
+//    |                                        (PersistentVolume.scala)
 //    |
 //    +-- --cache-overlay (opt-in): a host cache --> its kind's directory, ~/.cache/coursier/v1,
 //    |      through podman's `:O` overlay. The session reads the cache, and its writes go to an
@@ -1725,6 +1729,8 @@ object AgentSandboxLauncher:
     val machineMemory = timings.timed(s"checked podman and the $memoryOwner's memory"):
       requirePodman(os, requireLimits = true, beside = reads)
     val LaunchReads(awaitImage, awaitProxyImage, startedBpfChecks, startedKoAgentFsChecks) = reads.started
+    // Before the layout container, which would move the volume's entries for a mount that this podman refuses.
+    PersistentVolume.podmanRefusal(podmanVersionNumber).foreach(fail(_))
     // The reconcile's shell connects once the podman machine runs, and the reconcile starts about 0.7s later.
     val reconcileShell = Option.when(workspaceSettings.bpf)(MachineShell.start(podman, os))
     val cacheOverlays = timings.timed("resolved the cache overlays"):
@@ -1741,6 +1747,16 @@ object AgentSandboxLauncher:
     System.err.println(pathLine("log dir", runLogs, os, tint = lookedUp(_)))
 
     val images = timings.timed("checked the images")(launchImages(settings, workspace, awaitImage, awaitProxyImage, os))
+    // The persistent volume's layout settles beside the rules and the run's files, and the proxy's create waits for it
+    // (prepareRunFiles), since podman refuses a `subpath` mount of a missing subdirectory (PersistentVolume.settle).
+    val settlingVolume = inBackground("persistent volume layout"):
+      timings.timed("settled the persistent volume's layout"):
+        PersistentVolume.settle(
+          podman, images.proxyImageId,
+          PersistentVolume.Context(workspace.persistentVolume, settings.image, settings.proxyImageOverridden),
+        )
+    val awaitVolume = () =>
+      timings.timed("waited for the persistent volume's layout")(settlingVolume()).fold(fail(_), identity)
     val rules = timings.timed("resolved the egress and file rules"):
       launchRules(parsed, settings, workspace, images, os)
     import rules.{fileRuleLines, fileRulesText, sessionCredentials}
@@ -1935,7 +1951,7 @@ object AgentSandboxLauncher:
     val sandboxFiles = timings.timed("prepared the run's files"):
       prepareRunFiles(
         parsed, settings, effectiveSettings, workspace, images, rules, names, git, tlsDir, runFiles, logDir, runLogs,
-        hostLogFile, awaitNetworks, os,
+        hostLogFile, awaitNetworks, awaitVolume, os,
       )
 
     // The proxy starts beside the start prompt, and the launch joins it just before the sandbox's create, the first
@@ -2018,26 +2034,29 @@ object AgentSandboxLauncher:
         val (mounts, changed) = SbtBuildVolumes.prepare(planned, guard, os)
         SbtBuildVolumes.skippedWarning(changed, os).foreach(warn)
         mounts
+    lazy val proxyReady =
+      timings.timed("waited for the egress proxy")(startingProxy()).fold(reason => fail(s"error: $reason"), identity)
+    // The credentials with the placeholders that the session's proxy reported, which the volume's store keeps for
+    // preset credentials (EgressCredentials.withReported). The sandbox and the run-on-host commands see these.
+    lazy val brokered = EgressCredentials.withReported(settings.credentials, proxyReady.log).fold(fail(_), identity)
     // --add-host supplies the one name that the sandbox must resolve (sandboxCreateCommand). The address is read back
-    // from podman, so no subnet is reserved.
-    val proxyHostArgument = () =>
-      val proxyNetworks = timings.timed("waited for the egress proxy")(startingProxy())
-        .fold(reason => fail(s"error: $reason"), _.networks)
-      val proxyIp = addressOn(proxyNetworks, sandboxNetwork)
+    // from podman, so no subnet is reserved. The preset credentials' placeholders follow.
+    val proxyArguments = () =>
+      val proxyIp = addressOn(proxyReady.networks, sandboxNetwork)
         .getOrElse(
           fail(
             s"error: could not determine the egress proxy's address on $sandboxNetwork; launch again, and report " +
               "it if it recurs",
           ),
         )
-      s"--add-host=$EgressProxyHost:$proxyIp"
+      s"--add-host=$EgressProxyHost:$proxyIp" +: placeholderArgs(brokered.filter(_.entry.isDefined))
     val createWithLimit =
       createCommand.copy(commandLineLimit = Option.when(os == Os.Windows)(SbtBuildVolumes.WindowsCommandLineLimit))
 
     startSandbox(
-      parsed, settings, workspace, rules, names, mount, git, createWithLimit, sbtVolumeMounts, proxyHostArgument,
-      fuseReap, runFiles, channelLogFile, micLogFile, backendLogFile, launchLogFile, afterHoldShell, timings, cleanup,
-      os,
+      parsed, settings, workspace, rules, names, mount, git, createWithLimit, sbtVolumeMounts, proxyArguments,
+      () => brokered, fuseReap, runFiles, channelLogFile, micLogFile, backendLogFile, launchLogFile, afterHoldShell,
+      timings, cleanup, os,
     )
 
   /**
@@ -2701,11 +2720,12 @@ object AgentSandboxLauncher:
     runLogs: Path,
     hostLogFile: Path,
     awaitNetworks: () => Unit,
+    awaitVolume: () => Unit,
     os: Os,
   ): Vector[String] =
     import parsed.{egressProfile, workspaceMode}
     import settings.{image, runOnHost}
-    import workspace.{claudePlugins, mountPath, workspaceId, workspaceSlug, selinuxEnforcing}
+    import workspace.{claudePlugins, mountPath, persistentVolume, workspaceId, workspaceSlug, selinuxEnforcing}
     import images.{imageEnv, imageId, proxyImageId}
     import rules.{inspectedHosts, presets, ruleFiles, rulesetText, sessionCredentials}
     import names.{egressNetwork, proxyContainer, sandboxNetwork}
@@ -2876,13 +2896,16 @@ object AgentSandboxLauncher:
         //
         // A session keeps the ruleset that it started with, and the next launch re-reads the rules.
         // - The proxy is --rm, so a proxy whose process exits removes itself.
-        // - The audit-log bind is the proxy's only writable path, because the native executable needs no scratch
-        //   filesystem.
+        // - The audit-log bind and the persistent volume's `store` are the proxy's only writable paths, because the
+        //   native executable needs no scratch filesystem.
         // - The launch creates the proxy here, still under the lock. No sweep that lists under the lock (the top of
         //   this block) then sees this run's files above without a container that names the run. A launch that dies
         //   before this create leaves files that no container names, and that sweep exists for those files.
         // - The launch starts the proxy once the lock is released.
+        // - The proxy mounts the persistent volume's `store` alone, whether or not it keeps a placeholder there, so no
+        //   `podman volume rm` removes the volume while the launch waits at its start prompt.
         awaitNetworks()
+        awaitVolume()
         val proxyCreated = run(
           Vector(
             podman, "create",
@@ -2902,7 +2925,9 @@ object AgentSandboxLauncher:
               "--pids-limit=512",
               "--http-proxy=false",
               UidGidMapping,
-            ) ++ rulesetEnvArgs(egressProfile, presets, ruleFiles) ++ upstreamProxyArgs(env)
+              PersistentVolume.LabelArgument,
+            ) ++ PersistentVolume.storeArguments(persistentVolume)
+            ++ rulesetEnvArgs(egressProfile, presets, ruleFiles) ++ upstreamProxyArgs(env)
             ++ proxyCredentialArgs(sessionCredentials)
             ++ proxyTls ++ proxyLogArgs(hostLogFile, selinuxEnforcing) ++ Vector(proxyImageId)*
         )
@@ -3218,7 +3243,8 @@ object AgentSandboxLauncher:
       // and the agent's "today" turns over at the wrong hour.
       s"--env=TZ=${posixTz(ZoneId.systemDefault())}",
     ) ++ forwardedEnv ++ awsCredential.toVector.flatMap(_.names.map(name => s"--env=$name"))
-      ++ placeholderArgs(credentials) ++ Vector(
+      // A preset credential's placeholder comes once the proxy reports it (createUnderLaunchLock's proxyArguments).
+      ++ placeholderArgs(credentials.filter(_.entry.isEmpty)) ++ Vector(
 
       // The deliberate host exposure. What the agent writes here is untrusted input to host programs (SECURITY.md, "The
       // workspace").
@@ -3231,8 +3257,10 @@ object AgentSandboxLauncher:
 
       // This volume persists auth and config: ~/.claude, ~/.config/anthropic, ~/.codex, ~/.gemini, ~/.kiro,
       // ~/.copilot, ~/.local/share/kiro-cli and opencode's XDG directories are symlinks into it. The volume is
-      // podman-owned storage, not a bind mount into the host HOME.
-      "--mount", s"type=volume,src=$persistentVolume,dst=$ContainerHome/persistent-volume",
+      // podman-owned storage, not a bind mount into the host HOME. The sandbox mounts the volume's `home` alone, and
+      // never the egress proxy's `store` beside it (PersistentVolume).
+      "--mount", PersistentVolume.homeMount(persistentVolume, ContainerHome),
+      PersistentVolume.LabelArgument,
 
       // Chromium treats podman's 64 MB /dev/shm default as fatal, and agy's browser automation needs more. The size is
       // not a host RAM reservation.
@@ -3255,7 +3283,7 @@ object AgentSandboxLauncher:
    * - On native Linux no backend but the FUSE backend runs, so no identity is read, and no live session is compared.
    * - The listing runs beside `prepare` (liveSessions), and the launch reads it after `prepare`, so a failed backend
    *   step still refuses first.
-   * - `proxyHostArgument` waits for the proxy's start, which therefore runs beside the listing and `prepare`. The
+   * - `proxyArguments` waits for the proxy's start, which therefore runs beside the listing and `prepare`. The
    *   start's podman calls have a bound (startProxyContainer), so the wait holds the launch lock for a bounded time.
    *   Every measured launch with a start prompt finished the start before Enter (doc/design.md, "What may move across
    *   the start prompt").
@@ -3263,7 +3291,7 @@ object AgentSandboxLauncher:
   private def createUnderLaunchLock(
     createCommand: CreateCommand,
     sbtVolumeMounts: FileRules.Resolved => Vector[String],
-    proxyHostArgument: () => String,
+    proxyArguments: () => Vector[String],
     settings: CommandLine.WorkspaceSettings,
     nesting: String,
     persistentVolume: String,
@@ -3279,7 +3307,7 @@ object AgentSandboxLauncher:
         Vector(s"--cgroup-parent=${done.parent}", "--restart=no", s"--label=${KoAgentBpf.CgroupLabel}=${done.cgroup}")
     if os == Os.Linux then
       val command = createCommand.copy(sbtVolumes = sbtVolumeMounts(FileRules.Resolved.Empty))
-      val options = KoAgentBpf.labelArguments(settings, persistentVolume, Vector.empty, None) :+ proxyHostArgument()
+      val options = KoAgentBpf.labelArguments(settings, persistentVolume, Vector.empty, None) ++ proxyArguments()
       command.leftOutWarning(options).foreach(warn)
       val created = timings.timed("created the container"):
         runWithEnvironment(environment, command.withOptions(options)*)
@@ -3316,7 +3344,7 @@ object AgentSandboxLauncher:
         sbtVolumes = sbtVolumeMounts(launched.map(_.resolved).getOrElse(FileRules.Resolved.Empty)),
       )
       val options =
-        KoAgentBpf.labelArguments(settings, persistentVolume, mine, None) ++ bpfOptions(launched) :+ proxyHostArgument()
+        KoAgentBpf.labelArguments(settings, persistentVolume, mine, None) ++ bpfOptions(launched) ++ proxyArguments()
       command.leftOutWarning(options).foreach(warn)
       val created = timings.timed("created the container"):
         runWithEnvironment(environment, command.withOptions(options)*)
@@ -3371,7 +3399,8 @@ object AgentSandboxLauncher:
     git: GitAccess,
     createCommand: CreateCommand,
     sbtVolumeMounts: FileRules.Resolved => Vector[String],
-    proxyHostArgument: () => String,
+    proxyArguments: () => Vector[String],
+    brokered: () => Vector[BrokeredCredential],
     fuseReap: Option[String],
     runFiles: Path,
     channelLogFile: Path,
@@ -3383,7 +3412,7 @@ object AgentSandboxLauncher:
     cleanup: RunCleanup,
     os: Os,
   ): Nothing =
-    import settings.{awsCredential, clipboard, clipboardHost, credentials, mic, workspaceRoot, runOnHost}
+    import settings.{awsCredential, clipboard, clipboardHost, mic, workspaceRoot, runOnHost}
     import workspace.{mountPath, persistentVolume, workspaceId}
     import rules.readOnlyFileRules
     import names.{egressNetwork, proxyContainer, sandboxContainer, sandboxNetwork}
@@ -3433,7 +3462,7 @@ object AgentSandboxLauncher:
           if !asked.ok then fail(stepFailure("the podman machine did not answer the mounts' identities", asked.err))
           KoAgentBpf.parseIdentities(asked.text)
     val (launched, created) = createUnderLaunchLock(
-      createCommand, sbtVolumeMounts, proxyHostArgument, workspaceSettings, settings.nesting, persistentVolume,
+      createCommand, sbtVolumeMounts, proxyArguments, workspaceSettings, settings.nesting, persistentVolume,
       mountPaths,
       () => bpf.map(backendSteps), identities, awsCredential.map(_.environment).getOrElse(Map.empty), timings, os,
     )
@@ -3441,6 +3470,19 @@ object AgentSandboxLauncher:
       fail(
         stepFailure("could not create the sandbox container", created.err) +
           KoAgentBpf.createFailureNote(os, created.err).filter(_ => bpf.isDefined).fold("")(note => s"\n$note"),
+      )
+    // The proxy reported ready before the prompt, and the launch has not asked since. A proxy that stopped meanwhile
+    // leaves the sandbox without egress, and `podman volume rm --force` stops it with the volume: another launch can
+    // then create and settle a volume of that name, which this sandbox has just mounted. From the create on, the
+    // sandbox holds the volume, so a running proxy here mounts the volume that the sandbox mounts.
+    // An inspect that fails for a proxy that podman does not report gone says nothing of whether it runs.
+    val proxyState = run(podman, "container", "inspect", "--format", "{{.State.Running}}", proxyContainer)
+    if !proxyState.ok && run(podman, "container", "exists", proxyContainer).exit != 1 then
+      fail(stepFailure("could not ask podman whether the egress proxy runs", proxyState.err))
+    if proxyState.text.trim != "true" then
+      fail(
+        "error: the egress proxy stopped before the sandbox started, as `podman volume rm --force` of the persistent " +
+          "volume stops it; launch again, and report it if it recurs",
       )
     launched.foreach: done =>
       KoAgentBpf.appendLog(backendLogFile, KoAgentBpf.stepsLogLine(done))
@@ -3533,11 +3575,11 @@ object AgentSandboxLauncher:
       if !timings.timed("spawned the command runner")(RunOnHostChannel.spawnRunner(
           podman, sandboxContainer, workspaceRoot, runOnHost, channelLogFile, mountPath,
           // A brokered name reaches a host command as the sandbox has the name: with its placeholder.
-          forwards = parsed.env ++ awsCredential.toVector.flatMap(_.forwards) ++ credentials.map(credential =>
+          forwards = parsed.env ++ awsCredential.toVector.flatMap(_.forwards) ++ brokered().map(credential =>
             EnvForward(credential.binding.name, Some(credential.placeholder)),
           ).distinct,
           fileRules = resolvedFileRules.map(_ => runnerFileRules),
-          credentials = credentials,
+          credentials = brokered(),
         ))
       then fail("error: could not spawn the command runner, which serves --run-on-host; launch again, or without it")
 

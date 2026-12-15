@@ -259,6 +259,10 @@ a failure of the host or of a step has no reason beyond its message.
   `podman is not usable, and podman machine start did not make it usable`, followed by podman's
   errors: fix what they report, running rootless podman as your user
   ([README.md](../README.md#prerequisites)).
+- `podman <version> cannot mount part of a volume, which the persistent volume's layout needs from
+  podman 5.4.0` or ``the launcher cannot read podman's version from `podman --version`, so it
+  cannot tell whether podman mounts part of a volume``: upgrade podman, as the message says
+  ([plan-preset-credential-proxy.md](plan-preset-credential-proxy.md#the-volumes-store)).
 - `podman machine could not be started: the default machine does not exist`: create it with
   `podman machine init`; the launcher runs only in podman's default machine
   ([README.md](../README.md#prerequisites)).
@@ -284,6 +288,10 @@ a failure of the host or of a step has no reason beyond its message.
   - `the proxy image's --print-ruleset has no 'ruleset summary:' line with both host counts …`
   - `the egress proxy reported no transport line before listening, so its image is not this
     launcher's build`
+  - `the egress proxy image does not settle the persistent volume's layout, so it is not this
+    launcher's build`
+  - `the egress proxy reported no placeholder for --egress-preset-cred=<name>@<preset>, so its
+    image is not this launcher's build`
 - `the launcher jar has no bundled build-context entry '<name>'`: rebuild the launcher with
   `sbt dist`, as the message says.
 - `preparing the image's JDK at <path> failed: …`: fix what the error under it reports. Where it
@@ -354,8 +362,27 @@ a failure of the host or of a step has no reason beyond its message.
     workspace's tree`
   - `<session> runs under --workspace=<value> and shares this workspace's volume or tree; a
     session under --workspace=<value> beside it would apply another policy to the shared files`
+- The persistent volume's layout
+  ([plan-preset-credential-proxy.md](plan-preset-credential-proxy.md#the-volumes-store)):
+  - `<containers> uses the persistent volume <volume> and comes from a launcher from before the
+    volume's layout, which mounts the volume's root, where the egress proxy's store lies`: end that
+    session, or remove the container, as the message says.
+  - `the persistent volume <volume> needs a change by hand: <reason>`, where the reason names
+    entries of the volume, such as a root entry that a session of a launcher from before the
+    layout wrote after the move: make the change in the shell on the volume that the message
+    gives.
+  - `the persistent volume <volume>: ko-agent-sandbox-volume.json names a layout that this launcher
+    does not know`: update the launcher; a newer launcher settled the volume.
+  - `could not settle the layout of the persistent volume <volume>`, followed by podman's error and,
+    when podman answered 255, a line about the container's 60s bound. If the launch waited that
+    long before the refusal, end the sessions that use the volume, then launch again: a hard link
+    to the layout's lock that a session of a launcher from before the layout made lets a session
+    hold that lock (`PersistentVolume.LayoutTimeoutSeconds`). Otherwise, fix what podman's error
+    reports.
 - `<reason>; the container has not started`: launch with
   `--workspace=<mode>,fuse,no-unix-socket` meanwhile, as the message shows ([architecture.md](../ko-agent-fs/bpf/doc/architecture.md#lifecycle), step 4).
+- `the egress proxy stopped before the sandbox started, as podman volume rm --force of the
+  persistent volume stops it`: launch again, and report it if it recurs.
 - `could not determine the egress proxy's address on <network>`: launch again, and report it if it
   recurs.
 - `the egress proxy exited during startup` or `the egress proxy exited after reporting ready`: fix
