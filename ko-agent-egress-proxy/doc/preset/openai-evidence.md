@@ -141,6 +141,40 @@ and `/status`; then the same with the empty payload `e30` as well.
 - The TUI's WebSocket upgrades at `/backend-api/codex/responses` were refused, and each turn went
   through the HTTP fallback.
 
+## Measured with codex 0.177.4 on 2026-12-15: the sign-ins' bodies
+
+On a new volume: `codex login --device-auth`, a refresh forced by setting `tokens.access_token` to
+`invalid`, and `codex logout`; a device sign-in and a sign-out again; then the browser sign-in,
+whose redirect `curl` delivered inside the session, and a sign-out. A proxy built for the
+measurement sent each request with `Accept-Encoding: identity` and recorded the bodies' field names.
+Every answer was `application/json` without a `Content-Encoding`.
+
+- Every request but the device poll carried `client_id` `app_EMoamEEZ73f0CkXaXp7hrann`.
+- The code exchanges at `/oauth/token` are form-encoded, with `grant_type`, `client_id`, `code`,
+  `redirect_uri` and `code_verifier`. The refresh is JSON, with `client_id`, `grant_type`,
+  `refresh_reason` and `refresh_token`.
+- The one `codex exec` sent two refreshes within a second, both answered 200. The second request was
+  15 bytes longer, as the first response was than the sign-in's, which fits its sending the new
+  refresh token.
+- Every token response holds `access_token`, `id_token`, `refresh_token`, `token_type`,
+  `expires_in` (864000), `scope` and `earliest_refresh_at`. The access token is a JWT, as the ID
+  token is.
+  - The ID token holds `email` and `email_verified`, which was true. The access token holds both
+    under `https://api.openai.com/profile`.
+  - The account is in `chatgpt_account_id`, `chatgpt_user_id` and `user_id` under
+    `https://api.openai.com/auth`, in both tokens, and `sub` is in both.
+- The device sign-in's scopes are `openid profile email offline_access`, and a refresh returned the
+  same. The browser sign-in's add `api.connectors.read` and `api.connectors.invoke`.
+- The browser sign-in then sent the token exchange, with `requested_token` `openai-api-key` and the
+  ID token as `subject_token`. It was answered 401 with an `error` object, and Codex printed
+  "Successfully logged in".
+- The device poll answers 403 with an `error` object until approval, then 200 with
+  `authorization_code`, `code_verifier` and `code_challenge`. It holds no token field.
+- `/oauth/revoke` takes JSON with `token`, `token_type_hint` (`refresh_token`) and `client_id`. Its
+  answer holds `message` and `token`. Each answer was 48 bytes shorter than its request, for tokens
+  of two lengths, which fits its echoing the revoked token.
+- The largest request is 2,126 bytes, the token exchange, and the largest response 4,080 bytes.
+
 ### The lines that MeasurementReport accepts for Codex
 
 `MeasurementReport` reads this block (`doc/agent-measurement.md`, "The measurement suite").
@@ -207,12 +241,51 @@ Signed in with "ChatGPT Pro/Plus (headless)", on `openai/gpt-6-astra`, under
   from `models.opencode.ai`, and hung until killed after five minutes. The next run refreshed the
   token and completed.
 
+## Measured with opencode 2.5.1 on 2026-12-15: "Sign in with ChatGPT"
+
+On a new volume, with a paid ChatGPT plan: `opencode auth login openai` with the redirect address
+pasted back, `opencode run`, and `opencode auth logout openai`; then the sign-in again, and a turn
+and a sign-out on a copy of the credential whose `expires` was `1`. The proxy recorded the bodies'
+field names, as for Codex above.
+
+- The sign-in and both turns completed. The proxy refused nothing at OpenAI's hosts.
+- The code exchange and the refresh go to `auth.openai.com` `/api/accounts/oauth/token`, as
+  `opencode/latest/2.5.1/cli`, form-encoded.
+  - The exchange holds `grant_type`, `client_id`, `code`, `code_verifier`, `redirect_uri` and
+    `resource`. The refresh holds `grant_type`, `client_id`, `refresh_token` and `resource`.
+  - The two sign-ins' `client_id`s differed, so OpenAI issues one per sign-in of a signed-out
+    OpenCode.
+- Both responses hold `access_token` and `id_token`, each a JWT, `refresh_token`, `token_type`,
+  `expires_in` (3600), `scope` and `earliest_refresh_at`. The refresh returned the sign-in's scopes.
+  - The ID token names the account by `sub`, `email` and `email_verified`, which was true, in the
+    refresh too. The sign-in's also holds the request's `nonce`.
+  - The access token holds `sub`, `client_id` and `scope`, and no email address.
+- After the sign-in, OpenCode read `/.well-known/jwks.json` at `auth.openai.com`, for its check of
+  the ID token's signature. It did not read it after the refresh.
+- OpenCode sent the access token to `api.openai.com`, at `GET /v1/models` and `POST /v1/responses`,
+  and nothing to `chatgpt.com`. The refreshed token showed as a new `cred=` index.
+- OpenCode reset three connections during `/v1/responses` answers, and two to `models.opencode.ai`
+  before the answer's head. The turns completed.
+- None of the sign-outs sent a request: the log has no allowed and no refused one, and OpenCode's
+  own log has no warning of a failed revoke. OpenCode 2.5.1 defines a revoke request at
+  `/api/accounts/oauth/revoke` (`packages/core/src/plugin/provider/chatgpt.ts`), so the tokens of a
+  login that the command line signed out stay valid. ChatGPT's settings disconnect the app, under
+  "Security and login", "Login connections", "Sign in with ChatGPT"
+  (https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites).
+- OpenCode refreshes a credential within five minutes of `expires`, and never one whose `expires` is
+  `0` (`packages/core/src/credential.ts`, `expiring`).
+- The larger request was 369 bytes, and the larger response 3,717 bytes.
+
 ### The lines that MeasurementReport accepts for OpenCode
 
-In order: the TUI's version check, npm's audit and handshake, and the refusals under
-`deny-unless-selected`.
+In order: "Sign in with ChatGPT", its turns and their resets, the TUI's version check, npm's audit
+and handshake, and the refusals under `deny-unless-selected`.
 
 ```measurement-report
+path auth.openai.com /api/accounts/oauth/token /.well-known/jwks.json
+path api.openai.com /v1/models
+error api.openai.com relay: client: Connection reset by peer
+error models.opencode.ai client: Connection reset by peer
 error registry.npmjs.org tunnel: expected 5 bytes, got 0
 refused registry.npmjs.org POST /-/npm/v1/security/advisories/bulk
 error registry.npmjs.org tunnel: Remote host terminated the handshake

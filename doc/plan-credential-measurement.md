@@ -393,7 +393,7 @@ brokering plan, and the brokering plan's open questions that a session settles, 
       command, and run `agy -p "say ok"`. Record whether a request carries a new `cred=` index,
       and whether a token request follows.
     - The log shows no body, so the client ID that agy sends to the token endpoint comes from
-      agy's source, or from the first run of the brokering plan's step 3.
+      agy's source.
     - agy's sign-out sends no request (`google-evidence.md`), so "After the session" revokes this
       sign-in at Google.
 17. kiro-cli's sign-in:
@@ -432,14 +432,27 @@ brokering plan, and the brokering plan's open questions that a session settles, 
    ```
 
 6. Revoke what stays valid at the provider:
-   - a subscription login that a step left signed in: https://claude.ai/settings/claude-code lists
-     each with its last activity. Codex names no such page, and no page documents a revoke for
-     Claude Code's Console sign-in, so items 4, 5 and 11 restore each refused sign-out's file and
-     sign out again;
-   - the `claude setup-token` token, which lasts a year. The same page lists it as a Claude Code
-     token with its sign-in time. To check it, run `claude -p` with `CLAUDE_CODE_OAUTH_TOKEN` set
-     and `ANTHROPIC_API_KEY` unset: a set API key outranks the token, and the run then succeeds
-     whatever the token's state;
+   - a subscription login that a step left signed in: claude.ai's Account page lists each Claude
+     Code sign-in at the end of its logged-in places, with its last activity, and the entry's menu
+     logs it out. Codex names no such page, and no page documents a revoke for Claude Code's
+     Console sign-in, so items 4, 5 and 11 restore each refused sign-out's file and sign out again;
+   - the `claude setup-token` token, which lasts a year. On 2026-12-16 no entry of that list could
+     be told to be the token's, so revoke it by request: paste the token at `read`, which shows
+     nothing.
+
+     ```sh
+     read -rs T
+     printf '{"token":"%s","token_type_hint":"access_token","client_id":"%s"}' \
+         "$T" 9d1c250a-e61b-44d9-88ed-5944d1962f5e |
+       curl -sS -w '\n%{http_code}\n' -H 'Content-Type: application/json' --data-binary @- \
+         https://platform.claude.com/v1/oauth/token/revoke
+     CLAUDE_CODE_OAUTH_TOKEN="$T" <launcher> \
+         --egress-preset-cred=CLAUDE_CODE_OAUTH_TOKEN@anthropic claude -p "say ok"
+     unset T
+     ```
+
+     The answer to the request is 200, which alone proves nothing. The launch, from a directory
+     whose volume holds no sign-in, then fails with "OAuth token revoked" (2.1.346, 2026-12-16);
    - Copilot's sign-in of item 15, among the account's authorized OAuth apps
      (https://docs.github.com/en/apps/oauth-apps/using-oauth-apps/reviewing-your-authorized-oauth-apps),
      and agy's sign-in of item 16, in the Google account's settings;

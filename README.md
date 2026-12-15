@@ -243,7 +243,8 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
     1. Google takes an API key, and needs the line
        `allow https://generativelanguage.googleapis.com/ tunnel` in
        `.ko-agent-sandbox/egress/rule`: the defaults have no line for the Gemini API.
-    1. For a ChatGPT plan, choose the headless method, not the browser method.
+    1. For a ChatGPT plan, choose "Sign in with ChatGPT", and paste back the `127.0.0.1` address
+       where the browser ends.
     1. GitHub Copilot prints a device code, and the token it stores has the `read:user` scope,
        not `repo`. `/models` lists only the models that Copilot marks for its model picker, and
        none when Copilot marks none.

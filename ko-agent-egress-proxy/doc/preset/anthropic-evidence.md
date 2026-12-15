@@ -207,6 +207,37 @@ volume. `<id>` stands for an environment or a session identifier.
   token. Long-lived tokens (from `claude setup-token` or CLAUDE_CODE_OAUTH_TOKEN) are limited to
   inference-only for security reasons." and exited.
 
+## Measured with claude 2.1.346 and ant 2.20.0 on 2026-12-15: the sign-ins' bodies
+
+On a new volume: `/login` with a Claude subscription account, a forced refresh, `claude setup-token`
+and `/logout`; `/login` with "Sign in with your Console account (recommended)", a forced refresh and
+`/logout`; then `ant auth login --no-browser` and `ant auth logout`. A proxy built for the
+measurement sent each request below with `Accept-Encoding: identity` and recorded the bodies' field
+names. Each was answered 200,
+in `application/json` without a `Content-Encoding`.
+
+- The hosts and paths are those of the earlier measurements. `ant` exchanged its code at
+  `api.anthropic.com` `/v1/oauth/token` and sent two requests to `/v1/oauth/token/revoke` there, for
+  the refresh token and then for the access token.
+- Claude Code's requests and `ant`'s revokes are JSON. `ant`'s code exchange is form-encoded.
+- `client_id` is `9d1c250a-e61b-44d9-88ed-5944d1962f5e` for the subscription sign-in and
+  `setup-token`, and `41077d10-94b8-4194-be48-d251e9eb21b4` for the Console sign-in and `ant`. Every
+  request carried one, the revokes included.
+- A code exchange holds `grant_type`, `code`, `redirect_uri`, `client_id`, `code_verifier` and
+  `state`. `setup-token`'s adds `expires_in`, 31536000, which no other request sent.
+- A refresh holds `grant_type`, `refresh_token` and `client_id`. The subscription's adds `scope`.
+- A revoke holds `token`, `token_type_hint` and `client_id`, and its answer is a 2-byte JSON body
+  without fields.
+- Every token response, a refresh's included, holds `token_type`, `access_token`, `expires_in`,
+  `refresh_token`, `refresh_token_expires_in`, `scope`, `token_uuid`, `organization.uuid`,
+  `organization.name`, `account.uuid` and `account.email_address`. The Console sign-in's and `ant`'s
+  add `workspace.id` and `workspace.name`. None says whether the address is verified.
+  - `setup-token`'s response holds a `refresh_token` too.
+- Each refresh returned the scopes of its sign-in. The Console sign-in's are `user:inference` and
+  `user:profile`, and `ant`'s add `user:developer`.
+- The largest request is 376 bytes, `ant`'s code exchange, and the largest response 757 bytes.
+- The Console sign-in's profile holds `account_uuid` besides the fields that 2.1.330 wrote.
+
 ### The lines that MeasurementReport accepts
 
 `MeasurementReport` reads this block (`doc/agent-measurement.md`, "The measurement suite").

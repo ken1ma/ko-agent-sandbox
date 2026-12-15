@@ -1082,6 +1082,16 @@ binary identity, and the installed FUSE backend's mount self-test.
   - A run that passes at another client version is the evidence for recording that version in
     `ko-agent-egress-proxy/doc/preset/<name>-evidence.md`.
   - CI runs no `/voice`, which needs a microphone. `/voice` is measured by hand.
+- [ ] Update the suite's OpenCode mode to OpenCode 2, whose output it does not read. Its test skips
+  a volume that OpenCode 2 signed in, since it looks for the sign-in in 1.x's `auth.json`
+  (`AgentMeasurementTest`).
+  - In 2.5.1 the tools are `shell` and `subagent`, not `bash` and `task`, and the export is
+    `opencode session export`. Record a run's events first, since `AgentEventsTest` holds
+    `AgentEvents` to recorded ones.
+  - Read the sign-in from `opencode auth list --format json`, and require that the active
+    connection is the OAuth one: the list is in resolution order, and an API key can come first.
+  - Upload to `api.openai.com`, which "Sign in with ChatGPT" uses (`openai-evidence.md`), and keep
+    the `chatgpt.com` upload in the Codex mode.
 
 ## Before the first release — the published identity
 

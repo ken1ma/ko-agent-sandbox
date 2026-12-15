@@ -112,6 +112,12 @@ Each item gives a pi provider id and its hosts, from `packages/ai/src/providers/
   `api.anthropic.com` and `platform.claude.com`; `claude.ai` is absent from it.
 - `openai`: `api.openai.com` with an API key. `openai-codex`: `chatgpt.com/backend-api`, with
   OAuth at `auth.openai.com`. The `openai` selection allows all three.
+  - pi 1.10.0 signs in to Anthropic with Claude Code's client ID and to `openai-codex` with Codex's,
+    and its OAuth code sets no `User-Agent` (`auth/oauth/anthropic.js`, `openai-codex.js` in the npm
+    package `@earendil-works/pi-ai`). Under `plan-login-brokering.md`, "The rewrite", such a sign-in
+    replaces the volume's Claude Code or Codex login. Its `openai-chatgpt` sign-in uses the token
+    endpoint of OpenCode's entry (`openai-chatgpt.js`), and would replace OpenCode's login.
+  - Open: how the proxy tells pi's sign-ins apart, which pi's support needs once brokering is on.
 - `google`: `generativelanguage.googleapis.com` with an API key, and pi has no Google OAuth. The
   `google` selection has no line for it, since agy's API-key mode is unmeasured.
 - `google-vertex`: `aiplatform.googleapis.com`, and `oauth2.googleapis.com` for the credential

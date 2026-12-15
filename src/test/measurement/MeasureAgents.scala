@@ -314,9 +314,11 @@ object MeasureAgents:
       """- copilot: an interactive session with two turns and /compact; /login and a message (/logout fails in the
         |  sandbox)""".stripMargin,
     "opencode" ->
-      s"""- opencode: the TUI on $OpencodeModel with two turns and /compact; opencode auth login --provider openai
-        |  --method "ChatGPT Pro/Plus (headless)"; a turn after a token refresh, forced by moving openai.expires in
-        |  ~/.local/share/opencode/auth.json into the past""".stripMargin,
+      s"""- opencode: the TUI on $OpencodeModel with two turns and /compact; opencode auth login openai with
+        |  "Sign in with ChatGPT"; a turn after a token refresh, forced on a copy: opencode auth export openai with
+        |  value.expires set to 1, then opencode --standalone auth import, run and auth logout under a new XDG_DATA_HOME
+        |  and XDG_STATE_HOME; opencode auth logout openai. The sign-out sends no revoke request, so disconnect the new
+        |  OpenCode entry in ChatGPT's settings afterwards""".stripMargin,
   )
 
   // The separate launches, which come after the report: the reader takes the workspace's latest run
