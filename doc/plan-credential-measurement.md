@@ -1,13 +1,12 @@
 # Plan: measurements for the credential plans
 
-Step 1 of `plan-preset-credential-proxy.md` and of `plan-login-brokering.md`, steps 2 and 6 of
-the brokering plan, and the brokering plan's open questions that a session settles, run on the
-host.
+The preset credentials' measurements, step 1 of `plan-login-brokering.md`, steps 2 and 6 of the
+brokering plan, and the brokering plan's open questions that a session settles, run on the host.
 
 - Record each result in the provider's evidence file, with the client's version and the date
   (`agent-measurement.md`, "Measurement"), and settle the plan item that it answers.
-- Delete this file once both plans and the evidence files hold the results, and
-  `agent-measurement.md` holds the per-release checks (`plan-preset-credential-proxy.md`, step 4).
+- Delete this file once the brokering plan, `TODO.md` and the evidence files hold the results,
+  and `agent-measurement.md` holds the per-release checks.
 
 ## Before you start
 
@@ -46,7 +45,7 @@ host.
 
 ## Claude Code
 
-1. The API key's header, and its approval prompt (preset plan):
+1. The API key's header, and its approval prompt (preset credentials):
 
    ```sh
    ANTHROPIC_API_KEY=<Console key> <launcher> --egress-preset=anthropic \
@@ -60,7 +59,7 @@ host.
    - Launch again the same way, which issues a new placeholder, and run `claude`. Record whether it
      asks to approve the key again.
    - Record the requests to `api.anthropic.com` without `cred=`.
-2. The `setup-token` token's header and format (preset plan):
+2. The `setup-token` token's header and format (preset credentials):
 
    ```sh
    CLAUDE_CODE_OAUTH_TOKEN=<claude setup-token's output> <launcher> --egress-preset=anthropic \
@@ -172,7 +171,8 @@ host.
    - Do the same with `r1.json`. A failure means that reusing the old token retired the new one.
    - If the old token was accepted, repeat with 60 minutes between the refresh and the reuse.
    - Record the `POST /v1/oauth/token` lines of each run, and delete `r0.json` and `r1.json`.
-7. Remote Control (brokering plan, "Open questions"; preset plan, the `setup-token` entry):
+7. Remote Control (brokering plan, "Open questions"; preset credentials, the `setup-token`
+   entry):
    - Launch as in item 3 with `--persistent-volume=measure-claude-rc`, sign in, and quit.
    - Run `claude remote-control`, open the URL that it prints in a browser or the Claude app, send
      "say ok", wait for the answer, and stop it.
@@ -185,7 +185,7 @@ host.
 
 ## Codex
 
-8. `CODEX_API_KEY` under `codex exec` (preset plan):
+8. `CODEX_API_KEY` under `codex exec` (preset credentials):
 
    ```sh
    CODEX_API_KEY=<API key> <launcher> --egress-preset=openai \
@@ -198,8 +198,8 @@ host.
      Expect `inject=` on `/v1/responses`.
    - Expect `chatgpt.com`'s `/backend-api/codex/models` to get the placeholder unsubstituted, since
      one binding names one host: record its `cred=` line and whether the turn completes.
-9. `CODEX_ACCESS_TOKEN` (preset plan): measured after the preset plan's step 2, with a token from
-   a ChatGPT Business or Enterprise workspace (`TODO.md`). A binding cannot measure it now: its
+9. `CODEX_ACCESS_TOKEN` (preset credentials): measured under `--egress-preset-cred`, with a token
+   from a ChatGPT Business or Enterprise workspace (`TODO.md`). A binding cannot measure it: its
    placeholder lacks `at-`, so Codex reads it as an agent identity JWT.
 10. The sign-in, a refresh and a stored synthetic ID token (brokering plan):
     - Launch with `--egress-preset=openai --persistent-volume=measure-codex-login bash`, sign in
@@ -269,7 +269,7 @@ host.
 
 ## Copilot CLI
 
-13. The format-kept placeholder (preset plan):
+13. The format-kept placeholder (preset credentials):
 
     ```sh
     COPILOT_GITHUB_TOKEN=<fine-grained PAT with Copilot Requests> <launcher> \

@@ -7,7 +7,7 @@ reason, so that nobody proposes it again. `TODO-run-on-host.md` lists the work o
 `TODO-win.md` the work that only a Windows host has, and `../ko-agent-fs/fuse/doc/TODO.md` the
 FUSE backend's, the launcher's side included.
 
-## Credential brokering — `--egress-cred`, then the preset plan
+## Credential brokering — `--egress-cred` and `--egress-preset-cred`
 
 - [ ] Check `--egress-cred` under `--run-on-host` against real hosts. `egress-proxy.md`, "Brokered
   credentials", has the GitHub session's measurement. The checks:
@@ -37,18 +37,34 @@ FUSE backend's, the launcher's side included.
     - Claude Code 2.1.326 accepts the placeholder without the prefix (`anthropic-evidence.md`),
       so the prefix waits for pi's measurement (`plan-pi.md`, "Tests").
   - `at-`: Codex reads a `CODEX_ACCESS_TOKEN` without it as an agent identity JWT. The preset
-    plan gives that entry's placeholder the prefix (`plan-preset-credential-proxy.md`, "The
+    catalog gives that entry's placeholder the prefix (`design.md`, "The preset credential
     catalog"). The list stays without it: a password that a person chose can start with `at-`,
     and its placeholder would then show the password's length and character classes.
   - No program is known to check a value that has no prefix.
-- [ ] Implement `plan-preset-credential-proxy.md` in its delivery order. At a selected credential's
-  credential-locked hosts, the refusal stops uploads under a foreign key in a form that the catalog
-  declares (SECURITY.md, "Exfiltration through allowed network traffic").
-- [ ] Implement `plan-login-brokering.md` in its delivery order, after the preset plan's step 2.
+- [ ] In a session of the production image, check the preset credentials (`egress-proxy.md`,
+  "Preset credentials"):
+  - At each entry's credential-locked hosts under the defaults, the proxy refuses a foreign key in
+    each declared form, alone and beside the placeholder.
+  - Each client completes a turn with its entry selected: `claude`, `codex exec` and `copilot`, and
+    `gh api user` and a private `git clone` for `GH_TOKEN@github`.
+- [ ] Settle whether a ChatGPT session cookie authenticates a request at `chatgpt.com`. If it does,
+  the catalog declares that cookie by name there (`design.md`, "Refusing another credential at a
+  credential-locked host").
+- [ ] Add a test for each preset credential requirement that no test covers yet:
+  - A container without the layout's label that starts on a legacy volume after the launch's
+    first list and before the move refuses that launch at its second list, and is named
+    (`PersistentVolume`).
+  - While a launch waits at its start prompt, `podman volume rm` of its volume is refused, and
+    `--force` ends the launch before its sandbox container starts.
+  - Selecting a credential leaves the selected presets unchanged.
+  - A volume created again under the same name gets a new placeholder for an entry.
+  - Two launches on one volume from launchers with different state roots get the same placeholder
+    for an entry. `ProxyContainerTest` changes only the value between its launches.
+- [ ] Implement `plan-login-brokering.md` in its delivery order.
   It keeps the agents' own login tokens out of the sandbox, and lets the refusal cover a
   signed-in session whose launch declares the login's account.
-- [ ] Measure `CODEX_ACCESS_TOKEN@openai`, which the preset plan delivers from Codex's source, with
-  a token from a ChatGPT Business or Enterprise workspace, once the plan's step 2 has landed:
+- [ ] Measure `CODEX_ACCESS_TOKEN@openai`, which the catalog takes from Codex's source, with a
+  token from a ChatGPT Business or Enterprise workspace:
   - launch with `--egress-preset=openai --egress-preset-cred=CODEX_ACCESS_TOKEN@openai bash` and
     run `codex exec --skip-git-repo-check "say ok"`;
   - expect `inject=CODEX_ACCESS_TOKEN` on `auth.openai.com`'s
@@ -72,15 +88,15 @@ subdirectory, a plaintext file at rest. Keeping them off disk takes a secret tha
 
 ## The layout container
 
-`plan-preset-credential-proxy.md` ("The volume's store") runs a short-lived container on every
-launch to settle the persistent volume's layout, so that the serving proxy mounts only `store`.
+Each launch runs a short-lived container to settle the persistent volume's layout, so that the
+serving proxy mounts only `store` (`design.md`, "The persistent volume's store").
 
 - [ ] Skip that container on a settled volume. A new volume and a `0.0` volume need it; the launch
   must still refuse a layout version that it does not know, which today only that container reads.
 - [ ] Run `sbt testWithPodman` on Windows and on native Linux, which mount the volume's `home` and
   `store` by `subpath` and run the layout container at every launch. macOS passes (podman 6.2.1;
   2026-12-15).
-  - On Windows, also record in `plan-preset-credential-proxy.md`, Delivery order, step 2, whether
+  - On Windows, also record in `design.md`, "The persistent volume's store", "Measured", whether
     a launch under the BPF backend mounts `_data/home`, and the two layout lines of its
     `launch.log`.
 - [ ] In spring 2027, remove the move of a `0.0` volume's root entries into `home`
@@ -1103,7 +1119,7 @@ In that model:
   machine on the subnet can therefore use every such credential.
 - The administrator provisions a static credential by launching the gateway with
   `--egress-preset-cred`. The gateway's volume keeps the placeholder
-  (`plan-preset-credential-proxy.md`, "The volume's store"), and the value stays in the launch's
+  (`design.md`, "The persistent volume's store"), and the value stays in the launch's
   proxy, so a restart or a rotated value keeps the placeholder.
 - The administrator signs in to an agent's account inside the gateway's own sandbox. The volume's
   `store` keeps the real tokens. A new sign-in replaces the login's placeholders, and a revoke

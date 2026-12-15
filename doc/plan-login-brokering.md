@@ -18,8 +18,9 @@ persistent volume.
     (`codex-rs/login/src/device_code_auth.rs`, `CodeSuccessResp`). A process that sends both out
     before the client exchanges them lets their receiver take the tokens elsewhere.
 - In a launch that declares the login's account ("Declaring the account"), the session's own
-  credential is the volume's placeholder. So the refusal of `plan-preset-credential-proxy.md`
-  covers a signed-in session too, not only a static token.
+  credential is the volume's placeholder. So the refusal at a credential-locked host
+  (`design.md`, "Refusing another credential at a credential-locked host") covers a signed-in
+  session too, not only a static token.
 - A process in the session still uses the login through the proxy while the session runs. The
   proxy cannot tell the agent's request from another process's: the launched command is not a
   security principal (SECURITY.md, "What the persistent volume holds"), and the log's `client=` is
@@ -144,7 +145,7 @@ A closed catalog entry in the proxy image names, per agent login:
 - the response fields that carry tokens, and the request fields where the client sends a token
   back, to refresh or to revoke it;
 - the API hosts where the access placeholder resolves, in the places that
-  `plan-preset-credential-proxy.md`'s catalog declares. A host outside the entry gets the
+  the preset credential catalog declares (`design.md`). A host outside the entry gets the
   placeholder unresolved, so a feature that sends the token there fails until a measurement adds
   the host (Open questions);
 - the known writes that answer with a new credential, which the proxy refuses whatever credential
@@ -273,11 +274,11 @@ The proxy:
   token in place of its placeholder at the API hosts.
 
 A login host that a workspace made a tunnel gets no brokering, as a tunnel host gets no
-substitution (`plan-preset-credential-proxy.md`, "Selection"). So while brokering is on for a
+substitution (`design.md`, "Preset credentials"). So while brokering is on for a
 login on the volume, the proxy refuses a tunnel to that login's login host or an API host, and the
 refusal names the rule and the launcher action below. A tunnel at the login host would let a
 sign-in's real tokens into the volume, and one at an API host would pass foreign credentials beside
-the refusal, as the preset plan refuses a tunnel at an entry's host.
+the refusal, as a launch refuses a tunnel at a preset credential's host.
 
 - A launcher action turns brokering off for a login on the volume, and drops its login in the same
   write; from then on a proxy opens a tunnel to those hosts, except in a launch that declares
@@ -297,7 +298,7 @@ the refusal, as the preset plan refuses a tunnel at an entry's host.
     WebSocket opened before a change does ("The store").
 - The store is in the persistent volume, so a volume removed and created again starts with a new
   store, brokering on, and podman removes no volume that a running proxy uses
-  (`plan-preset-credential-proxy.md`, "The volume's store").
+  (`design.md`, "The persistent volume's store").
 - A proxy reports at its start each tunnel of its ruleset that the setting refuses, before the
   sandbox's container starts, and the banner shows the setting from the launcher's saved report
   ("The store"). Tunnels at those hosts serve a client release that fails under inspection, so
@@ -309,7 +310,7 @@ Where a host of the catalog's token or revoke endpoints refuses other credential
 refresh and revoke requests that it receives, which carry their codes and tokens in bodies with no
 credential header, are among the writes that its entry lists as sent without one, such as Claude
 Code's Console refresh and `ant`'s sign-in and revoke at `api.anthropic.com`
-(`plan-preset-credential-proxy.md`, "Refusing another credential").
+(`design.md`, "Refusing another credential at a credential-locked host").
 
 ## One placeholder per token kind
 
@@ -503,8 +504,8 @@ In a gateway model under consideration, a gateway keeps the logins that every cl
 its own volume's store, and its administrator signs in inside the gateway's sandbox alone
 (`TODO.md`, "Deferred — the egress proxy as a gateway, and as a published image").
 
-- The store is the persistent volume's `store` subdirectory (`plan-preset-credential-proxy.md`,
-  "The volume's store"), so every launch whose agents share one credentials file shares the
+- The store is the persistent volume's `store` subdirectory (`design.md`, "The persistent
+  volume's store"), so every launch whose agents share one credentials file shares the
   store. Two launches in one workspace share its volume, and so do a linked worktree that reuses
   its main worktree's volume and the workspaces that name one `--persistent-volume`.
 - The sandbox cannot read the store. Removing the volume, `--reset` or `podman volume rm`
@@ -606,7 +607,8 @@ its own volume's store, and its administrator signs in inside the gateway's sand
   check (Verification).
 - The refusal is decided per launch. At each credential-locked host, it accepts one set: the
   placeholders of the launch's preset entries and `--egress-cred` bindings there
-  (`plan-preset-credential-proxy.md`, "Refusing another credential"), and the access placeholder
+  (`design.md`, "Refusing another credential at a credential-locked host"), and the access
+  placeholder
   of each login that the launch declares, while the store's login names the declared address. It
   applies once the set holds a preset entry, or once the launch declares a login with an API host
   there; until then the host keeps today's behavior ("What an undeclared launch leaves open").
@@ -679,15 +681,15 @@ its own volume's store, and its administrator signs in inside the gateway's sand
      `codex-rs/login/src/auth/manager.rs`) and, for Claude Code, from nono's and Docker's
      declarations. Step 3's first run confirms them, as the item above records.
    - Record the result in the preset's evidence file.
-2. The store and its lock come with `plan-preset-credential-proxy.md`, step 2, which measures the
-   lock.
+2. The store and its lock exist, and their measurements are recorded (`design.md`, "The persistent
+   volume's store").
 3. Add the catalog, the store and the rewrite, without the refusal. Narrow the `anthropic` and
    `openai` presets' write grants at `platform.claude.com` and `auth.openai.com` to the checked
    prefixes.
    Remote Control ships unsupported from this step, which refuses its registration, and the README
    says so, unless the proxy captures its tokens first (Open questions).
-4. Let the refusal of `plan-preset-credential-proxy.md` use the access placeholder of each login
-   that the launch declares, and add `--egress-login`.
+4. Let the refusal at a credential-locked host (`CredentialLock`) use the access placeholder of
+   each login that the launch declares, and add `--egress-login`.
 5. Rewrite the documents that record what this plan reverses, and delete each plan fact once they
    record it:
    - `design.md`, "Credential brokering at the egress proxy" and "Model hosts inspected by

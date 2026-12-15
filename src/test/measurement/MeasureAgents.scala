@@ -305,21 +305,44 @@ object MeasureAgents:
     "agy" ->
       """- agy: an interactive session with two turns and /compact; /voice under --audio=mic; a sign-out, a sign-in and
         |  a message; a token refresh, forced by moving .token.expiry in
-        |  ~/.gemini/antigravity-cli/antigravity-oauth-token into the past; a launch under
-        |  --egress=deny-unless-selected, with agy as its command""".stripMargin,
+        |  ~/.gemini/antigravity-cli/antigravity-oauth-token into the past""".stripMargin,
     "kiro-cli" ->
       """- kiro-cli: the V3 TUI with two turns and /compact; kiro-cli logout, kiro-cli login --use-device-flow and a
         |  message; a turn after the token's expiry, an hour after the sign-in (a refresh forced by an earlier
-        |  expires_at in ~/.local/share/kiro-cli/data.sqlite3 is answered 401 and signs kiro-cli out); a launch
-        |  under --egress=deny-unless-selected, with kiro-cli as its command""".stripMargin,
+        |  expires_at in ~/.local/share/kiro-cli/data.sqlite3 is answered 401 and signs kiro-cli out)""".stripMargin,
     "copilot" ->
       """- copilot: an interactive session with two turns and /compact; /login and a message (/logout fails in the
-        |  sandbox); a launch under --egress=deny-unless-selected, with copilot as its command""".stripMargin,
+        |  sandbox)""".stripMargin,
     "opencode" ->
       s"""- opencode: the TUI on $OpencodeModel with two turns and /compact; opencode auth login --provider openai
         |  --method "ChatGPT Pro/Plus (headless)"; a turn after a token refresh, forced by moving openai.expires in
-        |  ~/.local/share/opencode/auth.json into the past; a launch under --egress=deny-unless-selected
-        |  --egress-preset=openai, with opencode as its command""".stripMargin,
+        |  ~/.local/share/opencode/auth.json into the past""".stripMargin,
+  )
+
+  // The separate launches, which come after the report: the reader takes the workspace's latest run
+  // (doc/agent-measurement.md, "The measurement suite").
+  private val SeparateLaunches = Map(
+    "agy" -> "- agy: a launch under --egress=deny-unless-selected, with agy as its command",
+    "kiro-cli" -> "- kiro-cli: a launch under --egress=deny-unless-selected, with kiro-cli as its command",
+    "copilot" -> "- copilot: a launch under --egress=deny-unless-selected, with copilot as its command",
+    "opencode" ->
+      "- opencode: a launch under --egress=deny-unless-selected --egress-preset=openai, with opencode as its command",
+  )
+
+  // A launch per catalog entry of the agent's preset, since a session cannot select a credential for itself
+  // (doc/agent-measurement.md, "The measurement suite"). A turn fails when a release moves the entry's header or
+  // rejects its placeholder.
+  private val PresetCredentialTurns = Map(
+    "claude" ->
+      """- claude: claude -p under --egress-preset-cred=ANTHROPIC_API_KEY@anthropic, and under
+        |  --egress-preset-cred=CLAUDE_CODE_OAUTH_TOKEN@anthropic""".stripMargin,
+    "codex" ->
+      """- codex: codex exec under --egress-preset-cred=CODEX_API_KEY@openai, and under
+        |  --egress-preset-cred=CODEX_ACCESS_TOKEN@openai with a Business or Enterprise workspace's
+        |  token""".stripMargin,
+    "copilot" ->
+      """- copilot: copilot -p under --egress-preset-cred=COPILOT_GITHUB_TOKEN@github; gh api user and a private
+        |  git clone under --egress-preset-cred=GH_TOKEN@github""".stripMargin,
   )
 
   private def deleteTree(root: Path): Unit =
@@ -359,6 +382,11 @@ object MeasureAgents:
     agents.foreach(agent => println(ManualItems(agent)))
     val since = firstStart.fold("")(time => s" --since=$time")
     println(s"Then on the host: sbt \"Test/runMain agentsandbox.launcher.MeasurementReport$since\"")
+    // After the report: the reader takes the workspace's latest run, which a later launch would replace.
+    val launches = agents.flatMap(agent => SeparateLaunches.get(agent) ++ PresetCredentialTurns.get(agent))
+    if launches.nonEmpty then
+      println("After the report, run each case below as a separate launch, and read that launch's proxy.log:")
+      launches.foreach(println)
     if failed then 1 else 0
 
 @main def measure(arguments: String*): Unit = sys.exit(MeasureAgents.run(arguments))

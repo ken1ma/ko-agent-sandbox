@@ -61,15 +61,27 @@ For a release:
    - A mode completes only when each of its calls succeeded and `curl` held the cut upload open
      until the cut (`AgentEvents.scala`, held to recorded events by `AgentEventsTest`). After a
      failed mode, the driver keeps the turns' event files and prints their directory.
-1. Do the manual items that the driver lists: interactive turns, a compaction, `/voice`, a
-   sign-out and sign-in, and a token refresh.
-1. On the host, run the command that the driver prints last:
+1. In the same session, do the manual items that the driver lists: interactive turns, a
+   compaction, `/voice`, a sign-out and sign-in, and a token refresh.
+1. On the host, run the report command that the driver prints:
    `sbt "Test/runMain agentsandbox.launcher.MeasurementReport --since=<the first mode's start>"`.
    It reads the workspace's latest run, or the `proxy.log` it is given, and exits 1 when a line
    matches no record. It writes the report to `log/measurement-report.log`, where the session's
    agent reads it.
    - `--since` leaves out what came before the first mode: Scala CLI's downloads for compiling
      the driver, which belong to no agent.
+   - Run the report before any other launch of the workspace: without a `proxy.log`, the reader
+     takes the latest run.
+1. Then run each case that the driver lists after the report command as a separate launch, and
+   read that launch's `proxy.log`: a launch under `--egress=deny-unless-selected` for agy, Kiro,
+   Copilot and OpenCode, and one per catalog entry of the agent's preset, with
+   `--egress-preset-cred=<entry>` and the turn that the driver lists for it (`egress-proxy.md`,
+   "Preset credentials").
+   - A preset turn fails when a release moves the entry's header or rejects its placeholder.
+   - In a preset launch's log, which the launch prints as its log directory, each request that
+     carries the credential has `inject=<name>`. A `deny` line at the entry's hosts is a finding
+     unless the agent's record accepts it, as it accepts Codex's and Copilot's refused WebSocket
+     upgrades.
 
 The reader (`MeasurementReport.scala`):
 
@@ -130,6 +142,13 @@ Read from the log:
     error, and an origin failure as an `origin:` line.
 - whether the client sends a `Content-Length` or a chunked body. The framing decides whether a
   request's size is on its `allow` line or on a `chunked-end` line.
+- every write without `cred=` at a host that a catalog entry of the agent's preset names,
+  compared with the entry's `write-without-credential` routes and the host's `sign-in` requests
+  (`ko-agent-egress-proxy/app/src/main/resources/defaults/credential`). A credential-locked host
+  refuses a write that carries no credential elsewhere.
+  - A new route is a lead for the source reading that the catalog requires, not evidence that the
+    request carries no credential: `cred=` counts only the headers that the audit knows
+    (`design.md`, "Refusing another credential at a credential-locked host").
 - whether a model request's target holds a credential in its query, and whether the request's
   line has `cred=`.
   - A line without the field, on a request that the provider accepted, means a credential that

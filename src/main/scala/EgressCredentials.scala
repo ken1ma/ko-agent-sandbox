@@ -1,5 +1,5 @@
 // `--egress-cred` brokers credentials (doc/egress-proxy.md, "Brokered credentials"), and `--egress-preset-cred` brokers
-// the catalog's (doc/plan-preset-credential-proxy.md). This file handles:
+// the catalog's (doc/egress-proxy.md, "Preset credentials"). This file handles:
 //
 // - the bindings and the catalog entries that the command line names;
 // - the values, which the launcher reads from the host environment;
@@ -218,9 +218,8 @@ object EgressCredentials:
 
   /**
    * Refuses a selected entry with a host that the session's proxy does not inspect. A run-on-host program's rules do
-   * not help, unlike for a binding: the plan refuses such an entry, since a tunnel at one of the entry's hosts would
-   * pass the foreign key that the entry's refusal stops (doc/plan-preset-credential-proxy.md, "Selection"). Selecting
-   * an entry selects no preset and adds no host.
+   * not help, unlike for a binding: a tunnel at one of the entry's hosts would pass the foreign key that the entry's
+   * refusal stops (doc/design.md, "Preset credentials"). Selecting an entry selects no preset and adds no host.
    *
    * The refusal names the step that admits the host under `profile` with the `selected` presets.
    */
@@ -314,6 +313,11 @@ object EgressCredentials:
         else if sessionTunnels(binding.host) then "a tunnel here: refused unless a run-on-host program's rules allow it"
         else "not allowed here: refused unless a run-on-host program's rules allow it"
       s"brokered credential: ${binding.name} -> ${binding.target} (${binding.place.shown}); $where"
+
+  /** The selected entries' hosts among `locked`, the dry run's credential-locked hosts, in the order that the entries
+    * name them. */
+  def lockedHostsOf(credentials: Seq[BrokeredCredential], locked: Set[String]): Vector[String] =
+    credentials.toVector.flatMap(_.entry).distinct.flatMap(_.hosts).distinct.filter(locked)
 
   /** What a preset credential's line adds for the entry's hosts among `locked`, the dry run's credential-locked hosts
     * (CredentialCatalog.lockedHostsOf). */

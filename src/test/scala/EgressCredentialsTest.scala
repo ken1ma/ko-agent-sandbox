@@ -294,6 +294,18 @@ class EgressCredentialsTest extends munit.FunSuite:
       "preset credential: GH_TOKEN@github -> api.github.com (Authorization), github.com (Authorization); " +
         "credential-locked at github.com",
     )
+    // The agent instructions name the selected entries' locked hosts alone, and say nothing of locks without one.
+    val locked = EgressCredentials.lockedHostsOf(credentials, Set("github.com", "api.openai.com"))
+    assertEquals(locked, Vector("github.com"))
+    // An entry is named as such, apart from the binding, with each of its targets.
+    val bindings = credentials.filter(_.entry.isEmpty).map(_.binding)
+    val paragraph = brokeredParagraph(bindings, Vector(github), locked)
+    assert(paragraph.contains("`X` (a.example, Authorization), `GH_TOKEN` (`GH_TOKEN@github`: api.github.com, " +
+      "Authorization; github.com, Authorization) hold placeholders"), paragraph)
+    assert(paragraph.contains("At `github.com`, which is\ncredential-locked, the proxy refuses"), paragraph)
+    assert(paragraph.contains("`--egress-cred=<name>@<host>`, adding `:<header>`"), paragraph)
+    assert(!brokeredParagraph(bindings, Vector(github)).contains("credential-locked"))
+    assert(brokeredParagraph(Vector.empty, Vector(github)).contains("`GH_TOKEN` (`GH_TOKEN@github`: "))
     // A run-on-host proxy is given the targets that its program allows, and the pipe carries the entry once.
     val forProgram = EgressCredentials.bindingsFor(credentials, Set("github.com"))
     assertEquals(forProgram.map(_.binding.host), Vector("github.com"))

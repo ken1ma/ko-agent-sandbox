@@ -1,4 +1,4 @@
-// The catalog of preset credentials, defaults/credential (doc/plan-preset-credential-proxy.md, "The catalog").
+// The catalog of preset credentials, defaults/credential (doc/design.md, "The preset credential catalog").
 
 package agentsandbox.egress
 

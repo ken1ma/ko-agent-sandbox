@@ -152,6 +152,10 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
    code back.
 1. Ctrl-V pastes a copied image only under `--clipboard=paste` or `--clipboard=bidirectional`.
 1. `/voice` needs the `--audio=mic` launcher option.
+1. Under `--egress-preset-cred=ANTHROPIC_API_KEY@anthropic`, Claude Code asks once per agent-state
+   volume whether to use the key, with "No (recommended)" preselected: choose Yes. A declined key
+   stays declined on that volume until `/config`'s "Use custom API key" toggle turns it on
+   (anthropics/claude-code #74858).
 1. The image keeps Claude Code's conversation in the terminal's scrollback, where you can select
    and copy it. For the fullscreen renderer, launch with `--env=CLAUDE_CODE_NO_FLICKER=1`: the
    image's managed setting overrides `/tui fullscreen`.
@@ -465,11 +469,14 @@ restore permission prompts and set the Claude Code status line.
                          give environment variable <name> to the egress proxy, which
                          puts its value where the proxy image's catalog says that
                          <preset>'s services take it, on each host the catalog names.
-                         The sandbox and --run-on-host commands see <name> set to a
-                         placeholder, which the persistent volume keeps across launches.
+                         At the hosts that the banner names as credential-locked, where the
+                         session's rules grant writes beyond the catalog's sign-in requests,
+                         the proxy refuses any other credential. The sandbox and
+                         --run-on-host commands see <name> set to a placeholder, which the
+                         persistent volume keeps across launches.
                          The session's rules must inspect every host of the entry.
                          Repeatable, each name once; an unknown entry's refusal lists the
-                         catalog's entries
+                         catalog's entries. See doc/egress-proxy.md "Preset credentials"
       --cache-overlay=<kind>[=<directory>]
                          let the session read a host cache through a podman overlay. Its
                          writes there go to a private layer that podman discards with the

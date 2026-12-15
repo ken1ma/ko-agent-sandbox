@@ -1,6 +1,6 @@
-// The refusal at a credential-locked host (doc/plan-preset-credential-proxy.md, "Refusing another credential"). The
-// check is pure, so the tests exercise it on heads alone. AgentEgressProxy applies it before the rewrite substitutes
-// any value, so the check judges the head as the sandbox sent it.
+// The refusal at a credential-locked host (doc/design.md, "Refusing another credential at a credential-locked host").
+// The check is pure, so the tests exercise it on heads alone. AgentEgressProxy applies it before the rewrite
+// substitutes any value, so the check judges the head as the sandbox sent it.
 
 package agentsandbox.egress
 

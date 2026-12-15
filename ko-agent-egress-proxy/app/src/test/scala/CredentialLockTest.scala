@@ -1,5 +1,5 @@
-// The refusal at a credential-locked host (doc/plan-preset-credential-proxy.md, "Refusing another credential", and
-// its Verification, "Refusal"). AgentEgressProxyTest covers the refusal on the inspected path.
+// The refusal at a credential-locked host (doc/design.md, "Refusing another credential at a credential-locked host").
+// AgentEgressProxyTest covers the refusal on the inspected path.
 
 package agentsandbox.egress
 
@@ -57,6 +57,38 @@ class CredentialLockTest extends munit.FunSuite:
         Vector(Vector(placeholder, foreign), Vector(foreign, placeholder)).foreach: headers =>
           val beside = request(method, Api, path, headers*)
           assertEquals(reason(anthropicLocks, Api, beside), Some(CredentialLock.MoreThanOne), s"$method $path $headers")
+
+  test("every entry's host refuses a foreign key in each of the catalog's forms, alone and beside the placeholder"):
+    val image = CredentialCatalog.Image
+    // A token in `place`, spelled as a client sends it there: the headers and the query parameters it adds.
+    def placed(place: CredentialPlace, token: String): (Vector[(String, String)], Vector[String]) = place match
+      case CredentialPlace.Header(name) =>
+        val value = name.toLowerCase match
+          case "authorization"          => s"Bearer $token"
+          case "cookie"                 => s"user_session=$token"
+          case "sec-websocket-protocol" => s"openai-insecure-api-key.$token"
+          case _                        => token
+        (Vector(name -> value), Vector.empty)
+      case CredentialPlace.Parameter(name) => (Vector.empty, Vector(s"$name=$token"))
+    def upload(host: String, parts: Vector[(Vector[(String, String)], Vector[String])]): HttpRequestHead =
+      val query = parts.flatMap(_._2)
+      request("POST", host, "/upload" + query.mkString("?", "&", "").stripSuffix("?"), parts.flatMap(_._1)*)
+    for
+      entry <- image.entries
+      host <- entry.hosts
+    do
+      val locks = locksUnder(selected(entry.spelled, "PH"), entry.preset, s"allow https://$host/ method=POST")
+      assert(image.formsAt(host).nonEmpty, host)
+      for
+        form <- image.formsAt(host)
+        target <- entry.targets.filter(_.host == host)
+      do
+        val foreign = placed(form, "foreign")
+        val placeholder = placed(target.place, "PH")
+        val shown = s"${entry.spelled} at $host: ${form.spelled} beside ${target.place.spelled}"
+        assertEquals(reason(locks, host, upload(host, Vector(foreign))), Some(CredentialLock.ForeignCredential), shown)
+        for parts <- Vector(Vector(placeholder, foreign), Vector(foreign, placeholder)) do
+          assertEquals(reason(locks, host, upload(host, parts)), Some(CredentialLock.MoreThanOne), shown)
 
   test("a second occurrence of the placeholder's own header is refused in either order, as are two placeholders"):
     val cases = Vector(

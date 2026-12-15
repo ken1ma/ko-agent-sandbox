@@ -312,6 +312,8 @@ allow https://github.com/login/device/code read git-fetch method=POST
   lines, then the widening line.
 - `--egress-effective` adds each line's sources: an `allow` line's boundary and each of its
   grants, then the hosts the file's lines denied.
+- `--egress-effective` then prints a line for each `--egress-cred` binding and each
+  `--egress-preset-cred` entry ("Brokered credentials", "Preset credentials").
 
 The agent instructions include the profile and direct agents to consult
 `KO_AGENT_SANDBOX_EGRESS_RULESET` when they need a destination's grants or restrictions. Keeping
@@ -530,14 +532,99 @@ No format limits that placeholder's length (`EgressCredentials.placeholderFor`):
     session that must not hold such a credential obtains the key and signs on the host.
   - An AWS client signs each request itself and never sends its key (`design.md`, "Credential
     brokering at the egress proxy").
-- A model provider's API key at a host that the defaults inspect:
-  - `ANTHROPIC_API_KEY@api.anthropic.com:x-api-key`, the header Claude Code sends the key in;
-  - `CODEX_API_KEY@api.openai.com`, the variable that `codex exec` sends as its credential. Codex
-    also fetches its model list from `chatgpt.com` with that key, which the binding does not reach.
-    Codex's TUI does not send `CODEX_API_KEY`: it uses the key that `codex login --with-api-key`
-    stored (`codex-rs`, `AuthManager`'s `enable_codex_api_key_env`).
+- A model provider's API key that no catalog entry takes, at a host that the defaults inspect.
+  Select a key that an entry takes as a preset credential, which also refuses a foreign key there
+  ("Preset credentials").
 - Not an API key at a model host that a workspace made a tunnel, where nothing is substituted, and
-  not an agent's own login. The same design.md section says why.
+  not an agent's own login (`design.md`, "Credential brokering at the egress proxy").
+
+### Preset credentials
+
+`--egress-preset-cred=<name>@<preset>` gives environment variable `<name>` to the proxy, which puts
+its value where the proxy image's catalog says that `<preset>`'s services take `<name>`. At the
+entry's credential-locked hosts, the proxy also refuses every other credential.
+
+    ANTHROPIC_API_KEY=<key> <launcher> --egress-preset-cred=ANTHROPIC_API_KEY@anthropic claude
+
+The catalog, `ko-agent-egress-proxy/app/src/main/resources/defaults/credential`, holds these
+entries; each substitutes in `Authorization` unless it names another place ("Where the value
+goes"):
+
+- `ANTHROPIC_API_KEY@anthropic`: an API key, at `api.anthropic.com` in `x-api-key` and in
+  `Authorization`.
+- `CLAUDE_CODE_OAUTH_TOKEN@anthropic`: the token that `claude setup-token` prints, at
+  `api.anthropic.com`.
+- `CODEX_API_KEY@openai`: the key that `codex exec` sends, at `api.openai.com` and `chatgpt.com`.
+  Codex's TUI sends the key that `codex login --with-api-key` stored instead.
+- `CODEX_ACCESS_TOKEN@openai`: a Codex access token of a ChatGPT Business or Enterprise workspace,
+  at `chatgpt.com` and `auth.openai.com`. No measurement covers it yet (`TODO.md`).
+- `COPILOT_GITHUB_TOKEN@github`: a fine-grained token with the "Copilot Requests" permission, at
+  the four `githubcopilot.com` hosts and `api.github.com`.
+- `GH_TOKEN@github`: a token for `gh` at `api.github.com`, and for a Git credential helper that
+  returns `$GH_TOKEN` at `github.com`.
+
+`design.md`, "The preset credential catalog", gives each entry's evidence.
+
+Selecting a credential:
+
+- The value comes from the launcher's environment, as a binding's does. The sandbox and
+  `--run-on-host` commands see `<name>` set to a placeholder.
+- The placeholder lasts as long as the persistent volume, so a client that keeps the value, such as
+  Codex after `codex login --with-api-key`, keeps working across launches and across a rotated
+  value. A volume created again, such as after `--reset`, gets a new placeholder.
+- The option repeats, each name once, and comes from the command line or the options file, never
+  from a repository file.
+- The launch refuses, and names what to change:
+  - an entry that the catalog lacks, and lists the catalog's entries;
+  - an entry with a host that the session's rules do not inspect, such as a host that a workspace
+    made a tunnel. Selecting a credential selects neither its preset nor a host;
+  - a `<name>` that `--env`, `--egress-cred` or another `--egress-preset-cred` also names;
+  - a proxy image whose catalog differs from the launcher's: rebuild it with `--build`, or drop
+    `--proxy-image`.
+- The banner prints one `preset credential:` line per entry, with its targets and its
+  credential-locked hosts. `--egress-effective` prints the same line, with whether the session's
+  proxy would substitute there. The agent instructions name each entry with its targets, and the
+  credential-locked hosts. None shows the value.
+
+An entry's host is credential-locked where the session's rules grant a write there: a `method=`
+or `upgrade=websocket` grant, from any rule file, beyond the sign-in requests that the catalog
+lists. A `git-fetch` grant is no write grant.
+
+- Under the defaults, the credential-locked hosts are `api.anthropic.com`, `api.openai.com`,
+  `chatgpt.com`, `auth.openai.com` and the four `githubcopilot.com` hosts.
+- A workspace rule that grants a write at `api.github.com` or `github.com` locks that host too.
+- A run-on-host proxy substitutes at the entry's hosts that its program's rules allow, and locks
+  none: those rules grant `read` alone.
+
+At a credential-locked host, the proxy forwards a request that carries exactly one credential,
+which is the placeholder of an entry selected at that host or of an `--egress-cred` binding to
+that host, in a place where the proxy substitutes it. It forwards a request without a credential
+when the request is one of these:
+
+- a `GET` or `HEAD` that opens no WebSocket, or a Git fetch where the rules grant `git-fetch`;
+- a sign-in request that the catalog lists, such as Copilot's device sign-in at `github.com`;
+- a write that the entry's client sends without a credential, such as Claude Code's
+  `POST /api/event_logging/v2/batch`.
+
+The proxy refuses every other request, with a `deny` audit line and a response that says what to
+send instead. A credential is any value in a header or parameter that the catalog's `accepts` lines
+list for the host, or in a selected binding's place, each occurrence counted: a second key beside
+the placeholder is refused.
+
+- To send another key to a credential-locked host, such as a test suite's own, bind it with
+  `--egress-cred=<name>@<host>`, adding `:<header>` or `?<param>` where the client sends it there,
+  such as `:x-api-key` at `api.anthropic.com` ("Where the value goes"). The host accepts the
+  binding's placeholder, one credential per request. Or select no entry there.
+- `gh` with its own token stops working at an `api.github.com` that a workspace's write grant
+  locks: select `GH_TOKEN@github` or bind the token.
+- Another client's own sign-in at a credential-locked host is refused, such as OpenCode's ChatGPT
+  sign-in at `chatgpt.com` under `CODEX_API_KEY@openai`.
+- A client release that sends a new write without a credential meets a refusal until the catalog
+  lists the route (`agent-measurement.md`, "Measurement").
+
+`design.md`, "Refusing another credential at a credential-locked host", says why the rule is
+drawn there. SECURITY.md says what the refusal defends ("Exfiltration through allowed network
+traffic") and who holds the value ("Who holds a brokered value").
 
 ## Through an upstream proxy
 

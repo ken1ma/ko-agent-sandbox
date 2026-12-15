@@ -2836,7 +2836,10 @@ object AgentSandboxLauncher:
           sessionDocFile,
           appendedSection(
             mountPath, workspaceMode, rulesetText, runOnHost, os == Os.Mac, gitInstruction,
-            settings.credentials.map(_.binding),
+            settings.credentials.filter(_.entry.isEmpty).map(_.binding),
+            presets = settings.credentials.flatMap(_.entry).distinct,
+            locked =
+              EgressCredentials.lockedHostsOf(settings.credentials, CredentialCatalog.lockedHostsOf(rulesetText)),
             backend = workspaceSettings.backend,
             unixSocket = workspaceSettings.unixSocket,
             windowsShare = os == Os.Windows,

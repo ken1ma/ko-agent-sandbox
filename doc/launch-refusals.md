@@ -262,7 +262,7 @@ a failure of the host or of a step has no reason beyond its message.
 - `podman <version> cannot mount part of a volume, which the persistent volume's layout needs from
   podman 5.4.0` or ``the launcher cannot read podman's version from `podman --version`, so it
   cannot tell whether podman mounts part of a volume``: upgrade podman, as the message says
-  ([plan-preset-credential-proxy.md](plan-preset-credential-proxy.md#the-volumes-store)).
+  ([design.md](design.md#the-persistent-volumes-store)).
 - `podman machine could not be started: the default machine does not exist`: create it with
   `podman machine init`; the launcher runs only in podman's default machine
   ([README.md](../README.md#prerequisites)).
@@ -363,7 +363,7 @@ a failure of the host or of a step has no reason beyond its message.
   - `<session> runs under --workspace=<value> and shares this workspace's volume or tree; a
     session under --workspace=<value> beside it would apply another policy to the shared files`
 - The persistent volume's layout
-  ([plan-preset-credential-proxy.md](plan-preset-credential-proxy.md#the-volumes-store)):
+  ([design.md](design.md#the-persistent-volumes-store)):
   - `<containers> uses the persistent volume <volume> and comes from a launcher from before the
     volume's layout, which mounts the volume's root, where the egress proxy's store lies`: end that
     session, or remove the container, as the message says.

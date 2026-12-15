@@ -1,4 +1,4 @@
-// The persistent volume's layout as a launch settles it (doc/plan-preset-credential-proxy.md, "The volume's store"):
+// The persistent volume's layout as a launch settles it (doc/design.md, "The persistent volume's store"):
 // the podman that the layout needs, the volume's create, the check of the containers that use the volume, the layout
 // container's run, and the mounts of `home` and `store`. VolumeLayout.scala, in the proxy's sources, holds the layout
 // itself and the layout container's steps.

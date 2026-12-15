@@ -1,6 +1,6 @@
 // The persistent volume's layout and store (VolumeLayout), on a directory that stands for the volume. Two layout
-// containers on one volume, and podman's `subpath` mounts, are measured with podman (doc/plan-preset-credential-
-// proxy.md, Delivery order, step 2).
+// containers on one volume, and podman's `subpath` mounts, are measured with podman (doc/design.md, "The persistent
+// volume's store", "Measured").
 
 package agentsandbox.egress
 

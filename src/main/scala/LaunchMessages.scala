@@ -3,7 +3,7 @@
 
 package agentsandbox.launcher
 
-import agentsandbox.egress.{CredentialBinding, RulesetHelper}
+import agentsandbox.egress.{CredentialBinding, PresetCredential, RulesetHelper}
 
 import HostCommands.*
 
@@ -150,6 +150,10 @@ object LaunchMessages:
     // The --egress-cred bindings: the variables that hold a placeholder, and where the proxy substitutes the
     // placeholder.
     brokered: Vector[CredentialBinding] = Vector.empty,
+    // The selected preset credentials, which the paragraph names by entry with their targets.
+    presets: Vector[PresetCredential] = Vector.empty,
+    // The selected preset credentials' credential-locked hosts (EgressCredentials.lockedHostsOf).
+    locked: Vector[String] = Vector.empty,
     // Which backend holds a live session's protections (CommandLine.WorkspaceBackends). The text that the agent reads
     // names the backend, and the BPF backend changes two facts in that text.
     backend: String,
@@ -315,17 +319,35 @@ object LaunchMessages:
        |may carry no `%` or dot segment under any rule.
        |
        |$refused
-       |${brokeredParagraph(brokered)}""".stripMargin
+       |${brokeredParagraph(brokered, presets, locked)}""".stripMargin
 
-  /** The agent's paragraph for a launch with bindings. The paragraph says that a 401 from another host or place means
-    * the placeholder was sent, not that the token is wrong. */
-  def brokeredParagraph(brokered: Vector[CredentialBinding]): String =
-    if brokered.isEmpty then ""
+  /** The agent's paragraph for a launch with bindings or preset credentials. The paragraph names each preset
+    * credential by its entry, so the agent tells it from a binding, and says that a 401 from another host or place
+    * means the placeholder was sent, not that the token is wrong. At `locked`, the selected preset credentials'
+    * credential-locked hosts, the paragraph says that the proxy refuses another key, so the agent asks for a binding
+    * rather than trying the key. */
+  def brokeredParagraph(
+    brokered: Vector[CredentialBinding],
+    presets: Vector[PresetCredential] = Vector.empty,
+    locked: Vector[String] = Vector.empty,
+  ): String =
+    if brokered.isEmpty && presets.isEmpty then ""
     else
-      val bindings = brokered.map: binding =>
-        s"`${binding.name}` (${binding.target}, ${binding.place.shown})"
+      val bindings = brokered.map(binding => s"`${binding.name}` (${binding.target}, ${binding.place.shown})") ++
+        presets.map: entry =>
+          val targets = entry.targets.map(target => s"${target.target}, ${target.place.shown}").mkString("; ")
+          s"`${entry.name}` (`${entry.spelled}`: $targets)"
+      val lockedSentence =
+        if locked.isEmpty then ""
+        else
+          s"""
+             |At ${locked.map(host => s"`$host`").mkString(", ")}, which ${if locked.size == 1 then "is" else "are"}
+             |credential-locked, the proxy refuses a request that carries any other credential, and most writes
+             |that carry none: send one of these placeholders per request there, and for another key ask the user
+             |to relaunch with `--egress-cred=<name>@<host>`, adding `:<header>` for a key in another header than
+             |`Authorization`.""".stripMargin
       s"""
          |${bindings.mkString(", ")} ${if bindings.size == 1 then "holds a placeholder" else "hold placeholders"}
          |the proxy replaces with the real value only in the bound header or parameter on the bound host;
-         |a 401 from any other host or place means the placeholder was sent, not that the token is wrong.
+         |a 401 from any other host or place means the placeholder was sent, not that the token is wrong.$lockedSentence
          |""".stripMargin

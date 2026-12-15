@@ -137,7 +137,7 @@ object RefusalAdvice:
   val credentialForeign =
     "This host is credential-locked: send one credential, from the variable that the sandbox sets for the launch's " +
       "--egress-preset-cred or --egress-cred, and no other. For another key, ask the user to relaunch with " +
-      "--egress-cred=<name>@<host>."
+      "--egress-cred=<name>@<host>, adding :<header> for a key in another header than Authorization."
 
   val credentialMissing =
     "This host is credential-locked: a write here carries the credential from the variable that the sandbox sets " +

@@ -1,4 +1,4 @@
-// The persistent volume's layout and its store (doc/plan-preset-credential-proxy.md, "The volume's store"):
+// The persistent volume's layout and its store (doc/design.md, "The persistent volume's store"):
 //
 // - the layout container, a short-lived run of this image with SettleFlag, mounts the whole volume and settles its
 //   layout (settle);

@@ -1,4 +1,4 @@
-// The catalog of preset credentials, defaults/credential (doc/plan-preset-credential-proxy.md, "The catalog"). The
+// The catalog of preset credentials, defaults/credential (doc/design.md, "The preset credential catalog"). The
 // file's header comment holds its grammar. The launcher's jar carries the catalog, as it carries the presets, so the
 // launch and every proxy read the same entries.
 
@@ -43,8 +43,8 @@ case class Catalog(entries: Vector[PresetCredential], forms: Vector[CredentialFo
 
   /**
    * The entries' hosts that are credential-locked under `scopesOf`: hosts where the scopes grant a write, a method or
-   * `upgrade=websocket`, beyond the sign-in requests (doc/plan-preset-credential-proxy.md, "Refusing another
-   * credential").
+   * `upgrade=websocket`, beyond the sign-in requests (doc/design.md, "Refusing another credential at a
+   * credential-locked host").
    *
    * - A scope grants a sign-in request alone only at the request's exact path, with no grant but the request's
    *   methods among the writes. A tree's scope, such as `/login/`, grants more than the requests under it, even

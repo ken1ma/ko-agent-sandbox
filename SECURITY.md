@@ -64,9 +64,10 @@ The sections below describe the limits and costs of each.
   - `--env-aws-cred` forwards the three values that the AWS CLI resolves on the host in the same
     way. The launcher sets each value by name in the create command's own environment, passes it in
     no podman argument, and prints the names with the time left (`AwsCredential.scala`).
-- A credential brokered with `--egress-cred=<name>@<host>` reaches neither the sandbox nor a
-  run-on-host command; both see `<name>` set to a placeholder. The proxy puts the value in requests
-  to `<host>`, where the value keeps its issuer's authority ("Who holds a brokered value", below).
+- A credential brokered with `--egress-cred=<name>@<host>` or `--egress-preset-cred=<name>@<preset>`
+  reaches neither the sandbox nor a run-on-host command; both see `<name>` set to a placeholder. The
+  proxy puts the value in requests to `<host>`, or to the hosts of the catalog's entry, where the
+  value keeps its issuer's authority ("Who holds a brokered value", below).
 
 **Workspace data reaching a destination nobody chose.**
 
@@ -430,8 +431,8 @@ defense.
 
 - A model host allows writes wherever its API offers them, inspected or not. `api.anthropic.com`
   receives the conversation by design.
-- The proxy does not refuse a credential that is not the session's, so the account written to need
-  not be the user's.
+- Unless the launch selects a preset credential for the host, the proxy does not refuse a
+  credential that is not the session's, so the account written to need not be the user's.
   - An injected instruction can supply the attacker's own API key. Any process in the session can
     then send workspace files under that key, to whatever the provider's API stores for the key's
     owner to retrieve later.
@@ -445,8 +446,18 @@ defense.
     did not select is reported as a widening at every launch.
   - On an inspected model host, each such upload is a line with its method and path, and with the
     fields that "The audit line grammar" defines. A tunnel logs one `CONNECT` per connection.
-  - Refusing a credential that is not the session's needs the session's own credential, which a
-    preset credential selected at launch supplies (`doc/plan-preset-credential-proxy.md`).
+  - `--egress-preset-cred` supplies the session's own credential. At the entry's
+    credential-locked hosts, the proxy then refuses a request that carries any other credential,
+    and a write that carries none outside the routes that the catalog lists
+    (`doc/egress-proxy.md`, "Preset credentials").
+    - The refusal counts the forms that the catalog declares for the host. A form that the
+      service accepts and the catalog lacks reopens the attack (`doc/design.md`, "Refusing another
+      credential at a credential-locked host").
+    - At an entry's host where the rules grant reads alone, the proxy forwards a foreign key. That
+      rests on an assumption that the proxy does not check: a read stores nothing that the key's
+      owner retrieves later.
+    - A session that signs in interactively, such as `claude` under `/login`, selects no
+      credential, and the proxy refuses nothing for it.
 - At inspected hosts, the proxy constrains methods, paths and HTTP framing, but does not validate
   application payloads.
   - An allowed `GET` carries its URL. A path grant narrows the recipient, but the path suffix and
@@ -821,7 +832,7 @@ lifecycle, benchmark and launcher suites binds its figures to the digest of its 
     that gap in two phases.
 - The sandbox mounts the volume's `home` at `~/persistent-volume`. The egress proxy alone mounts
   the volume's `store`, which keeps the placeholder of each preset credential that a launch on the
-  volume selected (`doc/plan-preset-credential-proxy.md`, "The volume's store").
+  volume selected (`doc/design.md`, "The persistent volume's store").
   - A session of a launcher from before this layout mounts the volume's root, store included. A
     launch refuses while such a container uses the volume, and the root's mode `0555` ends such a
     session at its entrypoint.
@@ -1365,8 +1376,8 @@ Programs not covered by the launcher's prepared trust stores need separate handl
 
 ### Who holds a brokered value
 
-A value bound with `--egress-cred` is held in memory by the launcher, the runner, a supervisor
-starting a proxy, and each proxy given the value:
+A value bound with `--egress-cred` or selected with `--egress-preset-cred` is held in memory by the
+launcher, the runner, a supervisor starting a proxy, and each proxy given the value:
 
 - No file holds the value, and neither does the environment or an argument of any process that the
   launcher starts. The launcher removes the bound variable from the environment that its processes
@@ -1374,7 +1385,8 @@ starting a proxy, and each proxy given the value:
   proxy").
 - The environment that the launcher was started with keeps the value as the user gave it, for as
   long as a resident launcher runs. Withholding changes only what the launcher's children inherit.
-- Each proxy is given the bindings whose host it inspects, and no other.
+- Each proxy is given the bindings whose host it inspects, and the preset credentials with a host
+  that it inspects, and no other.
 - A proxy is the ruleset's single point of trust, and also holds the credentials sent through it.
   Compromising the proxy compromises both.
 
@@ -1394,7 +1406,11 @@ What brokering leaves open:
   nothing of its value (`doc/egress-proxy.md`, "Where the value goes").
 - A response that echoes the credential reaches the sandbox, because responses are not rewritten. A
   bound header that the service stores or sends back is such a route (`doc/egress-proxy.md`, "Where
-  the value goes").
+  the value goes"). So is a write that answers with a new credential.
+- A preset credential's placeholder lasts as long as the persistent volume, whose `store` holds it
+  out of the sandbox's view ("What the persistent volume holds", below). A placeholder that a
+  session wrote into the workspace is still substituted in later sessions on that volume. The
+  store holds no value.
 
 ### Why the rules are per workspace, in the workspace, and read-only
 
