@@ -430,9 +430,28 @@ policy classifies as writable.
   - A chain that leaves the workspace falls under the rule again if a link points back in.
 - `canonicalize` cannot express this: it returns the endpoint and erases the chain. So the walk is
   explicit, with a bound on symlink hops.
-- It classifies against the same submodule gitdir roots the runtime finds by their `HEAD`. So
-  `Protected` for the guard means `Protected` at runtime (`.git/modules/<sub>/objects` is writable
-  at runtime, and no exemption here).
+- It takes every directory in a submodule namespace for a possible gitdir root, at any depth, and
+  refuses a chain that some such reading makes writable (`guard.rs`, `possible_contexts`). So
+  `Protected` for the guard means `Protected` under either backend, whichever directories turn out
+  to be roots.
+  - The FUSE backend asks each directory for a `HEAD` at its lookup, wherever the namespace lies:
+    under the root repository's `.git/modules`, a linked worktree's gitdir or a nested
+    repository's `.git`. The sandbox may delete a gitdir's `HEAD`, and a later lookup then asks
+    the directories below it.
+  - The BPF backend re-roots at the gitdirs the guard recorded under the root's `.git/modules`,
+    and a concurrent BPF session may move one between the guard and the controller.
+  - No lookup the guard makes can settle either, so the names decide.
+- It judges a component in git state by the loosest spelling a backing might equate with the
+  chain's (`policy.rs`, `loosest_spelling`). On a case-insensitive backing, `.git/OBJECTS/pack` is
+  the file the sandbox writes as `.git/objects/pack`.
+  - Outside git state, a name that is ordinary data as spelled but reads as `.git` or
+    `.ko-agent-sandbox` in ASCII refuses (`policy.rs`, `ascii_reading`). A backing that ignores
+    U+FE0F resolves `.gi<U+FE0F>t` to `.git`.
+- A component spelled like an NTFS 8.3 short name refuses, as a symlink target spelled so does
+  (`fs.rs`, `allow_symlink_target`). The drive mount resolves the name to whichever entry holds it
+  when the host reads the path, so no entry the guard finds can vouch for it.
+- A component that may be git state more than 64 components deep refuses (`guard.rs`,
+  `MAX_GIT_STATE_DEPTH`). The BPF backend's walk denies a write there too.
 - Whether an entry exists cannot weaken the answer: a missing operational name is one the sandbox
   can create.
   - Only NotFound means absent. An unreadable step, or a config that is not UTF-8, refuses the

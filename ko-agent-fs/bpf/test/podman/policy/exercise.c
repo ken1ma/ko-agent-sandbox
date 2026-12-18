@@ -336,6 +336,7 @@ static int cmd_make_tree(void)
 	tree_dirs("apps/githooks");
 	tree_dirs("VSCODE~1");
 	tree_dirs("shortish/NODE_M~1.JSO");
+	tree_dirs("S\xc3\x89LECT~1");
 	tree_dirs("tilde/notes.md~");
 	tree_file("README.md", "readme\n");
 	tree_file("README2.md", "readme\n");
@@ -646,6 +647,7 @@ static const struct corpus_case corpus[] = {
 	{"symlink", "symlink-to-root", A_SYMLINK, "src/sub/top", "../..", E_ALLOW},
 	{"symlink", "symlink-dot-components", A_SYMLINK, "src/sub/dots", "./.././/main.rs", E_ALLOW},
 	{"symlink", "symlink-short-name-target", A_SYMLINK, "src/pivot", "../VSCODE~1", E_DENY},
+	{"symlink", "symlink-multibyte-short-name-target", A_SYMLINK, "src/pivot", "../S\xc3\x89LECT~1.LNK", E_DENY},
 	{"symlink", "symlink-tilde-target", A_SYMLINK, "src/backup", "../tilde/notes.md~", E_ALLOW},
 	{"symlink", "symlink-into-gitdir-then-out", A_SYMLINK, "src/weird", "../.git/../README.md", E_DENY},
 	{"symlink", "symlink-into-sandbox-dir", A_SYMLINK, "src/sb", "../.ko-agent-sandbox/file", E_ALLOW},
@@ -691,6 +693,7 @@ static const struct corpus_case corpus[] = {
 	// the NTFS short-name form, under the flag (the `short` group runs with it set)
 	{"short", "creat-under-short-name-dir", A_CREAT, "VSCODE~1/x", NULL, E_DENY},
 	{"short", "creat-under-short-name-with-ext", A_CREAT, "shortish/NODE_M~1.JSO/x", NULL, E_DENY},
+	{"short", "creat-under-multibyte-short-name-dir", A_CREAT, "S\xc3\x89LECT~1/x", NULL, E_DENY},
 	{"short", "creat-under-tilde-dir", A_CREAT, "tilde/notes.md~/x", NULL, E_ALLOW},
 	{"short", "creat-short-name", A_CREAT, "apps/AB12CD~1", NULL, E_DENY},
 	{"short", "rename-short-name-dir", A_RENAME, "VSCODE~1", "vscode-long", E_DENY},

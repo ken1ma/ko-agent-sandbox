@@ -42,7 +42,7 @@ use crate::inode::{InodeTable, ROOT_INO};
 use ko_agent_fs::policy::{
     Decision, FileRules, GUARDED_NAMES, GitContext, Mutation, authorize, authorize_create,
     authorize_region_move, authorize_rule, authorize_rule_create, authorize_symlink_target,
-    child_context, enters_gitdir, rule_context_of_path, symlink_target_paths,
+    child_context, enters_gitdir, has_short_name_shape, rule_context_of_path, symlink_target_paths,
 };
 
 /// Entry/attribute TTL. Zero, always: the host writes the backing tree concurrently, so the kernel
@@ -429,10 +429,13 @@ impl KoAgentFs {
     ///   directory holds a `HEAD`.
     /// - The tree can answer it safely. A namespace classifies as protected, so the sandbox cannot
     ///   write a `HEAD` into one to make a fake root.
-    /// - It is never asked again inside a gitdir, so a `HEAD` the sandbox *can* write (under
-    ///   `objects/`, say) is never a candidate.
-    /// - Any error answers `false`. The directory then stays a namespace, which is the stricter
-    ///   reading.
+    /// - It is not asked inside a gitdir, so a `HEAD` the sandbox *can* write (under `objects/`,
+    ///   say) makes no root while its gitdir is one. The sandbox may delete a gitdir's own `HEAD`,
+    ///   which is operational; a later lookup then reads the gitdir as a namespace and asks the
+    ///   directories below it.
+    /// - Any error answers `false`, and the directory reads as a namespace.
+    /// - The launch's guard relies on none of these answers: it judged every chain through a
+    ///   namespace under each of them (`policy/src/guard.rs`, `possible_contexts`).
     fn is_gitdir_root(&self, parent: u64, parentfd: &OwnedFd, name: &OsStr, st: &FileStat) -> bool {
         if st.st_mode & libc::S_IFMT != libc::S_IFDIR {
             return false;
@@ -835,39 +838,6 @@ impl KoAgentFs {
 /// Resolving it reaches the descriptor's object whatever its names lead to by now.
 fn proc_fd_path(fd: &OwnedFd) -> CString {
     CString::new(format!("/proc/self/fd/{}", fd.as_raw_fd())).expect("digits hold no NUL")
-}
-
-/// Whether `name` has the shape of an NTFS 8.3 short name, `VSCODE~1` or `NODE_M~1.JSO`: a base
-/// of at most eight characters ending in `~` and digits, and an extension of at most three, both
-/// of characters an 8.3 name allows. Only such a name stands for a long one, so an editor's backup
-/// `notes.md~` costs no directory scan, and a long name such as `a.b~1.txt` keeps its own spelling.
-/// - Letters of either case pass, since the drive mount resolves a short name without case.
-/// - A character above ASCII passes: NTFS keeps a character its OEM code page holds, as in
-///   `SÉLECT~1.LNK`. A name that is not UTF-8 counts its bytes instead.
-/// - A double-byte code page counts such a character twice, so the shape over-accepts there. A
-///   lookup then scans the directory for nothing, and a symlink target spelled that way is
-///   refused.
-fn has_short_name_shape(name: &[u8]) -> bool {
-    let (base, extension) = match name.iter().rposition(|&byte| byte == b'.') {
-        Some(dot) => (&name[..dot], &name[dot + 1..]),
-        None => (name, &name[..0]),
-    };
-    let digits = base
-        .iter()
-        .rev()
-        .take_while(|byte| byte.is_ascii_digit())
-        .count();
-    let allowed = |byte: &u8| {
-        byte.is_ascii_alphanumeric() || !byte.is_ascii() || b"!#$%&'()-@^_`{}~".contains(byte)
-    };
-    let characters =
-        |bytes: &[u8]| std::str::from_utf8(bytes).map_or(bytes.len(), |text| text.chars().count());
-    digits > 0
-        && base.len() > digits
-        && base[base.len() - digits - 1] == b'~'
-        && characters(base) <= 8
-        && characters(extension) <= 3
-        && base.iter().chain(extension).all(allowed)
 }
 
 /// The sibling of `name` in `parentfd` that is the backing object `st`, if any: the long name an
@@ -2462,38 +2432,6 @@ mod tests {
 
         drop((untraced, traced));
         std::fs::remove_dir_all(&base).unwrap();
-    }
-
-    #[test]
-    fn only_a_name_shaped_like_an_8_3_short_name_is_looked_up_by_its_siblings() {
-        for short in [
-            "VSCODE~1",
-            "NODE_M~1",
-            "CLAUDE~1.JSO",
-            "AB12CD~1",
-            "X~12",
-            "SÉLECT~1.LNK",
-            "ÉÉÉÉÉÉ~1.ÉÉÉ",
-        ] {
-            assert!(has_short_name_shape(short.as_bytes()), "{short}");
-        }
-        for other in [
-            "notes.md~",
-            "foo~",
-            "~",
-            "a~b",
-            "VSCODE~1.JSON",
-            "TOOLONGNM~1",
-            ".vscode",
-            "a.b~1.txt",
-            "a+b~1.txt",
-            "A B~1.TXT",
-        ] {
-            assert!(!has_short_name_shape(other.as_bytes()), "{other}");
-        }
-        // Not UTF-8, so each byte counts: a ten-byte base is too long.
-        assert!(!has_short_name_shape(b"\x80\x80\x80\x80\x80\x80\x80\x80~1"));
-        assert!(has_short_name_shape(b"\x80\x80\x80\x80\x80\x80~1"));
     }
 
     #[test]

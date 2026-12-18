@@ -16,12 +16,19 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
 use crate::policy::{
-    FileRules, GitContext, GitPathClass, RuleContext, RuleWord, child_context, child_rule_context,
-    classify, context_of_relative_path,
+    FileRules, GitContext, GitPathClass, RuleContext, RuleWord, ascii_reading, child_context,
+    child_rule_context, classify, fold, gitdir_root, has_short_name_shape, loosest_spelling,
 };
 
 /// Symlink hops before resolution refuses as a loop — the kernel's own SYMLOOP_MAX.
 const MAX_SYMLINK_HOPS: usize = 40;
+
+/// The depth in components below the workspace root past which a chain's component in git state
+/// refuses. The BPF backend's walk denies a write once it has read this many components
+/// (`bpf/policy.bpf.c`, `WALK_BOUND`). Each namespace directory on a path adds a context to
+/// [`possible_contexts`], so its cost grows steeply with depth: in a release build, a chain 64
+/// components deep into a namespace takes 34 ms, and one 256 deep 6 s.
+const MAX_GIT_STATE_DEPTH: usize = 64;
 
 /// Why the workspace policy refused to serve a backing tree. Rendered for the operator, who has to
 /// act on it.
@@ -151,13 +158,9 @@ struct Workspace {
     /// another case on a case-insensitive share, judges what lies below it as below `root`
     /// ([`Self::resolve_chain`]).
     root_identity: (u64, u64),
-    /// Submodule gitdir roots as workspace-relative byte paths, found by the `HEAD` each gitdir
-    /// holds. The FUSE layer asks the tree the same question (`fs.rs`, `is_gitdir_root`), so this
-    /// guard's `Protected` means the runtime's `Protected`.
-    ///
-    /// Without them, everything under `modules/` would read as a namespace: Protected, and so
-    /// *exempt* here. Meanwhile the runtime serves an identified gitdir's `objects/` writable. That
-    /// would fail open; asking the tree the same question, for the same answer, closes it.
+    /// The submodule gitdir roots under the root repository's `.git/modules`, as workspace-relative
+    /// byte paths, found by the regular `HEAD` each holds. They become guarded objects
+    /// ([`Self::collect_guarded`]), the only gitdir roots the BPF backend knows.
     gitdir_roots: Vec<Vec<u8>>,
     /// `resolve`'s `host_view`.
     host_view: Vec<PathBuf>,
@@ -394,6 +397,33 @@ impl Workspace {
         }
     }
 
+    /// A chain spelling a workspace component like an NTFS 8.3 short name ([`has_short_name_shape`]).
+    /// The drive mount resolves such a name to whichever entry holds it when the host reads the
+    /// path, so no entry the guard finds now can vouch for it; the FUSE backend refuses a symlink
+    /// target spelled so for the same reason (`fs.rs`, `allow_symlink_target`).
+    fn refuse_short_name(&self, subject: &str, component: &Path) -> Refusal {
+        Refusal {
+            reason: format!(
+                "{subject} resolves through {component:?}, which is spelled like an NTFS 8.3 short \
+                 name"
+            ),
+            remedy: "Spell the path with long names, renaming an entry whose own name has that \
+                     shape, then relaunch."
+                .to_string(),
+        }
+    }
+
+    /// A chain into git state deeper than [`MAX_GIT_STATE_DEPTH`].
+    fn refuse_deep_git_state(&self, subject: &str, component: &Path) -> Refusal {
+        Refusal {
+            reason: format!(
+                "{subject} resolves through {component:?}, which may be Git state more than \
+                 {MAX_GIT_STATE_DEPTH} components below the workspace root"
+            ),
+            remedy: "Point the link or setting at a shorter path, then relaunch.".to_string(),
+        }
+    }
+
     /// A chain leaving the directories the guard sees as the host does. Under
     /// [`OnOrdinary::Refuse`], a target moved into the workspace would refuse as operational, so
     /// the remedy names only the shared directories.
@@ -441,6 +471,38 @@ impl Workspace {
             .any(|view| path.starts_with(view) || (passing_through && view.starts_with(path)))
     }
 
+    /// Judges `path`, a component inside the workspace that a chain passes through: protected, or
+    /// under [`OnOrdinary::Record`] ordinary data, which it adds to `traversed`. It decides by
+    /// names alone, under every reading of which namespace directories are gitdir roots
+    /// ([`possible_contexts`]). Which ones are roots is a fact of the moment: the FUSE backend asks
+    /// each directory for a `HEAD` at its lookup, and a concurrent BPF session may move a recorded
+    /// gitdir between the guard and the controller, so no lookup the guard makes can settle it.
+    fn judge(
+        &self,
+        path: &Path,
+        ordinary: OnOrdinary,
+        subject: &str,
+        traversed: &mut Vec<PathBuf>,
+    ) -> Result<(), Refusal> {
+        let Some(rel) = self.relative_bytes(path) else {
+            return Ok(());
+        };
+        let Some(contexts) = possible_contexts(&rel) else {
+            return Err(self.refuse_deep_git_state(subject, path));
+        };
+        if contexts == [GitContext::NotGit] && ordinary == OnOrdinary::Record {
+            traversed.push(path.to_path_buf());
+            return Ok(());
+        }
+        if contexts
+            .iter()
+            .any(|context| classify(context) != GitPathClass::Protected)
+        {
+            return Err(self.refuse_operational(subject, path));
+        }
+        Ok(())
+    }
+
     /// [`Self::resolve_chain`] for a path whose chain must stay among protected components: Git
     /// configuration and redirection files. The answer is the walked end, for the lookups that
     /// start from it, or `None` when it does not exist.
@@ -486,7 +548,6 @@ impl Workspace {
         subject: &str,
         ordinary: OnOrdinary,
     ) -> Result<Chain, Refusal> {
-        let roots: Vec<&[u8]> = self.gitdir_roots.iter().map(Vec::as_slice).collect();
         let mut pending: VecDeque<OsString> = components_of(path).into();
         let mut current = PathBuf::from("/");
         // The spelling under which the walk last reached the root, and `path` in the root's.
@@ -514,15 +575,12 @@ impl Workspace {
                 let walked = current.join(&part);
                 let next = as_root(&walked, &root_spelled_as);
                 match self.relative_bytes(&next) {
-                    Some(rel) => {
-                        let context = context_of_relative_path(&rel, &roots);
-                        if classify(&context) != GitPathClass::Protected {
-                            if ordinary == OnOrdinary::Record && context == GitContext::NotGit {
-                                traversed.push(next.clone());
-                            } else {
-                                return Err(self.refuse_operational(subject, &next));
-                            }
+                    Some(_) => {
+                        // `fold` strips the trailing `.` and spaces that Win32 drops.
+                        if has_short_name_shape(&fold(part.as_bytes())) {
+                            return Err(self.refuse_short_name(subject, &next));
                         }
+                        self.judge(&next, ordinary, subject, &mut traversed)?;
                     }
                     None => {
                         if !next.starts_with(&self.root)
@@ -1297,6 +1355,47 @@ impl Workspace {
                 .to_string(),
         })
     }
+}
+
+/// The contexts `rel` may have, one per reading of its names. A step keeps the set of contexts its
+/// prefix may have, so the readings cost one context per reading of a component, not one per
+/// combination.
+/// - Each directory in a submodule namespace, at any depth, may be a gitdir root.
+/// - Each name is read by its loosest spelling ([`loosest_spelling`]). Outside git state it is
+///   also read by its [`ascii_reading`], under which a backing that ignores a code point resolves
+///   `.gi<U+FE0F>t` to `.git`; such a name has both contexts, and refuses.
+/// - Ordinary workspace data has the one context [`GitContext::NotGit`].
+///
+/// `None` when `rel` may be git state deeper than [`MAX_GIT_STATE_DEPTH`] components.
+fn possible_contexts(rel: &[u8]) -> Option<Vec<GitContext>> {
+    let mut contexts = vec![GitContext::root()];
+    for (depth, component) in rel
+        .split(|&byte| byte == b'/')
+        .filter(|component| !component.is_empty() && *component != b".")
+        .enumerate()
+    {
+        let mut next: Vec<GitContext> = Vec::new();
+        for context in &contexts {
+            let mut spellings = vec![loosest_spelling(context, component)];
+            if *context == GitContext::NotGit {
+                spellings.push(ascii_reading(component));
+            }
+            for spelling in spellings {
+                let child = child_context(context, &spelling);
+                if child == GitContext::ModuleNamespace && !next.contains(&gitdir_root()) {
+                    next.push(gitdir_root());
+                }
+                if !next.contains(&child) {
+                    next.push(child);
+                }
+            }
+        }
+        if depth >= MAX_GIT_STATE_DEPTH && next != [GitContext::NotGit] {
+            return None;
+        }
+        contexts = next;
+    }
+    Some(contexts)
 }
 
 fn components_of(path: &Path) -> Vec<OsString> {
@@ -2633,26 +2732,188 @@ mod tests {
     }
 
     #[test]
-    fn module_gitdirs_are_classified_with_the_roots_the_runtime_would_discover() {
-        // With the submodule's HEAD present, `modules/sub` is a gitdir root and its `objects` is
-        // operational — writable at runtime, so a config aliased there is refused. Without the
-        // HEAD nothing under `modules/` ever becomes writable, and the same link resolves through
-        // protected paths alone to a file that does not exist: an absent config, served.
-        let root = scratch("modules-roots");
-        fs::create_dir_all(root.join(".git/modules/sub")).unwrap();
+    fn a_chain_into_a_namespace_directory_s_objects_refuses_whether_or_not_it_holds_a_head() {
+        // With its HEAD, `modules/sub` is a gitdir root whose `objects` the runtime serves writable.
+        // Without it, a later lookup may still find one, or a concurrent BPF session may move a
+        // recorded gitdir there, so the names decide either way.
+        for (name, head) in [("modules-root", true), ("modules-no-root", false)] {
+            let root = scratch(name);
+            fs::create_dir_all(root.join(".git/modules/sub")).unwrap();
+            if head {
+                fs::write(
+                    root.join(".git/modules/sub/HEAD"),
+                    b"ref: refs/heads/main\n",
+                )
+                .unwrap();
+            }
+            std::os::unix::fs::symlink("modules/sub/objects/pack", root.join(".git/config"))
+                .unwrap();
+            refused_with(&root, "objects");
+            let _ = fs::remove_dir_all(&root);
+        }
+        // A chain into a gitdir's protected state is served.
+        let root = scratch("modules-hooks");
+        fs::create_dir_all(root.join(".git/modules/sub/hooks")).unwrap();
         fs::write(
             root.join(".git/modules/sub/HEAD"),
             b"ref: refs/heads/main\n",
         )
         .unwrap();
-        std::os::unix::fs::symlink("modules/sub/objects/pack", root.join(".git/config")).unwrap();
+        std::os::unix::fs::symlink("modules/sub/hooks/config", root.join(".git/config")).unwrap();
+        assert!(check_hook_location(&root).is_ok());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn module_gitdirs_of_a_linked_worktree_or_a_nested_repository_are_gitdir_roots_too() {
+        // The FUSE runtime asks every module namespace the HEAD question, not only the root
+        // repository's `.git/modules`, and serves the `objects` of each root it finds writable.
+        let root = scratch("worktree-modules-roots");
+        fs::create_dir_all(root.join(".git/worktrees/w/modules/sub")).unwrap();
+        fs::write(
+            root.join(".git/worktrees/w/modules/sub/HEAD"),
+            b"ref: refs/heads/main\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(
+            "worktrees/w/modules/sub/objects/pack",
+            root.join(".git/config"),
+        )
+        .unwrap();
         refused_with(&root, "objects");
         let _ = fs::remove_dir_all(&root);
 
-        let root = scratch("modules-no-roots");
-        fs::create_dir_all(root.join(".git/modules/sub")).unwrap();
-        std::os::unix::fs::symlink("modules/sub/objects/pack", root.join(".git/config")).unwrap();
-        assert!(check_hook_location(&root).is_ok());
+        // A hook chain makes the ordinary components it passes through immovable, `vendor/lib`
+        // here, and still refuses to end in a gitdir's writable state.
+        let root = scratch("nested-modules-roots");
+        fs::create_dir_all(root.join(".git/hooks")).unwrap();
+        fs::create_dir_all(root.join("vendor/lib/.git/modules/sub")).unwrap();
+        fs::write(
+            root.join("vendor/lib/.git/modules/sub/HEAD"),
+            b"ref: refs/heads/main\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(
+            "../../vendor/lib/.git/modules/sub/objects/hook",
+            root.join(".git/hooks/pre-commit"),
+        )
+        .unwrap();
+        refused_with(&root, "objects");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_chain_spelling_git_state_in_another_case_is_judged_as_the_sandbox_spells_it() {
+        // On a case-insensitive backing, `.git/OBJECTS/pack` is the file the sandbox writes as
+        // `.git/objects/pack`, and `.git/MODULES/sub` is the gitdir it finds under `modules`.
+        let root = scratch("case-objects");
+        fs::create_dir_all(root.join(".git")).unwrap();
+        std::os::unix::fs::symlink("OBJECTS/pack", root.join(".git/config")).unwrap();
+        refused_with(&root, "OBJECTS");
+        let _ = fs::remove_dir_all(&root);
+
+        let root = scratch("case-modules");
+        fs::create_dir_all(root.join(".git/MODULES/sub")).unwrap();
+        fs::write(
+            root.join(".git/MODULES/sub/HEAD"),
+            b"ref: refs/heads/main\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink("MODULES/sub/objects/pack", root.join(".git/config")).unwrap();
+        refused_with(&root, "objects");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_chain_through_a_name_spelled_like_an_8_3_short_name_refuses() {
+        // An existing entry of that shape refuses too: a hard link stands in for the drive mount's
+        // short name, and a long name may have the shape itself.
+        for (setup, target) in [
+            (&[".git/COMMIT_EDITMSG", ".git/COMMIT~1"][..], "COMMIT~1"),
+            (&["pre-commit-hook", "PRE-CO~1"], "../PRE-CO~1"),
+            (&["HOOK~12", "HOOK~12"], "../HOOK~12"),
+            (&[], "PACKED~1"),
+            (&[], "s\u{e9}lect~1.lnk"),
+            // Win32 drops the trailing period, which leaves the shape.
+            (&[], "PACKED~1.LNK."),
+        ] {
+            let root = scratch("short-name");
+            fs::create_dir_all(root.join(".git")).unwrap();
+            if let [long, short] = setup {
+                fs::write(root.join(long), b"").unwrap();
+                if long != short {
+                    fs::hard_link(root.join(long), root.join(short)).unwrap();
+                }
+            }
+            std::os::unix::fs::symlink(target, root.join(".git/config")).unwrap();
+            refused_with(&root, "8.3 short name");
+            let _ = fs::remove_dir_all(&root);
+        }
+    }
+
+    #[test]
+    fn any_namespace_directory_may_be_a_root() {
+        for (rel, writable) in [
+            (".git/modules/a/b/objects/pack", true),
+            (".git/modules/a/objects/pack", true),
+            (".git/MODULES/a/Logs/HEAD", true),
+            (".git/modules/a/modules/b/refs/heads/main", true),
+            (".git/modules/a/hooks/pre-commit", false),
+            (".git/modules/a/b/c/config", false),
+            (".git/modules/a", false),
+            (".git/hooks/pre-commit", false),
+            (".git/config", false),
+        ] {
+            let writable_under_some = possible_contexts(rel.as_bytes())
+                .unwrap()
+                .iter()
+                .any(|context| classify(context) != GitPathClass::Protected);
+            assert_eq!(writable_under_some, writable, "{rel}");
+        }
+    }
+
+    #[test]
+    fn a_name_read_as_ascii_as_a_guarded_name_refuses() {
+        // A hook chain records ordinary data; this name may be the gitdir on a backing that
+        // ignores U+FE0F.
+        for name in [".gi\u{fe0f}t", ".ko-agent-sand\u{fe0f}box"] {
+            let root = scratch("ascii-reading");
+            fs::create_dir_all(root.join(".git/hooks")).unwrap();
+            fs::create_dir_all(root.join(name)).unwrap();
+            fs::write(root.join(name).join("hook"), b"").unwrap();
+            std::os::unix::fs::symlink(
+                format!("../../{name}/hook"),
+                root.join(".git/hooks/pre-commit"),
+            )
+            .unwrap();
+            refused_with(&root, "writable by the sandbox");
+            let _ = fs::remove_dir_all(&root);
+        }
+        assert_eq!(
+            possible_contexts("caf\u{e9}/notes".as_bytes()),
+            Some(vec![GitContext::NotGit]),
+        );
+    }
+
+    #[test]
+    fn git_state_deeper_than_the_bpf_walk_refuses_and_ordinary_data_does_not() {
+        let deep = |prefix: &str| {
+            let mut rel = prefix.to_string();
+            while rel.split('/').count() <= MAX_GIT_STATE_DEPTH {
+                rel.push_str("/a");
+            }
+            rel
+        };
+        assert!(possible_contexts(deep(".git/modules").as_bytes()).is_none());
+        assert!(possible_contexts(format!("{}/.git/x", deep("src")).as_bytes()).is_none());
+        assert_eq!(
+            possible_contexts(deep("src").as_bytes()),
+            Some(vec![GitContext::NotGit]),
+        );
+        let root = scratch("deep-git-state");
+        fs::create_dir_all(root.join(".git")).unwrap();
+        std::os::unix::fs::symlink(deep("modules").as_str(), root.join(".git/config")).unwrap();
+        refused_with(&root, "components below the workspace root");
         let _ = fs::remove_dir_all(&root);
     }
 

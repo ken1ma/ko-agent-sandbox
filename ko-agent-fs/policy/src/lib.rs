@@ -3,9 +3,10 @@
 //! (`ko-agent-fs/bpf/`) enforces the records `bpf_records` compiles from it, and the FUSE backend
 //! (`ko-agent-fs/fuse/`) serves it.
 //!
-//! `doc/git-metadata.md` is the security analysis this code transcribes. `policy` alone decides
-//! *whether* an operation is allowed, and imports nothing; `guard` here and the FUSE backend's `fs`
-//! and `inode` are the code that decides *where* it is (`ko-agent-fs/fuse/doc/architecture.md`,
+//! `doc/git-metadata.md` is the security analysis this code transcribes. `policy` decides
+//! *whether* an operation is allowed, apart from the refusals its header names as `fs.rs`'s, and
+//! imports nothing; `guard` here and the FUSE backend's `fs` and `inode` are the code that decides
+//! *where* it is (`ko-agent-fs/fuse/doc/architecture.md`,
 //! "What stays out of the audited core").
 
 pub mod bpf_records;

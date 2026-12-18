@@ -385,8 +385,8 @@ positions only.
 - Everything else here is the untrusted FUSE layer around it: the inode table, the resolver, the
   fuser bindings, passthrough, cache tuning.
 - The FUSE layer decides *where* an operation is. `policy.rs` decides *whether* it is allowed,
-  except for the symlink-target refusals that `fs.rs` makes itself (`allow_symlink_target`,
-  `symlink`).
+  except for the refusals that `fs.rs` makes from what it reads of the backing tree, which the
+  header of `policy.rs` lists.
 - Keeping that split strict keeps the authorization rules auditable at 100k-file scale, where the
   FUSE layer is necessarily busy.
 - `../../policy/src/bpf_records.rs` decides nothing either. It renders the resolved rules and the
@@ -401,5 +401,5 @@ The line is worth reading precisely, because *where* is not always a function of
 - The FUSE layer answers that one question, with `fs.rs`, `is_gitdir_root`: a single `fstatat` for
   a `HEAD`. It hands the answer over.
 - Every rule that uses the answer stays in `policy.rs`, where it can be unit-tested exhaustively.
-- An error, or no answer, leaves the strict reading. So the FUSE layer can only ever narrow what
-  the core would otherwise allow.
+- An error, or no answer, reads the directory as a namespace. The launch's guard judged every
+  chain through it under either answer (`../../policy/src/guard.rs`, `possible_contexts`).

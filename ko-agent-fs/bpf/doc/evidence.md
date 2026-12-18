@@ -256,7 +256,7 @@ for that reason ("One hook on WSL podman").
       rule match, the alias activation and the symlink judgment are each a global function,
       verified once per program. The reason: the verifier checks a loop's inlined body at every
       iteration until its states converge, and 6.18 converges slowly ("Policy on WSL podman").
-    - `exercise.c` lays out the fixtures, runs the corpus of 259 cases in eighteen groups and
+    - `exercise.c` lays out the fixtures, runs the corpus of 261 cases in eighteen groups and
       compares each answer with the expected one, runs the race and the storm, and binds, serves
       and receives sockets and descriptors. `--self-test` runs the same corpus under the installed
       backend, from the rule file and roots that `../../../src/main/scala/BpfCorpus.scala` gives

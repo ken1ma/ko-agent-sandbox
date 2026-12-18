@@ -137,8 +137,9 @@ impl InodeTable {
     /// - It is read only when a new entry is allocated. A reused entry keeps the context it was
     ///   created with.
     /// - So a directory that *becomes* a gitdir root after its first lookup stays a namespace, and
-    ///   protected, until the kernel forgets it. A change in either direction gives the stricter
-    ///   answer.
+    ///   protected, until the kernel forgets it. A root whose `HEAD` is gone becomes a namespace the
+    ///   same way, at its next allocation. The launch's guard judged the chains through either under
+    ///   both answers (`policy/src/guard.rs`, `possible_contexts`).
     ///
     /// `policy_name` is the name the contexts are computed from: `name`, or the guarded or listed
     /// name that `name` is an alias of (`fs.rs`, `policy_name`). An entry is not reused when its

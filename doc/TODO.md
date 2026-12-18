@@ -402,11 +402,14 @@ shell: `ko-sandbox-run-on-host` traps four signals and runs a startup watchdog, 
 The suites whose sources changed since their evidence was measured. One rerun of a suite clears
 its item (`../ko-agent-fs/bpf/doc/evidence.md` has the procedure).
 
-- [ ] Rerun the policy suite on macOS, and rewrite "Policy on macOS" from the rerun.
-- [ ] Rerun the lifecycle suite on macOS, and rewrite "Lifecycle on macOS" from the rerun.
-- [ ] Rerun the benchmark suite on macOS, and rewrite "Benchmark on macOS" from the rerun.
-- [ ] Rerun the launcher suite on macOS, and rewrite "Launcher on macOS" from the rerun.
-- [ ] Rerun the launcher suite on Windows, and rewrite "Launcher on WSL podman" from the rerun.
+- [ ] Rerun the policy suite on macOS and on Windows, and rewrite "Policy on macOS" and
+  "Policy on WSL podman" from the reruns.
+- [ ] Rerun the lifecycle suite on macOS and on Windows, and rewrite "Lifecycle on macOS" and
+  "Lifecycle on WSL podman" from the reruns.
+- [ ] Rerun the benchmark suite on macOS and on Windows, and rewrite "Benchmark on macOS" and
+  "Benchmark on WSL podman" from the reruns.
+- [ ] Rerun the launcher suite on macOS and on Windows, and rewrite "Launcher on macOS" and
+  "Launcher on WSL podman" from the reruns.
 
 ## The BPF backend's later versions
 

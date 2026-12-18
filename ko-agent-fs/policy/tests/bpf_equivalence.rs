@@ -25,7 +25,8 @@ use ko_agent_fs::guard::{GuardedKind, GuardedPath};
 use ko_agent_fs::policy::{
     Decision, FileRules, GitContext, Mutation, RuleContext, authorize, authorize_create,
     authorize_region_move, authorize_rule, authorize_rule_create, child_rule_context,
-    context_of_relative_path, fold, is_dotgit_name, is_sandbox_config_name, rule_context_of_path,
+    context_of_relative_path, fold, has_short_name_shape, is_dotgit_name, is_sandbox_config_name,
+    rule_context_of_path,
 };
 
 const FS_TYPE: &str = "virtiofs";
@@ -219,8 +220,9 @@ impl Case {
         guarded
     }
 
-    /// The program's answers, one `allow` or `deny` with its reason per query.
-    fn run_program(&self, index: usize) -> Vec<(bool, String)> {
+    /// The program's answers under the policy_config `flags` word, one `allow` or `deny` with its
+    /// reason per query.
+    fn run_program(&self, index: usize, flags: u32) -> Vec<(bool, String)> {
         let records = compile(&self.rules, &self.guarded())
             .unwrap_or_else(|err| panic!("{}: the records: {err}", self.name));
         let records_path = scratch_dir().join(format!("case-{index}.records"));
@@ -228,6 +230,7 @@ impl Case {
         let mut child = Command::new(classifier())
             .arg(&records_path)
             .arg(FS_TYPE)
+            .arg(flags.to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -444,7 +447,7 @@ fn the_program_and_the_policy_decide_the_corpus_alike() {
     let mut mismatches = Vec::new();
     let (mut allowed, mut denied) = (0, 0);
     for (index, case) in cases.iter().enumerate() {
-        let answers = case.run_program(index);
+        let answers = case.run_program(index, 0);
         for (query, (program_allows, reason)) in case.queries.iter().zip(answers) {
             let policy = case.decide(query);
             if program_allows {
@@ -462,6 +465,7 @@ fn the_program_and_the_policy_decide_the_corpus_alike() {
             }
         }
     }
+    mismatches.extend(short_name_mismatches(cases.len()));
     let _ = std::fs::remove_dir_all(scratch_dir());
     assert!(
         mismatches.is_empty(),
@@ -473,4 +477,54 @@ fn the_program_and_the_policy_decide_the_corpus_alike() {
         allowed > 0 && denied > 0,
         "the corpus exercised both answers"
     );
+}
+
+/// `FLAG_SHORT_NAMES` in `bpf/policy.bpf.c`, which the controller sets on WSL.
+const FLAG_SHORT_NAMES: u32 = 1;
+
+/// Where the program and `policy.rs` disagree on the 8.3 short-name shape: the program must deny a
+/// write through a component exactly where `policy.rs` sees that shape, counting characters rather
+/// than bytes, since NTFS keeps a character its OEM code page holds (`policy.rs`,
+/// `has_short_name_shape`). The case runs inside the corpus test, which removes the classifier
+/// that both use.
+fn short_name_mismatches(index: usize) -> Vec<String> {
+    let names = [
+        "VSCODE~1",
+        "S\u{c9}LECT~1.LNK",
+        "\u{c9}\u{c9}\u{c9}\u{c9}\u{c9}\u{c9}~1.\u{c9}\u{c9}\u{c9}",
+        "\u{65e5}\u{672c}\u{8a9e}~1.TXT",
+        "S\u{c9}LECTED~1",
+        "AB~1.\u{c9}\u{c9}\u{c9}\u{c9}",
+        "notes.md~",
+        "S\u{c9}LE+T~1.LNK",
+        "A.B~1.TXT",
+        "AB C~1",
+    ];
+    let case = Case {
+        name: "short names".to_string(),
+        rules: file_rules(&[]),
+        gitdir_roots: Vec::new(),
+        queries: names
+            .iter()
+            .map(|name| Query::Write(format!("{name}/f")))
+            .collect(),
+    };
+    let mut shaped = 0;
+    let mut mismatches = Vec::new();
+    for (name, (program_allows, reason)) in
+        names.iter().zip(case.run_program(index, FLAG_SHORT_NAMES))
+    {
+        let policy_shaped = has_short_name_shape(name.as_bytes());
+        shaped += usize::from(policy_shaped);
+        if (!program_allows && reason.ends_with("short-name")) != policy_shaped {
+            mismatches.push(format!(
+                "short names: {name}: policy.rs shaped {policy_shaped}, the program {reason}"
+            ));
+        }
+    }
+    assert!(
+        shaped > 0 && shaped < names.len(),
+        "the short names exercise both answers"
+    );
+    mismatches
 }

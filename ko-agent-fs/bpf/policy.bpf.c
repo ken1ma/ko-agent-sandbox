@@ -227,6 +227,9 @@ struct loop_state {
 	__s32 rel_start;
 	__u32 rel_len;
 	__u32 dot;            // has_short_name_shape: the last `.` seen, plus one
+	__u32 dot_chars;      // has_short_name_shape: the characters before that `.`
+	__u32 chars;          // has_short_name_shape: the characters seen
+	__u32 refused;        // has_short_name_shape: a byte no 8.3 name holds, or a second `.`, was seen
 	__u32 tgt_pos;        // judge_symlink: the target's read position, the resolved level, the component's length
 	__u32 tgt_level;
 	__u32 tgt_clen;
@@ -730,28 +733,56 @@ static __always_inline int fold_component(struct scratch *sc, __u32 index)
 	((sc)->raw_len[BOUNDED(index, WALK_BOUND)] == sizeof(lit) - 1 && \
 	 bpf_strncmp((sc)->raw[BOUNDED(index, WALK_BOUND)], sizeof(lit), lit) == 0)
 
+// Whether `byte` may stand in an 8.3 name's base or extension (policy.rs, `has_short_name_shape`).
+static __always_inline int short_name_byte(__u8 byte)
+{
+	return (byte >= '0' && byte <= '9') || (byte >= 'A' && byte <= 'Z') || (byte >= 'a' && byte <= 'z') ||
+	       byte >= 0x80 || byte == '!' || byte == '#' || byte == '$' || byte == '%' || byte == '&' ||
+	       byte == '\'' || byte == '(' || byte == ')' || byte == '-' || byte == '@' || byte == '^' ||
+	       byte == '_' || byte == '`' || byte == '{' || byte == '}' || byte == '~';
+}
+
 // Whether `src`, a NAME_BYTES buffer holding `len` bytes, has the shape of an NTFS 8.3 short name
-// (fs.rs, `has_short_name_shape`): a base of at most eight bytes ending in `~` and digits, and an
-// extension of at most three.
+// (policy.rs, `has_short_name_shape`): a base of at most eight characters ending in `~` and digits, and
+// an extension of at most three, both of bytes `short_name_byte` allows. A character is a byte that is
+// no UTF-8 continuation byte, so a name that is not UTF-8 may count fewer characters here than
+// policy.rs counts, and be denied where the FUSE backend allows it.
 static __always_inline int has_short_name_shape(struct scratch *sc, const char *src, __u32 len)
 {
 	volatile struct loop_state *ls = &sc->loop;
-	__u32 dot, base_len, ext_len, digits = 0;
+	__u32 dot, base_len, base_chars, ext_chars, digits = 0;
 	int k;
 
 	if (len == 0 || len >= NAME_BYTES)
 		return 0;
 	ls->dot = 0;
+	ls->dot_chars = 0;
+	ls->chars = 0;
+	ls->refused = 0;
 	bpf_for(k, 0, NAME_BYTES) {
+		__u8 byte;
+
 		if (k >= len)
 			break;
-		if (src[BOUNDED(k, NAME_BYTES)] == '.')
+		byte = src[BOUNDED(k, NAME_BYTES)];
+		if (byte == '.') {
+			if (ls->dot)
+				ls->refused = 1;
 			ls->dot = k + 1;
+			ls->dot_chars = ls->chars;
+		} else if (!short_name_byte(byte)) {
+			ls->refused = 1;
+		}
+		if ((byte & 0xc0) != 0x80)
+			ls->chars++;
 	}
+	if (ls->refused)
+		return 0;
 	dot = ls->dot;
 	base_len = dot ? dot - 1 : len;
-	ext_len = dot ? len - dot : 0;
-	if (base_len > 8 || ext_len > 3 || base_len < 2)
+	base_chars = dot ? ls->dot_chars : ls->chars;
+	ext_chars = dot ? ls->chars - ls->dot_chars - 1 : 0;
+	if (base_chars > 8 || ext_chars > 3 || base_len < 2)
 		return 0;
 	bpf_for(k, 0, 8) {
 		__u8 byte;

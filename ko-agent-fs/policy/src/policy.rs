@@ -1,8 +1,9 @@
 //! The policy core: a position and raw bytes go in, a decision comes out. It makes no syscalls,
 //! uses no FUSE, and holds an entry's name in no `String` (Linux names are byte sequences).
 //!
-//! - Every per-operation FUSE authorization rule is here, except the symlink-target refusals that
-//!   `fs.rs` decides (`allow_symlink_target`, `symlink`). This is the part to audit closely.
+//! - Every per-operation FUSE authorization rule is here, except two that `fs.rs` decides from
+//!   what it reads of the backing tree: the symlink-target refusals (`allow_symlink_target`,
+//!   `symlink`) and the FIFO refusals (`mknod`, `setattr`). This is the part to audit closely.
 //! - `doc/git-metadata.md` is the reasoning it transcribes. Two parts have their reasoning
 //!   elsewhere: the rule that protects the launcher's own `.ko-agent-sandbox`
 //!   ([`is_sandbox_config_name`]), and the file rules ([`FileRules`]), whose reasoning is
@@ -123,6 +124,24 @@ const FOLDS_TO_ASCII: &[(&[u8], u8)] = &[
     (b"\xc5\xbf", b's'),     // U+017F latin small letter long s
 ];
 
+/// UTF-8 encodings of the letters that full case folding turns into two or three ASCII letters,
+/// with those letters. [`fold`] leaves them out, since neither guarded name holds the sequences
+/// (`doc/security-research.md`, "Real-filesystem case-folding"); git's own names do, as
+/// `filter-repo` and `lost-found` show, so [`loosest_spelling`] folds them. With U+212A and U+017F
+/// above, they are every code point outside ASCII that NFD followed by full case folding turns into
+/// ASCII letters, by Python's `unicodedata` for Unicode 17.0.
+const FOLDS_TO_ASCII_LETTERS: &[(&[u8], &[u8])] = &[
+    (b"\xc3\x9f", b"ss"),      // U+00DF latin small letter sharp s
+    (b"\xe1\xba\x9e", b"ss"),  // U+1E9E latin capital letter sharp s
+    (b"\xef\xac\x80", b"ff"),  // U+FB00 latin small ligature ff
+    (b"\xef\xac\x81", b"fi"),  // U+FB01 latin small ligature fi
+    (b"\xef\xac\x82", b"fl"),  // U+FB02 latin small ligature fl
+    (b"\xef\xac\x83", b"ffi"), // U+FB03 latin small ligature ffi
+    (b"\xef\xac\x84", b"ffl"), // U+FB04 latin small ligature ffl
+    (b"\xef\xac\x85", b"st"),  // U+FB05 latin small ligature long s t
+    (b"\xef\xac\x86", b"st"),  // U+FB06 latin small ligature st
+];
+
 /// Whether `name` (a raw basename, no slashes) must be refused as a new `.git` entry.
 ///
 /// The rule as executed: drop [`IGNORABLE`], fold [`FOLDS_TO_ASCII`], strip trailing `.` and
@@ -198,6 +217,39 @@ pub fn gitdir_root() -> GitContext {
     GitContext::InGit(Vec::new())
 }
 
+/// Whether `name` has the shape of an NTFS 8.3 short name, `VSCODE~1` or `NODE_M~1.JSO`: a base
+/// of at most eight characters ending in `~` and digits, and an extension of at most three, both
+/// of characters an 8.3 name allows. Only such a name stands for a long one, so an editor's backup
+/// `notes.md~` costs no directory scan, and a long name such as `a.b~1.txt` keeps its own spelling.
+/// - Letters of either case pass, since the drive mount resolves a short name without case.
+/// - A character above ASCII passes: NTFS keeps a character its OEM code page holds, as in
+///   `SÉLECT~1.LNK`. A name that is not UTF-8 counts its bytes instead.
+/// - A double-byte code page counts such a character twice, so the shape over-accepts there. A
+///   lookup then scans the directory for nothing, and a symlink target spelled that way is
+///   refused.
+pub fn has_short_name_shape(name: &[u8]) -> bool {
+    let (base, extension) = match name.iter().rposition(|&byte| byte == b'.') {
+        Some(dot) => (&name[..dot], &name[dot + 1..]),
+        None => (name, &name[..0]),
+    };
+    let digits = base
+        .iter()
+        .rev()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    let allowed = |byte: &u8| {
+        byte.is_ascii_alphanumeric() || !byte.is_ascii() || b"!#$%&'()-@^_`{}~".contains(byte)
+    };
+    let characters =
+        |bytes: &[u8]| std::str::from_utf8(bytes).map_or(bytes.len(), |text| text.chars().count());
+    digits > 0
+        && base.len() > digits
+        && base[base.len() - digits - 1] == b'~'
+        && characters(base) <= 8
+        && characters(extension) <= 3
+        && base.iter().chain(extension).all(allowed)
+}
+
 /// Compute a child's context from its parent's context and the child's raw name. It is O(1), called
 /// once per lookup, and cached on the inode.
 ///
@@ -265,8 +317,7 @@ pub fn classify_relative_path(rel: &[u8], gitdir_roots: &[&[u8]]) -> GitPathClas
     classify(&context_of_relative_path(rel, gitdir_roots))
 }
 
-/// [`classify_relative_path`]'s walk, returning the context itself: the guard tells ordinary
-/// workspace data ([`GitContext::NotGit`]) from a gitdir's writable state by it.
+/// [`classify_relative_path`]'s walk, returning the context itself.
 pub fn context_of_relative_path(rel: &[u8], gitdir_roots: &[&[u8]]) -> GitContext {
     let mut context = GitContext::root();
     let mut walked: Vec<u8> = Vec::new();
@@ -284,6 +335,135 @@ pub fn context_of_relative_path(rel: &[u8], gitdir_roots: &[&[u8]]) -> GitContex
         }
     }
     context
+}
+
+/// The directories at a gitdir's top whose whole tree is operational ([`classify_within_gitdir`]).
+const OPERATIONAL_TREES: &[&[u8]] = &[
+    b"objects", // except below `objects/info`: [`classify_within_object_info`]
+    b"refs",
+    b"logs",
+    b"info",     // exclude/sparse-checkout/attributes patterns — data, never executed
+    b"reftable", // the refs of a `--ref-format=reftable` repository
+    b"NOTES_MERGE_WORKTREE",
+    b"lost-found", // `git fsck --lost-found`
+    // `git filter-repo`'s commit and ref maps, marks and reports: data it reads on a later
+    // run, which no git command reads.
+    b"filter-repo",
+    // git-lfs's object store, temporaries, lock cache and logs: content named by the
+    // pointer's hash (SECURITY.md, "The workspace"); the commands it runs come from config,
+    // hooks and `.lfsconfig`'s safe keys, none of them here.
+    b"lfs",
+];
+
+/// The files at a gitdir's top that are operational ([`classify_within_gitdir`]).
+const OPERATIONAL_FILES: &[&[u8]] = &[
+    b"HEAD",
+    b"ORIG_HEAD",
+    b"FETCH_HEAD",
+    b"MERGE_HEAD",
+    b"CHERRY_PICK_HEAD",
+    b"REVERT_HEAD",
+    b"REBASE_HEAD",
+    b"AUTO_MERGE",
+    b"MERGE_AUTOSTASH",
+    b"NOTES_MERGE_PARTIAL",
+    b"NOTES_MERGE_REF",
+    b"index",
+    b"packed-refs",
+    b"packed-refs.new", // renamed onto `packed-refs`, which every packed ref deletion rewrites
+    b"COMMIT_EDITMSG",
+    b"MERGE_MSG",
+    b"MERGE_MODE",
+    b"SQUASH_MSG",
+    b"TAG_EDITMSG",
+    b"NOTES_EDITMSG",
+    b"EDIT_DESCRIPTION",
+    b"ADD_EDIT.patch",
+    b"REPLACE_EDITOBJ",
+    b"shallow",
+    b"BISECT_HEAD",
+    // The bisect state is data to git 2.34 and later: BISECT_NAMES goes to `git log`
+    // after `--`, as pathspecs; BISECT_START is one argument of `git checkout` before
+    // `--`; `git bisect run` takes its command from the command line alone
+    // (builtin/bisect.c, v2.51). Through 2.33 `git bisect` is a shell script that runs
+    // `eval` over BISECT_NAMES, so the launcher warns on a host git that old
+    // (`AgentSandboxLauncher`, `oldGitBisectWarning`).
+    b"BISECT_START",
+    b"BISECT_LOG",
+    b"BISECT_NAMES",
+    b"BISECT_TERMS",
+    b"BISECT_EXPECTED_REV",
+    b"BISECT_ANCESTORS_OK",
+    b"BISECT_FIRST_PARENT",
+    b"BISECT_RUN",
+    b"gc.pid",
+    // Host `git gc --auto` prints this through `warning()`, which replaces control
+    // characters with `?` (git 2.20 and later).
+    b"gc.log",
+];
+
+/// The name that a component under `parent` gives the most access to, among the names a backing
+/// filesystem might treat as `name`. A chain the guard resolves can spell a name differently from
+/// the sandbox: on a case-insensitive backing, `.git/OBJECTS/pack` is the file the sandbox writes
+/// as `.git/objects/pack`.
+/// - In a gitdir or a submodule namespace, it starts from the [`ascii_reading`]. The cost: a name
+///   whose ASCII remainder spells an operational name, such as `obéjects`, is judged as that name.
+/// - The reading, [`fold`]ed, is git's own spelling when it is one of [`OPERATIONAL_TREES`] or
+///   [`OPERATIONAL_FILES`], and the folded name otherwise. Every other name the classification
+///   compares is lowercase ASCII.
+/// - A lock keeps its target's spelling, however many `.lock` suffixes it has, as
+///   [`classify_within_gitdir`] strips each: `head.LOCK` is `HEAD.lock`.
+/// - Elsewhere it is `name`: [`child_context`] folds the guarded names itself, and no other
+///   ordinary name changes a context.
+pub fn loosest_spelling(parent: &GitContext, name: &[u8]) -> Vec<u8> {
+    if matches!(parent, GitContext::NotGit | GitContext::SandboxConfig) {
+        return name.to_vec();
+    }
+    let folded = fold(&ascii_reading(name));
+    let mut base: &[u8] = &folded;
+    let mut locks = 0;
+    while let Some(locked) = base.strip_suffix(b".lock") {
+        base = locked;
+        locks += 1;
+    }
+    let base = OPERATIONAL_TREES
+        .iter()
+        .chain(OPERATIONAL_FILES)
+        .copied()
+        .find(|operational| operational.eq_ignore_ascii_case(base))
+        .unwrap_or(base);
+    [base, &b".lock".repeat(locks)].concat()
+}
+
+/// `name` read as ASCII, for a backing that may compare more names alike than [`fold`] predicts:
+/// each letter that [`FOLDS_TO_ASCII`] or [`FOLDS_TO_ASCII_LETTERS`] names becomes its ASCII
+/// letters, and every other byte outside ASCII is dropped, since a backing may ignore a code point
+/// [`IGNORABLE`] does not list.
+pub fn ascii_reading(name: &[u8]) -> Vec<u8> {
+    let single_letters = FOLDS_TO_ASCII
+        .iter()
+        .map(|(letter, ascii)| (*letter, std::slice::from_ref(ascii)));
+    let folds: Vec<(&[u8], &[u8])> = FOLDS_TO_ASCII_LETTERS
+        .iter()
+        .copied()
+        .chain(single_letters)
+        .collect();
+    let mut ascii = Vec::with_capacity(name.len());
+    let mut rest = name;
+    'outer: while let Some(&byte) = rest.first() {
+        for (letter, letters) in &folds {
+            if let Some(after) = rest.strip_prefix(*letter) {
+                ascii.extend_from_slice(letters);
+                rest = after;
+                continue 'outer;
+            }
+        }
+        if byte.is_ascii() {
+            ascii.push(byte);
+        }
+        rest = &rest[1..];
+    }
+    ascii
 }
 
 /// Classify a path by its components *relative to the enclosing gitdir root*. Empty `components`
@@ -314,22 +494,6 @@ pub fn classify_within_gitdir(components: &[&[u8]]) -> GitPathClass {
         return classify_within_object_info(&components[2..]);
     }
 
-    const OPERATIONAL_TREES: &[&[u8]] = &[
-        b"objects", // except below `objects/info`: [`classify_within_object_info`]
-        b"refs",
-        b"logs",
-        b"info",     // exclude/sparse-checkout/attributes patterns — data, never executed
-        b"reftable", // the refs of a `--ref-format=reftable` repository
-        b"NOTES_MERGE_WORKTREE",
-        b"lost-found", // `git fsck --lost-found`
-        // `git filter-repo`'s commit and ref maps, marks and reports: data it reads on a later
-        // run, which no git command reads.
-        b"filter-repo",
-        // git-lfs's object store, temporaries, lock cache and logs: content named by the
-        // pointer's hash (SECURITY.md, "The workspace"); the commands it runs come from config,
-        // hooks and `.lfsconfig`'s safe keys, none of them here.
-        b"lfs",
-    ];
     if OPERATIONAL_TREES.contains(&first) {
         return GitPathClass::Operational;
     }
@@ -345,51 +509,6 @@ pub fn classify_within_gitdir(components: &[&[u8]]) -> GitPathClass {
     //   and that switch belongs to the protected config.
 
     if components.len() == 1 {
-        const OPERATIONAL_FILES: &[&[u8]] = &[
-            b"HEAD",
-            b"ORIG_HEAD",
-            b"FETCH_HEAD",
-            b"MERGE_HEAD",
-            b"CHERRY_PICK_HEAD",
-            b"REVERT_HEAD",
-            b"REBASE_HEAD",
-            b"AUTO_MERGE",
-            b"MERGE_AUTOSTASH",
-            b"NOTES_MERGE_PARTIAL",
-            b"NOTES_MERGE_REF",
-            b"index",
-            b"packed-refs",
-            b"packed-refs.new", // renamed onto `packed-refs`, which every packed ref deletion rewrites
-            b"COMMIT_EDITMSG",
-            b"MERGE_MSG",
-            b"MERGE_MODE",
-            b"SQUASH_MSG",
-            b"TAG_EDITMSG",
-            b"NOTES_EDITMSG",
-            b"EDIT_DESCRIPTION",
-            b"ADD_EDIT.patch",
-            b"REPLACE_EDITOBJ",
-            b"shallow",
-            b"BISECT_HEAD",
-            // The bisect state is data to git 2.34 and later: BISECT_NAMES goes to `git log`
-            // after `--`, as pathspecs; BISECT_START is one argument of `git checkout` before
-            // `--`; `git bisect run` takes its command from the command line alone
-            // (builtin/bisect.c, v2.51). Through 2.33 `git bisect` is a shell script that runs
-            // `eval` over BISECT_NAMES, so the launcher warns on a host git that old
-            // (`AgentSandboxLauncher`, `oldGitBisectWarning`).
-            b"BISECT_START",
-            b"BISECT_LOG",
-            b"BISECT_NAMES",
-            b"BISECT_TERMS",
-            b"BISECT_EXPECTED_REV",
-            b"BISECT_ANCESTORS_OK",
-            b"BISECT_FIRST_PARENT",
-            b"BISECT_RUN",
-            b"gc.pid",
-            // Host `git gc --auto` prints this through `warning()`, which replaces control
-            // characters with `?` (git 2.20 and later).
-            b"gc.log",
-        ];
         if OPERATIONAL_FILES.contains(&first) || is_operational_scratch_name(first) {
             return GitPathClass::Operational;
         }
@@ -970,6 +1089,92 @@ pub fn authorize_symlink_target(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_loosest_spelling_in_git_state_is_gits_own_or_the_folded_name() {
+        let git = gitdir_root();
+        for (name, loosest) in [
+            (&b"OBJECTS"[..], &b"objects"[..]),
+            (b"Modules", b"modules"),
+            (b"head", b"HEAD"),
+            (b"head.LOCK", b"HEAD.lock"),
+            (b"HEAD.lock.LOCK", b"HEAD.lock.lock"),
+            (b"HEAD. ", b"HEAD"),
+            (b"add_edit.PATCH", b"ADD_EDIT.patch"),
+            (b"Notes_Merge_Worktree", b"NOTES_MERGE_WORKTREE"),
+            (b"Index.Stash.12", b"index.stash.12"),
+            (b"Feature", b"feature"),
+            ("\u{fb01}lter-repo".as_bytes(), b"filter-repo"),
+            ("lo\u{fb06}-found".as_bytes(), b"lost-found"),
+            ("BISECT_\u{fb05}ART".as_bytes(), b"BISECT_START"),
+            ("Me\u{df}age".as_bytes(), b"message"),
+            ("obj\u{fe0f}ects".as_bytes(), b"objects"),
+            ("objects.\u{fe0f}".as_bytes(), b"objects"),
+            ("\u{130}ndex".as_bytes(), b"index"),
+        ] {
+            assert_eq!(
+                loosest_spelling(&git, name),
+                loosest,
+                "{:?}",
+                String::from_utf8_lossy(name)
+            );
+        }
+        assert_eq!(
+            loosest_spelling(&GitContext::ModuleNamespace, b"Lib"),
+            b"lib"
+        );
+        assert_eq!(
+            loosest_spelling(&GitContext::NotGit, b"OBJECTS"),
+            b"OBJECTS"
+        );
+        // Every operational name, in any case, classifies as the name itself does.
+        for operational in OPERATIONAL_TREES.iter().chain(OPERATIONAL_FILES) {
+            for variant in [
+                operational.to_ascii_lowercase(),
+                operational.to_ascii_uppercase(),
+            ] {
+                let spelled = loosest_spelling(&git, &variant);
+                assert_eq!(
+                    classify_within_gitdir(&[&spelled]),
+                    GitPathClass::Operational,
+                    "{:?}",
+                    String::from_utf8_lossy(&variant)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_name_shaped_like_an_8_3_short_name_is_looked_up_by_its_siblings() {
+        for short in [
+            "VSCODE~1",
+            "NODE_M~1",
+            "CLAUDE~1.JSO",
+            "AB12CD~1",
+            "X~12",
+            "SÉLECT~1.LNK",
+            "ÉÉÉÉÉÉ~1.ÉÉÉ",
+        ] {
+            assert!(has_short_name_shape(short.as_bytes()), "{short}");
+        }
+        for other in [
+            "notes.md~",
+            "foo~",
+            "~",
+            "a~b",
+            "VSCODE~1.JSON",
+            "TOOLONGNM~1",
+            ".vscode",
+            "a.b~1.txt",
+            "a+b~1.txt",
+            "A B~1.TXT",
+        ] {
+            assert!(!has_short_name_shape(other.as_bytes()), "{other}");
+        }
+        // Not UTF-8, so each byte counts: a ten-byte base is too long.
+        assert!(!has_short_name_shape(b"\x80\x80\x80\x80\x80\x80\x80\x80~1"));
+        assert!(has_short_name_shape(b"\x80\x80\x80\x80\x80\x80~1"));
+    }
 
     // --- The .git name rule -------------------------------------------------
 
