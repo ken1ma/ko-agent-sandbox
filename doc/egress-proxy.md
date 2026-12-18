@@ -38,7 +38,8 @@ named sets of default rules under `defaults/preset/`, with the reason beside eac
     `auth.openai.com`, agy's two `cloudcode-pa.googleapis.com` hosts, `oauth2.googleapis.com`,
     Kiro's `runtime` and `management` hosts in both regions and its two sign-in hosts, and
     Copilot's four `githubcopilot.com` hosts inspected, with every method, and a WebSocket at Claude
-    Code's `/voice` path.
+    Code's `/voice` path. At `platform.claude.com` and `auth.openai.com`, the presets allow a write
+    only under the paths of the sign-in requests, such as `/v1/oauth/`.
     Each file records, beside the lines, the measurement that cleared its hosts;
   - no tunnel: a host that inspection breaks, such as agy's `/voice` host, is a workspace's own
     `tunnel` line, which the file names;

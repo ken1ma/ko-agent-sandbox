@@ -1,0 +1,289 @@
+// The catalog of the agents' logins that the proxy brokers, defaults/login (doc/plan-login-brokering.md, "The
+// rewrite"). The file's header comment holds its grammar.
+
+package agentsandbox.egress
+
+enum TokenKind(val spelled: String):
+  case Access extends TokenKind("access")
+  case Refresh extends TokenKind("refresh")
+  case Id extends TokenKind("id")
+
+enum TokenShape(val spelled: String):
+  case Opaque extends TokenShape("opaque")
+  case Jwt extends TokenShape("jwt")
+
+object TokenShape:
+  def named(spelled: String): Option[TokenShape] = TokenShape.values.find(_.spelled == spelled)
+
+enum GrantKind(val spelled: String):
+  case SignIn extends GrantKind("sign-in")
+  case Refresh extends GrantKind("refresh")
+
+enum EndpointKind(val spelled: String):
+  case Token extends EndpointKind("token")
+  case Revoke extends EndpointKind("revoke")
+
+/** What a token response says about the account. */
+enum AccountField(val spelled: String):
+  case User extends AccountField("user")
+  case Organization extends AccountField("organization")
+  case Workspace extends AccountField("workspace")
+  case Scope extends AccountField("scope")
+  case Email extends AccountField("email")
+  case EmailVerified extends AccountField("email-verified")
+  case OrganizationName extends AccountField("organization-name")
+  case WorkspaceName extends AccountField("workspace-name")
+
+case class LoginEndpoint(kind: EndpointKind, host: String, path: String)
+
+/** A token of a login: the field of a token endpoint's response that carries it, its shape, and the prefix of an
+  * opaque token's placeholder. */
+case class LoginToken(kind: TokenKind, field: String, shape: TokenShape, prefix: String)
+
+/** A grant's request that the proxy refuses when its body holds `field`. */
+case class RequestRefusal(grantType: String, field: String, advice: String)
+
+/** A value's place in a token response: at `path` in the body, or at `path` in the claims of the JWT that the
+  * body's member `claimsOf` holds. */
+case class FieldLocator(claimsOf: Option[String], path: Vector[String])
+
+/**
+ * A login of the catalog.
+ *
+ * - `clientIds` select the token requests that the proxy brokers; an empty list selects every request at the
+ *   login's token endpoints.
+ * - `passes` name, by grant type, the ID token's field that reaches the client as sent.
+ * - `routes` are the writes that answer with a new credential, where a `*` segment stands for any one segment.
+ */
+case class Login(
+  name: String,
+  endpoints: Vector[LoginEndpoint],
+  prefixes: Vector[(String, String)],
+  clientIds: Vector[String],
+  grants: Vector[(String, GrantKind)],
+  refusals: Vector[RequestRefusal],
+  tokens: Vector[LoginToken],
+  passes: Vector[(String, String)],
+  echo: Option[String],
+  apiHosts: Vector[CredentialForm],
+  routes: Vector[CatalogRoute],
+  account: Vector[(AccountField, FieldLocator)],
+):
+  def token(kind: TokenKind): Option[LoginToken] = tokens.find(_.kind == kind)
+
+  def grant(grantType: String): Option[GrantKind] = grants.collectFirst { case (`grantType`, kind) => kind }
+
+  def locator(field: AccountField): Option[FieldLocator] = account.collectFirst { case (`field`, locator) => locator }
+
+  /** Whether the proxy reads the response to a write at `path` of `host` whole. */
+  def checks(host: String, path: String): Boolean =
+    prefixes.exists((prefixHost, prefix) => prefixHost == host && RulePath.contains(prefix, path))
+
+  def hosts: Vector[String] =
+    (endpoints.map(_.host) ++ prefixes.map(_(0)) ++ apiHosts.map(_.host) ++ routes.map(_.host)).distinct
+
+case class LoginCatalog(logins: Vector[Login]):
+  def login(name: String): Option[Login] = logins.find(_.name == name)
+
+  /** The login whose endpoint a write at `path` of `host` reaches, and the endpoint's kind. */
+  def endpointAt(host: String, path: String): Option[(Login, EndpointKind)] =
+    logins.flatMap(login => login.endpoints.collect { case LoginEndpoint(kind, `host`, `path`) => (login, kind) })
+      .headOption
+
+  /** Whether the proxy reads the response to a write at `path` of `host` whole. */
+  def checks(host: String, path: String): Boolean = logins.exists(_.checks(host, path))
+
+  /** The login and its route that refuse a write of `method` at `path` of `host`. */
+  def refusedRoute(host: String, method: String, path: String): Option[(Login, CatalogRoute)] =
+    logins.flatMap(login => login.routes.map(login -> _)).find: (_, route) =>
+      route.host == host && route.method == method && LoginCatalog.routeMatches(route.path, path)
+
+  /** The logins whose access placeholder resolves at `host`. */
+  def loginsAt(host: String): Vector[Login] = logins.filter(_.apiHosts.exists(_.host == host))
+
+object LoginCatalog:
+
+  val File = "defaults/login"
+
+  /** The segment of a route's path that stands for any one segment. */
+  val AnySegment = "*"
+
+  /** Whether a route's path names `path`: segment for segment, with any one segment in an AnySegment's place. */
+  def routeMatches(routePath: String, path: String): Boolean =
+    val patterns = routePath.split("/", -1)
+    val segments = path.split("/", -1)
+    patterns.length == segments.length && patterns.zip(segments).forall: (pattern, segment) =>
+      if pattern == AnySegment then segment.nonEmpty else pattern == segment
+
+  private enum CatalogLine:
+    case Endpoint(endpoint: LoginEndpoint)
+    case Prefix(host: String, path: String)
+    case Client(id: String)
+    case Grant(grantType: String, kind: GrantKind)
+    case Refuse(refusal: RequestRefusal)
+    case Token(token: LoginToken)
+    case Pass(grantType: String, field: String)
+    case Echo(field: String)
+    case Host(form: CredentialForm)
+    case Route(route: CatalogRoute)
+    case Account(field: AccountField, locator: FieldLocator)
+
+  private val LineGrammar =
+    "'endpoint <login> token|revoke <host> <path>', 'prefix <login> <host> <path>/', 'client <login> <client_id>', " +
+      "'grant <login> <grant_type> sign-in|refresh', 'refuse <login> <grant_type> <field> <advice>...', " +
+      "'token <login> access|refresh|id <field> opaque|jwt [<prefix>]', 'pass <login> <grant_type> <field>', " +
+      "'echo <login> <field>', 'host <login> <host>[:<header>|?<param>]', 'route <login> <host> <method> <path>' " +
+      "or 'account <login> <what> body <name>...|claim <field> <name>...'"
+
+  private def loginName(name: String): Boolean = name.matches("[a-z][a-z0-9-]*")
+
+  /** A word that a body's member name, a grant type or a client ID may be: visible ASCII, which the line's
+    * tokenizer already split at spaces. */
+  private def word(text: String): Boolean = text.nonEmpty && text.forall(char => char > 0x20 && char < 0x7f)
+
+  /**
+   * Parses a catalog in defaults/login's grammar. A refusal names the file and the line, or the login.
+   *
+   * - Every endpoint is under a prefix of its login, so the proxy reads its response whole, and belongs to one
+   *   login, so a request selects one entry.
+   * - A prefix is a tree below the root: a root prefix would hold every response of a model host back until its end.
+   * - A login with a token endpoint declares a sign-in grant and its access and refresh tokens, and a login with an
+   *   `echo` line a revoke endpoint.
+   * - A `pass` line names a declared grant and the ID token's field: an access or refresh token never passes.
+   * - A `claim` locator names a declared token that is a JWT.
+   */
+  def parse(file: String, text: String): LoginCatalog =
+    def refuseLine(tokens: Vector[String])(problem: String): Nothing =
+      throw IllegalArgumentException(s"$file: '${tokens.mkString(" ")}' $problem")
+    val lines = RulesetHelper.tokenized(file, text).map: tokens =>
+      tokens match
+        case _ +: name +: _ if !loginName(name) =>
+          refuseLine(tokens)(s"names the login '$name', which is not a lower-case letter, then letters, digits and -")
+        case _ +: name +: _ => (name, tokens, parseLine(refuseLine(tokens), tokens))
+        case _              => refuseLine(tokens)(s"is not $LineGrammar")
+    val logins = lines.map(_(0)).distinct.map: name =>
+      val own = lines.collect { case (`name`, tokens, line) => (tokens, line) }
+      def refuse(problem: String): Nothing = throw IllegalArgumentException(s"$file: the login $name $problem")
+      def each[A](pick: PartialFunction[CatalogLine, A]): Vector[A] = own.map(_(1)).collect(pick)
+      def distinct[A](values: Vector[A], what: String): Vector[A] =
+        values.diff(values.distinct).headOption.foreach(value => refuse(s"names $what twice: $value"))
+        values
+      val endpoints = distinct(each { case CatalogLine.Endpoint(endpoint) => endpoint }, "an endpoint")
+      val prefixes = distinct(each { case CatalogLine.Prefix(host, path) => (host, path) }, "a prefix")
+      val grants = each { case CatalogLine.Grant(grantType, kind) => (grantType, kind) }
+      val tokens = each { case CatalogLine.Token(token) => token }
+      val passes = distinct(each { case CatalogLine.Pass(grantType, field) => (grantType, field) }, "a pass")
+      val echoes = each { case CatalogLine.Echo(field) => field }
+      val account = each { case CatalogLine.Account(field, locator) => (field, locator) }
+      distinct(grants.map(_(0)), "a grant type")
+      distinct(tokens.map(_.kind.spelled), "a token")
+      distinct(tokens.map(token => TokenBody.nameKey(token.field)), "a token's field")
+      distinct(account.map(_(0).spelled), "an account field")
+      endpoints.foreach: endpoint =>
+        if !prefixes.exists((host, prefix) => host == endpoint.host && RulePath.contains(prefix, endpoint.path)) then
+          refuse(s"has the endpoint ${endpoint.host} ${endpoint.path} under none of its prefixes")
+      if endpoints.exists(_.kind == EndpointKind.Token) then
+        if !grants.exists(_(1) == GrantKind.SignIn) then refuse("has a token endpoint and no sign-in grant")
+        Vector(TokenKind.Access, TokenKind.Refresh).foreach: kind =>
+          if !tokens.exists(_.kind == kind) then refuse(s"has a token endpoint and no ${kind.spelled} token")
+      if echoes.size > 1 then refuse("has two echo lines")
+      if echoes.nonEmpty && !endpoints.exists(_.kind == EndpointKind.Revoke) then
+        refuse("has an echo line and no revoke endpoint")
+      passes.foreach: (grantType, field) =>
+        if !grants.exists(_(0) == grantType) then refuse(s"passes a field for $grantType, which is no grant of it")
+        if !tokens.exists(token => token.kind == TokenKind.Id && token.field == field) then
+          refuse(s"passes $field, which is not its ID token's field")
+      each { case CatalogLine.Refuse(refusal) => refusal }.foreach: refusal =>
+        if !grants.exists(_(0) == refusal.grantType) then
+          refuse(s"refuses a request of ${refusal.grantType}, which is no grant of it")
+      account.foreach: (field, locator) =>
+        locator.claimsOf.foreach: claimsOf =>
+          if !tokens.exists(token => token.field == claimsOf && token.shape == TokenShape.Jwt) then
+            refuse(s"reads ${field.spelled} from the claims of $claimsOf, which is no JWT token of it")
+      if account.exists(_(0) == AccountField.EmailVerified) && !account.exists(_(0) == AccountField.Email) then
+        refuse("declares email-verified and no email")
+      Login(
+        name, endpoints, prefixes,
+        distinct(each { case CatalogLine.Client(id) => id }, "a client ID"),
+        grants,
+        each { case CatalogLine.Refuse(refusal) => refusal },
+        tokens, passes, echoes.headOption,
+        distinct(each { case CatalogLine.Host(form) => form }, "a host"),
+        distinct(each { case CatalogLine.Route(route) => route }, "a route"),
+        account,
+      )
+    val endpoints = logins.flatMap(login => login.endpoints.map(endpoint => (endpoint.host, endpoint.path) -> login))
+    endpoints.groupMap(_(0))(_(1).name).collectFirst { case (endpoint, names) if names.size > 1 => (endpoint, names) }
+      .foreach: (endpoint, names) =>
+        throw IllegalArgumentException(
+          s"$file: the logins ${names.mkString(" and ")} both name the endpoint ${endpoint(0)} ${endpoint(1)}",
+        )
+    LoginCatalog(logins)
+
+  private def parseLine(refuse: String => Nothing, tokens: Vector[String]): CatalogLine =
+    def named[A](values: Array[A], spelled: A => String, text: String, what: String): A =
+      values.find(spelled(_) == text)
+        .getOrElse(refuse(s"names the $what '$text'; the ${what}s are ${values.map(spelled).mkString(", ")}"))
+    def member(text: String): String =
+      if !word(text) then refuse(s"names '$text', which is not visible ASCII")
+      text
+    tokens match
+      case Vector("endpoint", _, kind, host, path) =>
+        CatalogLine.Endpoint(
+          LoginEndpoint(
+            named(EndpointKind.values, _.spelled, kind, "endpoint kind"),
+            CredentialCatalog.writeHost(refuse, host), CredentialCatalog.writePath(refuse, path),
+          ),
+        )
+      case Vector("prefix", _, host, path) =>
+        if !path.endsWith("/") || path == RulePath.Root then refuse("names a prefix that is not a tree below the root")
+        CatalogLine.Prefix(CredentialCatalog.writeHost(refuse, host), CredentialCatalog.writePath(refuse, path))
+      case Vector("client", _, id) => CatalogLine.Client(member(id))
+      case Vector("grant", _, grantType, kind) =>
+        CatalogLine.Grant(member(grantType), named(GrantKind.values, _.spelled, kind, "grant kind"))
+      case "refuse" +: _ +: grantType +: field +: advice if advice.nonEmpty =>
+        CatalogLine.Refuse(RequestRefusal(member(grantType), member(field), advice.mkString(" ")))
+      case "token" +: _ +: kind +: field +: shape +: prefix if prefix.size <= 1 =>
+        val token = LoginToken(
+          named(TokenKind.values, _.spelled, kind, "token kind"), member(field),
+          named(TokenShape.values, _.spelled, shape, "token shape"), prefix.headOption.getOrElse(""),
+        )
+        if !token.prefix.forall(CredentialCatalog.prefixCharacter) then
+          refuse("names a prefix outside letters, digits and -._~")
+        if token.shape == TokenShape.Jwt && token.prefix.nonEmpty then
+          refuse("gives a JWT a prefix; a JWT's placeholder keeps the token's header")
+        CatalogLine.Token(token)
+      case Vector("pass", _, grantType, field) => CatalogLine.Pass(member(grantType), member(field))
+      case Vector("echo", _, field)            => CatalogLine.Echo(member(field))
+      case Vector("host", _, target) =>
+        // The grammar of a binding's target, under a name that only the parser sees.
+        val binding = CredentialGrammar.parseBinding(s"login@$target")
+          .fold(reason => refuse(s"names a host that --egress-cred refuses: $reason"), identity)
+        if binding.prefix != RulePath.Root then refuse("names a path; a login's host is an exact host")
+        CatalogLine.Host(CredentialForm(binding.host, binding.place))
+      case Vector("route", _, host, method, path) =>
+        CatalogLine.Route(CredentialCatalog.route(refuse, host, method, path))
+      case "account" +: _ +: what +: "body" +: path if path.nonEmpty =>
+        CatalogLine.Account(
+          named(AccountField.values, _.spelled, what, "account field"), FieldLocator(None, path.map(member)),
+        )
+      case "account" +: _ +: what +: "claim" +: field +: path if path.nonEmpty =>
+        CatalogLine.Account(
+          named(AccountField.values, _.spelled, what, "account field"),
+          FieldLocator(Some(member(field)), path.map(member)),
+        )
+      case _ => refuse(s"is not $LineGrammar")
+
+  /** Refuses a catalog that names a host outside the presets and defaults/host: a login never names a host that the
+    * defaults leave out. The image's catalog passes this check; a test's catalog names hosts of its own. */
+  def requireDefaultHosts(file: String, catalog: LoginCatalog): LoginCatalog =
+    val known = RulesetHelper.CatalogHosts ++ RulesetHelper.PresetHosts.values.flatten
+    catalog.logins.foreach: login =>
+      login.hosts.find(!known(_)).foreach: host =>
+        throw IllegalArgumentException(
+          s"$file: the login ${login.name} names $host, which neither a preset nor defaults/host names",
+        )
+    catalog
+
+  /** The image's catalog. */
+  val Image: LoginCatalog = requireDefaultHosts(File, parse(File, RulesetHelper.defaultText(File)))

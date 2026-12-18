@@ -1,0 +1,140 @@
+package agentsandbox.egress
+
+import java.nio.charset.StandardCharsets.UTF_8
+import java.nio.file.{Files, Path}
+import java.util.concurrent.{CompletableFuture, Executors, TimeUnit}
+import scala.jdk.CollectionConverters.*
+import scala.util.Using
+
+/** The logins of a store, on a directory that stands for it. VolumeLayoutTest holds the store's lock in one process
+  * against another. */
+class LoginStoreTest extends munit.FunSuite:
+
+  private val store = FunFixture[Path](
+    _ => Files.createTempDirectory("store"),
+    directory => Using.resource(Files.walk(directory))(_.iterator.asScala.toVector).reverse.foreach(Files.delete),
+  )
+
+  private val Opaque = StoredLogin(
+    Placeholder(TokenShape.Opaque, "sk-ant-oat01-ACCESSPH"), "sk-ant-oat01-real",
+    Placeholder(TokenShape.Opaque, "REFRESHPH"), "real-refresh",
+    None,
+    StoredAccount(
+      Some("user"), Some("org"), Some("workspace"), Vector("user:inference", "user:profile"), Some("a@example.com"),
+      Some("Org \"é\"\n"), Some("Workspace"),
+    ),
+  )
+
+  private val Jwt = StoredLogin(
+    Placeholder(TokenShape.Jwt, "ACCESSSIG"), "header.claims.signature",
+    Placeholder(TokenShape.Opaque, "REFRESHPH2"), "real-refresh-2",
+    Some(Placeholder(TokenShape.Jwt, "IDSIG")),
+    StoredAccount(),
+  )
+
+  test("an opaque placeholder is one string, and a JWT's any header and claims under the login's signature"):
+    assertEquals(Opaque.access.standingFor("anything"), Some("sk-ant-oat01-ACCESSPH"))
+    assertEquals(Opaque.resolveAccess("sk-ant-oat01-ACCESSPH"), Some("sk-ant-oat01-real"))
+    assertEquals(Opaque.resolveAccess("sk-ant-oat01-ACCESSPH "), None)
+    assertEquals(Opaque.resolveRefresh("REFRESHPH"), Some("real-refresh"))
+    assertEquals(Opaque.resolveRefresh("sk-ant-oat01-ACCESSPH"), None)
+    assertEquals(Jwt.access.standingFor("header.claims.signature"), Some("header.claims.ACCESSSIG"))
+    assertEquals(Jwt.access.standingFor("opaque"), None)
+    // A client that kept the placeholder of an earlier refresh still holds the login's.
+    assertEquals(Jwt.resolveAccess("older.claims.ACCESSSIG"), Some("header.claims.signature"))
+    Vector("ACCESSSIG", "header.claims.signature", "header.claims.IDSIG", "a.b.ACCESSSIG.d").foreach: sent =>
+      assertEquals(Jwt.resolveAccess(sent), None, sent)
+
+  test("a login prints no token"):
+    assert(!Opaque.toString.contains("real"), Opaque.toString)
+
+  test("the file's text reads back as the logins that wrote it"):
+    val logins = Map("claude" -> Opaque, "codex" -> Jwt)
+    val text = LoginStore.text(logins)
+    assertEquals(LoginStore.parse("logins", text), logins)
+    assert(text.indexOf("\"claude\"") < text.indexOf("\"codex\""), text)
+    assert(text.forall(char => char == '\n' || char >= 0x20 && char < 0x7f), text)
+    assertEquals(LoginStore.parse("logins", LoginStore.text(Map.empty)), Map.empty[String, StoredLogin])
+
+  test("a file that the proxy did not write is refused, naming the file and no token"):
+    val text = LoginStore.text(Map("claude" -> Opaque))
+    Vector(
+      "" -> "no JSON object",
+      "[]" -> "no JSON object",
+      text.replace("\"opaque\"", "\"other\"") -> "a shape that is neither opaque nor jwt",
+      text.replace("\"token\": \"sk-ant-oat01-real\"", "\"token\": \"with space\"") -> "outside visible ASCII",
+      text.replace(", \"token\": \"sk-ant-oat01-real\"", "") -> "the login claude has no access token",
+      text.replace("\"secret\": \"REFRESHPH\", ", "") -> "the login claude's refresh token has no secret",
+      text.replace("\"scopes\": [\"user:inference\", \"user:profile\"], ", "") -> "has no scopes",
+      text.replace("\"user\": \"user\"", "\"user\": 7") -> "a user is not a string",
+      """{"claude": 7}""" -> "the login claude is not an object",
+      """{"claude": {"access": 7}}""" -> "the login claude's access token is not an object",
+    ).foreach: (broken, problem) =>
+      val refusal = intercept[IllegalArgumentException](LoginStore.parse("/store/logins", broken)).getMessage
+      assert(refusal.startsWith("/store/logins: ") && refusal.contains(problem), refusal)
+      assert(!refusal.contains("sk-ant-oat01-real") && !refusal.contains("with space"), refusal)
+
+  store.test("a store without a file holds no login, and a change writes the file whole"):
+    directory =>
+      val logins = LoginStore(directory)
+      assertEquals(logins.logins(), Map.empty[String, StoredLogin])
+      // A change that changes nothing writes nothing.
+      assertEquals(logins.update(held => (held, held.size)), 0)
+      assert(!Files.exists(directory.resolve(LoginStore.File)))
+      assertEquals(logins.update(held => (held + ("claude" -> Opaque), "signed in")), "signed in")
+      assertEquals(logins.logins(), Map("claude" -> Opaque))
+      assertEquals(
+        Files.readString(directory.resolve(LoginStore.File), UTF_8), LoginStore.text(Map("claude" -> Opaque)),
+      )
+      assertEquals(
+        Using.resource(Files.list(directory))(_.iterator.asScala.map(_.getFileName.toString).toVector.sorted),
+        Vector(VolumeLayout.StoreLockFile, LoginStore.File),
+      )
+      // Another handle on the directory, as another proxy's, reads the same logins.
+      assertEquals(LoginStore(directory).logins(), Map("claude" -> Opaque))
+      // What a proxy that died mid-write left beside the file is replaced by the next write, and no write leaves
+      // a copy of the tokens beside the file.
+      val leftover = directory.resolve(s"${LoginStore.File}.new")
+      Files.writeString(leftover, "half a write")
+      logins.update(held => (held + ("codex" -> Jwt), ()))
+      assertEquals(logins.logins(), Map("claude" -> Opaque, "codex" -> Jwt))
+      assert(!Files.exists(leftover))
+      // A second name of the store's file at the sibling's name is removed, never written through.
+      Files.createLink(leftover, directory.resolve(LoginStore.File))
+      logins.update(held => (held - "codex", ()))
+      assertEquals(logins.logins(), Map("claude" -> Opaque))
+      assert(!Files.exists(leftover))
+      logins.update(held => (held + ("codex" -> Jwt), ()))
+      logins.update(held => (held - "codex", ()))
+      // A change that fails leaves the file, and the lock free for the next one.
+      intercept[IllegalStateException](logins.update[Unit](_ => throw IllegalStateException("the exchange failed")))
+      logins.update(held => (held - "claude", ()))
+      assertEquals(logins.logins(), Map.empty[String, StoredLogin])
+
+  store.test("a file that cannot be read is refused at every read, and a change leaves it"):
+    directory =>
+      Files.writeString(directory.resolve(LoginStore.File), "not the proxy's")
+      val logins = LoginStore(directory)
+      assert(intercept[IllegalArgumentException](logins.logins()).getMessage.contains(LoginStore.File))
+      intercept[IllegalArgumentException](logins.update(held => (held + ("claude" -> Opaque), ())))
+      assertEquals(Files.readString(directory.resolve(LoginStore.File)), "not the proxy's")
+
+  store.test("threads of one process read and change the store in turn"):
+    directory =>
+      val logins = LoginStore(directory)
+      val pool = Executors.newFixedThreadPool(8)
+      try
+        val tasks = (0 until 8).map: thread =>
+          val task: Runnable = () =>
+            (0 until 25).foreach: step =>
+              if step % 5 == 0 then logins.update(held => (held + (s"login$thread" -> Opaque), ()))
+              else logins.logins(): Unit
+          CompletableFuture.runAsync(task, pool)
+        tasks.foreach(_.get(60, TimeUnit.SECONDS))
+        assertEquals(logins.logins().keySet, (0 until 8).map(thread => s"login$thread").toSet)
+      finally pool.shutdownNow(): Unit
+
+  store.test("a thread that holds the store's lock is refused a second one"):
+    directory =>
+      val logins = LoginStore(directory)
+      intercept[IllegalStateException](logins.update(held => (held, logins.logins())))

@@ -80,7 +80,7 @@ object CredentialCatalog:
 
   /** The characters of a placeholder prefix: RFC 3986's unreserved characters, which read the same in a header and
     * in a query. */
-  private def prefixCharacter(char: Char): Boolean =
+  def prefixCharacter(char: Char): Boolean =
     char < 0x80 && char.isLetterOrDigit || "-._~".contains(char)
 
   /**
@@ -181,16 +181,24 @@ object CredentialCatalog:
 
   /** A write by its host, method and path: a method that a rule grants, and a path in the spelling that a write's
     * path must have (RulePath.requireUnambiguousPath), without a query. */
-  private def route(refuse: String => Nothing, host: String, method: String, path: String): CatalogRoute =
+  def route(refuse: String => Nothing, host: String, method: String, path: String): CatalogRoute =
     if !RulesetHelper.Grant.Methods.contains(method) then
       refuse(s"names the method '$method'; the methods are ${RulesetHelper.Grant.Methods.mkString(", ")}")
+    CatalogRoute(writeHost(refuse, host), method, writePath(refuse, path))
+
+  /** A path in the spelling that a write's path must have, without a query. */
+  def writePath(refuse: String => Nothing, path: String): String =
     if !path.startsWith("/") || path.contains('?') || path.contains('%') then
       refuse("names a path that is not an absolute path without a query or %")
     RulePath.literalPathProblem(path).foreach(problem => refuse(s"names a path with $problem"))
+    path
+
+  /** A host as the proxy compares it: a hostname in its normalized spelling. */
+  def writeHost(refuse: String => Nothing, host: String): String =
     val normalized = CredentialGrammar.parseBinding(s"route@$host")
       .fold(reason => refuse(s"names a host that --egress-cred refuses: $reason"), _.host)
     if normalized != host then refuse(s"names $host, which is not written as $normalized")
-    CatalogRoute(host, method, path)
+    host
 
   private def entryName(refuse: String => Nothing, spelled: String): (String, String) =
     spelled.split("@", -1) match

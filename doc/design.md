@@ -1200,6 +1200,10 @@ The rule, which `CredentialLock` applies to the request head as sent, before the
   - A route qualifies when its audit line has no `cred=` and the client's source or documentation
     shows the request carrying no cookie, query parameter or header that the service accepts as a
     credential: `cred=` counts only the headers that `RequestAudit` knows.
+    - One route is listed without its audit line, by the user's decision: `ant auth logout`'s
+      revoke at `api.anthropic.com` `/v1/oauth/token/revoke`. `ant`'s source sets only
+      `Content-Type` on it (`anthropic-evidence.md`), and no retained log holds the request's
+      line. `TODO.md` has the measurement ("Credential brokering").
   - A write elsewhere that seems to carry no credential may carry a key in a form that the catalog
     does not declare. Refusing it keeps an incomplete list of forms from reopening the attack at
     the routes that store data.
@@ -1369,7 +1373,8 @@ Measured:
   record locks (`FileChannel.lock`), which Linux keeps apart from `flock` locks
   (flock(2)). Both act within one kernel, where every proxy on a volume runs, and
   `VolumeLayoutTest` holds the store's lock in one JVM against another: a proposal waits
-  until the holder is killed, and concurrent proposals keep one placeholder.
+  until the holder is killed, and concurrent proposals keep one placeholder. A read of the
+  volume's logins completes beside another JVM's shared lock, and waits for an exclusive one.
 - macOS, 2026-11-23: a `subpath` mount of a missing subdirectory failed the container's start
   with `securejoin.OpenInRoot home: openat2 …/_data/home: no such file or directory`. A
   subdirectory created by uid 65532 under the sandbox's `--userns=keep-id:uid=65532,gid=65532`,

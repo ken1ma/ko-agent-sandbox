@@ -175,6 +175,25 @@ Every answer was `application/json` without a `Content-Encoding`.
   of two lengths, which fits its echoing the revoked token.
 - The largest request is 2,126 bytes, the token exchange, and the largest response 4,080 bytes.
 
+## Measured with curl on 2026-12-19: where the token endpoints read the client ID
+
+`POST` to `auth.openai.com` `/oauth/token` and `/api/accounts/oauth/token`, as a form with
+`grant_type` `authorization_code`, a code that cannot be valid and Codex's client ID. The answer's
+error shows what the endpoint read.
+
+- With the client ID in the body's `client_id`: 401 `token_expired` at `/oauth/token`, and 400
+  `invalid_grant` at `/api/accounts/oauth/token`.
+- With no client ID, and with `client_id` in the query: 400 `missing_required_parameter`,
+  "Missing 'client_id'", and 400 `invalid_request`.
+- With the client ID as the user of a `Basic` header and none in the body: the answers of the
+  first item, 401 `token_expired` and 400 `invalid_grant`. So both endpoints read a client ID
+  from a `Basic` header.
+  - `auth.openai.com`'s discovery document names `client_secret_basic`, `client_secret_post`
+    and `none` as its token endpoint's `token_endpoint_auth_methods_supported`.
+- With a client ID that names no client: 401 and 400 `invalid_client`.
+- Without `grant_type`, and with `grant_type` in the query, both answered 400 for a missing
+  parameter. So neither reads the grant from the query.
+
 ### The lines that MeasurementReport accepts for Codex
 
 `MeasurementReport` reads this block (`doc/agent-measurement.md`, "The measurement suite").
@@ -200,6 +219,28 @@ refused ab.chatgpt.com CONNECT
 refused sdmntpr<region>.oaiusercontent.com CONNECT
 error chatgpt.com relay: client: Broken pipe
 ```
+
+## Read in the codex source on 2026-12-18: writes at the login host, and answers with a credential
+
+openai/codex at `96316fb`, after `rust-v0.179.0`, under `codex-rs/`.
+
+- Three writes go to `auth.openai.com` outside `/oauth/` and `/api/accounts/deviceauth/`, where
+  the `openai` preset grants writes. Each is behind a feature that `features/src/lib.rs` lists as
+  `UnderDevelopment` with `default_enabled: false`, so the preset refuses it once a user turns the
+  feature on:
+  - `POST /api/accounts/v1/agent/register`, with the access token as its bearer
+    (`agent-identity/src/lib.rs`; `use_agent_identity`);
+  - `POST /api/accounts/v1/agent/<id>/task/register` (the same file);
+  - `POST /agent/register` (`runtime-agent-instance/src/registration.rs`,
+    `DEFAULT_REGISTRATION_URL`; `runtime_agent_instances`).
+- Two more writes answer with a credential of their own, beside the workspace switch
+  (`doc/plan-login-brokering.md`, "The rewrite"):
+  - `POST /backend-api/wham/remote/control/server/enroll` and `.../server/refresh` at
+    `chatgpt.com` answer with `remote_control_token`
+    (`app-server-transport/src/transport/remote_control/protocol.rs`,
+    `EnrollRemoteServerResponse`; `runtime_auth_tests.rs`);
+  - `POST /cloud/environment/<id>/connect` answers with `harness_key_authorization`
+    (`exec-server/src/remote.rs`, `connect_environment`). Open: which host serves it.
 
 ## OpenCode
 
@@ -272,6 +313,10 @@ field names, as for Codex above.
   login that the command line signed out stay valid. ChatGPT's settings disconnect the app, under
   "Security and login", "Login connections", "Sign in with ChatGPT"
   (https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites).
+  - anomalyco/opencode at `4b74ebca`, read on 2026-12-19, loads its plugins before
+    `opencode auth logout` removes a credential, "for a sign-in method to revoke the credential
+    remotely first" (`packages/cli/src/commands/handlers/auth/logout.ts`). So a later release than
+    2.5.1 may send the revoke request, which is unmeasured.
 - OpenCode refreshes a credential within five minutes of `expires`, and never one whose `expires` is
   `0` (`packages/core/src/credential.ts`, `expiring`).
 - The larger request was 369 bytes, and the larger response 3,717 bytes.

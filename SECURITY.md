@@ -1217,8 +1217,9 @@ with the longest literal path match (`doc/egress-proxy.md`, "The rule file"):
   - A session can initiate device authorization for a GitHub OAuth app. Completing that flow
     requires user authorization on GitHub's device page.
 - `method=`: the listed HTTP methods at that path, inspected and logged. Beyond the login pair, the
-  defaults grant every method at the roots of the inspected model and login hosts alone ("What is
-  inside TLS").
+  defaults grant every method only in two places: at the roots of the inspected model hosts and
+  of agy's and Kiro's login hosts, and under the paths of the sign-in requests at
+  `platform.claude.com` and `auth.openai.com`, such as `/v1/oauth/` ("What is inside TLS").
   - `doc/egress-rule-example/npm-audit/rule` is the measured case: a `POST` to the audit endpoint
     that the image's npm uses at install time. Older npm endpoints are refused and logged without
     failing the installation.

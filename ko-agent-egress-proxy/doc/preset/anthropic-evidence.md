@@ -237,6 +237,25 @@ in `application/json` without a `Content-Encoding`.
   `user:profile`, and `ant`'s add `user:developer`.
 - The largest request is 376 bytes, `ant`'s code exchange, and the largest response 757 bytes.
 - The Console sign-in's profile holds `account_uuid` besides the fields that 2.1.330 wrote.
+- anthropics/anthropic-cli at `f7fa7d7`, read on 2026-12-18, builds each revoke request with
+  `Content-Type` as its one header, and sends it through a client that adds none
+  (`pkg/cmd/cmd_auth_revoke.go`, `revokeToken`; anthropic-sdk-go `config/https.go`,
+  `NewTokenHTTPClient`).
+
+## Measured with curl on 2026-12-19: where the token endpoints read the client ID
+
+`POST /v1/oauth/token` at `api.anthropic.com` and at `platform.claude.com`, with `grant_type`
+`authorization_code` and a code that cannot be valid, as JSON, and at `api.anthropic.com` as a
+form too. The answer's error shows what the endpoint read.
+
+- With the client ID in the body's `client_id`, `api.anthropic.com` answered 400 `invalid_grant`,
+  "Invalid 'code' in request." `platform.claude.com` answered that one request 429.
+- With no client ID, with the client ID as the user of a `Basic` header, and with `client_id` in
+  the query, both hosts answered 400 "Invalid request format". So these endpoints read the
+  client ID in the body, and nowhere else that was tried.
+- With a client ID that names no client, both hosts answered 400 "Client with id … not found".
+- Without `grant_type`, and with `grant_type` in the query, `api.anthropic.com` answered 400
+  "Unsupported grant_type: None".
 
 ### The lines that MeasurementReport accepts
 

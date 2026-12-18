@@ -1,0 +1,180 @@
+// The logins of a persistent volume's store (doc/plan-login-brokering.md, "The store"): per login of the catalog,
+// the placeholders that the sandbox holds, the real tokens that they stand for, and the account that the sign-in
+// named. The store is a plaintext file that the sandbox cannot read (doc/design.md, "The persistent volume's store").
+
+package agentsandbox.egress
+
+import java.nio.charset.StandardCharsets
+import java.nio.file.Path
+
+/**
+ * What makes a string a token's placeholder: the whole placeholder of an opaque token, or the signature of a JWT's.
+ * A JWT's placeholder keeps the real token's header and claims, which the client reads, so any header and claims
+ * with this signature are the placeholder, and a client that kept an older one is not stranded.
+ */
+case class Placeholder(shape: TokenShape, secret: String):
+
+  /** The placeholder that stands for `real`, or None for a JWT placeholder of a token that is no JWT. */
+  def standingFor(real: String): Option[String] =
+    shape match
+      case TokenShape.Opaque => Some(secret)
+      case TokenShape.Jwt    => TokenBody.jwtParts(real).map((header, claims, _) => s"$header.$claims.$secret")
+
+  def matches(sent: String): Boolean =
+    shape match
+      case TokenShape.Opaque => sent == secret
+      case TokenShape.Jwt    => TokenBody.jwtParts(sent).exists(_(2) == secret)
+
+/** The account that a sign-in's response named. `scopes` are the sign-in's, which bound every refresh. `email` is
+  * recorded only where the login's entry holds the address verified. */
+case class StoredAccount(
+  user: Option[String] = None,
+  organization: Option[String] = None,
+  workspace: Option[String] = None,
+  scopes: Vector[String] = Vector.empty,
+  email: Option[String] = None,
+  organizationName: Option[String] = None,
+  workspaceName: Option[String] = None,
+)
+
+/** A volume's login. The store keeps no real ID token: its placeholder resolves nowhere. */
+case class StoredLogin(
+  access: Placeholder,
+  accessToken: String,
+  refresh: Placeholder,
+  refreshToken: String,
+  id: Option[Placeholder],
+  account: StoredAccount,
+):
+  override def toString: String = s"StoredLogin(${account.email.getOrElse("-")})"
+
+  /** The real access token, when `sent` is this login's access placeholder. */
+  def resolveAccess(sent: String): Option[String] = Option.when(access.matches(sent))(accessToken)
+
+  /** The real refresh token, when `sent` is this login's refresh placeholder. */
+  def resolveRefresh(sent: String): Option[String] = Option.when(refresh.matches(sent))(refreshToken)
+
+/**
+ * The logins of the store at `directory`, by the catalog's login names. Every decision that depends on a login
+ * reads it here, under the lock, so a sign-in or a dropped login in one proxy applies to the next request in
+ * every other.
+ */
+final class LoginStore(directory: Path):
+  private val lock = VolumeLayout.storeLock(directory)
+  private val file = directory.resolve(LoginStore.File)
+
+  private def stored(): Map[String, StoredLogin] =
+    VolumeLayout.storedText(file).fold(Map.empty)(LoginStore.parse(file.toString, _))
+
+  /** The logins, read under the shared lock: the read waits while another proxy changes them. A file that does not
+    * parse is refused with IllegalArgumentException, naming the file. */
+  def logins(): Map[String, StoredLogin] = lock.holding(shared = true)(stored())
+
+  /**
+   * Changes the logins under the exclusive lock, held from the read to the write: `change` gets the logins and
+   * returns the logins to keep and its own result. A refresh runs its exchange with the provider inside `change`,
+   * so refreshes serialize, and each sends the newest refresh token.
+   *
+   * - The file is written only when the logins differ, whole (VolumeLayout.replaceStoreFile).
+   * - A `change` that throws leaves the file as it is.
+   */
+  def update[A](change: Map[String, StoredLogin] => (Map[String, StoredLogin], A)): A =
+    lock.holding(shared = false):
+      val before = stored()
+      val (after, result) = change(before)
+      if after != before then VolumeLayout.replaceStoreFile(file, LoginStore.text(after))
+      result
+
+object LoginStore:
+
+  val File = "logins"
+
+  /** The longest logins file that a proxy reads. A login holds two tokens of at most a request head's length. */
+  val MaxBytes: Int = 1024 * 1024
+
+  /** The file's text: one JSON object, with a member per login in the order of their names. */
+  def text(logins: Map[String, StoredLogin]): String =
+    def string(value: String) = TokenBody.jsonString(value)
+    def members(fields: Seq[(String, Option[String])]): String =
+      fields.collect { case (name, Some(spelled)) => s"${string(name)}: $spelled" }.mkString("{", ", ", "}")
+    def placeholder(placeholder: Placeholder, token: Option[String]) =
+      members(
+        Vector(
+          "shape" -> Some(string(placeholder.shape.spelled)),
+          "secret" -> Some(string(placeholder.secret)),
+          "token" -> token.map(string),
+        ),
+      )
+    def account(account: StoredAccount) =
+      members(
+        Vector(
+          "user" -> account.user.map(string),
+          "organization" -> account.organization.map(string),
+          "workspace" -> account.workspace.map(string),
+          "scopes" -> Some(account.scopes.map(string).mkString("[", ", ", "]")),
+          "email" -> account.email.map(string),
+          "organization-name" -> account.organizationName.map(string),
+          "workspace-name" -> account.workspaceName.map(string),
+        ),
+      )
+    val entries = logins.toVector.sortBy(_(0)).map: (name, login) =>
+      val fields = members(
+        Vector(
+          "access" -> Some(placeholder(login.access, Some(login.accessToken))),
+          "refresh" -> Some(placeholder(login.refresh, Some(login.refreshToken))),
+          "id" -> login.id.map(placeholder(_, None)),
+          "account" -> Some(account(login.account)),
+        ),
+      )
+      s"  ${string(name)}: $fields"
+    if entries.isEmpty then "{}\n" else entries.mkString("{\n", ",\n", "\n}\n")
+
+  /** The logins of a file's text. A text that `text` did not write is refused with IllegalArgumentException, naming
+    * the file and never a token. */
+  def parse(file: String, text: String): Map[String, StoredLogin] =
+    def refuse(problem: String): Nothing =
+      throw IllegalArgumentException(s"$file: $problem; only the egress proxy writes it")
+    def members(value: Option[BodyValue], subject: String): Vector[(String, BodyValue)] =
+      value match
+        case Some(BodyValue.Members(fields)) => fields
+        case _                               => refuse(s"$subject is not an object")
+    def string(fields: Vector[(String, BodyValue)], name: String): Option[String] =
+      fields.collectFirst { case (`name`, value) => value }.map:
+        case BodyValue.Text(text, _, _) => text
+        case _                          => refuse(s"a $name is not a string")
+    def required(fields: Vector[(String, BodyValue)], name: String, subject: String): String =
+      string(fields, name).getOrElse(refuse(s"$subject has no $name"))
+    def placeholder(fields: Vector[(String, BodyValue)], kind: String, subject: String): (Placeholder, Option[String]) =
+      val own = members(fields.collectFirst { case (`kind`, value) => value }, s"$subject's $kind token")
+      val shape = TokenShape.named(required(own, "shape", s"$subject's $kind token"))
+        .getOrElse(refuse(s"$subject's $kind token has a shape that is neither opaque nor jwt"))
+      val secret = required(own, "secret", s"$subject's $kind token")
+      val token = string(own, "token")
+      (Vector(s"the placeholder of $subject's $kind token" -> Some(secret), s"$subject's $kind token" -> token))
+        .foreach((what, value) => value.flatMap(CredentialGrammar.valueProblem(what, _)).foreach(refuse))
+      (Placeholder(shape, secret), token)
+    val root = TokenBody.parse(BodyFormat.Json, text.getBytes(StandardCharsets.UTF_8), MaxBytes)
+      .fold(problem => refuse(s"the file holds $problem"), _.root)
+    root.fields.map: (name, value) =>
+      val subject = s"the login ${TokenBody.shown(name)}"
+      val fields = members(Some(value), subject)
+      val (access, accessToken) = placeholder(fields, "access", subject)
+      val (refresh, refreshToken) = placeholder(fields, "refresh", subject)
+      val id = Option.when(fields.exists(_(0) == "id"))(placeholder(fields, "id", subject)(0))
+      val account = members(fields.collectFirst { case ("account", value) => value }, s"$subject's account")
+      val scopes = account.collectFirst { case ("scopes", BodyValue.Items(values)) => values } match
+        case Some(values) =>
+          values.map:
+            case BodyValue.Text(scope, _, _) => scope
+            case _                           => refuse(s"$subject has a scope that is not a string")
+        case None => refuse(s"$subject's account has no scopes")
+      name -> StoredLogin(
+        access, accessToken.getOrElse(refuse(s"$subject has no access token")),
+        refresh, refreshToken.getOrElse(refuse(s"$subject has no refresh token")),
+        id,
+        StoredAccount(
+          string(account, "user"), string(account, "organization"), string(account, "workspace"), scopes,
+          string(account, "email"), string(account, "organization-name"), string(account, "workspace-name"),
+        ),
+      )
+    .toMap

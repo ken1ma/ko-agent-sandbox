@@ -19,7 +19,7 @@ For every reported or discovered problem, however small:
 3. Keep a working list of affected locations. When a fix would outgrow what the request implies,
    ask first, with how likely the problem is and what the fix costs. Fix the place enforcing the
    requirement and add a test covering all affected cases. Mark each location fixed, already
-   correct or excluded with a concrete reason, based on inspection rather than text matches alone.
+   correct or excluded with a concrete reason, based on inspection, not only on text matches.
 4. Before replying, check the final changes against that list and resolve every unaccounted case.
    Examine what each fix adds, with two actors at once and a failure between its steps, among the
    actors and events step 1 names. Report the requirement and exclusions, not the full inventory.
@@ -84,6 +84,7 @@ Write for an experienced developer reading at speed. Terse means fewer claims, n
 claim: keep articles and verbs, and give each sentence one main clause.
 
 - Use a verb, not a noun phrase: "the controller runs", not "the controller's run".
+- Use the commonest word order: "only under X", not "under X alone".
 - Name the noun again when a pronoun or "one" would point outside its sentence.
 - Put citations at the end of the sentence, never between subject and verb.
 
@@ -93,14 +94,14 @@ deliberately omitted, explain its absence once, where the reader would look for 
 
 Compare each edit's old and new meanings, then re-read the whole passage and check each sentence
 against Writing style and each claim against what you read or measured. Unless the user authorized
-the change, ask before removing a recorded reason or intent or changing its meaning; code alone
-cannot establish why a choice was made. Account for removed expectations, reasons, conditions and
-actions in the working list: preserve them, link to where the reader needs them, or, when the
-removal is allowed, give a concrete reason they do not belong. Check for duplication and clauses
-more specific or general than their neighbors: those belong in a different document.
+the change, ask before removing a recorded reason or intent or changing its meaning; the code by
+itself cannot establish why a choice was made. Account for removed expectations, reasons,
+conditions and actions in the working list: preserve them, link to where the reader needs them,
+or, when the removal is allowed, give a concrete reason they do not belong. Check for duplication
+and clauses more specific or general than their neighbors: those belong in a different document.
 
 A completeness checklist, such as a security boundary or a test list, states each element's
-contribution, even when that repeats another document: an auditor reads the list alone.
+contribution, even when that repeats another document: an auditor reads only the list.
 
 Tell a reader about to act what to do and expect; explain mechanisms only when the why is the
 shorter instruction. Test each sentence by what the reader does differently in the task described.
@@ -148,7 +149,8 @@ Do not use one-letter names, except for
 # What helps other agents
 
 Record what helps other agents, as a rule for a class of cases, in a project document,
-`container/ko-agent-sandbox/AGENTS-SANDBOX.md` or this file.
+`container/ko-agent-sandbox/AGENTS-SANDBOX.md` or this file. When the user tells you how to work,
+record the instruction there even if you also save a memory.
 
 1. Both prompt files are in every prompt: add a sentence only when most agents reading it act
    differently because of it.

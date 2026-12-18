@@ -254,7 +254,7 @@ class VolumeLayoutTest extends munit.FunSuite:
     store =>
       withProcesses(Seq(() => storeProcess("hold", store.toString))): started =>
         val holder = started.head
-        assertEquals(java.io.BufferedReader(java.io.InputStreamReader(holder.getInputStream)).readLine(), "locked")
+        assertEquals(firstLine(holder), "locked")
         withProcesses(Seq(() => storeProcess("keep", store.toString, "A@a", "second"))): keepers =>
           val keeper = keepers.head
           assert(!keeper.waitFor(2, TimeUnit.SECONDS), "the proposal was kept while another process held the lock")
@@ -270,6 +270,36 @@ class VolumeLayoutTest extends munit.FunSuite:
           printed(keeper)
         assertEquals(kept.distinct.size, 1, kept)
         assert(kept.head.matches("p[1-4]"), kept)
+
+  private def firstLine(process: Process): String =
+    java.io.BufferedReader(java.io.InputStreamReader(process.getInputStream)).readLine()
+
+  volume.test("readers of the logins share the store's lock, and a change waits for every reader to leave"):
+    store =>
+      withProcesses(Seq(() => storeProcess("share", store.toString))): started =>
+        val reader = started.head
+        assertEquals(firstLine(reader), "locked")
+        withProcesses(Seq(() => storeProcess("logins", store.toString))): readers =>
+          assert(readers.head.waitFor(60, TimeUnit.SECONDS), "a read waited for another process's shared lock")
+          assertEquals(printed(readers.head), "0")
+        withProcesses(Seq(() => storeProcess("keep", store.toString, "A@a", "kept"))): writers =>
+          val writer = writers.head
+          assert(!writer.waitFor(2, TimeUnit.SECONDS), "the store changed while another process read it")
+          reader.destroyForcibly().waitFor()
+          assert(writer.waitFor(60, TimeUnit.SECONDS), "the change still waits after the reader died")
+          assertEquals(printed(writer), "kept")
+
+  volume.test("a read of the logins waits while another process holds the store's lock for a change"):
+    store =>
+      withProcesses(Seq(() => storeProcess("hold", store.toString))): started =>
+        val holder = started.head
+        assertEquals(firstLine(holder), "locked")
+        withProcesses(Seq(() => storeProcess("logins", store.toString))): readers =>
+          val reader = readers.head
+          assert(!reader.waitFor(2, TimeUnit.SECONDS), "the logins were read while another process changed them")
+          holder.destroyForcibly().waitFor()
+          assert(reader.waitFor(60, TimeUnit.SECONDS), "the read still waits after the holder died")
+          assertEquals(printed(reader), "0")
 
   test("a proxy's log reports each preset credential's placeholder, stamped or not"):
     val log = Vector(
@@ -300,19 +330,20 @@ class VolumeLayoutTest extends munit.FunSuite:
       assert(refused.getMessage.contains("GH_TOKEN@github and K"), refused.getMessage)
 
 /** VolumeLayoutTest's process around the store: `hold <store>` holds the store's lock until its standard input ends,
-  * as it does when the test JVM dies, and `keep <store> <entry> <placeholder>` prints the placeholder that the store
-  * keeps for the entry. */
+  * as it does when the test JVM dies, and `share <store>` holds it shared; `keep <store> <entry> <placeholder>`
+  * prints the placeholder that the store keeps for the entry, and `logins <store>` the count of its logins. */
 object StoreLockProcess:
   def main(arguments: Array[String]): Unit =
     arguments.toList match
-      case "hold" :: store :: Nil =>
+      case ("hold" | "share") :: store :: Nil =>
         val channel = FileChannel.open(
           Path.of(store).resolve(StoreLockFile), StandardOpenOption.CREATE, StandardOpenOption.READ,
           StandardOpenOption.WRITE,
         )
-        channel.lock(): Unit
+        channel.lock(0L, Long.MaxValue, arguments.head == "share"): Unit
         println("locked")
         while System.in.read() != -1 do ()
+      case "logins" :: store :: Nil => println(LoginStore(Path.of(store)).logins().size)
       case "keep" :: store :: entry :: placeholder :: Nil =>
         println(keepPlaceholders(Path.of(store), Vector(entry -> placeholder))(entry))
       case _ => sys.exit(2)

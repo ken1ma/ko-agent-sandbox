@@ -17,9 +17,15 @@ evidence file holds its agents' measurements ("The agents, in order").
      that fails returns its lines to `tunnel`.
    - `TODO.md` has the check for a newer client: CI's repeat of the measurement ("Before the first
      release — continuous integration").
-2. An inspected model or login host grants `read` and every `method=` word at the root. The
-   treatment still fails requests that a tunnel carries, and a client that meets such a failure
-   stays a tunnel. "Measurement" says how each failure shows.
+2. The defaults grant an inspected model or login host `read` and every `method=` word at the
+   root, except at the two login hosts below. The treatment still fails requests that a tunnel
+   carries, and a client that meets such a failure stays a tunnel. "Measurement" says how each
+   failure shows.
+   - At `platform.claude.com` and `auth.openai.com`, the presets grant `read` at the root, and
+     the `method=` words only under the paths of the sign-in requests, such as `/v1/oauth/`
+     (`defaults/preset/anthropic`, `defaults/preset/openai`). The proxy refuses a sign-in write
+     that a release moves to another path there, until a measurement adds the path to the preset
+     (`plan-login-brokering.md`, "The rewrite"). Do not restore the root grant.
    - The defaults grant `upgrade=websocket` at a path, never at a root, and only where a
      measurement shows that a feature, or the client's turn, fails without the WebSocket.
      `design.md` has the reason ("WebSocket only at a path that a line names").

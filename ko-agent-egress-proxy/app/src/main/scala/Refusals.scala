@@ -143,6 +143,22 @@ object RefusalAdvice:
     "This host is credential-locked: a write here carries the credential from the variable that the sandbox sets " +
       "for the launch's --egress-preset-cred. Send it."
 
+  val loginBody =
+    "A request to this endpoint is one JSON object or one form that names each field once, in any letter case. " +
+      "Send it as the login's client does."
+
+  val loginClient =
+    "A token request here names one client ID: in the body's client_id, or as the user of one Basic Authorization " +
+      "header. A sign-in's code exchange without a client ID is refused. Send the request as the login's client does."
+
+  val loginGrant =
+    "The proxy brokers only this login's sign-in and refresh, and forwards no other grant of its client. Sign in " +
+      "or refresh as the client does."
+
+  val loginSignInAgain =
+    "The refresh token is not this volume's brokered login: the client holds credentials from before brokering, " +
+      "or of a login that a later sign-in or a sign-out replaced. Sign in again with the client."
+
   val originForm = "Send the path, not the absolute URL."
 
   val hostHeader = "The Host header must name the host the tunnel was opened to."

@@ -1,7 +1,11 @@
 # Claude Code. api.anthropic.com serves model traffic, the WebFetch domain check and feature flags.
 allow https://api.anthropic.com/   read method=POST,PUT,PATCH,DELETE
 allow https://api.anthropic.com/api/ws/speech_to_text/voice_stream upgrade=websocket  # /voice under --audio=mic
-allow https://platform.claude.com/ read method=POST,PUT,PATCH,DELETE  # OAuth token exchange, refresh and revocation
+# At platform.claude.com these lines allow a write only under /v1/oauth/, so the proxy refuses a token endpoint that
+# a release moves to another path of the host. doc/plan-login-brokering.md has the proxy read the responses to the
+# writes under that prefix ("The rewrite").
+allow https://platform.claude.com/          read                          # the sign-in's reads, and the documentation
+allow https://platform.claude.com/v1/oauth/ method=POST,PUT,PATCH,DELETE  # token exchange, refresh and revocation
 
 # These hosts of Claude Code's own list are absent (code.claude.com/docs/en/network-config):
 # - claude.ai serves the sign-in pages, which open in the host's browser. No measured mode sent a request there.

@@ -156,8 +156,9 @@ object CredentialRewrite:
     loop(0)
 
   /** RFC 3986's unreserved characters as they are, every other byte as `%XX`. The value grammar admits `&`, `=`,
-    * `#` and `%`, which would split or re-parse the query if sent raw. */
-  private def percentEncoded(value: String): String =
+    * `#` and `%`, which would split or re-parse the query if sent raw. A form value is spelled the same way
+    * (TokenBody.formEncoded). */
+  def percentEncoded(value: String): String =
     value.getBytes(StandardCharsets.UTF_8).map: byte =>
       val char = (byte & 0xff).toChar
       if char.isLetterOrDigit && char < 0x80 || "-._~".contains(char) then char.toString

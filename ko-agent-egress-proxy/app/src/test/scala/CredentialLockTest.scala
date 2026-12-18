@@ -123,6 +123,7 @@ class CredentialLockTest extends munit.FunSuite:
     val listed = Vector(
       request("POST", Api, "/api/event_logging/v2/batch"),
       request("POST", Api, "/v1/oauth/token"),
+      request("POST", Api, "/v1/oauth/token/revoke"),
     )
     listed.foreach(head => assertEquals(reason(anthropicLocks, Api, head), None, head.toString))
     val refused = Vector(
@@ -189,9 +190,12 @@ class CredentialLockTest extends munit.FunSuite:
   test("a sign-in request passes without a credential at a locked host"):
     val codex = locksUnder(selected("CODEX_ACCESS_TOKEN@openai", "at-PH"), "openai")
     val auth = "auth.openai.com"
-    Vector("/api/accounts/deviceauth/usercode", "/api/accounts/deviceauth/token", "/oauth/token", "/oauth/revoke")
-      .foreach(path => assertEquals(reason(codex, auth, request("POST", auth, path)), None, path))
-    assertEquals(reason(codex, auth, request("POST", auth, "/api/accounts/other")),
+    Vector(
+      "/api/accounts/deviceauth/usercode", "/api/accounts/deviceauth/token", "/oauth/token", "/oauth/revoke",
+      "/api/accounts/oauth/token",
+    ).foreach(path => assertEquals(reason(codex, auth, request("POST", auth, path)), None, path))
+    // OpenCode's revoke, which no measurement shows without a credential.
+    assertEquals(reason(codex, auth, request("POST", auth, "/api/accounts/oauth/revoke")),
       Some(CredentialLock.WriteWithoutCredential))
     assertEquals(reason(codex, auth, request("GET", auth, "/api/accounts/v1/user-auth-credential/whoami",
       "Authorization" -> "Bearer at-PH")), None)

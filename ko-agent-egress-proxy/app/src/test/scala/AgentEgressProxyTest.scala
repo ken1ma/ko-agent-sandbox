@@ -146,8 +146,12 @@ class AgentEgressProxyTest extends munit.FunSuite:
     def opt(value: String) = Option(value).filter(_.nonEmpty)
     resolveRuleset(Some(profile), opt(preset), opt(rule))
 
-  /** The scopes of a model or login host whose every path takes reads and writes. */
+  /** The scopes of a model host: its preset allows a read and a write at every path. */
   private val ReadWriteScopes = Map("/" -> Set("read", "POST", "PUT", "PATCH", "DELETE"))
+
+  /** The scopes that defaults/preset/anthropic gives platform.claude.com: the preset allows a read at every path,
+    * and a write only under /v1/oauth/. */
+  private val PlatformClaudeScopes = Map("/" -> Set("read"), "/v1/oauth/" -> ReadWriteScopes("/"))
 
   /** The scopes that defaults/preset/anthropic gives api.anthropic.com. */
   private val AnthropicScopes =
@@ -295,8 +299,8 @@ class AgentEgressProxyTest extends munit.FunSuite:
       "allow https://github.com/login/device/code method=POST",
       "allow https://api.github.com/copilot_internal/v2/token read",
       "allow https://runtime.us-east-1.kiro.dev/ read method=POST,PUT,PATCH,DELETE",
-      "allow https://platform.claude.com/ read method=POST,PUT,PATCH,DELETE",
-      "allow https://auth.openai.com/ read method=POST,PUT,PATCH,DELETE",
+      "allow https://platform.claude.com/v1/oauth/ method=POST,PUT,PATCH,DELETE",
+      "allow https://auth.openai.com/api/accounts/oauth/ method=POST,PUT,PATCH,DELETE",
       "allow https://api.anthropic.com/ read method=POST,PUT,PATCH,DELETE",
       "allow https://chatgpt.com/ read method=POST,PUT,PATCH,DELETE",
       "allow preset anthropic",
@@ -461,7 +465,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       resolved.hosts,
       Map(
         "api.anthropic.com" -> Treatment.Inspected(AnthropicScopes),
-        "platform.claude.com" -> Treatment.Inspected(ReadWriteScopes),
+        "platform.claude.com" -> Treatment.Inspected(PlatformClaudeScopes),
       ),
     )
     assertEquals(authorize("api.anthropic.com", 443, resolved), "api.anthropic.com")
@@ -678,7 +682,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     assertEquals(lockdown.hosts, rulesetOf(profile = "deny-unless-selected", preset = "anthropic").hosts)
     assertEquals(
       lockdown.inspectedScopes,
-      Map("api.anthropic.com" -> AnthropicScopes, "platform.claude.com" -> ReadWriteScopes),
+      Map("api.anthropic.com" -> AnthropicScopes, "platform.claude.com" -> PlatformClaudeScopes),
     )
     assertEquals(lockdown.warnings, Vector.empty)
     intercept[Refusal](authorize("github.com", 443, lockdown))
@@ -762,7 +766,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
         "allow https://api.anthropic.com/ tunnel",
     )
     assertEquals(tunnelBack.hosts("api.anthropic.com"), Treatment.Tunnel)
-    assertEquals(tunnelBack.inspectedScopes, Map("platform.claude.com" -> ReadWriteScopes))
+    assertEquals(tunnelBack.inspectedScopes, Map("platform.claude.com" -> PlatformClaudeScopes))
 
   test("a host left with no grant is denied whole: off the map, off the leaf, named by its line"):
     val emptied = rulesetOf(rule = "deny https://docs.python.org/ read")
@@ -987,8 +991,15 @@ class AgentEgressProxyTest extends munit.FunSuite:
       lines.contains("allow https://runtime.us-east-1.kiro.dev/ read method=POST,PUT,PATCH,DELETE"),
       lines.toString,
     )
-    assert(lines.contains("allow https://platform.claude.com/ read method=POST,PUT,PATCH,DELETE"), lines.toString)
-    assert(lines.contains("allow https://auth.openai.com/ read method=POST,PUT,PATCH,DELETE"), lines.toString)
+    // At these two login hosts, the presets allow a write only under the paths of the sign-in requests.
+    Vector(
+      "allow https://platform.claude.com/ read",
+      "allow https://platform.claude.com/v1/oauth/ read method=POST,PUT,PATCH,DELETE",
+      "allow https://auth.openai.com/ read",
+      "allow https://auth.openai.com/oauth/ read method=POST,PUT,PATCH,DELETE",
+      "allow https://auth.openai.com/api/accounts/deviceauth/ read method=POST,PUT,PATCH,DELETE",
+      "allow https://auth.openai.com/api/accounts/oauth/ read method=POST,PUT,PATCH,DELETE",
+    ).foreach(line => assert(lines.contains(line), s"$line is not among $lines"))
     assert(lines.contains("allow https://chatgpt.com/ read method=POST,PUT,PATCH,DELETE"), lines.toString)
     assert(lines.contains("allow https://api.anthropic.com/ read method=POST,PUT,PATCH,DELETE"), lines.toString)
     assert(

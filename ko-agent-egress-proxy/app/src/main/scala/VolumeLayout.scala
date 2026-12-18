@@ -2,7 +2,8 @@
 //
 // - the layout container, a short-lived run of this image with SettleFlag, mounts the whole volume and settles its
 //   layout (settle);
-// - the serving proxy mounts `store` alone and keeps one placeholder per preset credential there (keepPlaceholders).
+// - the serving proxy mounts only `store`. It keeps one placeholder per preset credential there (keepPlaceholders),
+//   and the volume's logins (LoginStore), both under the store's lock (storeLock).
 //
 // The launcher's jar compiles this file too, so the launch and the image agree on the names and the version.
 
@@ -202,7 +203,7 @@ object VolumeLayout:
   private def listed(directory: Path): Vector[Path] =
     Using.resource(Files.list(directory))(_.iterator.asScala.map(_.getFileName).toVector.sortBy(_.toString))
 
-  /** Writes `text` into the temporary file that `file` names, which Files.createTempFile just created. */
+  /** Writes `text` into the file that `file` names, which exists, in place of what it held. */
   private def writeSynced(file: Path, text: String): Unit =
     Using.resource(FileChannel.open(file, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE, NoFollow)):
       channel =>
@@ -222,6 +223,62 @@ object VolumeLayout:
     * volume locks one file. */
   val StoreLockFile = "lock"
 
+  /**
+   * The lock of one store in this process (doc/plan-login-brokering.md, "The store").
+   *
+   * - One thread at a time holds or waits for the file lock. The JDK refuses a second lock on the file from one
+   *   process, shared or not, with OverlappingFileLockException.
+   * - Each acquisition opens its own channel to the lock file and closes it, inside that turn. Closing any channel
+   *   to a file releases every lock that the process holds on the file (fcntl(2)), which is safe only while no
+   *   other thread holds one. A channel kept open would not survive an interrupt: on JDK 25 a thread interrupted
+   *   while it waits for the lock leaves its channel closed.
+   */
+  final class StoreLock private[VolumeLayout] (file: Path):
+    private val turn = java.util.concurrent.locks.ReentrantLock()
+
+    /** Runs `body` under the file lock, shared with other processes' readers or exclusive. A thread that already
+      * holds the lock is refused: its second file lock would overlap its first. */
+    def holding[A](shared: Boolean)(body: => A): A =
+      if turn.isHeldByCurrentThread then throw IllegalStateException(s"this thread already holds the lock on $file")
+      turn.lock()
+      try
+        Using.resource(openLock(file)): channel =>
+          Using.resource(channel.lock(0L, Long.MaxValue, shared))(_ => body)
+      finally turn.unlock()
+
+  private val StoreFileMode = PosixFilePermissions.fromString("rw-------")
+
+  /**
+   * Replaces a store's file with `text`, for a caller that holds the store's lock exclusively. The text goes to
+   * the one sibling `<file>.new`, synced, which is renamed over `file`, and the directory is synced: a proxy that
+   * dies mid-write, or a podman machine that stops, leaves the old file or the new one whole.
+   *
+   * - The sibling's name is fixed, so the next write removes what a dead proxy left there. A fresh name for each
+   *   write would leave a copy of the store's tokens that nothing removes.
+   * - The sibling is created anew for each write, never reused: a file found at its name keeps its mode, and may
+   *   be a second name of `file`, which a write through it would truncate.
+   * - A write that fails removes the sibling.
+   */
+  def replaceStoreFile(file: Path, text: String): Unit =
+    val written = file.resolveSibling(s"${file.getFileName}.new")
+    try
+      Files.deleteIfExists(written)
+      Files.createFile(written, PosixFilePermissions.asFileAttribute(StoreFileMode))
+      writeSynced(written, text)
+      Files.move(written, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+      syncDirectory(file.getParent)
+    catch
+      case ex: IOException =>
+        try Files.deleteIfExists(written)
+        catch case _: IOException => ()
+        throw ex
+
+  private val storeLocks = java.util.concurrent.ConcurrentHashMap[Path, StoreLock]()
+
+  /** This process's lock of the store at `store`, which exists. Every user of one store shares it. */
+  def storeLock(store: Path): StoreLock =
+    storeLocks.computeIfAbsent(store.toRealPath(), directory => StoreLock(directory.resolve(StoreLockFile)))
+
   val PlaceholdersFile = "preset-placeholders"
 
   private val PlaceholdersHeader =
@@ -233,28 +290,25 @@ object VolumeLayout:
    * one, which the store then keeps. The read and the write run under the store's lock, so launches that start
    * together agree.
    *
-   * - The write goes to a new file of a fresh name, synced and renamed over the old one, then the directory is synced:
-   *   a proxy that dies mid-write, or a podman machine that stops, leaves the old file or the new one whole.
    * - Entries that `proposed` does not name stay as they are.
    * - A file that does not parse is refused with IllegalArgumentException, naming the file.
    */
   def keepPlaceholders(store: Path, proposed: Vector[(String, String)]): Map[String, String] =
-    Using.resource(openLock(store.resolve(StoreLockFile))): channel =>
-      Using.resource(channel.lock()): _ =>
-        val file = store.resolve(PlaceholdersFile)
-        val stored = attributesOf(file) match
-          case None => Vector.empty
-          case Some(attributes) if attributes.isRegularFile =>
-            parsePlaceholders(file, Files.readString(file, StandardCharsets.UTF_8))
-          case Some(_) =>
-            throw IllegalArgumentException(s"$file is not a regular file; the egress proxy alone writes it")
-        val added = proposed.filterNot((entry, _) => stored.exists(_(0) == entry)).distinctBy(_(0))
-        if added.nonEmpty then
-          val written = Files.createTempFile(store, s"$PlaceholdersFile.", ".new")
-          writeSynced(written, placeholdersText(stored ++ added))
-          Files.move(written, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-          syncDirectory(store)
-        (stored ++ added).toMap
+    storeLock(store).holding(shared = false):
+      val file = store.resolve(PlaceholdersFile)
+      val stored = storedText(file).fold(Vector.empty)(parsePlaceholders(file, _))
+      val added = proposed.filterNot((entry, _) => stored.exists(_(0) == entry)).distinctBy(_(0))
+      if added.nonEmpty then replaceStoreFile(file, placeholdersText(stored ++ added))
+      (stored ++ added).toMap
+
+  /** The text of a store's file, or None when the file does not exist. Anything else at its name is refused with
+    * IllegalArgumentException. */
+  def storedText(file: Path): Option[String] =
+    attributesOf(file) match
+      case None                                         => None
+      case Some(attributes) if attributes.isRegularFile => Some(Files.readString(file, StandardCharsets.UTF_8))
+      case Some(_) =>
+        throw IllegalArgumentException(s"$file is not a regular file; only the egress proxy writes it")
 
   def placeholdersText(entries: Vector[(String, String)]): String =
     PlaceholdersHeader + entries.map((entry, placeholder) => s"$entry $placeholder\n").mkString
@@ -262,7 +316,7 @@ object VolumeLayout:
   /** The entries of a placeholders file, in order. Each line is `<name>@<preset> <placeholder>`, with a placeholder
     * in the value grammar, and names an entry once. */
   def parsePlaceholders(file: Path, text: String): Vector[(String, String)] =
-    def refuse(problem: String) = throw IllegalArgumentException(s"$file: $problem; the egress proxy alone writes it")
+    def refuse(problem: String) = throw IllegalArgumentException(s"$file: $problem; only the egress proxy writes it")
     val entries = text.linesIterator.filterNot(line => line.isEmpty || line.startsWith("#")).toVector.map:
       line =>
         line.split(" ", -1) match

@@ -1,9 +1,19 @@
 # Codex, and OpenCode signed in with ChatGPT.
 allow https://chatgpt.com/     read method=POST,PUT,PATCH,DELETE  # model traffic for a ChatGPT plan
 allow https://api.openai.com/  read method=POST,PUT,PATCH,DELETE  # API-key use
-allow https://auth.openai.com/ read method=POST,PUT,PATCH,DELETE  # issues the device code and the tokens
+# At auth.openai.com these lines allow a write only under the three prefixes below, so the proxy refuses a token
+# endpoint that a release moves to another path of the host. doc/plan-login-brokering.md has the proxy read the
+# responses to the writes under those prefixes ("The rewrite").
+allow https://auth.openai.com/                         read
+allow https://auth.openai.com/oauth/                   method=POST,PUT,PATCH,DELETE  # Codex's tokens and revocation
+allow https://auth.openai.com/api/accounts/deviceauth/ method=POST,PUT,PATCH,DELETE  # Codex's device code and its poll
+allow https://auth.openai.com/api/accounts/oauth/      method=POST,PUT,PATCH,DELETE  # OpenCode's "Sign in with ChatGPT"
 
 # ab.chatgpt.com serves A/B configuration and telemetry. The host is absent: codex works without it, and a refusal
 # produces a log line.
+
+# Three writes of Codex at auth.openai.com are refused, each behind a feature that is off by default: agent identity's
+# /api/accounts/v1/agent/register and /api/accounts/v1/agent/<id>/task/register, and a runtime agent instance's
+# /agent/register.
 
 # ko-agent-egress-proxy/doc/preset/openai-evidence.md holds the measurements behind these lines.

@@ -72,6 +72,16 @@ FUSE backend's, the launcher's side included.
     every host whose lines carry `cred=`. A line with `cred=` and no `inject=` sent the placeholder
     where the entry does not substitute;
   - record the result in `ko-agent-egress-proxy/doc/preset/openai-evidence.md`.
+- [ ] Measure `ant auth logout`'s two revoke requests at `api.anthropic.com`. The catalog lists
+  their `sign-in` line on the evidence of `ant`'s source, and no retained log shows the requests'
+  `cred=` field:
+  - launch with `--egress-preset=anthropic bash`, and run `ant auth login --no-browser` and
+    `ant auth logout`;
+  - expect two `allow api.anthropic.com POST /v1/oauth/token/revoke` lines without `cred=` in the
+    launch's `proxy.log`. A line with `cred=` shows a credential header, and the catalog's line
+    is then removed;
+  - record the result in `ko-agent-egress-proxy/doc/preset/anthropic-evidence.md`, and cite it
+    in `defaults/credential`.
 - AWS is in neither: `design.md`, "Credential brokering at the egress proxy", explains why, and
   what a session forwards instead.
 
@@ -1049,6 +1059,27 @@ back to its path; the run-on-host caches.
   that tells an experienced developer what professional knowledge supplies (AGENTS.md, "Writing
   style"), such as "Chromium-based browsers, Edge among them". Judge each passage by reading it:
   such passages share no wording that a search could find.
+
+## Text not yet swept for plain English
+
+The user asks for plain English in every document, comment and message (AGENTS.md, "Writing
+style"), and has complained more than once about the two usages below.
+
+- [ ] Write "only" before the phrase that it limits, in place of "alone" after it: "the proxy
+  mounts only `store`", not "the proxy mounts `store` alone".
+  - On 2026-12-19, `rg -c '\balone\b'` over the tracked files counted 590 lines in 189 files:
+    documents, comments and messages.
+  - The word stays in its other senses, such as "Read each sentence alone" and "`--reset` leaves
+    it alone", so each line is judged by reading it.
+  - A message changes together with the tests that compare its text.
+- [ ] Read every document, comment and message for an everyday verb in its writer's own sense, and
+  name the actor and what it does. A host or a path "takes" nothing: the preset allows a write
+  there, or the proxy refuses one.
+  - `AgentEgressProxyTest`'s name "a granted WebSocket handshake takes upgrade=websocket and an
+    id" and `design.md`'s "Its hosts take no grant" are two cases.
+  - Such passages share no wording that a search finds whole. On 2026-12-19 a search for "take"
+    before "read", "write", "method", "grant", "request" or "upgrade" found 16 lines in 12
+    files, some of them in the plain sense of the verb.
 
 ## The flat log files' cleanup
 

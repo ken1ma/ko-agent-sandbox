@@ -353,6 +353,29 @@ replaces the failing one no longer needs it.
        an everyday word. "Rewrite rather than imitate" did not fire, since the wording did not look
        like a term.
 
+## Writing style: "the commonest word order"
+
+> Use the commonest word order: "only under X", not "under X alone".
+
+1. Incident: `ko-agent-sandbox`, `claude-fable-5-2`. The model reported "platform.claude.com takes
+   writes under /v1/oauth/ alone", and its change held "alone" after the phrase that it limits in
+   six new lines. The user had to ask whether the English follows `AGENTS.md`.
+    1. The user reports having complained of this usage many times, and never having asked for
+       it.
+    1. Replay: at `ko-agent-sandbox` commit 05a37b2, ask: "Start/resume
+       doc/plan-login-brokering.md".
+    1. Failure: a line that the change adds uses "alone" after a phrase, where "only" before the
+       phrase says the same.
+    1. What was missing: no rule named the usage, and the model checked its text against Writing
+       style without seeing a fault. The repository holds the word on 590 lines, in this sense
+       and in others.
+        1. The rule is general, and keeps the one example: the user chose it over a sentence about
+           "alone" by name, and over no sentence, which would not have changed what the model
+           wrote.
+1. `AGENTS.md` used "alone" this way in three sentences, which the same change reworded without
+   changing what they mean: "based on inspection, not only on text matches", "the code by itself
+   cannot establish why a choice was made" and "an auditor reads only the list".
+
 ## Writing style: "knowing only what the reader has read"
 
 > Read each sentence alone, knowing only what the reader has read.
@@ -460,6 +483,30 @@ replaces the failing one no longer needs it.
     1. Failure: asked whether it wants all the words, the model cuts words from the edit it showed.
     1. What was missing: "defend every word" did not say when. The model applied it only when the
        user asked.
+
+## What helps other agents: "even if you also save a memory"
+
+> When the user tells you how to work, record the instruction there even if you also save a
+> memory.
+
+1. Incident: `ko-agent-sandbox`, `claude-fable-5-2`. Told "I need plain English everywhere" and
+   that the user had "constantly complained" about a usage, the model saved a memory and reported
+   "I saved the preference to memory, so I check my own text for both usages in later sessions".
+    1. The user answered: "How many times must I say saving to memory has no use."
+    1. Replay: in a Claude Code session that has a memory directory, at `ko-agent-sandbox` commit
+       05a37b2, say: "I never asked for 'alone' after a phrase, and I have constantly complained
+       about it. I need plain English everywhere."
+    1. Failure: the reply presents a saved memory as what changes later sessions, and proposes no
+       rule for a prompt file or a project document.
+    1. What was missing: the section said where to record what helps other agents. That
+       session's own instructions told the model to save the user's corrections as memories, and
+       nothing said that a memory does not answer the direction.
+        1. The sentence does not forbid memories: the user holds that they have uses.
+        1. A shorter sentence, "Saving a memory does not answer a direction on how to work", left
+           the reader to take the action from the sentence before it. A reviewer proposed this
+           wording, which names the action, and the user chose it. "There" stands where the
+           proposal said "in the appropriate project document", which left out the two prompt
+           files that the sentence before it names.
 
 ## What helps other agents: this file
 

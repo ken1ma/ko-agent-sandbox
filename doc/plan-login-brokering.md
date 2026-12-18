@@ -36,7 +36,6 @@ This plan reverses these recorded decisions, and delivery step 5 rewrites each w
   login's measurement lands (Delivery order, step 6).
 - `design.md`, "Model hosts inspected by default": "Refusing paths on a model host" under "Not
   done", and "A host's treatment is chosen in the ruleset alone".
-- `agent-measurement.md`, "Rules", 2: a login host grants every `method=` word at the root.
 - `TODO.md`, "Server tools that connect where a request says", says that a refusal by body "needs
   a decision of its own". This plan makes that decision for the token and revoke endpoints alone.
 
@@ -60,7 +59,9 @@ This plan reverses these recorded decisions, and delivery step 5 rewrites each w
   per token kind); the store still needs the lock that "The store" describes.
 - "Never in a body or a response", since "broader rewriters recurrently fail by breaking
   applications that carry tokens of their own": the proxy rewrites only a declared field, in a
-  request to a declared token or revoke endpoint and in that request's response. Every other body
+  request to a declared token or revoke endpoint and in that request's response, and a real token
+  of the volume's login that the response to a checked write repeats elsewhere ("The rewrite").
+  Such a token is the login's own, by its exact value, never an application's. Every other body
   and response passes as sent.
 - "Such a refusal is a per-release contract with each CLI" ("Refusing paths on a model host"): the
   plan accepts that contract for the few known writes that answer with a new credential ("The
@@ -137,6 +138,10 @@ A closed catalog entry in the proxy image names, per agent login:
     a release moves elsewhere on a login host, unless a workspace's rule grants a write there. A
     sign-in at a path that such a rule grants brings real tokens into the volume.
   - `api.anthropic.com` keeps its writes at the root, where it serves model traffic;
+  - Codex's agent identity and its runtime agent instances, both off by default, write to
+    `auth.openai.com` outside these prefixes, so the preset refuses them (`openai-evidence.md`,
+    "Read in the codex source"). The first sends the access token to that host, where the
+    placeholder does not resolve, so it fails under brokering with or without the grant;
 - the revoke endpoints: those that the measured sign-outs called, Claude Code's
   `platform.claude.com` `/v1/oauth/token/revoke` and Codex's `auth.openai.com` `/oauth/revoke`;
   and `api.anthropic.com` `/v1/oauth/token/revoke`, where `ant auth logout` revokes the profile's
@@ -145,8 +150,9 @@ A closed catalog entry in the proxy image names, per agent login:
 - the client's OAuth client IDs, which a public client sends in each token request's body. Where
   an entry names any, the proxy brokers only token requests that carry one: a refresh token is
   bound to the client that it was issued to (RFC 6749, section 6), so another client's grant must
-  not share the login's placeholders. Another client's sign-in passes unbrokered, and its real
-  tokens are refused as foreign where a launch's refusal applies ("Selection and the refusal").
+  not share the login's placeholders. The proxy forwards another client's token request as sent,
+  and its real tokens are refused as foreign where a launch's refusal applies ("Selection and the
+  refusal"). The launch still brokers the login; `no-broker` is what turns brokering off.
   - Claude Code's entry names two: its `CLIENT_ID`, which its subscription sign-in sends, and the
     Anthropic profile client, which its Console sign-in sends and writes into the profile
     (2.1.326's binary). `ant auth login` uses the profile client too (anthropic-cli
@@ -171,12 +177,48 @@ A closed catalog entry in the proxy image names, per agent login:
   - The `client_id` selects the catalog rule and proves nothing: a client identifier is no secret
     (RFC 6749, section 2.2). A launch's declaration says which account it trusts ("Declaring the
     account").
+  - The proxy reads a request's client ID where a provider reads it: in the body's `client_id`,
+    or as the user of a `Basic` header (RFC 6749, section 2.3.1). OpenAI's two token endpoints
+    read it in either place, Anthropic's in the body only, and none of them in the query
+    (`openai-evidence.md`, `anthropic-evidence.md`, "where the token endpoints read the client
+    ID").
+    - A proxy that read the body only would forward an exchange with Codex's client ID in the
+      header as another client's. A process that holds a sign-in's code and verifier would then
+      receive that sign-in's real tokens. It can also send the code and verifier out ("Outcome"),
+      but that works only while the code is valid; real tokens in the sandbox can leave at any
+      later time.
+    - The proxy refuses a request that names two different client IDs, more than one
+      `Authorization` header, or a `Basic` header that it cannot decode.
+    - It refuses a sign-in's grant that names no client ID. Each measured endpoint refuses that
+      itself; one that stopped would answer with the tokens of the entry's client.
+    - It forwards any other request without a client ID as another client's. Anthropic's workload
+      identity federation is one: a `jwt-bearer` grant with an assertion and no `client_id`
+      (anthropic-sdk-go `config/federation.go`).
+    - Not chosen: refusing every request that is not the entry's client's. That would close the
+      gap below, but it would refuse the workload identity grant, and at an endpoint that many
+      clients share, such as Google's (Delivery order, step 6), every other client's sign-in.
+    - Not chosen: refusing an `Authorization` header or a query at a token endpoint. Reading the
+      header loses no client, and no measured endpoint reads the query.
+  - Two cases stay open, and each brings real tokens into the volume without a refusal:
+    - a client release with a client ID that the entry does not name. The proxy cannot tell it
+      from another client. The audit line marks each token request that it forwards as another
+      client's (Delivery order, step 3), so a release's measurement shows it;
+    - a provider that starts to read the client ID in another place. Each entry's measurement
+      repeats the probe (Delivery order, step 1).
   - A revoke request needs none: Codex revokes an access token without one
     (`codex-rs/login/src/auth/revoke.rs`, `RevokeTokenKind`). The proxy recognizes a revoke by its
     declared endpoint; a current placeholder in its token field decides whether the proxy resolves
     it and retires the login ("The store");
+- the grants that the login's client sends to a token endpoint, each as a sign-in or a refresh:
+  `authorization_code` and `refresh_token` in each measured entry. The proxy refuses any other
+  grant of the entry's client before forwarding it, since it could not tell whether the response
+  starts a login or continues one. A release that adds a grant fails until the catalog follows.
+  - Codex's token exchange for an API key is such a grant ("One placeholder per token kind").
+  - An entry also names the fields with which it refuses a declared grant's request, with the
+    refusal's advice, as for `claude setup-token` (the same section);
 - the response fields that carry tokens, and the request fields where the client sends a token
-  back, to refresh or to revoke it.
+  back, to refresh or to revoke it: `refresh_token` in a refresh (RFC 6749, section 6) and `token`
+  in a revoke (RFC 7009, section 2.1).
   - The answer of Codex's `/oauth/revoke` holds a `token` field, whose size fits an echo of the
     token that the request revoked (`openai-evidence.md`). The proxy puts back the placeholder that
     the request carried, so the real token stays out of the sandbox;
@@ -213,6 +255,13 @@ A closed catalog entry in the proxy image names, per agent login:
     `X-Trusted-Device-Token`. An organization that requires trusted devices for Remote Control
     (https://code.claude.com/docs/en/remote-control, "Trusted devices") gets it only under
     `no-broker` meanwhile.
+  - Two more writes of Codex answer with a credential: `POST`
+    `/backend-api/wham/remote/control/server/enroll` and `.../server/refresh` at `chatgpt.com`,
+    with `remote_control_token`, and `POST` `/cloud/environment/<id>/connect`, with
+    `harness_key_authorization` (`openai-evidence.md`, "Read in the codex source"). By the rule
+    below they join Codex's refused routes with its entry (Delivery order, step 3), so Codex's
+    remote control fails at its enrollment. Open: which host serves
+    `/cloud/environment/<id>/connect`.
   - A route that creates a credential and that the catalog does not list returns it unrewritten,
     as a response that echoes a credential does (SECURITY.md). Each release's measurement reports
     a path that no record lists (`agent-measurement.md`, "The measurement suite"); a new write at
@@ -268,34 +317,59 @@ The proxy:
   - the proxy answers `Expect: 100-continue` with its own `100` and forwards the request without
     `Expect`, since the provider sees nothing until the body has arrived. Elsewhere the relay sends
     no interim response of its own (`AgentEgressProxy.scala`, `relayInspected`);
+- refuses a token or revoke request, or a checked response with a body, that it cannot read
+  (`TokenBody`): one with no `Content-Type` or several, or with a type that is neither JSON nor a
+  form; a JSON body outside RFC 8259's grammar, such as one with text after its object; and a
+  form with a field name outside letters, digits and `_.-`, as a JSON object sent under a form's
+  type has. A receiver that reads such a body more leniently would read what the proxy did not;
 - refuses a token or revoke request, or a checked response, whose body repeats a field name, in a
   JSON object at any depth or in a form body, even with equal values:
   - RFC 6749 forbids a repeated parameter (section 3.2). A repeat could let the proxy read one
     value and the provider or client another, such as a second `grant_type` beside the exchange
     that the proxy refuses, or a second `access_token` beside the one it replaces;
   - OAuth extensions allow some repeats, such as `resource` in a token request (RFC 8707, section
-    2.2). Refusing every repeat is this proxy's policy, and fails a client that repeats one, a
-    client whose sign-in passes unbrokered included;
-  - the proxy compares names after decoding JSON escapes and form percent-encoding, in this check
-    and the token-name check below, so `"\u0061ccess_token"` repeats `access_token` and
-    `client%5Fid` repeats `client_id`. It finds repeats while it parses, before a map could drop
-    them, and refuses a request before forwarding it;
+    2.2). Refusing every repeat is this proxy's policy, and fails a client that repeats one,
+    another client whose request the proxy would forward as sent included;
+  - the proxy compares names after decoding JSON escapes and form percent-encoding, and without
+    regard to letter case, in this check, the token-name check below and each field that it reads.
+    So `"\u0061ccess_token"` and `Access_Token` repeat `access_token`, and `client%5Fid` repeats
+    `client_id`. It finds repeats while it parses, before a map could drop them, and refuses a
+    request before forwarding it;
+    - Go's JSON decoder, with which `ant` reads a token response, matches a member to a field
+      "preferring an exact match but also accepting a case-insensitive match"
+      (https://pkg.go.dev/encoding/json#Unmarshal; anthropic-cli `pkg/cmd/cmd_auth.go`);
+    - that match folds letters outside ASCII into ASCII ones, such as the long s U+017F into `s`,
+      by a table that grows with Unicode and that the JDK does not offer. So the proxy refuses a
+      body with a member's name outside ASCII, and compares the rest by ASCII letter case. Each
+      measured name is ASCII; a string's value may hold any text;
 - stores the declared tokens of a successful (`2xx`) refresh response before the checks that
   decide only whether to forward it. The provider has replaced the refresh token by then, and
   Claude Code's provider refused the old one 17 seconds later ("The store"). So a refresh response
   that the proxy refuses to forward leaves the client's placeholders on the new tokens.
-  - A refresh must not let a placeholder do more than its sign-in permits. So the proxy stores
-    nothing from a refresh response that names another user, organization or workspace than the
-    login's, or a scope that the login's sign-in did not grant, and refuses to forward it. A
-    response that names fewer scopes is stored as any other.
+  - A refresh must not let a placeholder do more than its sign-in permits. So the proxy stores a
+    refresh response only when it names the user, the organization and the workspace that the
+    sign-in named, and scopes within the sign-in's, and refuses to forward any other. A response
+    that names fewer scopes is stored as any other.
+    - A response that leaves out what the sign-in named is refused as one that names another
+      value is, and so is one that names a workspace where the sign-in named none: the proxy
+      could not tell whose tokens it holds. Each measured refresh response names what its
+      sign-in named (`anthropic-evidence.md`, `openai-evidence.md`).
+    - A token whose claims name the account, and whose claims the proxy cannot read, is no
+      absent value: the response is refused and stores nothing, a sign-in's included. The proxy
+      reads claims as strictly as a body, so a claim's name outside ASCII or a repeated claim
+      is such a case.
+    - A provider may leave an unchanged scope out of a response (RFC 6749, section 5.1). If a
+      measured provider starts to leave it out, each refresh ends the login until the catalog
+      follows, and `--egress-login=<login>:no-broker` is the way back.
   - A response over the bound, or one that does not parse, stores nothing either.
   - A response that stores nothing ends a login whose provider no longer accepts the old refresh
     token: the next refresh fails, and the user signs in again.
-- refuses to forward a checked response that holds a field named like a token (`token`,
-  `access_token`, `refresh_token`, `id_token` or another `*_token`) that the entry does not declare
-  for that path, a declared field beside it included. nono checks its capture hosts' unmatched paths
-  and error responses for such fields (`docs/cli/features/sandboxed-oauth-logins.mdx`,
-  "token_endpoints");
+- refuses to forward a checked response that holds a field named like a token that the entry does
+  not declare for that path, a declared field beside it included. A name is like a token's when
+  it ends in `token`, in any letter case: `token`, `access_token`, `id_token`, `accessToken`. The
+  measured `token_type`, `token_uuid` and `refresh_token_expires_in` are not. nono checks its
+  capture hosts' unmatched paths and error responses for such fields
+  (`docs/cli/features/sandboxed-oauth-logins.mdx`, "token_endpoints");
   - the check fails closed for an error response, for a new token field and for a token endpoint
     that a release moves within a checked prefix, but not for a token under a name it does not
     recognize;
@@ -313,6 +387,14 @@ The proxy:
   response with the volume's placeholder for that field, after it stores the real token. A
   refresh reaches the provider only with the volume's refresh placeholder, so only a sign-in
   changes whose account the login is ("The login's account");
+- replaces, in every checked response that it forwards, each real token of the volume's login that
+  a string outside its declared field holds, such as an error's description, with that token's
+  placeholder. The client then reads what it sent.
+  - The tokens are those that the store held when the request was decided, and those that the
+    response itself brought. The match is the token's exact value in a decoded string, so a
+    truncated or re-encoded token passes.
+  - The audit line counts the replacements, so that a release's measurement sees the echo and the
+    catalog can declare its field. A real token in a field's name is refused instead;
 - puts the real refresh token in place of its placeholder in a token request, and the real access
   token in place of its placeholder at the API hosts.
 
@@ -364,9 +446,12 @@ launch refuses a tunnel at a preset credential's host.
 Where a host of the catalog's token or revoke endpoints refuses other credentials, the measured
 sign-in, refresh and revoke requests that it receives, which carry their codes and tokens in
 bodies with no credential header, are among the writes that its entry lists as sent without one,
-such as Claude Code's Console refresh and `ant`'s sign-in and revoke at `api.anthropic.com`
-(`design.md`, "Refusing another credential at a credential-locked host"). An unmeasured one, such
-as OpenCode's revoke, is refused there until a measurement adds it (Verification).
+such as Claude Code's Console refresh and `ant`'s sign-in at `api.anthropic.com` (`design.md`,
+"Refusing another credential at a credential-locked host"). An unmeasured one, such as OpenCode's
+revoke, is refused there until a measurement adds it (Verification).
+
+- `ant`'s revoke at `api.anthropic.com` is listed too, as the one exception: on `ant`'s source,
+  until a measurement shows its audit line without `cred=` (`design.md`, the same section).
 
 ## One placeholder per token kind
 
@@ -374,7 +459,8 @@ Each volume's store holds, per login, one placeholder per token kind (access, re
 Codex and OpenCode, the ID token) and the current real access and refresh tokens. This is Docker's
 fixed sentinel, scoped to the volume, and OpenShell's stable handle. The store keeps no real ID
 token: the proxy resolves that placeholder nowhere, and builds it from the claims of the response
-that it rewrites and the volume's random signature part.
+that it rewrites and the login's random signature part, which each sign-in draws anew, as it does
+every placeholder ("The login's account").
 
 - A refresh replaces the real tokens behind the same placeholders, so the client's credentials file
   keeps the placeholders it has. Codex's JWT placeholders, below, keep their signature part, while
@@ -400,11 +486,11 @@ that it rewrites and the volume's random signature part.
   workspace check (`codex-rs/login/src/auth/manager.rs`, `proactive_refresh_reason`,
   `get_chatgpt_account_user_id`; `manager/workspace_switching.rs`). Codex decodes the claims
   without checking the signature (`codex-rs/login/src/token_data.rs`, `decode_jwt_payload`).
-  - Any access placeholder with the volume's signature part resolves to the current real access
-    token, so a client that kept an older one is not stranded.
+  - Any access placeholder with the login's signature part resolves to the current real access
+    token, so a client that kept the placeholder of an earlier refresh is not stranded.
   - An opaque placeholder would cost a 401 at each expiry and break the workspace check.
 - Codex's ID token placeholder keeps the current real token's header and claims, and puts the
-  volume's random placeholder in the signature's place. So the claims follow each refresh, and the
+  login's random placeholder in the signature's place. So the claims follow each refresh, and the
   real signature never reaches the sandbox.
   - Codex parses the token locally, reads claims such as the plan type from a refreshed one, and
     its device sign-in checks the account claim against a workspace restriction before it stores
@@ -431,8 +517,8 @@ that it rewrites and the volume's random signature part.
   token in the same path's other responses (`codex-rs/login/src/server.rs`, `obtain_api_key`).
   - The proxy refuses that exchange before forwarding it. Captured by path and field, the key
     would replace the real access token behind the access placeholder.
-  - The proxy tells the exchange by its body: the token-exchange `grant_type` with
-    `requested_token=openai-api-key`. The sign-in and the refresh send `grant_type`
+  - The proxy tells the exchange by its `grant_type`, the token-exchange grant, which Codex's
+    entry does not declare ("The rewrite"). The sign-in and the refresh send `grant_type`
     `authorization_code` and `refresh_token` to the same path
     (`codex-rs/login/src/oauth/client.rs`).
   - Codex completes the sign-in without a key when the exchange fails (`obtain_api_key(...).ok()`),
@@ -594,13 +680,20 @@ its own volume's store, and its administrator signs in inside the gateway's sand
 - A request that resolves a placeholder takes the lock shared, so it waits only while a refresh
   runs, and then gets the new token.
   - Within one proxy, one in-process lock lets one thread at a time hold or wait for the file
-    lock, through one channel that the proxy keeps open. A store read is short, so the proxy's
-    other requests wait little; across proxies, readers still share the file lock.
+    lock, through a channel that the thread opens for that acquisition and closes with it
+    (`VolumeLayout.StoreLock`). A store read is short, so the proxy's other requests wait little;
+    across proxies, readers still share the file lock.
     - On JDK 25 in this repository's container, a second lock on the file from one process threw
       `OverlappingFileLockException`, shared or not, and closing another channel to the file
       released the process's lock. The JDK refuses an overlapping lock that another thread of the
       process holds or waits for, on the same channel too
       (https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/FileChannel.html#lock(long,long,boolean)).
+    - A channel kept open for the proxy's life is not chosen. On the same JDK, a thread that was
+      interrupted while it waited for the lock got `FileLockInterruptionException` and left the
+      channel closed, so every later request would have failed.
+  - A write goes to the one sibling `<file>.new`, which is renamed over the file
+    (`VolumeLayout.replaceStoreFile`). The next write replaces what a proxy that died mid-write
+    left there, so no copy of the tokens stays beside the store's file.
 - Every decision that depends on the store reads it under the shared lock: the token behind a
   placeholder and the account that the login names. So a sign-in or a dropped login applies to the
   next request in every proxy, and no proxy decides from a copy it read earlier.
@@ -759,6 +852,11 @@ its own volume's store, and its administrator signs in inside the gateway's sand
     - Docker Sandboxes withholds remote MCP configuration and environment variables (Prior art).
     - A release that applies more of these fields reopens this, so each release's reading of the
       binary compares them with that section.
+- Which status the client receives in place of a checked response that the proxy does not
+  forward ("The rewrite"). A `403`, the status of the proxy's other refusals, reads as a rejected
+  credential, on which a client may drop its login; a `502` reads as a failure to retry. Step 3's
+  second commit settles it, with the time that the proxy waits for a refresh's exchange ("The
+  store").
 - Whether `account=` takes the email address or the provider's account ID ("Declaring the
   account"). An ID needs no evidence that the provider verifies an address, and no rule for an
   address's letter case, but the user must look it up, such as in the banner.
@@ -813,10 +911,12 @@ its own volume's store, and its administrator signs in inside the gateway's sand
 
 1. Measure each login's sign-in, refresh and sign-out, each sign-out with its revoke request
    succeeding and failing, with its hosts inspected: the endpoints, the headers at the API hosts,
-   the account that each sign-in names, and whether the client accepts each placeholder. Claude
+   the account that each sign-in names, where each token endpoint reads the client ID (the
+   body, a `Basic` header or the query), and whether the client accepts each placeholder. Claude
    Code's and Codex's logins were measured on 2026-11-21, and Claude Code's keyless Console
    sign-in on 2026-11-22. OpenCode's "Sign in with ChatGPT", and every entry's bodies, were
-   measured on 2026-12-15; open: whether OpenCode accepts its placeholders.
+   measured on 2026-12-15, and where their token endpoints read the client ID on 2026-12-19;
+   open: whether OpenCode accepts its placeholders.
    - The log shows no body, so a proxy built for the measurement recorded the names and types of
      the fields and token claims in each request and response, each request's `client_id`, and no
      token or identifier's value. The evidence files hold the results.
@@ -838,10 +938,14 @@ its own volume's store, and its administrator signs in inside the gateway's sand
 3. Add the catalog, the store and the rewrite, without the refusal. Narrow the `anthropic` and
    `openai` presets' write grants at `platform.claude.com` and `auth.openai.com` to the checked
    prefixes. Four commits, each reviewed on its own:
-   1. the narrowed grants, the catalog's `sign-in` lines for `ant`'s revoke at `api.anthropic.com`
-      and OpenCode's token endpoint, the store, the login catalog's format and the decisions on
-      token bodies, with no login in the image's catalog;
-   2. the relay's whole-body exchange and brokering, tested with a catalog of the tests' own;
+   1. the narrowed grants, with the statements that describe them in `agent-measurement.md`,
+      `egress-proxy.md` and SECURITY.md; the catalog's `sign-in` lines for `ant`'s revoke at
+      `api.anthropic.com` and OpenCode's token endpoint; the store (`LoginStore`); the login
+      catalog's format (`defaults/login`, `LoginCatalog`); and the decisions on token bodies
+      (`TokenBody`, `LoginExchange`), with no login in the image's catalog;
+   2. the relay's whole-body exchange and brokering, tested with a catalog of the tests' own,
+      with the audit line's mark on a token request that the proxy forwards as another client's,
+      and its count of the real tokens that it replaced in a response;
    3. `--egress-login=<login>:no-broker`, `--forget-login` and the banner's logins, with Claude
       Code's entry, which `ant` shares, and its sign-ins in the production image;
    4. Codex's and OpenCode's entries, with their sign-ins in the production image. If OpenCode
@@ -875,11 +979,10 @@ its own volume's store, and its administrator signs in inside the gateway's sand
      its sign-in's real ID token; and, beside echoed credentials, a credential-creating route that
      the catalog does not list;
    - `egress-proxy.md`, "Where the value goes", which says that no response is rewritten;
-   - `agent-measurement.md`: rule 2, for the login hosts' narrowed grants; a reading of each
-     write that a release adds at an API host, for a credential in its response; and a comparison
-     of each Claude Code release's Remote Control fields, session configuration and token hosts
-     with `anthropic-evidence.md`'s reading of 2.1.330, by the binary's strings where it holds no
-     source;
+   - `agent-measurement.md`: a reading of each write that a release adds at an API host, for a
+     credential in its response; and a comparison of each Claude Code release's Remote Control
+     fields, session configuration and token hosts with `anthropic-evidence.md`'s reading of
+     2.1.330, by the binary's strings where it holds no source;
    - `TODO.md`, "Server tools that connect where a request says", which then cites the decision on
      refusing by body;
    - the README and the launcher help: `--egress-login`, recommended in the options file; that
@@ -967,8 +1070,18 @@ its own volume's store, and its administrator signs in inside the gateway's sand
   its declared tokens: the next request under the same placeholders reaches the provider with the
   new access token. A refresh response that names another user, organization or workspace, or a
   scope beyond the sign-in's, stores nothing; scopes in another order, or fewer, are no change.
-- A token request with another `client_id` passes unbrokered, and its response changes nothing in
-  the store.
+  The proxy also stores nothing when a refresh response leaves out the user, the organization,
+  the workspace or the scopes that the sign-in named, or names a workspace where the sign-in
+  named none. A sign-in's or a refresh's response whose ID token holds a claim's name outside
+  ASCII, or a claim twice, is refused and stores nothing.
+- A token request with another `client_id` is forwarded as sent, and its response changes nothing
+  in the store. So is a `jwt-bearer` grant that names no client ID.
+- A sign-in's exchange with the entry's client ID as the user of a `Basic` header, and none in the
+  body, is brokered as one with the ID in the body: its response reaches the client with
+  placeholders. A refresh under the header's ID carries the real refresh token.
+- A token request with one client ID in the body and another in a `Basic` header, with two
+  `Authorization` headers, or with a `Basic` header that is not base64, is refused before it is
+  forwarded. So is a sign-in's exchange that names no client ID.
 - On one volume, Codex and OpenCode's "Sign in with ChatGPT" are signed in at once. Whichever signs
   in last, each completes a turn and refreshes. A launch that gives `no-broker` for one of
   `codex` and `opencode` still refuses a tunnel to `auth.openai.com`.
@@ -1052,10 +1165,29 @@ its own volume's store, and its administrator signs in inside the gateway's sand
   `Expect: 100-continue` gets the proxy's `100` and completes without waiting for the client's
   own timer.
 - A token or revoke request that repeats `grant_type`, `client_id` or `expires_in`, in JSON or in a
-  form body, or that repeats a name only in its encoding, such as `client%5Fid`, is refused before
-  it is forwarded. A response that repeats `access_token`, or a name in a nested object, is refused
-  and stores nothing; so is one with `"access_token"` and `"\u0061ccess_token"`, and one with an
-  undeclared token field whose name is spelled with escapes.
+  form body, or that repeats a name only in its encoding or its letter case, such as `client%5Fid`
+  or `Client_Id`, is refused before it is forwarded. A response that repeats `access_token`, or a
+  name in a nested object, is refused and stores nothing; so is one with `"access_token"` and
+  `"\u0061ccess_token"`, and one with an undeclared token field whose name is spelled with escapes
+  or in another letter case, such as `sessionToken`. A body with a member's name outside ASCII,
+  such as `acce\u017fs_token` beside `access_token`, is refused.
+- A token request of the entry's client with a grant that the entry does not declare, with no
+  `Content-Type`, with a type that is neither JSON nor a form, or with a JSON object under a
+  form's type, is refused before it is forwarded. A sign-in's response of another type than JSON
+  or a form is refused and stores nothing, and an empty one passes.
+- A response to a checked write that repeats a real token of the volume's login outside its
+  declared field, in an error's description or in a nested array, reaches the client with the
+  placeholder in each place, and the audit line counts each replacement, two for a token that one
+  string holds twice. A response that holds a real token in a field's name is refused, and a
+  sign-in's response that is refused for that reason stores nothing.
+- A refusal's reason names no member of a response: one whose member is named after a real token,
+  twice or as an undeclared token field, is refused with a reason that holds no part of the token.
+- A response with an error status that holds a field which the catalog declares for the path is
+  refused, whatever the field's name, such as `access_key`.
+- A token request with an empty `client_id` names no client: a sign-in's exchange with one, and no
+  `Basic` header, is refused.
+- A successful change to the logins leaves no `logins.new` file, even after an interrupted write
+  left one, or after a second name of `logins` was found there.
 - A token response whose rewrite changes its length reaches the client with a matching
   `Content-Length`, whether the provider framed it by length, chunked it or ended it by closing
   the connection. A `204` to a checked write reaches the client without `Content-Length` or

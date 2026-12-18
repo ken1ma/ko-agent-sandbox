@@ -1,0 +1,43 @@
+# The agents' logins that the proxy brokers (doc/plan-login-brokering.md, "The rewrite"). A login is every line that
+# names it. The image's catalog names none.
+#
+# endpoint <login> token|revoke <host> <path>
+#   Where the login's client exchanges a code and refreshes, or revokes a token. The proxy reads a write there whole
+#   before it forwards any of it. Each endpoint belongs to one login.
+# prefix <login> <host> <path>/
+#   The proxy reads the response to a write under the prefix whole, and refuses one that holds a token field which
+#   the login does not declare for its path. Every endpoint of the login is under one of its prefixes.
+# client <login> <client_id>
+#   An OAuth client ID that the login's client sends in a token request: in the body's client_id, or as the user of
+#   a Basic header (RFC 6749, section 2.3.1). Where a login names any, the proxy forwards a token request that names
+#   another client ID as sent, as another client's, and so one that names no client ID, unless its grant is a
+#   sign-in, which the proxy then refuses. A login that names none brokers every request at its token endpoints.
+# grant <login> <grant_type> sign-in|refresh
+#   A grant that the login's client sends to a token endpoint. A sign-in's response replaces the volume's login. A
+#   refresh sends the refresh token in `refresh_token` (RFC 6749, section 6). The proxy refuses every other grant of
+#   the login's client.
+# refuse <login> <grant_type> <field> <advice>...
+#   The proxy refuses that grant's request when its body holds <field>, and answers with the advice.
+# token <login> access|refresh|id <field> opaque|jwt [<prefix>]
+#   The field of a token endpoint's response that carries the token. An opaque token's placeholder is random after
+#   <prefix>. A JWT's placeholder is the token's header and claims with a random signature. A login with a token
+#   endpoint declares its access and refresh tokens.
+# pass <login> <grant_type> <field>
+#   The ID token in <field> reaches the client as sent in that grant's response.
+# echo <login> <field>
+#   The field of a revoke endpoint's response that repeats the request's token. The request sends the token in
+#   `token` (RFC 7009, section 2.1).
+# host <login> <host>[:<header>|?<param>]
+#   An API host where the access placeholder resolves, in the place that --egress-cred's grammar names.
+# route <login> <host> <method> <path>
+#   A write that answers with a new credential, which the proxy refuses whatever credential it carries. A `*` stands
+#   for one path segment.
+# account <login> <what> body <name>...
+# account <login> <what> claim <field> <name>...
+#   Where a token response names the account: at the body's members <name>..., or at those claims of the JWT in
+#   <field>. <what> is user, organization, workspace, scope, email, email-verified, organization-name or
+#   workspace-name. A scope is a list of words separated by spaces. The store records the email address only where
+#   email-verified is `true`, for a login that declares it.
+#
+# Before adding a line, cite the measurement or the client's source that shows the endpoint, the field or the route.
+# The preset's evidence file under ko-agent-egress-proxy/doc/preset/ holds each measurement.

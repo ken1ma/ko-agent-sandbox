@@ -10,6 +10,9 @@
 // - GitHelper.scala: git protocol knowledge;
 // - CredentialGrammar.scala: brokered credentials; CredentialRewrite.scala: their rewrite;
 // - VolumeLayout.scala: the persistent volume's layout, which SettleFlag settles, and the store;
+// - LoginCatalog.scala: the agents' logins; LoginStore.scala: a volume's logins; TokenBody.scala and
+//   LoginExchange.scala: a token request's and response's body, and what the proxy decides about each. The relay
+//   does not call these four yet (doc/plan-login-brokering.md, "Delivery order", step 3);
 // - IPAddrHelper.scala: hostname and address vetting;
 // - TransportHelper.scala: how a vetted address is reached, directly or through the upstream proxy that
 //   HTTPS_PROXY names.
