@@ -148,6 +148,23 @@ The host follows a symlink the session makes:
   `NODE_M~1`: `ln -s GIT~1 gitlink`, `ln -s NODE_M~1 nm` and `ln -s .git gitlink2` each fail, and
   `ln -s src srclink` succeeds.
 
+### Measured: a short name across a rename to `.git` (Windows Server 2025; 2026-12-18)
+
+The host: Windows Server 2025 Datacenter 10.0.26100, volume `C:` (NTFS, 8.3 name generation on).
+`probe/short-name-rename-probe.ps1` renamed a directory holding a file `marker` to `.git` with
+`[IO.Directory]::Move`, once per source name, each in a parent of its own:
+
+| Source         | Short name before | `.git`'s short name after | Old short name reaches `marker` |
+|----------------|-------------------|---------------------------|---------------------------------|
+| `ordinary-dir` | `ORDINA~1`        | `GIT~1`                   | no                              |
+| `..git`        | `GIT~1`           | `GIT~1`                   | yes                             |
+| `.g it`        | `GIT~1`           | `GIT~1`                   | yes                             |
+
+- NTFS generates a new short name at the rename. `dir /x /a` lists `.git` alone, with no second
+  entry under the old short name.
+- A source whose generated short name equals the one `.git` gets keeps a path through that short
+  name that resolves into `.git` after the rename.
+
 ## End-to-end coherency through the host share
 
 ### Verified: end-to-end coherency, FUSE backend stack (macOS 26.4.1, podman 6.0.2; 2026-08-22)

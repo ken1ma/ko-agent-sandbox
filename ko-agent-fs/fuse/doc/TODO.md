@@ -40,9 +40,15 @@ can put a second name of a guarded entry there first (`../../policy/doc/security
   final component, so a held descendant keeps the ordinary context its ancestor had at the
   descendant's lookup.
   - The ancestor must become a guarded entry while the stored path still resolves. A directory has
-    no hard link, so that takes an NTFS short name that stays the same across the rename to `.git`,
-    or a host bind mount. Whether NTFS ever gives the renamed directory the same short name is
-    unmeasured.
+    no hard link, so that takes a host bind mount or an NTFS short name that names `.git` after the
+    host renames the ancestor to `.git`.
+  - On the measured NTFS volume, a directory named `..git` or `.g it` has the short name `GIT~1`,
+    and `GIT~1` still leads to it after the host renames it to `.git`. `ordinary-dir`'s `ORDINA~1`
+    stops resolving at that rename (`verification-log.md`, "Measured: a short name across a rename
+    to `.git`").
+  - The session can create such a directory, because the name rule keeps leading dots and inner
+    spaces (`../../policy/src/policy.rs`, `fold`). The session cannot rename it to `.git`: a host
+    process has to.
   - A fix checks each short-name-shaped ancestor at every open: a parent open and three `fstatat`
     calls each, with no descriptor holding the ancestor during its check.
 
