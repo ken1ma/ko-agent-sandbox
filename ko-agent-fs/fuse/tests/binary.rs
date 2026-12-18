@@ -132,6 +132,8 @@ fn log_of_a_served_read(name: &str, trace: bool) -> String {
     let source = scratch(&format!("{name}-source"));
     let mountpoint = scratch(&format!("{name}-mnt"));
     fs::write(source.join("seed"), b"seed\n").unwrap();
+    let logs = scratch(&format!("{name}-log"));
+    let log = logs.join("daemon.log");
 
     let mut command = Command::new(binary());
     command
@@ -139,11 +141,11 @@ fn log_of_a_served_read(name: &str, trace: bool) -> String {
         .arg(&source)
         .arg("--mount")
         .arg(&mountpoint)
-        .stderr(std::process::Stdio::piped());
+        .stderr(fs::File::create(&log).unwrap());
     if trace {
         command.arg("--trace");
     }
-    let daemon = command.spawn().expect("spawn ko-agent-fs-fuse");
+    let mut daemon = command.spawn().expect("spawn ko-agent-fs-fuse");
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while fs::read_to_string(mountpoint.join("seed")).ok().as_deref() != Some("seed\n") {
@@ -153,13 +155,26 @@ fn log_of_a_served_read(name: &str, trace: bool) -> String {
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    // The kernel sends a closed file's release in the background, and an unmount drops one that the
+    // daemon has not read. A release that never comes is the caller's assertion to report.
+    let released = |log: &str| {
+        log.lines()
+            .any(|line| line.starts_with("TRACE took_us=") && line.contains(" op=release "))
+    };
+    while trace
+        && !released(&fs::read_to_string(&log).unwrap())
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     unmount(&mountpoint);
-    let output = daemon.wait_with_output().expect("reap the daemon");
-    assert!(output.status.success());
+    assert!(daemon.wait().expect("reap the daemon").success());
+    let served = fs::read_to_string(&log).unwrap();
 
-    let _ = fs::remove_dir_all(&source);
-    let _ = fs::remove_dir_all(&mountpoint);
-    String::from_utf8_lossy(&output.stderr).into_owned()
+    for directory in [&source, &mountpoint, &logs] {
+        let _ = fs::remove_dir_all(directory);
+    }
+    served
 }
 
 #[test]
@@ -254,6 +269,13 @@ fn the_binary_mounts_and_serves_end_to_end() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 
+    // The daemon serves by now, so it has dropped the capabilities it mounted with.
+    let status = fs::read_to_string(format!("/proc/{}/status", daemon.id())).unwrap();
+    for set in ["CapInh", "CapPrm", "CapEff", "CapAmb"] {
+        let line = status.lines().find(|line| line.starts_with(set)).unwrap();
+        assert!(line.ends_with("\t0000000000000000"), "{line}");
+    }
+
     fs::write(mountpoint.join("written"), b"x").unwrap();
     assert!(
         source.join("written").exists(),
@@ -263,8 +285,8 @@ fn the_binary_mounts_and_serves_end_to_end() {
     assert_eq!(refusal.raw_os_error(), Some(libc::EPERM));
 
     unmount(&mountpoint);
-    // fuser::mount returns once the kernel releases the mount; reap rather than kill, proving the
-    // daemon's exit path too.
+    // fuser's `Session::run` returns once the kernel releases the mount; reap rather than kill,
+    // proving the daemon's exit path too.
     let status = daemon.wait().expect("reap the daemon");
     assert!(
         status.success(),

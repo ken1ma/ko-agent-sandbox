@@ -161,9 +161,7 @@ class KoAgentBpfTest extends munit.FunSuite:
       installFailed)
     assert(failed.contains("a live session starts only with --workspace=fuse, and a read-only session"), failed)
     assert(failed.endsWith(s"run --build $NoBpfOption."), failed)
-    assert(noBpfNote(Os.Mac).endsWith("a session with --workspace=fuse starts without it."), noBpfNote(Os.Mac))
-    // On Windows, every live FUSE alternative carries the caution about WSL podman machines under systemd.
-    assert(noBpfNote(Os.Windows).contains("prints systemd, a live FUSE session works in an empty directory"))
+    assert(NoBpfNote.endsWith("a session with --workspace=fuse starts without it."), NoBpfNote)
 
   test("the probe reads every requirement, and each failure names what to do"):
     val answer =
@@ -617,11 +615,6 @@ class KoAgentBpfTest extends munit.FunSuite:
     val unrun = HostCommands.versionUnrun("ko-agent-fs")
     val notRun = launchFailure(live, Os.Mac, "step=checks at_ms=1\n", s"sh: ko-agent-fs: not found\n$unrun\n")
     assert(notRun.endsWith(s"sh: ko-agent-fs: not found\n$unrun"), notRun)
-    // On Windows, the FUSE option carries the caution about a WSL podman machine under systemd.
-    val onWindows = launchFailure(settings("live,bpf"), Os.Windows, proof, "the proof fixture found a mismatch\n")
-    assert(onWindows.endsWith("there, fix what keeps the BPF backend from the session."), onWindows)
-    assert(onWindows.contains("`podman machine ssh cat /proc/1/comm` prints systemd"), onWindows)
-    assert(!launchFailure(settings("live,bpf"), Os.Mac, proof, "x\n").contains("/proc/1/comm"))
     // A path in another program's error can hold either line; the failure keeps the FUSE remedy.
     val fuseRemedy = "To start this session under the FUSE backend instead"
     val forged = Vector(
@@ -726,7 +719,7 @@ class KoAgentBpfTest extends munit.FunSuite:
     val reread: String => Option[String] =
       Map("/Users/me/app" -> "36:1", "/Users/me/main/.git" -> "36:2", "/Users/me/main" -> "36:9").get
     def refusal(mine: String, volume: String, mounts: Vector[RawMount], live: LiveSession*) =
-      refusalBeside(Os.Mac, settings(mine), "none", volume, mounts, live.toVector, reread)
+      refusalBeside(settings(mine), "none", volume, mounts, live.toVector, reread)
     // With the same settings, the launch refuses nothing, whichever session launched first.
     assertEquals(refusal("live,bpf", "vol-app", Vector(tree), bpfLive), None)
     assertEquals(refusal("live,fuse", "vol-app", Vector(tree), fuseLive), None)
@@ -751,13 +744,6 @@ class KoAgentBpfTest extends munit.FunSuite:
     // setting, and what that session shares is unknown. A launch beside such a session is refused under
     // any other backend or setting; a FUSE backend launch beside the session is no concern.
     assert(refusal("live,bpf", "vol-app", Vector(tree), unlabelled).exists(_.contains("earlier launcher")))
-    // On Windows, the live FUSE alternative beside such a session carries the caution, with ending the session as the
-    // other step; a read-only FUSE session binds the workspace directly and carries none.
-    val besideOnWindows =
-      refusalBeside(Os.Windows, settings("live,bpf"), "none", "vol-app", Vector(tree), Vector(unlabelled), reread)
-    assert(besideOnWindows.exists(_.endsWith("there, end that session instead.")), besideOnWindows)
-    assert(!fuseRemedy(settings("read-only,bpf"), Os.Windows).contains("/proc/1/comm"))
-    assert(fuseRemedy(settings("live,bpf"), Os.Windows).contains("`podman machine ssh uname -r` contains WSL"))
     // Each refusal names the option that launches beside the session.
     assert(
       refusal("live,bpf,unix-socket", "vol-app", Vector(tree), unlabelled)
@@ -767,17 +753,17 @@ class KoAgentBpfTest extends munit.FunSuite:
       .exists(_.endsWith("or launch with --workspace=read-only,bpf,unix-socket.")))
     assert(refusal("read-only,bpf,unix-socket", "vol-other", Vector.empty, unlabelled).isDefined)
     // The BPF backend serves only --nesting=none, so a FUSE launch under another mode is told to change it too.
-    assert(refusalBeside(Os.Mac, settings("live,fuse"), "same-uid", "vol-app", Vector(tree), Vector(bpfLive), reread)
+    assert(refusalBeside(settings("live,fuse"), "same-uid", "vol-app", Vector(tree), Vector(bpfLive), reread)
       .exists(_.endsWith("or launch with --workspace=live,bpf,no-unix-socket --nesting=none.")))
     assertEquals(refusal("live,fuse", "vol-app", Vector(tree), unlabelled), None)
     assertEquals(refusal("read-only,fuse", "vol-app", Vector(tree), unlabelled), None)
     // A recorded path that no longer names its identity, because of a host rename in between.
     val renamed: String => Option[String] = path => if path == "/Users/me/app" then Some("36:77") else reread(path)
     val elsewhere = Vector(RawMount("/Users/me/x", "36:4"))
-    assert(refusalBeside(Os.Mac, settings("live,bpf"), "none", "vol-other", elsewhere, Vector(fuseLive), renamed)
+    assert(refusalBeside(settings("live,bpf"), "none", "vol-other", elsewhere, Vector(fuseLive), renamed)
       .exists(_.contains("no longer names")))
     assertEquals(
-      refusalBeside(Os.Mac, settings("live,fuse"), "none", "vol-other", elsewhere, Vector(fuseLive), renamed),
+      refusalBeside(settings("live,fuse"), "none", "vol-other", elsewhere, Vector(fuseLive), renamed),
       None,
     )
     // A recorded path the podman machine could not inspect shows no rename, so the refusal gives stat's error.
@@ -785,11 +771,11 @@ class KoAgentBpfTest extends munit.FunSuite:
     val unread: String => Option[String] = path =>
       if path == "/Users/me/app" then Some("unread:" + java.util.Base64.getEncoder.encodeToString(denied.getBytes))
       else reread(path)
-    val blocked = refusalBeside(Os.Mac, settings("live,bpf"), "none", "vol-other", elsewhere, Vector(fuseLive), unread)
+    val blocked = refusalBeside(settings("live,bpf"), "none", "vol-other", elsewhere, Vector(fuseLive), unread)
     assert(blocked.exists(_.startsWith("error: the podman machine could not inspect /Users/me/app, which ")), blocked)
     assert(blocked.exists(reason => reason.contains(s"\n$denied\n") && !reason.contains("no longer names")), blocked)
     assertEquals(
-      refusalBeside(Os.Mac, settings("live,fuse"), "none", "vol-other", elsewhere, Vector(fuseLive), unread),
+      refusalBeside(settings("live,fuse"), "none", "vol-other", elsewhere, Vector(fuseLive), unread),
       None,
     )
 

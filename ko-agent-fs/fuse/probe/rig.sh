@@ -68,8 +68,7 @@ INNER
 # `SYS_ADMIN` is needed even with the setuid fusermount3. One would expect it to be redundant, but
 # measurement shows otherwise: without it, the probe fails with `fusermount3: mount failed:
 # Operation not permitted` (`doc/verification-log.md`). A setuid binary cannot exceed the
-# container's capability bounding set. A podman machine grants what a container does not, which
-# is why the daemon mounts there unprivileged.
+# container's capability bounding set.
 exec podman run --rm -it \
     --device /dev/fuse \
     --cap-add SYS_ADMIN \

@@ -2,7 +2,9 @@
 //! foreground.
 //!
 //! - The launcher owns the lifecycle (`doc/architecture.md`). This process does not daemonize: it
-//!   runs `fuser::mount` until the filesystem is unmounted, then exits.
+//!   serves until the filesystem is unmounted, then exits.
+//! - The launcher starts it with the capabilities of podman's user namespace, which the mount needs.
+//!   It serves with none ([`mount_without_capabilities`]).
 //! - The policy is built in, not read from a config file the sandbox could reach. The file rules
 //!   are the launcher's, in the daemon's own directory (`ko-agent-fs/policy/src/rulefile.rs`).
 
@@ -121,9 +123,10 @@ const SELF_TEST_SETUP_EXIT: u8 = 3;
 /// (`KoAgentFs.installKoAgentFs`, `koAgentFsChecks`), and a failure aborts either. So the exit code
 /// is the contract, and the text is for the person reading the log.
 ///
-/// Besides the policy, it tests the two things an unprivileged mount assumes about the
-/// environment: a `fusermount3` on PATH, and `user_allow_other` enabled in /etc/fuse.conf (the
-/// mount asks for `allow_other`).
+/// Besides the policy, it tests that this environment lets it mount:
+/// - by `mount(2)`, as in podman's user namespace, where the launcher runs it;
+/// - else through a setuid `fusermount3` on PATH, which refuses the mount's `allow_other` to a uid
+///   other than 0 unless /etc/fuse.conf has `user_allow_other`.
 fn self_test() -> ExitCode {
     match self_test_run() {
         Ok(()) => {
@@ -138,6 +141,35 @@ fn self_test() -> ExitCode {
             eprintln!("ko-agent-fs-fuse self-test failed: {why}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Mounts, then drops every capability. fuser reads only the kernel's init request until the caller
+/// runs the session, so no request of a sandbox is served with a capability.
+fn mount_without_capabilities(
+    filesystem: KoAgentFs,
+    mountpoint: &Path,
+) -> std::io::Result<fuser::Session<KoAgentFs>> {
+    let session = fuser::Session::new(filesystem, mountpoint, &mount_config())?;
+    // On an error, dropping the session unmounts.
+    drop_capabilities().map_err(|err| {
+        std::io::Error::new(err.kind(), format!("cannot drop the capabilities: {err}"))
+    })?;
+    Ok(session)
+}
+
+/// Empties the effective, permitted and inheritable sets of the calling thread, which a thread it
+/// starts later inherits. The bounding set stays: `fusermount3`, which fuser runs to unmount, gets
+/// its capabilities from that set when uid 0 of podman's user namespace executes it.
+fn drop_capabilities() -> std::io::Result<()> {
+    // `__user_cap_header_struct` and two `__user_cap_data_struct` (linux/capability.h): the version
+    // is `_LINUX_CAPABILITY_VERSION_3`, and pid 0 names the calling thread.
+    let header: [u32; 2] = [0x2008_0522, 0];
+    let empty_sets = [0u32; 6];
+    // libc wraps no `capset`.
+    match unsafe { libc::syscall(libc::SYS_capset, header.as_ptr(), empty_sets.as_ptr()) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
     }
 }
 
@@ -177,20 +209,18 @@ fn self_test_mounted(backing: &PathBuf, mountpoint: &PathBuf) -> Result<(), Self
     )
     .map_err(|err| SelfTestFailure::Setup(format!("cannot open the scratch backing: {err}")))?;
 
-    let session = fuser::spawn_mount(
-        KoAgentFs::new(root, FileRules::default()),
-        mountpoint,
-        &mount_config(),
-    )
-    .map_err(|err| {
-        SelfTestFailure::Setup(format!(
-            "mount failed: {}\n\
-                 Usual causes: no fusermount3 on PATH, or allow_other refused because\n\
-                 /etc/fuse.conf lacks user_allow_other\n\
-                 (fix: add the line user_allow_other to /etc/fuse.conf, on a line of its own)",
-            mount_error_text(&err),
-        ))
-    })?;
+    let session =
+        mount_without_capabilities(KoAgentFs::new(root, FileRules::default()), mountpoint)
+            .and_then(fuser::Session::spawn)
+            .map_err(|err| {
+                SelfTestFailure::Setup(format!(
+                    "mount failed: {}\n\
+                 The launcher runs this under `podman unshare`, where the mount needs only a\n\
+                 /dev/fuse that your user can open. Elsewhere, fusermount3 makes the mount and\n\
+                 refuses allow_other: run it under `podman unshare` too",
+                    mount_error_text(&err),
+                ))
+            })?;
 
     // The mount is asynchronous; nothing below means anything until the mountpoint really is FUSE.
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -432,7 +462,7 @@ fn main() -> ExitCode {
     } else {
         filesystem
     };
-    match fuser::mount(filesystem, &args.mount, &mount_config()) {
+    match mount_without_capabilities(filesystem, &args.mount).and_then(fuser::Session::run) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("ko-agent-fs-fuse: mount failed: {}", mount_error_text(&err));
@@ -443,7 +473,19 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{coherency_check, mount_error_text};
+    use super::{coherency_check, drop_capabilities, mount_error_text};
+
+    #[test]
+    fn dropping_the_capabilities_empties_every_set_but_the_bounding_one() {
+        drop_capabilities().unwrap();
+        let status = std::fs::read_to_string("/proc/thread-self/status").unwrap();
+        for set in ["CapInh", "CapPrm", "CapEff", "CapAmb"] {
+            assert!(
+                status.contains(&format!("{set}:\t0000000000000000\n")),
+                "{status}"
+            );
+        }
+    }
 
     #[test]
     fn a_mount_error_loses_the_newline_that_ends_fusermount3_stderr() {

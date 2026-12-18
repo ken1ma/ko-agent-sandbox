@@ -1794,7 +1794,7 @@ object AgentSandboxLauncher:
       if !checks.ok then
         fail(
           stepFailure("the BPF backend's probe did not run in the podman machine", checks.err) + " " +
-            KoAgentBpf.fuseRemedy(workspaceSettings, os),
+            KoAgentBpf.fuseRemedy(workspaceSettings),
         )
       val facts = KoAgentBpf.parseFacts(checks.text)
       val missing = KoAgentBpf.requirementFailures(facts, os, KoAgentBpf.bundledSourceId(), bundledKoAgentFsSourceId())
@@ -1802,7 +1802,7 @@ object AgentSandboxLauncher:
       else if workspaceSettings.live then
         val heading = s"error: --workspace=${workspaceSettings.spelled} cannot run on this podman machine:"
         val reasons = missing.map(line => s"  - $line")
-        fail(((heading +: reasons) :+ KoAgentBpf.fuseRemedy(workspaceSettings, os)).mkString("\n"))
+        fail(((heading +: reasons) :+ KoAgentBpf.fuseRemedy(workspaceSettings)).mkString("\n"))
       else
         System.err.println(
           ("note: the read-only session runs under only podman's `ro` bind; the BPF backend needs:" +:
@@ -1846,7 +1846,8 @@ object AgentSandboxLauncher:
     // that would otherwise leave the marker to a later reap. Only live sessions have a mount to reap.
     val fuseReap =
       if workspaceSettings.fuseMounted then
-        Some(koAgentFsReapScript(koAgentFsReapPodman(podman, os), workspaceId, sandboxContainer))
+        val scriptPodman = koAgentFsScriptPodman(podman, os)
+        Some(inPodmanNamespaces(scriptPodman, koAgentFsReapScript(scriptPodman, workspaceId, sandboxContainer)))
       else bpfFacts.map(facts => KoAgentBpf.teardownScript(sandboxContainer, facts.manager))
 
     // This workspace's TLS and trust state, and this run's own copies of the files that podman will mount.
@@ -1896,8 +1897,7 @@ object AgentSandboxLauncher:
     // happens once the sandbox container exists (mountKoAgentFs has the reason), which is after the proxy and the hold.
     val fuseWorkspace = startedKoAgentFsChecks.map: (sourceId, awaitChecks) =>
       timings.timed("waited for the FUSE backend's checks and prepared its mountpoint"):
-        val prompt = startPrompt(sessionStartMode, terminalReader)
-        prepareKoAgentFs(podman, os, workspaceId, sourceId, awaitChecks(), prompt)
+        prepareKoAgentFs(podman, os, workspaceId, sourceId, awaitChecks())
     // After an edit of file/rule, the launch joins a live mount under other file rules under the mount's rules, which
     // an earlier session of the workspace accepted. The start prompt below is the consent.
     val joinedRules = joinUnderOtherRules(
@@ -3342,7 +3342,7 @@ object AgentSandboxLauncher:
           )
         KoAgentBpf.RawMount(path, identity)
       KoAgentBpf.refusalBeside(
-        os, settings, nesting, persistentVolume, mine, live, known.get,
+        settings, nesting, persistentVolume, mine, live, known.get,
       )
         .foreach(reason => fail(reason))
       val command = createCommand.copy(
@@ -3602,7 +3602,7 @@ object AgentSandboxLauncher:
               s"${(System.nanoTime() - waiting) / 1_000_000}ms of waiting",
           )
         case Left(reason) =>
-          fail(s"error: $reason; the container has not started. ${KoAgentBpf.fuseRemedy(workspaceSettings, os)}")
+          fail(s"error: $reason; the container has not started. ${KoAgentBpf.fuseRemedy(workspaceSettings)}")
 
     // Separate the launch diagnostics from the agent's terminal UI.
     System.err.println()

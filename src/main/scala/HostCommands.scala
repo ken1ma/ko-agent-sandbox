@@ -769,7 +769,7 @@ object HostCommands:
    *     fusermount3 somewhere unusual, such as a Nix profile, gets a "not found" it can read, never a binary out of
    *     the workspace.
    *   - Inside a podman machine, the value is what that machine already had.
-   *   - podman never leans on this value (koAgentFsReapPodman has the argument).
+   *   - podman never leans on this value (koAgentFsScriptPodman has the argument).
    *   - The value is declared here, above every script that uses it. An object's vals initialize in declaration
    *     order, so a later declaration would read as null.
    */

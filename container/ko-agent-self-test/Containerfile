@@ -108,18 +108,13 @@ FROM ko-agent-sandbox:latest
 USER root
 
 # fuse3 supplies fusermount3.
-# - An unprivileged uid holds no effective CAP_SYS_ADMIN and so cannot mount(2). The mount takes the setuid helper
-#   instead, which is the route a real session takes, and one that the dev rig running as root never reaches.
-# - Podman keeps SYS_ADMIN in the bounding set for a non-root USER, so the helper can reach it
-#   (ko-agent-fs/fuse/doc/verification-log.md). The launcher retries as root if some host ever does not keep it.
+# - The daemon needs it to unmount: it drops its capabilities once it has mounted (ko-agent-fs/fuse/src/main.rs).
+# - Podman gives a non-root USER the added SYS_ADMIN, with which the daemon mounts
+#   (ko-agent-fs/fuse/doc/verification-log.md). The launcher retries as root where that user cannot mount.
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends fuse3; \
-    rm -rf /var/lib/apt/lists/*; \
-    # The suites mount with the product's options, allow_other among them, which fusermount3 refuses without this
-    # line. The build writes the line into the image rather than at runtime, so verifying never touches the podman
-    # machine's own /etc/fuse.conf.
-    echo user_allow_other >> /etc/fuse.conf
+    rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /suite /opt/ko-agent-fs-suite
 COPY ko-agent-self-test/ko-agent-fs-suite /usr/local/bin/ko-agent-fs-suite

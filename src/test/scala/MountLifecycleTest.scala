@@ -5,10 +5,6 @@
 //
 //     sbt "testWithPodman *MountLifecycleTest"
 //
-// The suite's launches need `user_allow_other` in the /etc/fuse.conf where the daemon runs: the podman machine's, or
-// a native Linux host's. These launches have no terminal to ask on, so without the line the launcher refuses, and
-// the failure prints its output, which names the command that adds the line.
-//
 // The suite drives sessions with `sleep` rather than an agent. A session runs whatever command it is
 // given, so the sequence is scriptable with no terminal. The suite asserts the marker set at every step.
 // Asserting the markers, rather than only that the workspace still reads, is the point: the two ways the
@@ -73,8 +69,10 @@ class MountLifecycleTest extends munit.FunSuite:
         .linesIterator.filter(_.nonEmpty).toVector
 
     def mounted(): Int =
-      vm(s"mount 2>/dev/null | grep -c -F -- 'mounts/$id/workspace' || true").trim.toIntOption
-        .getOrElse(0)
+      // The mount is in podman's mount namespace alone.
+      runInPodmanNamespaces(
+        podman, currentOs, s"mount 2>/dev/null | grep -c -F -- 'mounts/$id/workspace' || true",
+      ).text.trim.toIntOption.getOrElse(0)
 
     /** Blocked flock requests appear in /proc/locks with a `->` marker, so the test observes a reap
       * that waits on the workspace lock rather than inferring the wait from how long a teardown took. */
@@ -108,6 +106,8 @@ class MountLifecycleTest extends munit.FunSuite:
       // life. The mount script closes fd 9 across the fork to prevent exactly that.
       daemonPids().foreach: pid =>
         assertEquals(vm(s"[ -e /proc/$pid/fd/9 ] && echo held || echo free").trim, "free")
+        // The daemon starts with the capabilities of podman's user namespace, which only this suite's launches give it.
+        assertEquals(vm(s"grep -c '^Cap[IPE].*\t0000000000000000$$' /proc/$pid/status").trim, "3")
 
       // The whole reference count rests on this ordering, which the test measures rather than
       // assumes: the container is created first, and the mount writes the marker after it.
@@ -127,8 +127,9 @@ class MountLifecycleTest extends munit.FunSuite:
       eventually(assertEquals(markers(), b, "markers after A exits"))
       assertEquals(mounted(), 1, "the mount went away while B was still using it")
       val mount = SandboxWorkspace.mountPathOf(currentOs, workspace).fold(fail(_), identity)
-      assert(run(podman, "exec", b, "sh", "-c", s"ls '$mount' > /dev/null").ok,
-             "B's workspace mount stopped serving when A exited")
+      // A file of the workspace, since a listing also succeeds in the bare mountpoint beneath a mount that the
+      // container does not see.
+      assert(run(podman, "exec", b, "cat", s"$mount/a.log").ok, "B does not see the workspace after A exited")
 
       // The test plants exactly the state that a launch in flight presents to a reap, rather than
       // racing for it: a marker whose container exists and is not running. A reap that pruned on

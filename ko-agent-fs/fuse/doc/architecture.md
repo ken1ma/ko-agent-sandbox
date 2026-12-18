@@ -277,12 +277,6 @@ The other two modes:
   `ko-agent-fs --resolve` once, for the file rules the host commands observe (the launcher's
   `KoAgentFs.koAgentFsResolveScript`).
 
-`allow_other` from an unprivileged user also needs `user_allow_other` in `/etc/fuse.conf`, which
-stock images do not set. The launcher adds it only with the user's consent, never silently:
-`SECURITY.md`, "Silent changes to what you own", has the rule, and
-[a subsection below](#user_allow_other-in-the-podman-machines-etcfuseconf) says when the launcher
-asks.
-
 
 ## Build and install
 
@@ -344,45 +338,43 @@ code: `LauncherImages.bundleSourceId`.
 `installKoAgentFs`). **The mount lifecycle runs in every `--workspace=live,fuse` session**;
 `--workspace=read-only` binds the tree read-only without it.
 
-- Each launch checks the installed FUSE backend's identity, `user_allow_other` and the self-test.
+- Each launch checks the installed FUSE backend's identity and runs its self-test.
 - It then mounts the workspace through a per-workspace daemon that its sessions share, and binds
   the mountpoint at the workspace root's own path.
 - The lifecycle's design and reasoning are with the code: `KoAgentFs.scala`, "The FUSE backend's
   mount lifecycle".
 
-The daemon needs no privileges to mount:
+### Where the mount is made
 
-- fuser's pure-Rust mode falls back to the setuid `fusermount3` when a direct `mount(2)` is
-  refused. An ordinary user's mount then appears in their session namespace, exactly where
-  rootless podman resolves bind sources.
-- This is also why the FUSE backend's daemon is installed beside podman, not run as a FUSE sidecar
-  container. Under rootless podman, a mount made *inside* a container does not propagate up to where
-  the sandbox's bind could see it.
+The launcher runs the daemon, and each script that finds or removes its mount, in rootless podman's
+user and mount namespaces, through `podman unshare` (`KoAgentFs.inPodmanNamespaces`).
 
-### `user_allow_other` in the podman machine's `/etc/fuse.conf`
+- Podman starts a container from that mount namespace, so a mount made there is the one a session
+  binds. The mount script's check looks there too: without the mount, the launch is refused.
+- A mount made outside reaches a container only where the mount that holds the mountpoint's
+  directory is shared: `/`, or a separate home filesystem. `findmnt -o TARGET,PROPAGATION -T <path>`
+  shows it. On a WSL podman machine that podman 6.2.1 created it is private, and a session gets the
+  bare mountpoint directory (`verification-log.md`, "Where a container sees the mount").
+- The daemon opens the workspace in that mount namespace too. A filesystem mounted there since
+  podman made the namespace may be missing from it, so the mount script refuses a workspace root
+  that is another directory inside than outside (`KoAgentFs.OtherBacking`).
+- The daemon is installed beside podman, not run as a FUSE sidecar container: under rootless podman,
+  a mount made *inside* a container does not propagate up to where the sandbox's bind could see it.
 
-The mount needs this line ("Who may reach the mount"). On macOS and Windows, the launcher adds it
-to the podman machine's file only after you answer `y` or `yes`, upper- or lowercase:
+The daemon needs no privileges of the podman machine or the host to mount:
 
-- A live FUSE launch (`--workspace=fuse`) and `--self-test` ask when their checks find the line
-  missing. Both show the change as a diff of the actual file, plus the exact script.
-  - `--workspace=read-only,fuse` mounts nothing through the FUSE backend and never asks.
-- Any other answer, an empty one included, refuses the launch or fails `--self-test`'s share check.
-  The refusal prints the script for you to run via `podman machine ssh`.
-- When the line is missing, the launch refuses without asking if there is no terminal or
-  `--session-start=immediate` is set.
-- `--build` never asks. It runs the installed `ko-agent-fs-fuse --self-test` once the line is
-  present, and otherwise skips it with a note.
-  `--update` does not install the FUSE backend.
-- To undo, remove the `user_allow_other` line. The script saves the original to
-  `/etc/fuse.conf.ko-agent-sandbox.orig` before the first addition only, so restoring that copy
-  also discards any later edits. When the script cannot save the copy, it adds nothing.
-- The line persists until the machine is recreated (`podman machine rm` and `init`), which asks
-  again.
-
-On native Linux the file is the host's own: when the line is missing, a live FUSE launch and
-`--self-test` refuse, and print the `sudo` command for you to run
-(`KoAgentFs.NativeLinuxUserAllowOtherRefusal`).
+- In podman's user namespace it is uid 0, which is the invoking user outside, and it holds that
+  namespace's capabilities. The kernel accepts a FUSE `mount(2)` from such a process, with
+  `allow_other`. So the mount needs no `user_allow_other` in `/etc/fuse.conf`, which only
+  `fusermount3` reads, and which it asks of a uid other than 0 alone (libfuse,
+  `util/fusermount.c`).
+- Those capabilities also reach past the mode bits of files that the user or a container's uid owns.
+  So the daemon empties its effective, permitted and inheritable sets once it has mounted, before
+  it serves the first request (`../src/main.rs`, `mount_without_capabilities`).
+  - It keeps its bounding set, from which `fusermount3`, which fuser runs to unmount, takes its
+    capabilities.
+  - This limits what a defect in serving a request can do. It does not confine code that takes the
+    daemon over: the user whose uid the daemon has can run `podman unshare` too.
 
 
 ## What stays out of the audited core

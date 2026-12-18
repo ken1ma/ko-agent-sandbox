@@ -205,11 +205,6 @@ Alternatively, on the host: copy the worktree
 
        sbt dist && java -jar dist/ko-agent-sandbox.jar --build
 
-1. Launch once. The launch is refused, and prints the command that adds `user_allow_other` to
-   `/etc/fuse.conf`. Run that command.
-
-       java -jar dist/ko-agent-sandbox.jar --workspace=fuse bash
-
 1. Run the sandbox. Native Linux has only the FUSE backend:
 
        java -jar dist/ko-agent-sandbox.jar --workspace=fuse bash

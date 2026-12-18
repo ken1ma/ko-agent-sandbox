@@ -341,8 +341,8 @@ Lost, stated as what becomes possible that the FUSE backend does not allow:
 
 - **A privileged controller in the path.** The enforcement is the verified program in the kernel.
   The controller that installs it runs with the `bpf` syscall's privileges, as root for the launch,
-  in the podman machine or on a native Linux host ("Native Linux"). The FUSE backend's daemon runs
-  as an ordinary user throughout.
+  in the podman machine or on a native Linux host ("Native Linux"). The FUSE backend's daemon is
+  never root there (`../ko-agent-fs/fuse/doc/architecture.md`, "Where the mount is made").
   - The controller parses no text from the workspace: the unprivileged guard folds and compiles
     the rules into fixed-size records ("The policy"), and the controller installs them and
     attaches links.
@@ -513,8 +513,7 @@ The requirements, each checked at launch:
 - **A sudoers drop-in for the controller**, granting the launcher's user `sudo -n` of the
   root-owned controller binary and nothing else.
   - The host is never prompted for sudo (`../SECURITY.md`, "Silent changes to what you own"). So
-    `--build` prints the drop-in and its install command, as it prints the `fuse.conf` change for a
-    podman machine, and the user runs them once.
+    `--build` prints the drop-in and its install command, and the user runs them once.
   - Two limits that any binary granted through sudo needs, both checked by the lifecycle suite: the
     controller loads the object installed beside it and takes no object path; and it attaches only
     under the invoking user's slice, `/user.slice/user-<uid>.slice/`, with the uid from

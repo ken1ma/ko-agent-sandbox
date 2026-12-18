@@ -93,12 +93,9 @@ serving proxy mounts only `store` (`design.md`, "The persistent volume's store")
 
 - [ ] Skip that container on a settled volume. A new volume and a `0.0` volume need it; the launch
   must still refuse a layout version that it does not know, which today only that container reads.
-- [ ] Run `sbt testWithPodman` on Windows and on native Linux, which mount the volume's `home` and
-  `store` by `subpath` and run the layout container at every launch. macOS passes (podman 6.2.1;
-  2026-12-15).
-  - On Windows, also record in `design.md`, "The persistent volume's store", "Measured", whether
-    a launch under the BPF backend mounts `_data/home`, and the two layout lines of its
-    `launch.log`.
+- [ ] Run `sbt testWithPodman` on native Linux, which mounts the volume's `home` and `store` by
+  `subpath` and runs the layout container at every launch. macOS and Windows pass (`design.md`,
+  "The persistent volume's store", "Measured").
 - [ ] In spring 2027, remove the move of a `0.0` volume's root entries into `home`
   (`VolumeLayout.moveIntoStaging` and the staging directory). The layout container then lays out
   an unversioned volume as a new one, and its refusal of extra root entries names the old entries;

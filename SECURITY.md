@@ -336,10 +336,8 @@ says. The open cases:
 does not own. Unannounced changes to host configuration or metadata can invalidate the user's
 understanding of what the sandbox can access. These cases need a host change or an explicit notice:
 
-- the podman **machine's** `/etc/fuse.conf` gains `user_allow_other` only after you consent to the
-  shown diff
-  ([architecture.md](ko-agent-fs/fuse/doc/architecture.md#user_allow_other-in-the-podman-machines-etcfuseconf)).
-- a native Linux **host** is never even prompted for sudo. The launcher only hands you the command.
+- a native Linux **host** is never even prompted for sudo. Where a step needs root, the launcher only
+  hands you the command.
 - the podman **machine** is started when stopped, but never created, resized or upgraded: sizing and
   OS updates are yours.
 - during **session setup**, the workspace tree stays unchanged:
@@ -674,13 +672,12 @@ What an auditor trusts, and how each link is checked:
   A mismatch fails `--build`.
   - This check detects a mismatched installation. A binary reports the value itself, so the check
     does not independently attest the binary's contents or the build toolchain.
-- **The FUSE backend's daemon is unprivileged.** The daemon runs without root or capabilities, and
-  uses the existing setuid `fusermount3` helper to mount FUSE.
+- **The FUSE backend's daemon serves without privileges.** The daemon runs as your user, never as
+  the root of the podman machine or the host. It mounts with the capabilities of rootless podman's
+  user namespace, and drops them before it serves a session's first request
+  (`ko-agent-fs/fuse/doc/architecture.md`, "Where the mount is made", has what that limits).
   - The daemon is installed in the podman machine user's home on macOS and Windows, or in the host
     user's home on native Linux (the README names the path).
-  - The FUSE backend's `allow_other` mount needs `user_allow_other` in the podman machine's
-    `/etc/fuse.conf` (`ko-agent-fs/fuse/doc/architecture.md`, "Who may reach the mount"). Enabling
-    that setting requires consent ("Silent changes to what you own", above).
 
 What is measured, each item through the whole production stack
 (`ko-agent-fs/fuse/doc/verification-log.md` has the runs):

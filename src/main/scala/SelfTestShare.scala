@@ -262,7 +262,8 @@ object SelfTestShare:
         if failed then
           val log = run(koAgentFsScriptCommand(podman, os, daemonLogScript(mountId))*)
           if log.text.nonEmpty then System.err.println(s"daemon log:\n${log.text}")
-        run(koAgentFsScriptCommand(podman, os, koAgentFsUnmountScript(mountId))*)
+        val unmounted = runInPodmanNamespaces(podman, os, koAgentFsUnmountScript(mountId))
+        if !unmounted.ok then row(false, "the share's unmount", unmounted.err.strip)
     finally
       if failed then System.err.println(s"kept for inspection: $scratch")
       else deleteRecursively(scratch)

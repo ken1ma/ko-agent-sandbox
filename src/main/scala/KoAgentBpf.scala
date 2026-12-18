@@ -62,32 +62,17 @@ object KoAgentBpf:
       else None
     reason.map(why =>
       s"error: --workspace=${settings.spelled} $why. " +
-        fuseRemedy(settings, os),
+        fuseRemedy(settings),
     )
 
   /** Where the backend cannot serve a session: the same mode under the FUSE backend. The command line's parts replace
     * the options file's, so the options file serves only a command line that states neither part. */
-  def fuseRemedy(settings: WorkspaceSettings, os: Os): String = fuseAdvice(settings, os).capitalize
+  def fuseRemedy(settings: WorkspaceSettings): String = fuseAdvice(settings).capitalize
 
-  private def fuseAdvice(settings: WorkspaceSettings, os: Os): String =
+  private def fuseAdvice(settings: WorkspaceSettings): String =
     s"launch with ${settingsOption(settings.mode, "fuse", unixSocket = false)} in place of any --workspace on the " +
       "command line, or put that option in the options file when the command line states no backend or socket " +
-      s"setting.${fuseOnWsl(os, settings.mode)}"
-
-  /** The caution beside a live FUSE alternative on Windows: on a WSL podman machine under systemd, a container does
-    * not see the FUSE backend's mount, so a live session works in the empty mountpoint (ko-agent-fs/fuse/doc/TODO.md,
-    * "ko-agent-fs-fuse's mount, unseen by containers on a WSL podman machine under systemd"). A read-only FUSE
-    * session binds the workspace directly, and the Hyper-V podman machine is not measured. */
-  private def fuseOnWsl(
-    os: Os,
-    mode: String,
-    instead: String = "fix what keeps the BPF backend from the session",
-  ): String =
-    if os != Os.Windows || mode != CommandLine.DefaultWorkspaceMode then ""
-    else
-      " On a WSL podman machine under systemd, where `podman machine ssh uname -r` contains WSL and " +
-        "`podman machine ssh cat /proc/1/comm` prints systemd, a live FUSE session works in an empty directory of " +
-        s"the machine instead of the workspace; there, $instead."
+      "setting."
 
   /** The `--workspace` option for `mode`, `backend` and a socket setting. The option always states the socket setting:
     * it replaces a command line's `--workspace`, and a socket setting it left out would come from the options file
@@ -97,9 +82,9 @@ object KoAgentBpf:
     s"--workspace=$mode,$backend,$socket"
 
   /** What a podman machine without the backend still starts, after the build's error below. */
-  private def fuseMeanwhile(os: Os): String =
+  private val FuseMeanwhile =
     "Without this launcher's backend, a live session starts only with --workspace=fuse, and a read-only session " +
-      s"runs under only podman's read-only bind.${fuseOnWsl(os, CommandLine.DefaultWorkspaceMode)}"
+      "runs under only podman's read-only bind."
 
   /**
    * The option of `--build` and `--self-test` by which the user accepts a podman machine without the BPF backend, for
@@ -193,7 +178,6 @@ object KoAgentBpf:
    *   and need not consider it.
    */
   def refusalBeside(
-    os: Os,
     mine: WorkspaceSettings,
     nesting: String,
     myVolume: String,
@@ -213,8 +197,7 @@ object KoAgentBpf:
     def sameAs(backend: String, unixSocket: Boolean): String =
       val nestingOption =
         if backend == "bpf" && nesting != CommandLine.DefaultNestingMode then " --nesting=none" else ""
-      s"End that session first, or launch with ${settingsOption(mine.mode, backend, unixSocket)}$nestingOption." +
-        (if backend == "fuse" then fuseOnWsl(os, mine.mode, "end that session instead") else "")
+      s"End that session first, or launch with ${settingsOption(mine.mode, backend, unixSocket)}$nestingOption."
     live.iterator.map { other =>
       other.settings match
         case None if mine.bpf || mine.unixSocket =>
@@ -576,13 +559,13 @@ object KoAgentBpf:
        |An error from the compiler or the BPF verifier points to a podman machine kernel without a BPF feature the
        |policy uses, which kernels 6.18 and 7.2 have: ${upgradeRemedy(os, kernel)}. Otherwise, fix the error and
        |run --build again.
-       |${fuseMeanwhile(os)} $WithoutBpf""".stripMargin
+       |$FuseMeanwhile $WithoutBpf""".stripMargin
 
   /** The build's note under NoBpfOption, which leaves the backend out. */
-  def noBpfNote(os: Os): String =
+  val NoBpfNote: String =
     s"note: $NoBpfOption: this build skips the BPF backend. A live session under the default backend, bpf, starts " +
       "only if a --build of this launcher installed that backend; a session with --workspace=fuse starts without " +
-      s"it.${fuseOnWsl(os, CommandLine.DefaultWorkspaceMode)}"
+      "it."
 
   // ---------------------------------------------------------------------------
   // The launch: steps 1 to 3, in one script in the podman machine
@@ -924,7 +907,7 @@ object KoAgentBpf:
       if ownRemedy then None
       else
         Some(
-          s"To start this session under the FUSE backend instead, ${fuseAdvice(settings, os)}",
+          s"To start this session under the FUSE backend instead, ${fuseAdvice(settings)}",
         )
     val stderrLines = if error.isEmpty then Vector.empty else error.linesIterator.toVector
     (s"error: the BPF backend's launch failed at its ${shown(stepReached(output))} step; nothing is bound writable" +:

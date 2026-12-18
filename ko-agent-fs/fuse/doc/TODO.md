@@ -486,53 +486,17 @@ defended"). That leaves:
     - refuse a target through a host-made symlink whose own target is absolute or climbs. One
       lookup per component at creation.
 
-### ko-agent-fs-fuse's mount, unseen by containers on a WSL podman machine under systemd
+### The mount in podman's namespaces, on each host
 
-The launcher's mount script starts ko-agent-fs-fuse through `podman machine ssh`
-(`KoAgentFs.koAgentFsScriptCommand`), whose shell runs in PID 1's mount namespace. Rootless podman
-starts containers from a mount namespace of its own. On a WSL machine that `podman machine init`
-created under podman 6.2.1, the mount does not propagate there, so a container that binds the
-mountpoint gets the bare directory beneath it.
+`architecture.md`, "Where the mount is made", has the design, and `verification-log.md`, "Where a
+container sees the mount", its run on a WSL podman machine.
 
-- [ ] On every OS, run the prepare, mount, reap and unmount scripts inside rootless podman's mount
-  namespace with `podman unshare`, `--reset-all`'s sweep and the self-test's unmount included.
-  Until then, an agent in a `--workspace=live,fuse` session on such a podman machine works in an
-  empty directory of that machine, not the workspace.
-  - The prepare script's `mountpoint -q` decides whether a launch joins a running mount under its
-    file rules (`KoAgentFs.koAgentFsPrepareScript`). In PID 1's namespace, a second launch on such a
-    podman machine would not see the first session's mount.
-  - On macOS and Windows, `podman unshare` runs inside the podman machine: the remote client does
-    not support it (https://docs.podman.io/en/latest/markdown/podman-unshare.1.html).
-  - The mount script's `stat -f` check then looks where the containers look, and refuses a
-    session whose workspace is not the mount.
-  - `--reset-all` also unmounts a ko-agent-fs-fuse that an earlier build started in PID 1's
-    namespace.
-  - Rerun `--self-test` on macOS and Windows, and record the share rows in `verification-log.md`.
-  - Measured on 2026-11-30 on such a podman machine, under systemd, kernel 6.18.58.1:
-    - `/` is `private` in PID 1's namespace and in the namespace that `podman unshare` enters.
-      The podman machine saw a ko-agent-fs-fuse mount as `fuse`; podman's namespace saw the bare
-      directory as `ext2/ext3`.
-    - In a `--workspace=live,fuse` session, `findmnt -T "$PWD"` showed the bare mountpoint directory
-      on the podman machine's ext4. That directory held only the mountpoints podman made for the sbt
-      build volumes, and the next launch refused it as not empty.
-    - `--self-test`'s first share row failed with "mkdir .git succeeded", and the probe found no
-      seed file.
-    - The mount script's `stat -f` check passed, because it runs in PID 1's namespace.
-  - systemd makes `/` shared at boot only outside a container (`mount_setup()`), and it reads a
-    kernel release containing "WSL" as the container `wsl` (`detect_container()`). On this podman
-    machine, `systemd-detect-virt -c` prints `wsl`.
-    - https://github.com/systemd/systemd/blob/main/src/shared/mount-setup.c
-    - https://github.com/systemd/systemd/blob/main/src/basic/virt.c
-  - A ko-agent-fs-fuse started inside podman's namespace with `podman unshare` serves containers
-    there, on the same podman machine and day:
-    - A container under the session's uid/gid mapping lists the files as 65532, writes, and is
-      refused `mkdir .git`. A file it writes is the podman machine user's.
-    - `mountpoint -q` and `stat -f` answer there, `fusermount3 -uz` unmounts there and the
-      process exits, and `podman` runs there, as the reap script needs.
-  - The share rows passed on 2026-11-09 on the podman machine that podman 6.1 had created, under the
-    cgroupfs manager (`verification-log.md`; `../../bpf/doc/evidence.md`, "Environment
-    evidence"). Why the mount reached the containers there is open.
-  - Whether `/` is shared on the macOS podman machine is unmeasured.
+- [ ] Run `--self-test` and `sbt "testWithPodman *MountLifecycleTest"` on macOS and on native Linux,
+  and record the share rows in `verification-log.md`.
+  - Run them too on a WSL podman machine that podman older than 6.2.0 created, if one is at hand.
+    Such a machine needs the `.wslconfig` setting of `../../bpf/doc/evidence.md`, "Environment
+    evidence".
+  - Run them where `/etc/fuse.conf` lacks the line `user_allow_other`, as the recorded WSL run did.
 
 
 ## Deferred — `--self-test`'s remaining share rows

@@ -6,8 +6,7 @@ suite=/opt/ko-agent-fs-suite
 
 echo "kernel: $(uname -srm), uid $(id -u)"
 
-# The FUSE backend's own setup check runs first. --self-test mounts with the product's options, allow_other among them,
-# so it is the only check here that exercises what user_allow_other permits.
+# The FUSE backend's own setup check runs first, with the product's mount options, allow_other among them.
 # - The check grades its own failure by the stage it reached. The check exits 3 for anything before its behavioral
 #   checks begin, the scratch tree and the mount alike, and the launcher answers exit 3 by retrying with more privilege.
 #   The check exits 1 for anything past that stage, which no change of host or privilege repairs.

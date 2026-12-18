@@ -537,6 +537,7 @@ class HostCommandsTest extends munit.FunSuite:
       "reap" -> koAgentFsReapScript("/usr/bin/podman", "app-abc123def456", "run-1"),
       "unmount" -> koAgentFsUnmountScript("app-abc123def456"),
       "unmount-all" -> koAgentFsUnmountAllScript,
+      "in podman's namespaces" -> inPodmanNamespaces("/usr/bin/podman", "echo it's \"quoted\"", WhereFuseStateExists),
       "reaper" -> ReaperScript,
     )
     scripts.foreach: (name, script) =>

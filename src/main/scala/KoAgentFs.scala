@@ -14,7 +14,6 @@ package agentsandbox.launcher
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
-import java.util.Base64
 import agentsandbox.egress.RepositoryDocument
 
 import HostCommands.*
@@ -86,191 +85,17 @@ object KoAgentFs:
              |podman rm ko-agent-fs-extract >/dev/null""".stripMargin
         Vector(Vector(podman, "machine", "ssh", script))
 
-  /**
-   * The FUSE backend mounts with `allow_other`, which fusermount3 refuses for an unprivileged user until
-   * `user_allow_other` is set in /etc/fuse.conf. That file is the user's configuration, in a podman machine or not, so
-   * the launcher never changes it silently:
-   * - a launch under the FUSE backend reads the line in its checks (koAgentFsChecksScript). When the line is
-   *   missing, the launch shows the change *as a diff of the actual file* plus the exact script, and asks;
-   * - only a "y" runs the script. Every other path, declined or with no prompt to ask on, refuses the launch
-   *   with the same script for the user to run;
-   * - the change lasts until the podman machine is recreated, so the question comes once per machine;
-   * - a native Linux *host* is never offered the change: there, the refusal names the command;
-   * - `--build` does not ask, since the default BPF backend mounts nothing with `allow_other`.
-   *
-   * The script first checks for the line again: a concurrent launch may have added it while this launch
-   * waited for its answer. The script then says so and adds nothing.
-   *
-   * For a file that exists, the script then saves the original beside the file.
-   * - The backup carries the program's name, not `.dist`. `.dist` would claim an as-distributed
-   *   pristine state that nobody verified, while the program's name says who saved the file and
-   *   when it is safe to delete.
-   * - The script saves only if no backup exists yet, so a rerun cannot overwrite the true original
-   *   with a modified copy.
-   */
-  val FuseConf = "/etc/fuse.conf"
-
-  val KoAgentFsFuseConfBackup = s"$FuseConf.ko-agent-sandbox.orig"
-
-  /** The grep for the line over `input`, a file, or standard input when empty. fusermount3 strips a line's `#` comment
-    * and surrounding whitespace before it compares the line with `user_allow_other` (libfuse's util/fusermount.c,
-    * strip_line and parse_line). The grep matches the same lines, so a commented-out line does not count and an
-    * indented or annotated one does. */
-  private def userAllowOtherGrep(input: String): String =
-    s"grep -Eq '^[[:space:]]*user_allow_other[[:space:]]*(#.*)?$$' $input".stripTrailing
-
-  /** A subshell that exits 0 when `fuseConf` has the line, 1 when the file lacks it or does not exist, and 2, with
-    * grep's error on stderr, when grep cannot read the file. A path that cannot be resolved, such as a symlink into a
-    * directory the user cannot search, is a read error, not a missing file. grep runs under the C locale, so its error
-    * reads as the pattern expects. */
-  private def userAllowOtherProbe(fuseConf: String): String =
-    s"""(if out="$$(LC_ALL=C ${userAllowOtherGrep(fuseConf)} 2>&1)"; then exit 0; fi
-       |case "$$out" in ''|*"No such file or directory") exit 1 ;; *) printf '%s\\n' "$$out" >&2; exit 2 ;; esac)"""
-      .stripMargin
-
-  /** Appends the line as a line of its own: a file whose last line lacks its newline gets one first. */
-  private val AppendUserAllowOther =
-    s"""sudo sh -c 'if [ -s $FuseConf ] && [ -n "$$(tail -c 1 $FuseConf)" ]; then echo >> $FuseConf; fi; """ +
-      s"""echo user_allow_other >> $FuseConf'"""
-
-  /** Whether the backup is a regular file apart from fuse.conf: not a symlink, and not the file fuse.conf names
-    * through a hard link or a symlink from fuse.conf. Only such a backup keeps the original once the line is added. */
-  private val RegularBackup =
-    s"[ -f $KoAgentFsFuseConfBackup ] && [ ! -L $KoAgentFsFuseConfBackup ] && " +
-      s"[ ! $KoAgentFsFuseConfBackup -ef $FuseConf ]"
-
-  /** Saves the original as the backup: a whole copy under a temporary name, then `link`, which fails where anything
-    * exists, a directory included (`ln` would link inside a directory). So a concurrent launch's copy, which may hold
-    * this launch's addition, never replaces the first one; a regular backup that another launch linked first counts as
-    * saved. */
-  private val SaveFuseConf =
-    s"""sudo sh -c 't="$$(mktemp $FuseConf.XXXXXX)" && cat $FuseConf > "$$t" && """ +
-      s"""{ link "$$t" $KoAgentFsFuseConfBackup || { $RegularBackup; }; }; saved=$$?; rm -f "$$t"; exit $$saved'"""
-
-  /** What koAgentFsFuseConfEnable prints when the line is already there. */
-  val UserAllowOtherPresent = "user_allow_other is already set"
-
-  /** fuse.conf as the launch showed it: its exact content, and `cksum`'s line for that content. */
-  case class ShownFuseConf(content: String, cksum: String)
-
-  /**
-   * Adds the line unless it is there. `shown` is the file the launch showed, None for a missing one.
-   * - The script refuses a file other than the one shown: one whose checksum changed, or one that appeared where the
-   *   launch found none and lacks the line. A file it cannot read refuses too.
-   * - A missing file is created under `umask 022`: sudo keeps a stricter umask of the caller, and the next checks read
-   *   the file as the podman machine's user.
-   * - For a shown file, the script saves the original first (SaveFuseConf). It refuses where the backup path holds
-   *   anything but a regular file apart from fuse.conf, and where it cannot save the copy.
-   * - The checks read fuse.conf by its path. A root process in the machine that writes the file in the moment between
-   *   a check and the append gets the line added to what it wrote, and the backup may hold that. Only root can
-   *   write the file, and the change made is still the one line the user approved. A guard on that moment would hold
-   *   the file open across the steps, which costs descriptor handling for no gain against an actor who can already
-   *   write the file.
-   */
-  def koAgentFsFuseConfEnable(shown: Option[ShownFuseConf]): String =
-    val probed =
-      s"""status=0; ${userAllowOtherProbe(FuseConf)} || status=$$?
-         |case $$status in 0) echo '$UserAllowOtherPresent'; exit 0 ;; 1) ;; *) exit 1 ;; esac""".stripMargin
-    shown match
-      case None =>
-        s"""$probed
-           |if [ -e $FuseConf ] || [ -L $FuseConf ]; then
-           |  echo "$FuseConf appeared after this launch found none; launch again to see it." >&2
-           |  exit 1
-           |fi
-           |sudo sh -c 'umask 022; echo user_allow_other >> $FuseConf'""".stripMargin
-      case Some(seen) =>
-        s"""$probed
-           |if [ "$$(cksum < $FuseConf 2>&1)" != "${seen.cksum}" ]; then
-           |  echo "$FuseConf changed after this launch showed it; launch again to see the change." >&2
-           |  exit 1
-           |fi
-           |if [ -e $KoAgentFsFuseConfBackup ] || [ -L $KoAgentFsFuseConfBackup ]; then
-           |  if ! { $RegularBackup; }; then
-           |    echo "$KoAgentFsFuseConfBackup is not a regular file apart from $FuseConf," >&2
-           |    echo "so the original cannot be saved there. Make the two paths separate regular files," >&2
-           |    echo "$FuseConf with its configuration and the backup a copy of it, then run this script again." >&2
-           |    exit 1
-           |  fi
-           |else
-           |  $SaveFuseConf || exit 1
-           |fi
-           |$AppendUserAllowOther""".stripMargin
-
-  /** The refusal on a native Linux host, where the file is the host's own and the launcher offers no change. */
-  val NativeLinuxUserAllowOtherRefusal: String =
-    s"""error: the FUSE backend mounts the workspace with allow_other, which fusermount3 refuses until
-       |$FuseConf has the line user_allow_other. Add the line yourself, then launch again:
-       |
-       |  $AppendUserAllowOther""".stripMargin
-
-  /**
-   * The change as a diff over the file's actual content: every current line as context, and the
-   * one addition marked `+`. The user then consents to exact bytes, not to a description of them.
-   */
-  def fuseConfDiff(current: Option[String]): String =
-    val context = current match
-      case None     => Vector(s"  ($FuseConf does not exist yet; it will be created)")
-      case Some("") => Vector(s"  ($FuseConf is empty)")
-      case Some(text) =>
-        text.linesIterator.map(line => s"  $line").toVector ++
-          Option.when(!text.endsWith("\n"))("\\ No newline at end of file")
-    (context :+ "+ user_allow_other").mkString("\n")
-
-  /**
-   * Adds `user_allow_other` to the podman machine's /etc/fuse.conf once the user consents, or refuses the launch.
-   * `current` is the file as the checks read it, None for a missing file. `ask` is None where the launch asks nothing.
-   */
-  def enableUserAllowOther(
-    podman: String,
-    os: Os,
-    current: Option[ShownFuseConf],
-    ask: Option[AgentSandboxLauncher.Reader],
-  ): Unit =
-    if os == Os.Linux then fail(NativeLinuxUserAllowOtherRefusal)
-    System.err.println(
-      s"""The FUSE backend mounts the workspace with allow_other, which the container runtime needs to bind
-         |the mount into the sandbox, and fusermount3 refuses that until user_allow_other is set in the
-         |podman machine's $FuseConf. Your machine's configuration is not changed without asking.
-         |The change:
-         |
-         |${fuseConfDiff(current.map(_.content))}
-         |
-         |applied inside the podman machine by (${current.fold("it creates the file, and refuses a file that has " +
-           "appeared without the line")(
-           _ => s"the original is saved to $KoAgentFsFuseConfBackup first")}):
-         |
-         |${koAgentFsFuseConfEnable(current).linesIterator.map(line => s"  $line").mkString("\n")}
-         |
-         |It persists until the machine is recreated (podman machine rm + init); to undo, remove the
-         |user_allow_other line.""".stripMargin,
-    )
-    val yourself = "run the script above via `podman machine ssh` yourself, then launch again"
-    val reader = ask.getOrElse(
-      fail(s"error: not applied: no terminal to ask on, or --session-start=immediate; $yourself"),
-    )
-    reader.prompt("Apply it now? [y/N] ")
-    if !consented(reader.readLine()) then fail(s"error: not applied; $yourself")
-    val enable = run(koAgentFsScriptCommand(podman, os, koAgentFsFuseConfEnable(current))*)
-    if !enable.ok then
-      fail(
-        s"error: enabling user_allow_other failed:\n${enable.err.trim}\nDo what the error says; where it names no " +
-          s"step, $yourself",
-        enable.exit,
-      )
-    if enable.text.linesIterator.contains(UserAllowOtherPresent) then
-      System.err.println(s"$UserAllowOtherPresent; not adding it again")
-
-  private def koAgentFsInvocation(podman: String, os: Os, home: String, binary: String, flag: String): Vector[String] =
-    os match
-      case Os.Linux => Vector(s"$home/$binary", flag)
-      case Os.Mac | Os.Windows => Vector(podman, "machine", "ssh", s"./$binary $flag")
-
   def koAgentFsVersionCommand(podman: String, os: Os, home: String, binary: String): Vector[String] =
-    koAgentFsInvocation(podman, os, home, binary, "--version")
+    os match
+      case Os.Linux => Vector(s"$home/$binary", "--version")
+      case Os.Mac | Os.Windows => Vector(podman, "machine", "ssh", s"./$binary --version")
 
+  /** The self-test in podman's namespaces, where a session's daemon mounts (inPodmanNamespaces). */
   def koAgentFsSelfTestCommand(podman: String, os: Os, home: String): Vector[String] =
-    koAgentFsInvocation(podman, os, home, KoAgentFsFuseBinary, "--self-test")
+    os match
+      case Os.Linux => Vector(podman, "unshare", s"$home/$KoAgentFsFuseBinary", "--self-test")
+      case Os.Mac | Os.Windows =>
+        Vector(podman, "machine", "ssh", s"podman unshare ./$KoAgentFsFuseBinary --self-test")
 
   /** "<program> installed: <the rest of its --version line>". */
   def koAgentFsInstalledLine(versionLine: String): String =
@@ -318,20 +143,8 @@ object KoAgentFs:
             s"error: unrecognized $program --version output: ${version.text}\n" +
               "Run --build again, and report it if it recurs.",
           )
-    // The self-test proves the whole stack where it will run: an unprivileged mount over a scratch
+    // The self-test proves the whole stack where it will run: a mount in podman's namespaces over a scratch
     // tree, with the policy shown to refuse. The self-test's failure text names the environment fix.
-    // The mount needs user_allow_other, which a launch under the FUSE backend asks for (enableUserAllowOther).
-    // Any status but 0 and 1 is a check that could not read the file, or a podman machine that did not run the check.
-    val userAllowOther = run(koAgentFsScriptCommand(podman, os, userAllowOtherProbe(FuseConf))*)
-    if !userAllowOther.ok then
-      val why =
-        if userAllowOther.exit == 1 then s"$FuseConf lacks user_allow_other"
-        else s"checking $FuseConf for user_allow_other failed: ${userAllowOther.err.strip}"
-      System.err.println(
-        s"note: ko-agent-fs-fuse self-test skipped: $why; a launch with --workspace=fuse checks the file again " +
-          "and says what to do",
-      )
-      return
     val selfTest = run(koAgentFsSelfTestCommand(podman, os, home)*)
     if !selfTest.ok then
       fail(s"error: ko-agent-fs-fuse self-test failed after install:\n${selfTest.err}", selfTest.exit)
@@ -363,7 +176,8 @@ object KoAgentFs:
   /** Runs an unmount script and prints its [[unmountReport]]; true when the script acted on any FUSE backend state. */
   def unmountKoAgentFs(os: Os, script: String): Boolean =
     val result =
-      try Some(run(koAgentFsScriptCommand(podman, os, script)*))
+      try
+        Some(runInPodmanNamespaces(podman, os, script, WhereFuseStateExists))
       catch case _: IOException => None
     val lines = unmountReport(koAgentFsLabel(os), result)
     lines.foreach(System.err.println)
@@ -371,13 +185,20 @@ object KoAgentFs:
 
   /** The lines that report an unmount script's run, given None when the script could not start:
     * every action the script printed, even when a later action failed, then a note if the run
-    * failed. */
+    * failed, with the script's error. */
   def unmountReport(label: String, result: Option[Run]): Vector[String] =
     val done = result.toVector.flatMap(_.text.linesIterator).map(line => s"$label: $line")
+    val error = result.map(_.err.strip).filter(_.nonEmpty).fold("")(err => s":\n$err")
     if result.exists(_.ok) then done
     else if done.isEmpty then
-      Vector("note: FUSE backend unmount skipped: the unmount script reported no action")
-    else done :+ "note: the FUSE backend's unmount script failed after the actions above"
+      Vector(s"note: FUSE backend unmount skipped: the unmount script reported no action$error")
+    else done :+ s"note: the FUSE backend's unmount script failed after the actions above$error"
+
+  /** Ends an unmount script outside podman's namespaces where the FUSE backend has no state. The resets also serve a
+    * rootful podman, whose `podman unshare` refuses to run, and a host that never used the backend. */
+  val WhereFuseStateExists: String =
+    val mounts = s"\"$$HOME/$KoAgentFsInstallDir/mounts\""
+    s"[ -e $mounts ] || [ -L $mounts ] || exit 0"
 
   def koAgentFsMountDir(workspaceId: String): String = s"$KoAgentFsInstallDir/mounts/$workspaceId"
 
@@ -424,6 +245,7 @@ object KoAgentFs:
     withScriptPath(
       s"""set -eu
        |${assigningCommand("backing", backing)}
+       |$backingCheck
        |dir="$$HOME/${koAgentFsMountDir(workspaceId)}"
        |mnt="$$dir/workspace"
        |mkdir -p "$$mnt" "$$dir/sessions"
@@ -510,11 +332,12 @@ object KoAgentFs:
    * A podman machine or Linux host without flock degrades to the orderings, which is why the marker is written first
    * and outside the lock.
    *
-   * The caller decides which podman the script calls: koAgentFsReapPodman.
+   * The caller decides which podman the script calls: koAgentFsScriptPodman.
    */
   def koAgentFsReapScript(podman: String, workspaceId: String, sandboxContainer: String): String =
     withScriptPath(
-      s"""dir="$$HOME/${koAgentFsMountDir(workspaceId)}"
+      s"""${assigningCommand("podman", podman)}
+       |dir="$$HOME/${koAgentFsMountDir(workspaceId)}"
        |rm -f "$$dir/sessions/$sandboxContainer"
        |# A directory a reset removed took the markers and the mount with it, so there is nothing to
        |# reap; recreated to take the lock in, it would name the workspace to the next reset again.
@@ -526,7 +349,7 @@ object KoAgentFs:
        |for marker in "$$dir/sessions"/*; do
        |  [ -e "$$marker" ] || continue
        |  gone=0
-       |  "$podman" container exists "$$(basename "$$marker")" >/dev/null 2>&1 || gone=$$?
+       |  "$$podman" container exists "$$(basename "$$marker")" >/dev/null 2>&1 || gone=$$?
        |  # Only podman's own "no such container" answer (exit 1) prunes. Anything else (a broken
        |  # podman is exit 125) is unknown liveness, and pruning on unknown is how the last-session
        |  # unmount below runs under a live session; the marker leaks toward a later reap instead.
@@ -540,7 +363,7 @@ object KoAgentFs:
     )
 
   /**
-   * The podman the reap script calls.
+   * The podman that a script calls, inPodmanNamespaces's `podman unshare` included.
    * - Inside the podman machine, the bare name is the only right answer. The name resolves to the podman
    *   installed there, which owns those containers, and the host cannot know that podman's path.
    *   ScriptPath puts that podman in reach.
@@ -550,10 +373,67 @@ object KoAgentFs:
    * - The reap prunes a marker only on podman's not-exists answer, so a podman that fails rather
    *   than answers prunes nothing.
    */
-  def koAgentFsReapPodman(podman: String, os: Os): String =
+  def koAgentFsScriptPodman(podman: String, os: Os): String =
     os match
       case Os.Linux => podman
       case Os.Mac | Os.Windows => "podman"
+
+  /**
+   * `script`, run in rootless podman's user and mount namespaces. Every script that makes, finds or removes the FUSE
+   * backend's mount runs there, because podman starts a container from that mount namespace, which a mount made
+   * outside it need not reach (ko-agent-fs/fuse/doc/architecture.md, "Where the mount is made").
+   *
+   * - The script is uid 0 there, which is this user outside, and holds that user namespace's capabilities, as does
+   *   the daemon it starts until the daemon has mounted (mount_without_capabilities, ko-agent-fs/fuse/src/main.rs).
+   * - `podman` is koAgentFsScriptPodman's.
+   * - `outside` is shell text that runs first, outside the namespaces. The script sees what `outside` exports.
+   * - The script is a quoted here-document, which the shell passes on as it is. Encoding it would add a third to the
+   *   argument that carries the file rules, whose length the host limits.
+   */
+  def inPodmanNamespaces(podman: String, script: String, outside: String = ""): String =
+    // Concatenated, for the reason withScriptPath states.
+    withScriptPath(
+      assigningCommand("podman", podman) + "\n" + outside + "\n" +
+        s"\"$$podman\" unshare /bin/sh -s <<'$NamespaceScriptEnd'\n$script\n$NamespaceScriptEnd",
+    )
+
+  /** Ends inPodmanNamespaces's here-document. No script has such a line: the scripts are this file's, and what a user
+    * controls in them is base64. */
+  private val NamespaceScriptEnd = "KO_AGENT_FS_NAMESPACE_SCRIPT_END"
+
+  def runInPodmanNamespaces(podman: String, os: Os, script: String, outside: String = ""): Run =
+    val entering = inPodmanNamespaces(koAgentFsScriptPodman(podman, os), script, outside)
+    run(koAgentFsScriptCommand(podman, os, entering)*)
+
+  /** Exports the identity of the workspace root outside podman's namespaces, for backingCheck. */
+  private[launcher] def exportBackingIdentity(backing: String): String =
+    s"""${assigningCommand("backing", backing)}
+       |backing_identity="$$(stat -L -c %d:%i -- "$$backing")" || exit 1
+       |export backing_identity""".stripMargin
+
+  /** A filesystem mounted after podman's mount namespace was made is missing there unless its mount propagates, and
+    * its path then names the directory beneath, or nothing. */
+  private val MissingMount =
+    "a filesystem mounted since podman made that namespace does not reach it. Run `podman system migrate`, which " +
+      "stops your containers and ends the namespace, then launch again."
+
+  /** What the mount script prints where the workspace root's path names another directory in podman's mount
+    * namespace. */
+  val OtherBacking = s"podman's mount namespace has another directory at the workspace's path: $MissingMount"
+
+  /** What the mount script prints after stat's error where it cannot inspect the workspace root there. */
+  val UnreadBacking =
+    "podman's mount namespace cannot inspect the workspace root, as the error above says. If the path does not " +
+      s"exist there, $MissingMount Otherwise fix that error, then launch again."
+
+  /** Refuses a `$$backing` that names another object than outside (exportBackingIdentity). */
+  private val backingCheck =
+    def printed(message: String) = message.replace("`", "\\`")
+    s"""backing_inside="$$(stat -L -c %d:%i -- "$$backing")" || { echo "${printed(UnreadBacking)}" >&2; exit 1; }
+       |if [ "$$backing_inside" != "$$backing_identity" ]; then
+       |  echo "${printed(OtherBacking)}" >&2
+       |  exit 1
+       |fi""".stripMargin
 
   /**
    * How launcher output names the program: its binary name, which is also what `findmnt` shows, with
@@ -571,27 +451,59 @@ object KoAgentFs:
       case Os.Linux => "local"
       case Os.Mac | Os.Windows => "machine"
 
-  /** Unmounts and removes one workspace's FUSE backend state, with `-z` because a bind may still hold the
-    * mount. The script prints a line for each unmount and removal it made, and nothing where there is
-    * no state. An unmount is reported only when fusermount3 made one, because a resolve
-    * (koAgentFsResolveScript) leaves the state directory without a mount. */
+  /**
+   * `remove_state <directory>` unmounts and removes one workspace's FUSE backend state. It prints a line for each
+   * unmount and removal it made. An unmount is reported only when fusermount3 made one, because a resolve
+   * (koAgentFsResolveScript) leaves the state directory without a mount.
+   *
+   * - `-z`, because a bind may still hold the mount.
+   * - The mountpoint goes by rmdir alone, and nothing that could hold it is removed recursively. rmdir(2) refuses a
+   *   mountpoint and a directory with entries, so no removal goes through a mount into the workspace, also when a
+   *   concurrent launch mounts between two steps. The entries of an unmounted mountpoint may be a session's work
+   *   (troubleshooting.md, "The launch refuses to start").
+   * - A mount of the directory in another mount namespace goes with the directory (mount_namespaces(7)).
+   */
+  private val RemoveState =
+    """remove_state() {
+      |  if [ -L "$1" ] || [ ! -d "$1" ]; then
+      |    rm -f "$1" && echo "removed $1"
+      |    return
+      |  fi
+      |  fusermount3 -uz "$1/workspace" 2>/dev/null && echo "unmounted $1/workspace"
+      |  rmdir "$1/workspace" 2>/dev/null
+      |  # The listing names a mountpoint whose daemon is gone, which `[ -e ]` would not see.
+      |  if ls -A "$1" | grep -qx workspace; then
+      |    echo "$1/workspace is still mounted or not empty; not removing $1" >&2
+      |    return 1
+      |  fi
+      |  find "$1" -mindepth 1 -maxdepth 1 ! -name workspace -exec rm -rf {} + && rmdir "$1" && echo "removed $1"
+      |}""".stripMargin
+
+  /** Removes one workspace's FUSE backend state (RemoveState), and prints nothing where there is none. */
   def koAgentFsUnmountScript(workspaceId: String): String =
     withScriptPath(
-      s"""dir="$$HOME/${koAgentFsMountDir(workspaceId)}"
+      s"""$RemoveState
+       |dir="$$HOME/${koAgentFsMountDir(workspaceId)}"
        |[ -e "$$dir" ] || [ -L "$$dir" ] || exit 0
-       |fusermount3 -uz "$$dir/workspace" 2>/dev/null && echo "unmounted $$dir/workspace"
-       |rm -rf "$$dir" && echo "removed $$dir"""".stripMargin,
+       |remove_state "$$dir"""".stripMargin,
     )
 
-  /** [[koAgentFsUnmountScript]] for every workspace. */
+  /** [[koAgentFsUnmountScript]] for every workspace. A workspace whose state stays does not keep the others'. */
   def koAgentFsUnmountAllScript: String =
     withScriptPath(
-      s"""mounts="$$HOME/$KoAgentFsInstallDir/mounts"
+      s"""$RemoveState
+       |mounts="$$HOME/$KoAgentFsInstallDir/mounts"
        |[ -e "$$mounts" ] || [ -L "$$mounts" ] || exit 0
-       |for mnt in "$$mounts"/*/workspace; do
-       |  fusermount3 -uz "$$mnt" 2>/dev/null && echo "unmounted $$mnt"
+       |if [ -L "$$mounts" ]; then
+       |  rm -f "$$mounts" && echo "removed $$mounts"
+       |  exit
+       |fi
+       |status=0
+       |for dir in "$$mounts"/*; do
+       |  [ -e "$$dir" ] || [ -L "$$dir" ] || continue
+       |  remove_state "$$dir" || status=1
        |done
-       |rm -rf "$$mounts" && echo "removed $$mounts"""".stripMargin,
+       |[ "$$status" -eq 0 ] && rmdir "$$mounts"""".stripMargin,
     )
 
   def koAgentFsScriptCommand(podman: String, os: Os, script: String): Vector[String] =
@@ -804,18 +716,12 @@ object KoAgentFs:
    *   - the installed daemon's `--version` output on one line (oneLineCommand), which checkedKoAgentFs reads as the
    *     version and nothing else; or, for a `--version` that failed, ChecksVersionFailed, then its exit status and
    *     output;
-   *   - only when that version names `sourceId`, and `fuseConf` lacks `user_allow_other`:
-   *     ChecksFuseConfMissing for a missing file; ChecksFuseConfUnreadable, then the reason, for a file it cannot
-   *     read or a symlink to none; or ChecksLacksUserAllowOther, then `cksum`'s line for the content and the content
-   *     base64-encoded on one line, for enableUserAllowOther's diff and its check that the file did not change. The
-   *     content is read whole, trailing newlines included, which a plain command substitution would drop;
-   *   - only when that version names `sourceId`, and `fuseConf` has the line: ChecksSelfTestMarker,
-   *     then the self-test, whose status is the script's.
+   *   - only when that version names `sourceId`: ChecksSelfTestMarker, then the self-test in podman's
+   *     namespaces (inPodmanNamespaces), whose status is the script's.
    *
-   * `fuseConf` is a parameter for the tests alone. A test runs this script on its own host, whose
-   * /etc/fuse.conf the test neither controls nor may change, so the test passes a scratch file.
+   * `podman` is koAgentFsScriptPodman's.
    */
-  def koAgentFsChecksScript(home: Option[String], sourceId: String, fuseConf: String = FuseConf): String =
+  def koAgentFsChecksScript(podman: String, home: Option[String], sourceId: String): String =
     val homeLine = home match
       case Some(path) =>
         s"""${assigningCommand("home", path)}"""
@@ -837,56 +743,22 @@ object KoAgentFs:
        |  *" source $sourceId") ;;
        |  *) exit 0 ;;
        |esac
-       |if ! conf="$$(LC_ALL=C cat $fuseConf 2>&1 && printf x)"; then
-       |  case "$$conf" in
-       |    *"No such file or directory")
-       |      if [ -L $fuseConf ]; then
-       |        echo "$ChecksFuseConfUnreadable"
-       |        echo "$fuseConf is a symlink to a file that does not exist"
-       |      else
-       |        echo "$ChecksFuseConfMissing"
-       |      fi ;;
-       |    *) echo "$ChecksFuseConfUnreadable"; printf '%s\\n' "$$conf" ;;
-       |  esac
-       |  exit 0
-       |fi
-       |conf="$${conf%x}"
-       |if ! printf '%s' "$$conf" | ${userAllowOtherGrep("")}; then
-       |  echo "$ChecksLacksUserAllowOther"
-       |  printf '%s' "$$conf" | cksum
-       |  printf '%s' "$$conf" | base64 | tr -d '\\n'
-       |  echo
-       |  exit 0
-       |fi
        |echo "$ChecksSelfTestMarker"
-       |exec "$$home/$KoAgentFsFuseBinary" --self-test""".stripMargin,
+       |${assigningCommand("podman", podman)}
+       |exec "$$podman" unshare "$$home/$KoAgentFsFuseBinary" --self-test""".stripMargin,
     )
 
   /** The line koAgentFsChecksScript prints once the version matched, before the self-test runs. */
   val ChecksSelfTestMarker = "self-test:"
 
-  /** The line koAgentFsChecksScript prints once the version matched, before the content of a fuse.conf that lacks
-    * user_allow_other. */
-  val ChecksLacksUserAllowOther = "lacks user_allow_other:"
-
   /** The line koAgentFsChecksScript prints, before the error, when ko-agent-fs-fuse --version fails. */
   val ChecksVersionFailed = "ko-agent-fs-fuse --version failed:"
-
-  /** The line koAgentFsChecksScript prints once the version matched, when fuse.conf does not exist. */
-  val ChecksFuseConfMissing = "no fuse.conf"
-
-  /** The line koAgentFsChecksScript prints once the version matched, before cat's error for a fuse.conf it cannot
-    * read. */
-  val ChecksFuseConfUnreadable = "unreadable fuse.conf:"
-
-  /** The lines koAgentFsChecksScript prints after a version of this build. */
-  private val ChecksMarkers =
-    Set(ChecksSelfTestMarker, ChecksLacksUserAllowOther, ChecksFuseConfMissing, ChecksFuseConfUnreadable)
 
   /** Runs koAgentFsChecksScript where the daemon runs; on native Linux, with the JVM's home. */
   def koAgentFsChecks(podman: String, os: Os, sourceId: String): HostCommands.Run =
     val home = Option.when(os == Os.Linux)(sys.props("user.home"))
-    run(koAgentFsScriptCommand(podman, os, koAgentFsChecksScript(home, sourceId))*)
+    val script = koAgentFsChecksScript(koAgentFsScriptPodman(podman, os), home, sourceId)
+    run(koAgentFsScriptCommand(podman, os, script)*)
 
   /**
    * The checks before each session, before anything of the run exists. Every failure aborts the
@@ -895,8 +767,6 @@ object KoAgentFs:
    *   - `checks` is koAgentFsChecks's answer, which the caller runs. The answer shows that the
    *     installed daemon is this launcher's build, that the daemon can mount, and that the policy
    *     refuses (self-test).
-   *   - An answer that lacks user_allow_other goes to enableUserAllowOther, which asks on `ask`.
-   *     Once the line is added, the checks run again.
    *   - koAgentFsPrepareScript makes the mountpoint one a `podman create` can bind.
    *
    * mountKoAgentFs makes the mount itself once the sandbox container exists. That method's script
@@ -909,22 +779,11 @@ object KoAgentFs:
     workspaceId: String,
     expected: String,
     checks: HostCommands.Run,
-    ask: Option[AgentSandboxLauncher.Reader],
   ): KoAgentFsPrepared =
-    val checked = checkedKoAgentFs(checks, expected) match
-      case KoAgentFsChecked.LacksUserAllowOther(fuseConf) =>
-        enableUserAllowOther(podman, os, fuseConf, ask)
-        checkedKoAgentFs(koAgentFsChecks(podman, os, expected), expected)
-      case answered => answered
-    val home = checked match
+    val home = checkedKoAgentFs(checks, expected) match
       case KoAgentFsChecked.Ready(home)            => home
       case KoAgentFsChecked.Refused(message, exit) => fail(message, exit)
-      case KoAgentFsChecked.LacksUserAllowOther(_) =>
-        fail(
-          s"error: the podman machine's $FuseConf still lacks the line user_allow_other after the script added it; " +
-            "add the line through `podman machine ssh`, then launch again",
-        )
-    val prepared = run(koAgentFsScriptCommand(podman, os, koAgentFsPrepareScript(workspaceId, expected))*)
+    val prepared = runInPodmanNamespaces(podman, os, koAgentFsPrepareScript(workspaceId, expected))
     if !prepared.ok then
       fail(
         s"error: preparing the FUSE backend's mountpoint with ${koAgentFsLabel(os)} failed:\n${prepared.err}\n" +
@@ -956,8 +815,6 @@ object KoAgentFs:
   enum KoAgentFsChecked:
     /** The daemon's home, for a build that passed its self-test. */
     case Ready(home: String)
-    /** The content of the fuse.conf that lacks user_allow_other, None for a missing file, for this launcher's build. */
-    case LacksUserAllowOther(fuseConf: Option[ShownFuseConf])
     case Refused(message: String, exit: Int)
 
   def checkedKoAgentFs(checks: HostCommands.Run, expected: String): KoAgentFsChecked =
@@ -965,9 +822,9 @@ object KoAgentFs:
     val home = lines.headOption.getOrElse("")
     val version = lines.lift(1)
     val reported = version.flatMap(koAgentFsReportedSourceId)
-    // A marker counts only after a version of this build, on the lines after the version's: the script prints none
+    // The marker counts only after a version of this build, on the lines after the version's: the script prints none
     // otherwise.
-    val marker = if reported.contains(expected) then lines.indexWhere(ChecksMarkers.contains, 2) else -1
+    val selfTested = reported.contains(expected) && lines.indexOf(ChecksSelfTestMarker, 2) >= 0
     val stopped = KoAgentFsChecked.Refused(
       HostCommands.stepFailure("the FUSE backend's checks stopped before they finished", checks.err),
       1,
@@ -990,43 +847,13 @@ object KoAgentFs:
       )
     // A version of this build without a marker, a missing version line, or any answer of a script that did not end
     // well is a check that stopped.
-    else if marker < 0 && (!checks.ok || version.isEmpty || reported.contains(expected)) then stopped
-    else if marker < 0 then
+    else if !selfTested && (!checks.ok || version.isEmpty || reported.contains(expected)) then stopped
+    else if !selfTested then
       KoAgentFsChecked.Refused(
         s"""error: the installed ko-agent-fs-fuse is not this launcher's build
            |  (${version.mkString})
            |
            |Run --build first.""".stripMargin,
-        1,
-      )
-    // Every answer but the self-test's ends the script with status 0, so another status is an answer cut short.
-    else if lines(marker) != ChecksSelfTestMarker && !checks.ok then stopped
-    else if lines(marker) == ChecksLacksUserAllowOther then
-      // The copy must be whole: cksum's line ends with the content's length, which the decoded bytes must match.
-      val shown =
-        for
-          cksum <- lines.lift(marker + 1).filter(_.nonEmpty)
-          length <- cksum.split(' ').lift(1).flatMap(_.toLongOption)
-          // An empty file's encoding is an empty last line, which the line split drops.
-          encoded <- lines.lift(marker + 2).orElse(Option.when(length == 0)(""))
-          bytes <-
-            try Some(Base64.getDecoder.decode(encoded))
-            catch case _: IllegalArgumentException => None
-          if bytes.length == length
-        yield ShownFuseConf(String(bytes, StandardCharsets.UTF_8), cksum)
-      shown.fold(
-        KoAgentFsChecked.Refused(
-          HostCommands.stepFailure(s"the FUSE backend's checks sent no complete copy of $FuseConf", checks.err),
-          1,
-        ),
-      )(seen => KoAgentFsChecked.LacksUserAllowOther(Some(seen)))
-    else if lines(marker) == ChecksFuseConfMissing then KoAgentFsChecked.LacksUserAllowOther(None)
-    else if lines(marker) == ChecksFuseConfUnreadable then
-      KoAgentFsChecked.Refused(
-        s"error: cannot read $FuseConf, where the FUSE backend needs the line user_allow_other:\n" +
-          lines.drop(marker + 1).mkString("\n") +
-          s"\nMake $FuseConf a file your user can read, inside the podman machine through `podman machine ssh` where " +
-          "there is one, then launch again.",
         1,
       )
     else if !checks.ok then
@@ -1062,7 +889,7 @@ object KoAgentFs:
   ): (Boolean, FileRules.Resolved) =
     val script = koAgentFsMountScript(backing, workspaceId, prepared.sourceId, sandboxContainer, fileRules)
     val mount = withFileLock(ImageBuilds.imageBuildLockFile(os)):
-      run(koAgentFsScriptCommand(podman, os, script)*)
+      runInPodmanNamespaces(podman, os, script, exportBackingIdentity(backing))
     if !mount.ok then
       fail(
         (s"error: the FUSE backend's mount with ${koAgentFsLabel(os)} failed:" +: mount.err.stripLineEnd +:
@@ -1133,7 +960,7 @@ object KoAgentFs:
   ): String =
     val expected = bundledKoAgentFsSourceId()
     val checks = koAgentFsChecks(podman, os, expected)
-    val prepared = prepareKoAgentFs(podman, os, workspaceId, expected, checks, AgentSandboxLauncher.terminalReader)
+    val prepared = prepareKoAgentFs(podman, os, workspaceId, expected, checks)
     val noRules = FileRules.ruleFileText(Vector.empty, Vector("/"))
     mountKoAgentFs(podman, os, prepared, workspaceId, backing, sandboxContainer, noRules)
     prepared.mountpoint

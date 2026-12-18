@@ -1,13 +1,11 @@
-// Tests the FUSE backend as the launcher drives it: source identity, install and consent
-// commands, and the mount, unmount and reap scripts.
+// Tests the FUSE backend as the launcher drives it: source identity, install commands, and
+// the mount, unmount and reap scripts.
 
 package agentsandbox.launcher
 
 import java.nio.file.{Files, Path, Paths}
 import java.nio.file.attribute.{FileTime, PosixFilePermissions}
 import java.time.Instant
-
-import scala.util.Try
 
 import HostCommands.Os
 import FileHelper.deleteRecursively
@@ -18,6 +16,14 @@ class KoAgentFsTest extends munit.FunSuite:
 
   private val isWindows = System.getProperty("os.name").toLowerCase.contains("win")
 
+  /** A podman in `directory` whose `unshare` runs the command outside any namespace, and which refuses all else. */
+  private def unsharingPodman(directory: Path): Path =
+    val stub = Files.writeString(
+      directory.resolve("unsharing podman"),
+      "#!/bin/sh\n[ \"$1\" = unshare ] || exit 125\nshift\nUNSHARED=yes exec \"$@\"\n",
+    )
+    Files.setPosixFilePermissions(stub, PosixFilePermissions.fromString("rwx------"))
+
   test("ko-agent-fs installs inside the podman machine, and on the host on Linux"):
     val vm = koAgentFsInstallCommands("podman", Os.Mac, "/Users/me")
     assertEquals(vm.length, 1)
@@ -26,8 +32,8 @@ class KoAgentFsTest extends munit.FunSuite:
     assert(script.startsWith("set -eu"), script)
     Vector("mkdir -p", "podman create --replace", "podman cp", "podman rm").foreach: step =>
       assert(script.contains(step), s"script missing '$step':\n$script")
-    // /etc/fuse.conf is the user's configuration, so the install script itself must not touch it.
-    // That change goes through the consent prompt (enableUserAllowOther), never silently.
+    // The install changes nothing of the podman machine that needs root (SECURITY.md, "Silent changes to what you
+    // own").
     assert(!script.contains("sudo"), script)
     // The host home must not leak into a script that runs in the home of the podman machine's user.
     assert(!script.contains("/Users/me"), script)
@@ -53,20 +59,19 @@ class KoAgentFsTest extends munit.FunSuite:
       Vector("podman", "machine", "ssh", s"./$KoAgentFsFuseBinary --version"),
     )
     assertEquals(
-      koAgentFsSelfTestCommand("podman", Os.Linux, "/home/me"),
-      Vector(s"/home/me/$KoAgentFsFuseBinary", "--self-test"),
+      koAgentFsSelfTestCommand("/usr/bin/podman", Os.Linux, "/home/me"),
+      Vector("/usr/bin/podman", "unshare", s"/home/me/$KoAgentFsFuseBinary", "--self-test"),
     )
     assertEquals(
       koAgentFsSelfTestCommand("podman", Os.Windows, "C:\\Users\\me"),
-      Vector("podman", "machine", "ssh", s"./$KoAgentFsFuseBinary --self-test"),
+      Vector("podman", "machine", "ssh", s"podman unshare ./$KoAgentFsFuseBinary --self-test"),
     )
 
-  test("a launch's FUSE backend checks are one script: home, version, fuse.conf, then the self-test of this build"):
+  test("a launch's FUSE backend checks are one script: home, version, then the self-test of this build"):
     assume(!isWindows, "the stub ko-agent-fs-fuse is a /bin/sh script")
     val home = Files.createTempDirectory("ko-agent-fs-checks").toRealPath()
     try
       val selfTested = home.resolve("self-tested")
-      val fuseConf = Files.writeString(home.resolve("fuse.conf"), "# mount_max = 1000\nuser_allow_other\n")
       Files.createDirectories(home.resolve(KoAgentFsFuseBinary).getParent)
       def stub(reported: String, selfTestExit: Int): Unit =
         val binary = Files.writeString(
@@ -79,10 +84,11 @@ class KoAgentFsTest extends munit.FunSuite:
              |""".stripMargin,
         )
         binary.toFile.setExecutable(true)
+      val podman = unsharingPodman(home)
       // The podman machine's form of the script finds the home as its working directory; native Linux gets the
       // home passed in.
       def checks(knownHome: Option[String]): HostCommands.Run =
-        val script = koAgentFsChecksScript(knownHome, "abc", fuseConf.toString)
+        val script = koAgentFsChecksScript(podman.toString, knownHome, "abc")
         val process = ProcessBuilder(koAgentFsScriptCommand("podman", Os.Linux, script)*)
           .directory(home.toFile)
           .start()
@@ -90,23 +96,9 @@ class KoAgentFsTest extends munit.FunSuite:
         val err = String(process.getErrorStream.readAllBytes()).stripLineEnd
         HostCommands.Run(process.waitFor(), out, err)
 
-      // The content the answer carries for the consent prompt, None for a missing file.
-      def shownContent(checked: KoAgentFsChecked): Option[Option[String]] = checked match
-        case KoAgentFsChecked.LacksUserAllowOther(shown) => Some(shown.map(_.content))
-        case _                                           => None
-
       stub("ko-agent-fs-fuse 0.1.0 source abc", selfTestExit = 0)
       for knownHome <- Vector(None, Some(home.toString)) do
         assertEquals(checkedKoAgentFs(checks(knownHome), "abc"), KoAgentFsChecked.Ready(home.toString))
-      // fusermount3 strips a comment and surrounding whitespace before it compares the line, so the check does too.
-      for accepted <- Vector("  user_allow_other\n", "user_allow_other # enabled\n", "\tuser_allow_other\t\n") do
-        Files.writeString(fuseConf, accepted)
-        assertEquals(checkedKoAgentFs(checks(Some(home.toString)), "abc"), KoAgentFsChecked.Ready(home.toString))
-      for refused <- Vector("user_allow_others\n", "# user_allow_other\n", "mount_max = 1000 user_allow_other\n") do
-        Files.writeString(fuseConf, refused)
-        assertEquals(shownContent(checkedKoAgentFs(checks(Some(home.toString)), "abc")), Some(Some(refused)), refused)
-      Files.writeString(fuseConf, "user_allow_other\n")
-
       stub("ko-agent-fs-fuse 0.1.0 source abc", selfTestExit = 3)
       assertEquals(
         checkedKoAgentFs(checks(Some(home.toString)), "abc"),
@@ -117,56 +109,7 @@ class KoAgentFsTest extends munit.FunSuite:
         ),
       )
 
-      // A commented-out line does not count, and the answer carries the file for the consent prompt's diff.
       Files.delete(selfTested)
-      Files.writeString(fuseConf, "# mount_max = 1000\n#user_allow_other\n")
-      val commented = checkedKoAgentFs(checks(Some(home.toString)), "abc")
-      assertEquals(shownContent(commented), Some(Some("# mount_max = 1000\n#user_allow_other\n")))
-      // The answer carries cksum's line for the content, which the consent script compares with the file.
-      val sum = ProcessBuilder("/bin/sh", "-c", s"cksum < '$fuseConf'").start()
-      val expectedSum = String(sum.getInputStream.readAllBytes()).stripLineEnd
-      assertEquals(
-        commented,
-        KoAgentFsChecked.LacksUserAllowOther(Some(ShownFuseConf(Files.readString(fuseConf), expectedSum))),
-      )
-      // The content is exact: a file of newlines alone is not empty, and trailing blank lines stay.
-      for exact <- Vector("\n\n", "# a\n\n\n", "# no final newline") do
-        Files.writeString(fuseConf, exact)
-        assertEquals(shownContent(checkedKoAgentFs(checks(Some(home.toString)), "abc")), Some(Some(exact)), exact)
-      // An empty file and a missing one both lack the line, and the diff tells them apart.
-      Files.writeString(fuseConf, "")
-      assertEquals(shownContent(checkedKoAgentFs(checks(Some(home.toString)), "abc")), Some(Some("")))
-      Files.delete(fuseConf)
-      assertEquals(shownContent(checkedKoAgentFs(checks(Some(home.toString)), "abc")), Some(None))
-      // A symlink to a file that does not exist is no missing file: the consent script would write through it.
-      Files.createSymbolicLink(fuseConf, home.resolve("nowhere"))
-      val dangling = checkedKoAgentFs(checks(Some(home.toString)), "abc")
-      assert(dangling.toString.contains(s"$fuseConf is a symlink to a file that does not exist"), dangling.toString)
-      Files.delete(fuseConf)
-      // A file the user cannot read may hold the line, which fusermount3 reads as root, so the check refuses with the
-      // read error instead of offering to add the line.
-      if System.getProperty("user.name") != "root" then
-        def assertReadRefusal(): Unit =
-          checkedKoAgentFs(checks(Some(home.toString)), "abc") match
-            case KoAgentFsChecked.Refused(message, 1) =>
-              assert(message.startsWith(s"error: cannot read $FuseConf, where"), message)
-              assert(message.contains("Permission denied"), message)
-            case other => fail(s"expected the read refusal, got $other")
-        Files.writeString(fuseConf, "user_allow_other\n")
-        Files.setPosixFilePermissions(fuseConf, java.util.Set.of())
-        try assertReadRefusal()
-        finally Files.delete(fuseConf)
-        // So does a symlink into a directory the user cannot search, which `test -e` would take for a missing file.
-        val hidden = Files.createDirectory(home.resolve("hidden"))
-        Files.writeString(hidden.resolve("fuse.conf"), "user_allow_other\n")
-        Files.createSymbolicLink(fuseConf, hidden.resolve("fuse.conf"))
-        Files.setPosixFilePermissions(hidden, PosixFilePermissions.fromString("r--------"))
-        try assertReadRefusal()
-        finally
-          Files.setPosixFilePermissions(hidden, PosixFilePermissions.fromString("rwx------"))
-          Files.delete(fuseConf)
-      assert(!Files.exists(selfTested), "the self-test must not run without user_allow_other")
-
       stub("ko-agent-fs-fuse 0.1.0 source other", selfTestExit = 0)
       def refusedWith(checked: KoAgentFsChecked, text: String): Boolean = checked match
         case KoAgentFsChecked.Refused(message, _) => message.contains(text)
@@ -183,8 +126,8 @@ class KoAgentFsTest extends munit.FunSuite:
       assert(!Files.exists(selfTested))
     finally deleteRecursively(home)
 
-    // A check cut short is an interrupted check, whatever it printed: after the version of this build, inside a
-    // version, or after the checksum of fuse.conf but before its content.
+    // A check cut short is an interrupted check, whatever it printed: after the version of this build, or inside a
+    // version.
     val stopped = KoAgentFsChecked.Refused(
       "error: the FUSE backend's checks stopped before they finished\nclient_loop: send disconnect\n" +
         HostCommands.FixAndRunAgain,
@@ -193,7 +136,6 @@ class KoAgentFsTest extends munit.FunSuite:
     for answer <- Vector(
         "/home/me\nko-agent-fs-fuse 0.1.0 source abc\n",
         "/home/me\nko-agent-fs-fuse 0.1.0 sou",
-        s"/home/me\nko-agent-fs-fuse 0.1.0 source abc\n$ChecksLacksUserAllowOther\n3417291 12\n",
       )
     do
       assertEquals(
@@ -201,12 +143,6 @@ class KoAgentFsTest extends munit.FunSuite:
         stopped,
         answer,
       )
-    // A copy whose length differs from the checksum's is no complete copy, even from a script that ended well.
-    val shortCopy = s"/home/me\nko-agent-fs-fuse 0.1.0 source abc\n$ChecksLacksUserAllowOther\n3417291 12\nYQ==\n"
-    assert(
-      checkedKoAgentFs(HostCommands.Run(0, shortCopy.getBytes, ""), "abc").toString
-        .contains("sent no complete copy of /etc/fuse.conf"),
-    )
     // A version that ran and names no build is not called another build.
     // A version that names no build is not this launcher's, with the same remedy as another build.
     val unnamed = checkedKoAgentFs(HostCommands.Run(0, "/home/me\nko-agent-fs-fuse\n".getBytes, ""), "abc")
@@ -219,7 +155,7 @@ class KoAgentFsTest extends munit.FunSuite:
         s"ko-agent-fs-fuse 0.1.0 source abc\\n$ChecksSelfTestMarker",
       )
     do
-      val shell = koAgentFsChecksScript(Some("/home/me"), "abc").replace(
+      val shell = koAgentFsChecksScript("podman", Some("/home/me"), "abc").replace(
         "\"$home/" + KoAgentFsFuseBinary + "\" --version",
         s"printf '%s\\n' '$output'",
       )
@@ -240,137 +176,6 @@ class KoAgentFsTest extends munit.FunSuite:
     // Without an error to fix, the refusal still names a next step.
     val silent = checkedKoAgentFs(HostCommands.Run(1, Array.emptyByteArray, ""), "abc")
     assert(silent.toString.contains("The checks printed nothing; launch again"), silent.toString)
-
-  test("the fuse.conf script adds the line once, saves the original first, and says when the line is there"):
-    assume(!isWindows, "the script runs under /bin/sh")
-    val dir = Files.createTempDirectory("ko-agent-fs-fuse-conf").toRealPath()
-    try
-      // The script as the user sees it, with the file moved into a scratch directory and sudo left out.
-      val fuseConf = dir.resolve("fuse.conf")
-      // What the launch would show of the file now: its content and cksum's line, or None for no readable file.
-      def shownNow(): Option[ShownFuseConf] =
-        val sum = ProcessBuilder("/bin/sh", "-c", s"cksum < '$fuseConf'").start()
-        val line = String(sum.getInputStream.readAllBytes()).stripLineEnd
-        Option.when(sum.waitFor() == 0)(ShownFuseConf(Try(Files.readString(fuseConf)).getOrElse(""), line))
-      def enable(seen: Option[ShownFuseConf] = shownNow()): HostCommands.Run =
-        val script = koAgentFsFuseConfEnable(seen).replace(FuseConf, fuseConf.toString).replace("sudo ", "")
-        val process = ProcessBuilder("/bin/sh", "-c", script).start()
-        val out = process.getInputStream.readAllBytes()
-        HostCommands.Run(process.waitFor(), out, String(process.getErrorStream.readAllBytes()))
-      Files.writeString(fuseConf, "# mount_max = 1000\n")
-      val first = enable()
-      assert(first.ok, first.err)
-      assertEquals(first.text, "")
-      assertEquals(Files.readString(fuseConf), "# mount_max = 1000\nuser_allow_other\n")
-      assertEquals(Files.readString(dir.resolve("fuse.conf.ko-agent-sandbox.orig")), "# mount_max = 1000\n")
-      // A second consent, as from a concurrent launch, adds nothing and says why.
-      val again = enable()
-      assert(again.ok && again.text.linesIterator.contains(UserAllowOtherPresent), again.text)
-      assertEquals(Files.readString(fuseConf), "# mount_max = 1000\nuser_allow_other\n")
-      // A missing fuse.conf is created with the line, readable by the podman machine's user whatever the caller's
-      // umask, and no backup is made.
-      Files.delete(fuseConf)
-      Files.delete(dir.resolve("fuse.conf.ko-agent-sandbox.orig"))
-      val created = ProcessBuilder(
-        "/bin/sh", "-c",
-        "umask 077; " + koAgentFsFuseConfEnable(None).replace(FuseConf, fuseConf.toString).replace("sudo ", ""),
-      ).start()
-      assertEquals(created.waitFor(), 0)
-      assertEquals(Files.readString(fuseConf), "user_allow_other\n")
-      assertEquals(PosixFilePermissions.toString(Files.getPosixFilePermissions(fuseConf)), "rw-r--r--")
-      assert(!Files.exists(dir.resolve("fuse.conf.ko-agent-sandbox.orig")))
-      // The script for a missing file holds that branch alone, without the backup it never makes.
-      assert(!koAgentFsFuseConfEnable(None).contains(KoAgentFsFuseConfBackup))
-      // A create that fails keeps its own error: the file did not appear.
-      if System.getProperty("user.name") != "root" then
-        Files.delete(fuseConf)
-        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("r-x------"))
-        try
-          val uncreated = enable(None)
-          assert(!uncreated.ok && !uncreated.err.contains("appeared"), uncreated.err)
-          assert(uncreated.err.contains("Permission denied"), uncreated.err)
-        finally Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"))
-        assert(!Files.exists(fuseConf))
-        Files.writeString(fuseConf, "user_allow_other\n")
-      // The script changes only the file the launch showed: a file that changed, or one that appeared where the
-      // launch found none, refuses before any change.
-      val shownBefore = shownNow()
-      Files.writeString(fuseConf, "# replaced while the prompt waited\n")
-      val changed = enable(shownBefore)
-      assert(!changed.ok && changed.err.contains("changed after this launch showed it"), changed.err)
-      assertEquals(Files.readString(fuseConf), "# replaced while the prompt waited\n")
-      val appeared = enable(None)
-      assert(!appeared.ok && appeared.err.contains("appeared after this launch found none"), appeared.err)
-      assertEquals(Files.readString(fuseConf), "# replaced while the prompt waited\n")
-      // A last line without its newline keeps its text: the line goes on a line of its own.
-      Files.deleteIfExists(dir.resolve("fuse.conf.ko-agent-sandbox.orig"))
-      Files.writeString(fuseConf, "#user_allow_other")
-      assert(enable().ok)
-      assertEquals(Files.readString(fuseConf), "#user_allow_other\nuser_allow_other\n")
-      // A file the script cannot read may already hold the line, and its content was not shown, so nothing is added.
-      if System.getProperty("user.name") != "root" then
-        Files.deleteIfExists(dir.resolve("fuse.conf.ko-agent-sandbox.orig"))
-        Files.writeString(fuseConf, "# mount_max = 1000\n")
-        Files.setPosixFilePermissions(fuseConf, java.util.Set.of())
-        val refused = enable()
-        assert(!refused.ok && refused.err.contains("Permission denied"), refused.err)
-        Files.setPosixFilePermissions(fuseConf, PosixFilePermissions.fromString("rw-------"))
-        assertEquals(Files.readString(fuseConf), "# mount_max = 1000\n")
-        assert(!Files.exists(dir.resolve("fuse.conf.ko-agent-sandbox.orig")))
-        // A copy that cannot be saved adds nothing: the directory refuses the temporary file.
-        Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("r-x------"))
-        try
-          val unsaved = enable()
-          assert(!unsaved.ok, unsaved.text)
-          assertEquals(Files.readString(fuseConf), "# mount_max = 1000\n")
-        finally Files.setPosixFilePermissions(dir, PosixFilePermissions.fromString("rwx------"))
-        assert(!Files.exists(dir.resolve("fuse.conf.ko-agent-sandbox.orig")))
-      // A backup that exists, as a concurrent launch's, is kept: the later copy may already hold the addition.
-      Files.writeString(dir.resolve("fuse.conf.ko-agent-sandbox.orig"), "the first original\n")
-      Files.writeString(fuseConf, "# mount_max = 1000\n")
-      assert(enable().ok)
-      assertEquals(Files.readString(dir.resolve("fuse.conf.ko-agent-sandbox.orig")), "the first original\n")
-      assertEquals(Files.readString(fuseConf), "# mount_max = 1000\nuser_allow_other\n")
-      // No temporary copy stays behind.
-      assertEquals(
-        FileHelper.directoryEntries(dir).map(_.toString).filter(_.contains("fuse.conf.")).toSet,
-        Set(dir.resolve("fuse.conf.ko-agent-sandbox.orig").toString),
-      )
-      // A backup path that holds a directory or a dangling symlink is no backup: the script names it and adds nothing.
-      val backup = dir.resolve("fuse.conf.ko-agent-sandbox.orig")
-      for occupy <- Vector(
-          () => Files.createDirectory(backup),
-          () => Files.createSymbolicLink(backup, dir.resolve("nowhere")),
-        )
-      do
-        Files.delete(backup)
-        occupy()
-        Files.writeString(fuseConf, "# mount_max = 1000\n")
-        val blocked = enable()
-        assert(!blocked.ok && blocked.err.contains(s"$backup is not a regular file"), blocked.err)
-        assertEquals(Files.readString(fuseConf), "# mount_max = 1000\n")
-        Files.delete(backup)
-        Files.writeString(backup, "")
-      // Nor is the file fuse.conf names, whose bytes the append would change too: a second hard link, or a symlink
-      // either way between the two paths. The refusal asks for a copy, never to move the backup away, which would leave
-      // a fuse.conf that points at it dangling.
-      for join <- Vector(
-          () => Files.createLink(backup, fuseConf),
-          () => Files.createSymbolicLink(backup, fuseConf),
-          () =>
-            Files.move(fuseConf, backup)
-            Files.createSymbolicLink(fuseConf, backup),
-        )
-      do
-        Files.deleteIfExists(backup)
-        Files.deleteIfExists(fuseConf)
-        Files.writeString(fuseConf, "# mount_max = 1000\n")
-        join()
-        val joined = enable()
-        assert(!joined.ok && joined.err.contains(s"$backup is not a regular file apart from $fuseConf"), joined.err)
-        assert(joined.err.contains("Make the two paths separate regular files"), joined.err)
-        assertEquals(Files.readString(fuseConf), "# mount_max = 1000\n")
-    finally deleteRecursively(dir)
 
   test("the mount script has the backing path only base64-encoded, and every lifecycle step"):
     val backing = "/Users/some one's ~dir/proj; rm -rf $HOME"
@@ -519,6 +324,62 @@ class KoAgentFsTest extends munit.FunSuite:
       Vector("/bin/sh", "-c", "script"),
     )
 
+  test("a script in podman's namespaces runs whole under podman unshare, and its status is the command's"):
+    val quoted = "echo \"$UNSHARED $outside it's \\\"quoted\\\" `echo $((1 + 1))`\"; echo to-stderr >&2; exit 3"
+    assume(!isWindows, "the script runs under /bin/sh")
+    val directory = Files.createTempDirectory("podman-namespaces")
+    try
+      // A path that the shell would expand or end a quote at, were it spliced into the script.
+      val odd = Files.createDirectory(directory.resolve("a $HOME `id` \"b' \\c"))
+      val ran = runInPodmanNamespaces(unsharingPodman(odd).toString, Os.Linux, quoted, "export outside=from-outside")
+      assertEquals((ran.exit, ran.text, ran.err), (3, "yes from-outside it's \"quoted\" 2", "to-stderr"))
+      // A podman that enters no namespace runs none of the script outside them.
+      val refusing = Files.writeString(directory.resolve("refusing"), "#!/bin/sh\necho no-unshare >&2\nexit 125\n")
+      Files.setPosixFilePermissions(refusing, PosixFilePermissions.fromString("rwx------"))
+      val refused = runInPodmanNamespaces(refusing.toString, Os.Linux, s"touch '$directory/ran'")
+      assertEquals((refused.exit, refused.err), (125, "no-unshare"))
+      assert(!Files.exists(directory.resolve("ran")))
+    finally deleteRecursively(directory)
+
+  test("entering podman's namespaces lengthens a script by its wrapper alone, however long its file rules are"):
+    // The script is one argument, whose length the host limits.
+    def added(rules: String): Int =
+      val script = koAgentFsMountScript("/w", "app-abc123def456", "d" * 64, "run-1", rules)
+      inPodmanNamespaces("podman", script).length - script.length
+    assertEquals(added("read-only x\n" * 5000), added(""))
+
+  test("the mount script refuses a workspace root that is another directory in podman's mount namespace"):
+    assume(HostCommands.currentOs == Os.Linux, "the script, run by the podman machine or a Linux host, needs GNU stat")
+    val home = Files.createTempDirectory("ko-agent-fs-backing")
+    try
+      val backing = Files.createDirectory(home.resolve("work space"))
+      val script = koAgentFsMountScript(backing.toString, "app-abc123def456", "d" * 64, "run-1", "host-view /\n")
+      val podman = unsharingPodman(home)
+      def mount(between: String): (Int, String) =
+        val outside = s"${exportBackingIdentity(backing.toString)}\n$between"
+        val builder = ProcessBuilder("/bin/sh", "-c", inPodmanNamespaces(podman.toString, script, outside))
+        builder.environment().put("HOME", home.toString)
+        val process = builder.start()
+        val err = String(process.getErrorStream.readAllBytes())
+        (process.waitFor(), err)
+      // The same directory passes on to the next check, which finds no installed program in this home.
+      val (sameExit, same) = mount("")
+      assert(sameExit != 0 && !same.contains("podman's mount namespace") && same.contains("ko-agent-fs-fuse"), same)
+      deleteRecursively(home.resolve(KoAgentFsInstallDir))
+      // Another directory at the path inside than outside, and none. Only the second has an error of stat's to show,
+      // which names the path in any language.
+      for (between, refusal, reason) <- Vector(
+          (s"mv '$backing' '$home/moved'; mkdir '$backing'", OtherBacking, ""),
+          (s"rmdir '$backing'", UnreadBacking, backing.toString),
+        )
+      do
+        val (exit, err) = mount(between)
+        assertEquals(exit, 1)
+        assert(err.endsWith(s"$refusal\n") && err.contains(reason), err)
+        assert(!Files.exists(home.resolve(koAgentFsMountDir("app-abc123def456"))), "the refused launch left a marker")
+        Files.createDirectories(backing)
+    finally deleteRecursively(home)
+
   test("a podman machine shell runs its first script through the shell started ahead, whole, and the rest cold"):
     assume(!isWindows, "the podman machine side runs under /bin/sh here")
     var cold = Vector.empty[String]
@@ -578,7 +439,7 @@ class KoAgentFsTest extends munit.FunSuite:
   test("the reap script counts sessions by marker, prunes dead ones, and unmounts only at zero"):
     val script = koAgentFsReapScript("/usr/bin/podman", "app-abc123def456", "run-container-1")
     assert(script.contains("rm -f \"$dir/sessions/run-container-1\""))
-    assert(script.contains("\"/usr/bin/podman\" container exists \"$(basename \"$marker\")\""))
+    assert(script.contains("\"$podman\" container exists \"$(basename \"$marker\")\""))
     assert(script.contains("mounts/app-abc123def456"))
     val emptiness = "if sessions=\"$(ls -A \"$dir/sessions\" 2>/dev/null)\" || [ ! -e \"$dir/sessions\" ]"
     assert(script.contains(emptiness), script)
@@ -692,17 +553,20 @@ class KoAgentFsTest extends munit.FunSuite:
     assertEquals(koAgentFsTeardownMode(Os.Linux), "local")
 
   test("the reap script's podman is resolved on the host and bare only inside the podman machine"):
-    assertEquals(koAgentFsReapPodman("/usr/bin/podman", Os.Linux), "/usr/bin/podman")
-    assertEquals(koAgentFsReapPodman("/usr/bin/podman", Os.Mac), "podman")
-    assertEquals(koAgentFsReapPodman("C:\\podman.exe", Os.Windows), "podman")
+    assertEquals(koAgentFsScriptPodman("/usr/bin/podman", Os.Linux), "/usr/bin/podman")
+    assertEquals(koAgentFsScriptPodman("/usr/bin/podman", Os.Mac), "podman")
+    assertEquals(koAgentFsScriptPodman("C:\\podman.exe", Os.Windows), "podman")
 
     val onHost = koAgentFsReapScript(
-      koAgentFsReapPodman("/usr/bin/podman", Os.Linux), "app-abc123def456", "run-container-1",
+      koAgentFsScriptPodman("/usr/bin/podman", Os.Linux), "app-abc123def456", "run-container-1",
     )
-    // With the resolved path struck out, no executable line may mention podman, but comments may.
+    // The script assigns the resolved path, byte for byte. With the variable struck out, no executable line may mention
+    // podman, but comments may.
+    assert(onHost.contains(HostCommands.assigningCommand("podman", "/usr/bin/podman")), onHost)
     assert(
-      onHost.replace("/usr/bin/podman", "").linesIterator.forall: line =>
-        line.trim.startsWith("#") || !line.contains("podman")
+      onHost.replace(HostCommands.assigningCommand("podman", "/usr/bin/podman"), "").replace("\"$podman\"", "")
+        .linesIterator.forall: line =>
+          line.trim.startsWith("#") || !line.contains("podman")
       ,
       s"a bare podman invocation crept in:\n$onHost",
     )
@@ -741,9 +605,73 @@ class KoAgentFsTest extends munit.FunSuite:
       assertEquals(unmount(one), (0, s"removed $link"))
       assert(!Files.exists(link, java.nio.file.LinkOption.NOFOLLOW_LINKS))
 
-      assertEquals(unmount(all), (0, s"removed $mounts"))
+      assertEquals(unmount(all), (0, s"removed ${kept.getParent}"))
       assert(!Files.exists(mounts))
     finally deleteRecursively(home)
+
+  test("a reset enters podman's namespaces only where the FUSE backend has state"):
+    // A rootful podman, which the resets serve too, refuses `podman unshare`.
+    assume(!isWindows, "the script runs under /bin/sh")
+    val home = Files.createTempDirectory("ko-agent-fs-reset-rootful")
+    try
+      val rootful =
+        Files.writeString(home.resolve("podman"), "#!/bin/sh\necho 'use unshare with rootless' >&2\nexit 125\n")
+      Files.setPosixFilePermissions(rootful, PosixFilePermissions.fromString("rwx------"))
+      def reset(): (Int, String) =
+        val script = inPodmanNamespaces(rootful.toString, koAgentFsUnmountAllScript, WhereFuseStateExists)
+        val builder = ProcessBuilder("/bin/sh", "-c", script)
+        builder.environment().put("HOME", home.toString)
+        val process = builder.start()
+        val err = String(process.getErrorStream.readAllBytes()).trim
+        (process.waitFor(), err)
+      assertEquals(reset(), (0, ""))
+      Files.createDirectories(home.resolve(koAgentFsMountDir("app-abc123def456")))
+      assertEquals(reset(), (125, "use unshare with rootless"))
+    finally deleteRecursively(home)
+
+  /** Runs each unmount script over a fresh state directory, with `programs` as stubs first on its PATH. Gives the
+    * script's status and error, and the state directory, to `check`. */
+  private def unmounting(programs: (String, String)*)(prepare: Path => Unit)(check: (Int, String, Path) => Unit): Unit =
+    for script <- Vector(koAgentFsUnmountScript("app-abc123def456"), koAgentFsUnmountAllScript) do
+      val home = Files.createTempDirectory("ko-agent-fs-unmounting")
+      try
+        val state = home.resolve(koAgentFsMountDir("app-abc123def456"))
+        Files.createDirectories(state.resolve("workspace"))
+        Files.createDirectories(state.resolve("sessions"))
+        Files.writeString(state.resolve("lock"), "")
+        prepare(state)
+        val bin = Files.createDirectories(home.resolve("bin"))
+        for (name, text) <- programs do
+          val stub = Files.writeString(bin.resolve(name), s"#!/bin/sh\n$text\n")
+          Files.setPosixFilePermissions(stub, PosixFilePermissions.fromString("rwx------"))
+        val stubbed = script.replaceFirst("^export PATH=", s"export PATH=$bin:")
+        val builder = ProcessBuilder("/bin/sh", "-c", stubbed)
+        builder.environment().put("HOME", home.toString)
+        val process = builder.start()
+        val err = String(process.getErrorStream.readAllBytes())
+        check(process.waitFor(), err, state)
+      finally deleteRecursively(home)
+
+  test("no unmount script removes what a mountpoint holds, mounted or not"):
+    assume(!isWindows, "the scripts run under /bin/sh")
+    // A mount that stayed, or a session's work in the bare mountpoint: rmdir refuses both.
+    def occupied(state: Path): Unit =
+      Files.writeString(state.resolve("workspace/file"), "the user's")
+      ()
+    unmounting("fusermount3" -> "exit 1")(occupied): (exit, err, state) =>
+      assertEquals(exit, 1)
+      assert(err.contains(s"$state/workspace is still mounted or not empty; not removing $state"), err)
+      assertEquals(Files.readString(state.resolve("workspace/file")), "the user's")
+      assert(Files.exists(state.resolve("lock")), "the state went, although its mountpoint stayed")
+    // A mountpoint that rmdir(2) refuses though it looks empty, as one whose daemon is gone does.
+    unmounting("rmdir" -> "exit 1")(_ => ()): (exit, err, state) =>
+      assertEquals(exit, 1)
+      assert(err.contains("still mounted or not empty") && Files.exists(state.resolve("workspace")), err)
+    // A launch that makes and mounts the mountpoint again once it is gone: the removal leaves it alone.
+    val remounting = "mkdir \"$1/workspace\"; printf %s \"the user's\" > \"$1/workspace/file\""
+    unmounting("find" -> s"$remounting; exec /usr/bin/find \"$$@\"")(_ => ()): (exit, _, state) =>
+      assertEquals(exit, 1)
+      assertEquals(Files.readString(state.resolve("workspace/file")), "the user's")
 
   test("the bundled ko-agent-fs source id is computable from this classpath and well-formed"):
     // The per-session check compares the installed binary's --version against this digest. The digest
@@ -768,34 +696,6 @@ class KoAgentFsTest extends munit.FunSuite:
       assertEquals(koAgentFsSourceId(context), id)
     finally deleteRecursively(context)
 
-  test("the consent prompt's diff is the file's actual content plus the one addition"):
-    assertEquals(
-      fuseConfDiff(Some("# mount_max = 1000\n#user_allow_other\n")),
-      """  # mount_max = 1000
-        |  #user_allow_other
-        |+ user_allow_other""".stripMargin
-    )
-    // A last line without its newline is marked as diff marks it; the script adds the newline before the line.
-    assertEquals(
-      fuseConfDiff(Some("#user_allow_other")),
-      """  #user_allow_other
-        |\ No newline at end of file
-        |+ user_allow_other""".stripMargin
-    )
-    // A file of newlines alone shows its blank lines, not "empty".
-    assertEquals(fuseConfDiff(Some("\n")), "  \n+ user_allow_other")
-    // The commented-out line above is context, never a match, because the check greps whole lines.
-    assertEquals(
-      fuseConfDiff(None),
-      """  (/etc/fuse.conf does not exist yet; it will be created)
-        |+ user_allow_other""".stripMargin
-    )
-    assertEquals(
-      fuseConfDiff(Some("")),
-      """  (/etc/fuse.conf is empty)
-        |+ user_allow_other""".stripMargin
-    )
-
   test("a reset relays every unmount and removal the script made, a failure after them included"):
     def ran(exit: Int, out: String) = Some(HostCommands.Run(exit, out.getBytes, ""))
     val label = "ko-agent-fs on the host"
@@ -811,6 +711,10 @@ class KoAgentFsTest extends munit.FunSuite:
     )
     val skipped = Vector("note: FUSE backend unmount skipped: the unmount script reported no action")
     assertEquals(unmountReport(label, ran(255, "")), skipped)
+    assertEquals(
+      unmountReport(label, Some(HostCommands.Run(1, Array.emptyByteArray, "/m/a is still mounted\n"))),
+      skipped.map(_ + ":\n/m/a is still mounted"),
+    )
     assertEquals(unmountReport(label, None), skipped)
 
   test("the --version line parses to its source id, and to nothing on any other format"):

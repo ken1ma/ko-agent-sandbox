@@ -1439,14 +1439,14 @@ Measured on 2026-11-09 with `../test/podman/launcher/Launcher.scala` on the podm
 
 ### Launcher on WSL
 
-Measured on 2026-12-15 with `../test/podman/launcher/Launcher.scala` (`scala shebang`) on the
+Measured on 2026-12-18 with `../test/podman/launcher/Launcher.scala` (`scala shebang`) on the
 Windows podman machine of "Environment evidence", kernel 6.18.58.1, podman 6.2.1 under the systemd
 manager, crun 1.31, through the launcher's jar from `sbt dist` and its `--build`.
 
 - The installed `policy.bpf.o` has SHA-256
   `fe2665ce88ea5a9fb499461143d9ce711dda02afa52ea3ce81029441972a45a0`, the object "Lifecycle on WSL"
   builds, from sources of code digest
-  `39b36000de3895731045c18f954018bdc361c9277e800a247a11a72c9ef4a2ac`.
+  `978a800f3a572473d4e33aa51f850a3b7afa19fdfb08c756cc9674c311eea01e`.
 - Every one of the 42 rows passes in one run of 30 launches.
 - The rows below name what differs from macOS; every other row passed as there.
 - The run of 2026-11-23 under the cgroupfs manager, on the podman machine that podman 6.1 had
@@ -1456,11 +1456,11 @@ manager, crun 1.31, through the launcher's jar from `sbt dist` and its `--build`
 | row                      | measured                                                              |
 | ------------------------ | --------------------------------------------------------------------- |
 | the preloaded set        | the six launches whose steps the suite read each took one; the four   |
-|                          | whose steps it prints attached in 0.1ms, read back in 34 to 51ms and  |
-|                          | tested in 344 to 417ms on 9p                                          |
-| a skipped proof          | outside the suite, at two launches of this repository's workspace on  |
-|                          | the same day and build: the proof step took 15ms in the podman        |
-|                          | machine where the proof was skipped, and 422ms where it ran           |
+|                          | whose steps it prints attached in 0.1ms, read back in 24.8 to 89.0ms  |
+|                          | and tested in 316 to 416ms on 9p                                      |
+| a skipped proof          | outside the suite, on 2026-12-15, at two launches of this             |
+|                          | repository's workspace on one build: the proof step took 15ms in the  |
+|                          | podman machine where the proof was skipped, and 422ms where it ran    |
 | the earlier layout's     | outside the suite, at the second of those launches, whose fixture had |
 | cleanup                  | been moved by hand into the earlier layout, the tree directly in      |
 |                          | `bpf/proof/<id>`: the launch left only `tree`, `laid` and `proved`    |
@@ -1487,7 +1487,7 @@ manager, crun 1.31, through the launcher's jar from `sbt dist` and its `--build`
 |                          | share rows measure the share, not the policy. A launch took the       |
 |                          | preloaded set, attached in 0.1ms, read back in 20.3ms, proved in      |
 |                          | 269.2ms                                                               |
-| the kernel's memory      | 1,515 to 1,516 KiB a set (`memory.current` 208,896 bytes before,      |
-|                          | 12,623,872 at eight), and 208,896 after their removal                 |
+| the kernel's memory      | 1,515 to 1,516 KiB a set (`memory.current` 217,088 bytes before,      |
+|                          | 12,632,064 at eight), and 225,280 after their removal                 |
 
 

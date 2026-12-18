@@ -124,7 +124,7 @@ EOF
     # The function copies the original beside the file before the first append, and only if no copy is there yet,
     # so a rerun cannot overwrite the true original with an already-appended one. The copy is named for this program
     # rather than `.dist`, which would claim that nobody changed the file since distribution, and nobody verified
-    # that. /etc/fuse.conf gets the same convention (KoAgentFs.KoAgentFsFuseConfBackup).
+    # that.
     [ -e "$net.ko-agent-sandbox.orig" ] || cp "$net" "$net.ko-agent-sandbox.orig"
     cat >> "$net" <<EOF
 

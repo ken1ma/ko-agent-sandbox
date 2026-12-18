@@ -21,12 +21,6 @@ a failure of the host or of a step has no reason beyond its message.
 - A message that offers the FUSE backend spells the whole `--workspace` option, the socket setting
   included: the option replaces the command line's `--workspace`, and a part it left out would come
   from the options file.
-  - On Windows, a message that offers a live FUSE session adds that on a WSL podman machine under
-    systemd, such a session works in an empty directory instead of the workspace; there, take the
-    message's other step
-    ([TODO.md](../ko-agent-fs/fuse/doc/TODO.md#ko-agent-fs-fuses-mount-unseen-by-containers-on-a-wsl-podman-machine-under-systemd)).
-  - On such a machine, `podman machine ssh uname -r` contains WSL, and
-    `podman machine ssh cat /proc/1/comm` prints `systemd`.
 - The FUSE backend's mount refusals and the workspace policy's
   `<program>: refusing to serve "<path>"` refusals (`<program>` is `ko-agent-fs` or
   `ko-agent-fs-fuse`) are in
@@ -304,19 +298,6 @@ a failure of the host or of a step has no reason beyond its message.
 - `could not run the container of <image> that prepares its JDK`, `could not copy the prepared
   <file> out of <image>` or `reading the CA bundle out of <image> failed`, followed by podman's or
   the read's error: fix that error, as the message says.
-- The FUSE backend needs the line `user_allow_other` in `/etc/fuse.conf`, of the podman machine or
-  of a Linux host
-  ([architecture.md](../ko-agent-fs/fuse/doc/architecture.md#user_allow_other-in-the-podman-machines-etcfuseconf)).
-  - `enabling user_allow_other failed:`, followed by the script's error: do what the error says,
-    such as launching again to see a file that changed; where it names no step, run the script the
-    launch printed via `podman machine ssh` yourself, then launch again.
-  - `the podman machine's /etc/fuse.conf still lacks the line user_allow_other after the script
-    added it`: add the line through `podman machine ssh`, then launch again.
-  - `the FUSE backend mounts the workspace with allow_other, which fusermount3 refuses until
-    /etc/fuse.conf has the line user_allow_other`, on Linux: add the line to `/etc/fuse.conf`.
-  - `cannot read /etc/fuse.conf, where the FUSE backend needs the line user_allow_other`, followed
-    by the read's error: make the file readable by your user, inside the podman machine through
-    `podman machine ssh` where there is one, then launch again.
 - `cannot determine the FUSE backend daemon's home directory`: fix the error printed under it;
   when no error is printed, launch again, and report it if it recurs.
 - A failed step of the FUSE backend: follow the remedy of a

@@ -33,10 +33,11 @@ What the log holds:
   thousandth. After the cap notice, use the totals to find further refusals: single operations are
   no longer logged.
 
-Check the daemon, the mount and the latest log:
+Check the daemon, the mount and the latest log. The mount shows only under `podman unshare`
+([architecture.md](architecture.md#where-the-mount-is-made)):
 
     podman machine ssh "pgrep -a ko-agent-fs-fuse"
-    podman machine ssh "mount | grep ko-agent-fs"
+    podman machine ssh "podman unshare mount | grep ko-agent-fs"
     podman machine ssh "tail .local/share/ko-agent-sandbox/mounts/*/daemon.log"
 
 ## "Operation not permitted" for an allowed mutation
@@ -114,18 +115,11 @@ launcher fills in, and `…` marks left-out text.
 - A check cut short, such as by a dropped `podman machine ssh`: fix the error under it, then launch
   again; where it shows none, launch again, and report it if it recurs.
   - `the FUSE backend's checks stopped before they finished`
-  - `the FUSE backend's checks sent no complete copy of /etc/fuse.conf`
-- `not applied` or `not applied: no terminal to ask on, or --session-start=immediate`, after the
-  `user_allow_other` diff — run the printed script via `podman machine ssh`, or launch again from a
-  terminal and answer `y`. A recreated podman machine asks again.
-  [architecture.md](architecture.md#user_allow_other-in-the-podman-machines-etcfuseconf) says when the
-  launcher asks.
-- `the FUSE backend mounts the workspace with allow_other, which fusermount3 refuses until
-  /etc/fuse.conf has the line user_allow_other`, on native Linux — run the `sudo` command that the
-  message names.
 - `ko-agent-fs-fuse self-test failed; not launching:` — read the message under it.
-  - A setup failure can mean a missing `fusermount3`.
-  - To reproduce: `podman machine ssh .local/share/ko-agent-sandbox/ko-agent-fs-fuse --self-test`.
+  - `mount failed` can mean that your user cannot open `/dev/fuse`, and `unmount failed` that
+    `fusermount3` is missing.
+  - To reproduce:
+    `podman machine ssh podman unshare .local/share/ko-agent-sandbox/ko-agent-fs-fuse --self-test`.
   - If the setup succeeds but a check fails, report that failure. More mount privileges will not
     fix it.
 - `ko-agent-fs: refusing to serve "<path>"` or `ko-agent-fs-fuse: refusing to serve "<path>"`,
@@ -156,9 +150,28 @@ launcher fills in, and `…` marks left-out text.
   `--session-start=immediate`, where the prompt appears, or after they end.
 - `this workspace is mounted for sessions under other file rules: <sessions>` — the running mount's
   rules changed between the start prompt and the mount. Launch again.
-- `mountpoint <path> is not empty; refusing` — something created an entry in the mountpoint
-  directory while no FUSE backend was mounted. Inspect it in the podman machine before you delete
-  it: nothing legitimate writes there.
+- `podman's mount namespace has another directory at the workspace's path` — run
+  `podman system migrate` where podman runs, then launch again. It stops your containers.
+- `podman's mount namespace cannot inspect the workspace root` — do the same only where the error
+  above it says that the path does not exist. Fix any other error, then launch again.
+- `mountpoint <path> is not empty; refusing`, or `<path> is still mounted or not empty; not
+  removing …` from a reset — end this workspace's sessions, and start none until you are done.
+  While the workspace is mounted at `<path>`, whatever you delete there is deleted from the
+  workspace.
+  1. Check whether the workspace is still mounted:
+
+         podman machine ssh "podman unshare grep -F -- mounts/<workspace-id>/ /proc/self/mountinfo"
+
+     - If it prints a line, the workspace is mounted: run
+       `podman machine ssh "podman unshare fusermount3 -uz <path>"`, then check again.
+     - If it prints an error, stop here and fix that first.
+  1. Once it prints nothing, list what was created in the bare directory:
+     `podman machine ssh "podman unshare find <path>"`.
+  1. Remove what you have inspected, from the deepest directory up. This removes empty directories
+     alone: `podman machine ssh "podman unshare rmdir <directory> …"`.
+     - Empty directories that end in `project/target` are mountpoints that podman made for the sbt
+       build volumes of a container that started without the mount.
+     - A file there may be a session's work that never reached the workspace. Copy it out first.
 
 ## The workspace mount is empty inside the container
 

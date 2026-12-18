@@ -248,6 +248,16 @@ suites passed:
 - the established mmap showed it 0ms behind `read()`.
 
 
+### Verified: the same coherency, mounted in podman's namespaces (Windows; 2026-12-16)
+
+`--self-test`'s share rows with podman 6.2.1 on WSL2 6.18.58.1, on a podman machine whose PID 1 is
+systemd, in a run whose suites all passed (220 tests):
+
+- the guard's refusal held through the whole stack;
+- the host write was visible to `read()` 56ms after it was written;
+- the established mmap showed it 0ms behind `read()`.
+
+
 ## A second name under a reused inode number
 
 ### Verified: a create never reopens a guarded entry (Windows, WSL2 6.18.58.1; 2026-11-23)
@@ -566,6 +576,56 @@ costs nothing in exchange support, symlink round-tripping, case behavior or the 
 `cp -a` carries no attribute across and says nothing about it. coreutils reads `ENOTSUP` as "the
 destination does not do xattrs", not as a failure.
 
+## Where a container sees the mount
+
+### Measured: a mount made outside podman's mount namespace (Windows; 2026-11-30)
+
+On a WSL podman machine (kernel 6.18.58.1) that `podman machine init` created under podman 6.2.1,
+where PID 1 is systemd, a ko-agent-fs-fuse started from the shell of `podman machine ssh`:
+
+- `/` is `private` in PID 1's mount namespace and in the one that `podman unshare` enters.
+- `stat -f` names the mountpoint `fuse` in that shell, and `ext2/ext3` under `podman unshare`.
+- A `--workspace=live,fuse` session gets the bare mountpoint directory, on the podman machine's
+  ext4. Podman makes the mountpoints of the sbt build volumes in it, and the next launch refuses it
+  as not empty.
+- `--self-test`'s first share row fails with "mkdir .git succeeded".
+
+A session on 2026-12-15, on such a podman machine with the same podman and kernel, got the same bare
+directory: `findmnt -T .` showed ext4, and `ls -A` did not list the workspace's file.
+
+systemd makes `/` shared at boot only outside a container (`mount_setup()`), and it reads a kernel
+release containing "WSL" as the container `wsl` (`detect_container()`). `systemd-detect-virt -c`
+prints `wsl` on that podman machine.
+
+- https://github.com/systemd/systemd/blob/main/src/shared/mount-setup.c
+- https://github.com/systemd/systemd/blob/main/src/basic/virt.c
+
+The mount does reach the containers of a podman machine that podman 6.1 created ("Verified: the same
+coherency on Windows", above). Why it does is open.
+
+### Measured: a mount made under `podman unshare` (the same podman machine; 2026-11-30)
+
+- A container under the session's uid/gid mapping lists the files as 65532, writes, and is refused
+  `mkdir .git`. A file it writes is the podman machine user's.
+- `mountpoint -q` and `stat -f` see the mount there, and `podman` runs there.
+- `fusermount3 -uz` unmounts there, and the daemon exits.
+
+### Verified: the launcher's mount reaches a session (podman 6.2.1, WSL2 6.18.58.1; 2026-12-16)
+
+On a WSL podman machine whose PID 1 is systemd, with the launcher mounting under `podman unshare`:
+
+- In a `--workspace=live,fuse` session, `findmnt -T .` shows `ko-agent-fs` of type `fuse`, and
+  `ls -A` lists the workspace's file.
+- `MountLifecycleTest` passes: a second session joins the mount, the last one's end removes it, and
+  the daemon serves with empty effective, permitted and inheritable capability sets.
+
+On 2026-12-17, on the same host with podman 6.2.1 and the same kernel, and with no line
+`user_allow_other` in the podman machine's `/etc/fuse.conf`:
+
+- `--build`, whose self-test mounts, and `--self-test` pass, and so does `MountLifecycleTest`.
+- A `--workspace=live,fuse` session shows the same mount, with `allow_other` among its options.
+- `--reset` removes the workspace's state directory, and the workspace's file stays.
+
 ## Mount privilege: what a container grants
 
 ### Measured: a container needs `CAP_SYS_ADMIN`, setuid notwithstanding (podman 6.0.2; 2026-08-22)
@@ -584,22 +644,19 @@ In a podman machine on macOS (machine kernel 7.1.3-200.fc44.aarch64, aarch64), d
 The rig's container ran inside the same podman machine the daemon mounts in. That holds the kernel
 constant, and leaves the namespace as the only difference between the two results.
 
-- In the podman machine, the daemon is an ordinary user in the initial namespace. There, the same
-  setuid `fusermount3` reaches real root with a full bounding set.
-- `--self-test` exercises that route at every install, on every platform.
+- An ordinary user in the podman machine's initial user namespace reaches real root through the same
+  setuid `fusermount3`, with a full bounding set.
 
-### Measured: a non-root container user keeps the bounding set (podman 6.0.2; 2026-08-22)
+### Measured: a non-root container user given the capability mounts (podman 6.0.2; 2026-08-22)
 
 `--self-test` mounts and passes every suite as the sandbox image's `nonroot` (uid 65532), in a
 container given `--cap-add SYS_ADMIN`, in a podman machine on macOS.
 
-- So podman keeps the capability in the *bounding* set for a container whose `USER` is not root,
-  and the setuid `fusermount3` reaches it.
-- An unprivileged uid holds no effective `CAP_SYS_ADMIN` and cannot `mount(2)`, and the mount
-  succeeds anyway.
-
-This container is therefore the only one that exercises the route a real session takes. The dev rig
-runs as root, where `mount(2)` succeeds directly, and the helper is reached only at teardown.
+- Podman 6.2.1 puts an added capability in the effective, permitted and ambient sets of a container
+  user other than root (`pkg/specgen/generate/security_linux.go`, `securityConfigureGenerator`). The
+  daemon's own `mount(2)` then succeeds.
+- So neither this container, the dev rig, which runs as root, nor a session's daemon mounts through
+  the setuid `fusermount3`. They reach it only to unmount.
 
 ### Measured: without `allow_other` no container starts (podman 6.1.2; 2026-10-06)
 

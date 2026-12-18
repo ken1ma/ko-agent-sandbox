@@ -1398,10 +1398,14 @@ Measured:
   the proxy image's `/volume` is owned by nonroot (`ko-agent-egress-proxy/Containerfile`).
 - The BPF backend's controller records the volume's mountpoint as the volume's root
   (`KoAgentBpf.launchScript`), and the sandbox mounts `home` beneath that root. macOS, podman
-  6.2.1, 2026-12-15: a launch under `--workspace=live,bpf` mounted the volume's
-  `_data/home` at `~/persistent-volume`, by the session's `/proc/self/mountinfo`, and its
-  `SessionBoundaryTest` passed. On the settled volume, the launch's `launch.log` recorded
-  452 ms for the layout step, which runs beside the rules and the run's files, and 54 ms
+  6.2.1, 2026-12-15: a launch under `--workspace=live,bpf` mounted the volume's `_data/home` at
+  `~/persistent-volume`, by the session's `/proc/self/mountinfo`, and `sbt testWithPodman`
+  passed, including `SessionBoundaryTest`.
+  On the settled volume, the launch's `launch.log` recorded 452 ms for the layout step, which
+  runs beside the rules and the run's files, and 54 ms that the proxy's create waited for it.
+- Windows, podman 6.2.1 on WSL2, 2026-12-18: a launch under `--workspace=live,bpf` mounted the
+  volume's `_data/home` at `~/persistent-volume`, and `sbt testWithPodman` passed, 68 tests. On
+  the settled volume, the launch's `launch.log` recorded 3,189 ms for the layout step and 215 ms
   that the proxy's create waited for it.
 
 ### No gVisor or microVM isolation layer

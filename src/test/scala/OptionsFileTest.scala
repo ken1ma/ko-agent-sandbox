@@ -366,12 +366,12 @@ class OptionsFileTest extends munit.FunSuite:
     // The BPF backend's refusal names a remedy that the merge then accepts, the file's unix-socket included.
     val nested = settings("--workspace=unix-socket", "claude")
     val remedy =
-      "--workspace=[a-z-]+(,[a-z-]+)*".r.findFirstIn(KoAgentBpf.fuseRemedy(nested, Os.Mac)).getOrElse(fail("no remedy"))
+      "--workspace=[a-z-]+(,[a-z-]+)*".r.findFirstIn(KoAgentBpf.fuseRemedy(nested)).getOrElse(fail("no remedy"))
     assertEquals(settings("--workspace=unix-socket", remedy).spelled, "live,fuse")
     // The remedy replaces the command line's --workspace, so it states the socket setting even where the command line
     // turned the file's unix-socket off: left out, the file's setting would return.
     val overridden = settings("--workspace=unix-socket", "--workspace=bpf,no-unix-socket", "claude")
-    val replacing = "--workspace=[a-z-]+(,[a-z-]+)*".r.findFirstIn(KoAgentBpf.fuseRemedy(overridden, Os.Mac))
+    val replacing = "--workspace=[a-z-]+(,[a-z-]+)*".r.findFirstIn(KoAgentBpf.fuseRemedy(overridden))
       .getOrElse(fail("no remedy"))
     assertEquals(replacing, "--workspace=live,fuse,no-unix-socket")
     assertEquals(settings("--workspace=unix-socket", replacing).spelled, "live,fuse")

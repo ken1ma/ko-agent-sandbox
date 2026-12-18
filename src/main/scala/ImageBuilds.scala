@@ -59,7 +59,7 @@ object ImageBuilds:
       // the context is unpacked, so a refusal leaves nothing behind.
       val buildBpfBackend = os != Os.Linux && !noBpf
       if buildBpfBackend then requireBpfBuildPossible(os)
-      if noBpf then System.err.println(KoAgentBpf.noBpfNote(os))
+      if noBpf then System.err.println(KoAgentBpf.NoBpfNote)
       val context = unpackBuildContext()
       val fsSourceId = koAgentFsSourceId(context)
       val selfTestSourceId = LauncherImages.selfTestSourceId(context)
@@ -578,10 +578,11 @@ object ImageBuilds:
    *   a killed run leaves is removed without the commands: each container has `--rm`, the share probe's name is in
    *   --reset-all's sweep, and the BPF corpus's next run or the next launch's reconcile removes its policy.
    *
-   * An unprivileged uid mounting through the setuid `fusermount3` is the route a session takes, and
-   * the image runs as its `nonroot` user for exactly that reason.
-   * - A host where that route cannot work is retried once as root, so the run reports which of the
-   *   two served rather than guessing.
+   * The image runs as its `nonroot` user, to whom podman gives the added capability, so the daemon's own
+   * `mount(2)` serves the suites (ko-agent-fs/fuse/doc/verification-log.md, "Mount privilege: what a container
+   * grants"). A session's route, podman's namespaces, is the share rows'.
+   * - A host where that user cannot mount is retried once as root, so the run reports which of the two served
+   *   rather than guessing.
    * - The FUSE backend reports what failed in the setup, and this launcher passes the report on unchanged.
    *   Only a setup failure reaches the retry, because a failed check exits with its own status.
    */
@@ -654,8 +655,8 @@ object ImageBuilds:
     System.err.println(
       "note: the FUSE backend's self-test failed in its setup rather than at a check; retrying as\n" +
         "  root. Its own message above is the report of what failed, and this launcher does not\n" +
-        "  narrow it further. If root serves, this host never exercises the setuid fusermount3\n" +
-        "  route a session takes, which is worth recording with the host\n" +
+        "  narrow it further. If root serves, the image's own user could not mount on this host,\n" +
+        "  which is worth recording with the host\n" +
         s"  (${RepositoryDocument.at("ko-agent-fs/fuse/doc/verification-log.md")}).",
     )
     val privileged = selfTestRunCommand(podman, asRoot = true)
