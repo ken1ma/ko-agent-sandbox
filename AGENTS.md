@@ -42,8 +42,9 @@ Preserve scope, ownership and how work is separated for review.
   do the work or to leave it, with what the work gains and costs.
 
 Read the relevant official documentation, source, issues and workspace documents, including earlier
-decisions on the subject, before reasoning, designing, experimenting or editing. Existing usage
-shows what is consistent, not what was decided. Reason and experiment about what they leave open.
+decisions on the subject, before reasoning, designing, experimenting or editing; a question
+recorded as open may already have an answer. Existing usage shows what is consistent, not what was
+decided. Reason and experiment about what they leave open.
 Call a choice decided only when the user said they decided it, even when you act on an option the
 user agreed to. A recorded decision weighs as much as its stated reasons: when the user questions
 it, argue from those reasons, never from its being recorded.

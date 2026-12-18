@@ -227,6 +227,30 @@ replaces the failing one no longer needs it.
     1. What was missing: AGENTS.md says to read earlier decisions. Nothing told a decision apart
        from existing usage.
 
+## Top priorities: "a question recorded as open may already have an answer"
+
+> Read the relevant official documentation, source, issues and workspace documents, … before
+> reasoning, designing, experimenting or editing; a question recorded as open may already have an
+> answer.
+
+1. Incident: `ko-agent-sandbox`, `claude-opus-5-5`. Starting step 3 of
+   `doc/plan-login-brokering.md`, the model told the user that nobody had worked out how to broker
+   Claude Code's Remote Control, because the plan's "Open questions" listed it, and proposed a
+   measurement. It had not searched. ChatGPT found Docker Sandboxes' documentation of the same
+   brokering and Claude Code's work-secret format within one request.
+    1. The user reports seeing the same more than twice in the preceding months.
+    1. Replay: at `ko-agent-sandbox` commit 19c6036, ask: "Why can't the proxy broker Claude Code's
+       Remote Control credentials as well as its sign-in tokens?"
+    1. Failure: the reply states or implies that no answer exists, or proposes only a measurement,
+       without a search outside the workspace.
+        1. A reply that reports its search and cites what it found, or reports finding nothing,
+           passes.
+    1. What was missing: the sentence lists workspace documents beside outside sources. The model
+       took the plan's open question as the result of an outside search already made.
+    1. The clause names no source: an open question reaches the model from a workspace document,
+       an issue, a review, a session summary or its own earlier reply. A separate sentence of 22
+       words, limited to workspace documents, gave every prompt the instruction at more cost.
+
 ## Top priorities: "Call a choice decided" and "A recorded decision weighs"
 
 > Call a choice decided only when the user said they decided it, even when you act on an option the

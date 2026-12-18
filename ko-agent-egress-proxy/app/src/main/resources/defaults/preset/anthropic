@@ -12,7 +12,6 @@ allow https://platform.claude.com/ read method=POST,PUT,PATCH,DELETE  # OAuth to
 # - The two Datadog intake hosts receive telemetry and error reports. Each attempt leaves a refusal in the log, or
 #   none with CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC set.
 # - downloads.claude.ai serves the auto-updater, its version checks and plugin executables.
-# - claude.com serves the sign-in redirect page and pre-approved WebFetch documentation lookups.
 # - *.claudeusercontent.com serves the Chrome extension's bridge, and artifact content, which the CLI reads when the
 #   Artifact tool is available.
 

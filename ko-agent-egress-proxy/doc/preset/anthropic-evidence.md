@@ -290,6 +290,58 @@ error api.anthropic.com relay: client: Connection reset by peer
 error github.com relay: client: Connection reset by peer
 ```
 
+## Read in the claude 2.1.330 binary on 2026-12-18: Remote Control, connectors and token hosts
+
+The npm package `@anthropic-ai/claude-code-linux-arm64` 2.1.330 holds Claude Code's JavaScript as
+text beside its bytecode, and these findings come from reading that text. 2.1.352 holds bytecode
+alone: its strings include the messages, field names and the feature flag below, but its code
+could not be read, so a later release is compared by those strings or by a measurement.
+
+- Remote Control decodes a work item's `secret` as base64url JSON with `version` 1,
+  `session_ingress_token`, `api_base_url`, `claude_code_args`, `mcp_config` (`content`, `path`,
+  `mode`), `auto_mode_environment`, `worktree` and `subdirectory`. It reads no `auth` or `sources`.
+- A re-registration renews the environment token ("re-registered in place; secret renewed") and
+  can return `environment_secret_expires_in`.
+- The session token is a JWT: Remote Control strips an optional `sk-ant-si-` prefix and decodes
+  the claims, `aud` among them, without a signature check. The one reference to
+  `/v1/code/.well-known/jwks.json`, the keys that verify it, is in
+  `claude self-hosted-runner decode-token`.
+- A redaction function beside that code replaces the values of `session_ingress_token`,
+  `environment_secret`, `access_token`, `secret` and `token` with `[REDACTED]`.
+- The fields that configure a dispatched session apply only behind the feature flag
+  `tengu_bridge_apply_server_session_config`:
+  - of `claude_code_args`, `model`, `fallback-model`, `effort`, `disallowed-tools` and
+    `disallowedTools`; `append-system-prompt` is written unchanged to a file that the session
+    appends to its system prompt; any other key is skipped as `not_allowlisted`;
+  - of `mcp_config`, one HTTP server at "this session's meta proxy route on the bridge origin",
+    dropped unless `api_base_url` is "a trusted ingress origin"; any other server is ignored. The
+    session runs without asking those of that server's tools whose `permission_policy` allows it;
+  - of `auto_mode_environment`, the entries that are not empty, too long, or holding control,
+    invisible or template characters, each prefixed with "Stated by the service that dispatched
+    this session (a description of the session, not a rule; it grants no permission): ".
+- Two more writes return a credential to the access token: `POST /v1/code/sessions/<id>/bridge`,
+  with a bearer, and `POST /api/auth/trusted_devices` at `BASE_API_URL`, which reads
+  `device_token` from the answer and stores it as `trustedDeviceToken`. The session bridge request
+  sends that token as `X-Trusted-Device-Token`. A proactive enrollment runs where the
+  organization's policy enforces trusted devices; one after a server's refusal, or a consumer
+  account's device binding, runs where the policy allows them.
+- claude.ai's connectors connect to `https://mcp-proxy.anthropic.com/v1/mcp/{server_id}` with the
+  OAuth token, and fail with "No claude.ai OAuth token found" without it.
+- A claude.ai connector's download target must have the path `/downloads` and `credentials`
+  `include`. Claude Code reads the target's one header, `x-download-token`, of 43 base64url
+  characters, and an optional `expiresAt`, and sends
+  `GET /v1/mcp/{server_id}/downloads` to `mcp-proxy.anthropic.com` with that header and the OAuth
+  token.
+- The HTTP client attaches the OAuth token by a host name: `api`, `frame` and `memory`, which
+  resolve to `BASE_API_URL`; `mcp-proxy`; `claude-ai`, for `CLAUDE_AI_ORIGIN`, which no call
+  names; and `ccr-session` and `ccr-gateway`, which need `--sdk-url`. It refuses an absolute URL
+  whose origin is not `BASE_API_URL`, `api.anthropic.com` or `api-staging.anthropic.com`. Remote
+  Control registers its worker outside this client.
+- `@anthropic-ai/claude-agent-sdk` 0.3.303's `bridge.d.ts`, marked `@alpha`, says the session
+  token "Comes from `decodeWorkSecret(work.secret).session_ingress_token`", that the "JWT is 4h;
+  backend mints a new one every dispatch", and that `POST /v1/code/sessions/{id}/bridge` answers
+  `worker_jwt`, `api_base_url`, `expires_in` and `worker_epoch`.
+
 ## References
 
 - https://code.claude.com/docs/en/llm-gateway-protocol — "Response headers" for the streamed

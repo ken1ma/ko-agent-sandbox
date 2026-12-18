@@ -29,6 +29,7 @@ allow https://pkg-containers.githubusercontent.com/ read  # ghcr.io's blob CDN
 
 # agent docs
 allow https://code.claude.com/        read  # claude
+allow https://claude.com/             read  # claude: product docs, such as connectors
 allow https://www.anthropic.com/      read  # articles such as research/how-we-contain-claude
 allow https://support.claude.com/     read  # claude: account, plan and sign-in help articles
 allow https://developers.openai.com/  read  # codex
