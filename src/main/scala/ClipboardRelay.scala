@@ -26,9 +26,11 @@ object ClipboardRelay:
    *   `set <bytes>` or `set image/png <bytes>` followed by that many bytes of text or PNG.
    * - The shim then reads `rsp` to EOF. For `types`, the response is the MIME type or nothing. For
    *   `get`, the response is the PNG or nothing.
-   * - For `set`, the response is the word `ok` once the host clipboard is set or paste mode has dropped
-   *   the body. The response is empty when the copy failed, so the shim reports a write that did not
-   *   reach the host.
+   * - For `set`, the response is one word, which the shim turns into its exit status and message:
+   *   - `ok`: the host clipboard is set, or paste mode has dropped the body.
+   *   - `failed`: the host's clipboard program failed.
+   *   - `not-png`: the body of a `set image/png` lacks the PNG signature. The Windows relay alone
+   *     checks the body ([[startsAsPng]]).
    * - The relay reads requests through an exec that ends with the FIFO's writers, whether one open of
    *   the FIFO or several that overlap. The relay parses the requests by line and count, and answers
    *   each request through an exec of its own.
@@ -45,7 +47,9 @@ object ClipboardRelay:
    *   holds: the resident launcher's heap on Windows, and the clipboard program's memory on POSIX.
    * - The stream is cut here, whatever a request declares.
    * - The relay refuses a `set` whose count passes this limit. The largest text copy a TUI makes is a
-   *   transcript, well under a megabyte. A PNG copy past this limit fails the shim's copy as text does.
+   *   transcript, well under a megabyte.
+   * - The relay sends no response to a `set` that passes this limit. The shim holds the same limit, and
+   *   fails a longer copy, text or PNG, before it sends the request.
    * - The relay copies a body only whole, so neither the cut nor a writer that stopped short puts part
    *   of a body on the clipboard.
    * - A request that the grammar refuses ends the reading of the stream, and the rest of the stream
@@ -180,7 +184,7 @@ object ClipboardRelay:
       |                # the pipe it would hold the shim's read past `ok` until the response
       |                # writer's timeout (wl-copy's child has stdout on /dev/null already).
       |                [ "$$(wc -c <&4 | tr -d ' ')" -eq "$$arg" ] &&
-      |                  { "$$copier" <&5 >/dev/null && echo ok; } | reply "$$1" "$$2"
+      |                  { if "$$copier" <&5 >/dev/null; then echo ok; else echo failed; fi; } | reply "$$1" "$$2"
       |                exec 3<&- 4<&- 5<&-
       |              else head -c "$$arg" >/dev/null; echo ok | reply "$$1" "$$2"; fi ;;
       |            types) [ "$$line" = types ] || exit $$status; { has_image && echo image/png; } | reply "$$1" "$$2" ;;
@@ -408,7 +412,10 @@ object ClipboardRelay:
       "finally { foreach ($h in @($png, $bitmap)) { " +
       "if ($h -ne [IntPtr]::Zero) { [void][KoSandbox.Clip]::GlobalFree($h) } } } } catch { exit 1 }"
 
+  // The responses to a `set` (SandboxDir).
   private val Ok = "ok".getBytes(UTF_8)
+  private val Failed = "failed".getBytes(UTF_8)
+  private val NotPng = "not-png".getBytes(UTF_8)
 
   private val ImagePng = "image/png\n".getBytes(UTF_8)
 
@@ -554,21 +561,29 @@ object ClipboardRelay:
   private def serveOnce(powershell: Path, podman: String, sandboxContainer: String, mode: String): Boolean =
     val command = (podman +: ExecWithInput :+ sandboxContainer) ++ quoteFreeSh(sandboxRequestReader())
     val found = requests(relayRequest(command, MaxRequestBytes))
-    found.foreach:
-      case Request.Set(body) =>
-        val copied = mode != "bidirectional" || host(powershell, Copy, body)._2 == 0
-        respond(podman, sandboxContainer, if copied then Ok else Array.empty[Byte])
-      case Request.SetPng(body) =>
-        val copied = mode != "bidirectional" || startsAsPng(body) && {
-          val bitmap = sandboxBitmap(podman, sandboxContainer, body)
-          host(powershell, copyPng(body.length, bitmap.length), body, bitmap)._2 == 0
-        }
-        respond(podman, sandboxContainer, if copied then Ok else Array.empty[Byte])
-      case Request.Types => respond(podman, sandboxContainer, types(powershell))
-      case Request.Get(mime) =>
-        val png = if mime == "image/png" then host(powershell, Png, Array.empty)._1 else Array.empty[Byte]
-        respond(podman, sandboxContainer, png)
+    found.foreach: request =>
+      respond(podman, sandboxContainer, answer(powershell, podman, sandboxContainer, mode, request))
     found.nonEmpty
+
+  /** Does what one request asks of the host clipboard, and returns the response. */
+  private[launcher] def answer(
+    powershell: Path,
+    podman: String,
+    sandboxContainer: String,
+    mode: String,
+    request: Request,
+  ): Array[Byte] =
+    def copied(status: Int): Array[Byte] = if status == 0 then Ok else Failed
+    request match
+      case Request.Set(_) | Request.SetPng(_) if mode != "bidirectional" => Ok
+      case Request.Set(body) => copied(host(powershell, Copy, body)._2)
+      case Request.SetPng(body) if !startsAsPng(body) => NotPng
+      case Request.SetPng(body) =>
+        val bitmap = sandboxBitmap(podman, sandboxContainer, body)
+        copied(host(powershell, copyPng(body.length, bitmap.length), body, bitmap)._2)
+      case Request.Types => types(powershell)
+      case Request.Get("image/png") => host(powershell, Png, Array.empty)._1
+      case Request.Get(_) => Array.empty
 
   /** The PowerShell command's stdout and its exit status: Types and Get read the bytes, Set and SetPng the status. */
   private[launcher] def host(powershell: Path, command: String, stdin: Array[Byte]*): (Array[Byte], Int) =

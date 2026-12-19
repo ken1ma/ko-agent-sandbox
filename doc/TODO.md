@@ -297,20 +297,6 @@ them, or a store that "takes" a login for a proxy that writes the login there.
   - Do it in changes of its own, one directory or large document each, so that a reviewer can
     compare the old and new meanings.
 
-## A failed clipboard copy that names no cause
-
-On every host, `ko-sandbox-clipboard` exits 1 without a message when a copy fails. The relays
-answer a refused body and a failed host copy alike, with no `ok`. A request that the relays stop
-reading, such as a count past `ClipboardRelay.MaxRequestBytes`, gets no answer at all.
-
-- [ ] Make the shim print on stderr why a copy failed and what to do next.
-  - Both relays answer a failed host clipboard program with a word of their own. The Windows
-    relay also answers a body that is not a PNG (`startsAsPng`) with another word; the POSIX relay
-    copies such a body, and `ClipboardRelayTest` relies on that.
-  - Open question: whether the shim refuses a count past the relays' limit before it sends, which
-    needs the limit in the shim as well as in `ClipboardRelay`.
-  - Both relays and the shim change together, and `ClipboardRelayTest` covers each answer.
-
 ## The image's two shims as Rust programs
 
 `design.md`, "The image's programs: shell while simple, Rust otherwise", puts both shims past

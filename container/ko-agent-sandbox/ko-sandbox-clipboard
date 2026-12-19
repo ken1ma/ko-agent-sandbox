@@ -19,7 +19,9 @@ set -eu
 dir=/home/nonroot/.local/state/ko-agent-sandbox/clipboard
 # A symlink counts as missing, since the relay's next reader replaces it (Podman.fifoRequestReader).
 fifos() { [ -p "$dir/req" ] && [ ! -L "$dir/req" ] && [ -p "$dir/rsp" ] && [ ! -L "$dir/rsp" ]; }
-[ -n "${KO_AGENT_SANDBOX_CLIPBOARD:-}" ] || fifos || exit 1
+fail() { echo "$0: $1" >&2; exit 1; }
+[ -n "${KO_AGENT_SANDBOX_CLIPBOARD:-}" ] || fifos ||
+  fail "no clipboard access; launch with --clipboard=bidirectional to copy, or =paste only to paste images"
 
 # Claude Code 2.1.332 puts -o before -t in each xclip form; agy 1.5.18 and OpenCode 1.19.6 put -t first. Claude Code
 # and agy list with `wl-paste --list-types`, and OpenCode first reads with `wl-paste -t image/png`.
@@ -66,28 +68,43 @@ esac
 # The script makes "$dir" for the lock as the relay's reader makes it.
 [ -z "${KO_AGENT_SANDBOX_CLIPBOARD:-}" ] || mkdir -p -m 700 "$dir"
 exec 9> "$dir/lock"
-flock -w 5 9
+flock -w 5 9 || fail "another clipboard call is still running after 5 seconds; try again"
 
 if [ -n "${KO_AGENT_SANDBOX_CLIPBOARD:-}" ]; then
   fifos || pkill -KILL -xf "cat $dir/req" || :
   i=0
   while ! fifos && [ "$i" -lt 100 ]; do i=$((i + 1)); sleep 0.1; done
 fi
-fifos || exit 1
+fifos || fail "the clipboard's FIFOs are unavailable; try again, or launch a new session"
+
+unsent="could not send the request to the host's clipboard relay; try again, or launch a new session"
+unanswered="could not pass on an answer from the host's clipboard relay; try again, or launch a new session"
 
 case "$request" in set*)
   # The copy waits in a file under /tmp, which is RAM, never in the home volume, which is disk. A copy from a file
   # is taken whole before the count is written, so a file that changes meanwhile cannot desynchronize the request.
+  #
+  # The relays drop a request longer than ClipboardRelay.MaxRequestBytes, its line included, without an answer. So a
+  # body that reaches the limit is already too long, and no more of it is read.
+  most=16777216
   body=$(mktemp /tmp/ko-sandbox-clipboard.XXXXXX)
   trap 'rm -f "$body"' EXIT
-  if [ -n "$file" ]; then cat < "$file"; else cat; fi > "$body"
-  { printf '%s %s\n' "$request" "$(wc -c < "$body")"; cat "$body"; } | timeout 5 sh -c "cat > $dir/req"
+  if [ -n "$file" ]; then head -c "$most" < "$file"; else head -c "$most"; fi > "$body"
+  count=$(wc -c < "$body")
+  line="$request $count"
+  [ $((${#line} + 1 + count)) -le "$most" ] ||
+    fail "the copy does not fit the clipboard's limit of $most bytes; save it to a file in the workspace instead"
+  { printf '%s\n' "$line"; cat "$body"; } | timeout 5 sh -c "cat > $dir/req" || fail "$unsent"
+  answer=$(timeout 10 cat "$dir/rsp") || fail "$unanswered"
   # `ok` means the relay set the host clipboard, or paste mode dropped the copy. Any other answer fails the copy
-  # here rather than pass a write that never reached the host as done. Such an answer comes from a copy that
-  # failed, or from a relay that is gone, which the read's timeout bounds.
-  [ "$(timeout 10 cat "$dir/rsp")" = ok ] || exit 1
-  exit 0 ;;
+  # here rather than pass a write that never reached the host as done.
+  case "$answer" in
+    ok) exit 0 ;;
+    failed) fail "the host's clipboard program failed; try again, or save the copy to a file in the workspace" ;;
+    not-png) fail "the copied file is not a PNG, the only image type the host stores; convert it to PNG" ;;
+    *) fail "the host did not confirm the copy; try again, or save the copy to a file in the workspace" ;;
+  esac ;;
 esac
 
-printf '%s\n' "$request" | timeout 5 sh -c "cat > $dir/req"
-timeout 10 cat "$dir/rsp"
+printf '%s\n' "$request" | timeout 5 sh -c "cat > $dir/req" || fail "$unsent"
+timeout 10 cat "$dir/rsp" || fail "$unanswered"

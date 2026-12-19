@@ -4,9 +4,11 @@
 
 package agentsandbox.launcher
 
+import java.io.IOException
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files, LinkOption, Path, Paths}
 import java.nio.file.attribute.{BasicFileAttributes, PosixFilePermissions}
+import java.util.concurrent.{CompletableFuture, TimeUnit}
 
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
@@ -35,14 +37,16 @@ class ClipboardRelayTest extends munit.FunSuite:
     * at cleanup either. The suite therefore tracks the copy rather than forcing the value. */
   private var shimCopy: Option[Path] = None
   private def Shim: Path = shimCopy.getOrElse:
+    val copy = writeShim(Files.createTempFile("ko-sandbox-clipboard", ""), FifoDir)
+    shimCopy = Some(copy)
+    copy
+
+  private def writeShim(copy: Path, fifoDir: Path): Path =
     val source = Paths.get("container/ko-agent-sandbox/ko-sandbox-clipboard").toAbsolutePath
     val text = Files.readString(source)
     val line = s"dir=${ClipboardRelay.SandboxDir}"
     require(text.linesIterator.count(_ == line) == 1, s"$source no longer spells `$line`")
-    val copy = Files.createTempFile("ko-sandbox-clipboard", "")
-    Files.writeString(copy, text.replace(line, s"dir=$FifoDir"))
-    Files.setPosixFilePermissions(copy, PosixFilePermissions.fromString("rwxr-xr-x"))
-    shimCopy = Some(copy)
+    executable(copy, text.replace(line, s"dir=$fifoDir"))
     copy
 
   override def afterAll(): Unit =
@@ -78,6 +82,31 @@ class ClipboardRelayTest extends munit.FunSuite:
     process.getOutputStream.close()
     val out = process.getInputStream.readAllBytes()
     (process.waitFor(), out)
+
+  /** Asserts that the call exits 1 and prints nothing but one line on stderr, and returns that line. */
+  private def failure(
+      environment: Map[String, String],
+      sandboxBin: Path,
+      stdin: Array[Byte],
+      command: String*,
+  ): String =
+    val said = Files.createTempFile("clipboard-stderr", "")
+    try
+      val builder = ProcessBuilder((sandboxBin.resolve(command.head).toString +: command.tail)*)
+      builder.environment.remove("KO_AGENT_SANDBOX_CLIPBOARD")
+      builder.environment.putAll(environment.asJava)
+      val process = builder.redirectError(said.toFile).start()
+      // A call that fails before it reads its copy closes the pipe.
+      try
+        process.getOutputStream.write(stdin)
+        process.getOutputStream.close()
+      catch case _: IOException => ()
+      assertEquals(String(process.getInputStream.readAllBytes(), UTF_8), "")
+      val status = process.waitFor()
+      val lines = Files.readAllLines(said).asScala.toVector
+      assertEquals((status, lines.length), (1, 1), lines)
+      lines.head
+    finally Files.delete(said)
 
   // - `wayland`: the host has only wl-clipboard, so the relay's xclip-first chain must fall through.
   // - `blockingCopy`: the host's copy never returns, as a clipboard program that waits on its display
@@ -180,6 +209,7 @@ class ClipboardRelayTest extends munit.FunSuite:
       signalGroup(process, "KILL")
       process.destroyForcibly()
       deleteRecursively(FifoDir)
+      deleteRecursively(dir)
 
   private def signalGroup(leader: Process, signal: String): Unit =
     ProcessBuilder("kill", s"-$signal", "--", s"-${leader.pid}").start().waitFor()
@@ -356,14 +386,114 @@ class ClipboardRelayTest extends munit.FunSuite:
       assertEquals(Files.list(host.resolve("tmp")).count(), 0L)
 
   test("a copy the host program fails is reported to the caller, not answered ok"):
-    exchange("bidirectional", failingCopy = true): (sandboxBin, _) =>
-      // xclip exits nonzero, so the relay answers nothing, and the shim fails the copy rather than
-      // report success on a write that never reached the host.
-      assertEquals(sandboxCall(sandboxBin, "lost".getBytes(UTF_8), "wl-copy")._1, 1)
-      val screenshot = Files.write(Files.createTempFile("shot", ".png"), Image)
+    exchange("bidirectional", failingCopy = true): (sandboxBin, host) =>
+      val text = failure(Map.empty, sandboxBin, "lost".getBytes(UTF_8), "wl-copy")
+      assert(text.contains("the host's clipboard program failed; try again"), text)
+      val screenshot = Files.write(host.resolve("shot.png"), Image)
       val pngCopy = Seq("xclip", "-selection", "clipboard", "-t", "image/png", "-i", screenshot.toString)
-      assertEquals(sandboxCall(sandboxBin, Array.empty, pngCopy*)._1, 1)
-      Files.delete(screenshot)
+      val png = failure(Map.empty, sandboxBin, Array.empty, pngCopy*)
+      assert(png.contains("the host's clipboard program failed; try again"), png)
+
+  test("the shim sends the longest copy that the relays read, and refuses a longer one before it sends it"):
+    exchange("bidirectional"): (sandboxBin, host) =>
+      val longest = ClipboardRelay.MaxRequestBytes - s"set ${ClipboardRelay.MaxRequestBytes}\n".length
+      val whole = Array.fill[Byte](longest)('x')
+      assertEquals(
+        ClipboardRelay.requests(s"set $longest\n".getBytes(UTF_8) ++ whole).length, 1, "the Windows relay's reading",
+      )
+      assertEquals(sandboxCall(sandboxBin, whole, "wl-copy")._1, 0)
+      Thread.sleep(300)
+      assertEquals(Files.size(host.resolve("copied.txt")), longest.toLong)
+      val tooLong = s"the copy does not fit the clipboard's limit of ${ClipboardRelay.MaxRequestBytes} bytes"
+      val text = failure(Map.empty, sandboxBin, whole :+ 'x'.toByte, "wl-copy")
+      assert(text.contains(tooLong), text)
+      // The shim stops reading at the limit: it refuses a copy that has reached the limit and not ended.
+      val unended = ProcessBuilder(sandboxBin.resolve("wl-copy").toString).start()
+      try
+        unended.getOutputStream.write(Array.fill[Byte](ClipboardRelay.MaxRequestBytes)('x'))
+        unended.getOutputStream.flush()
+        assert(unended.waitFor(10, TimeUnit.SECONDS), "the shim waits for the end of a copy that has reached the limit")
+        val said = String(unended.getErrorStream.readAllBytes(), UTF_8)
+        assert(unended.exitValue == 1 && said.contains(tooLong), said)
+      finally
+        unended.descendants().forEach(_.destroyForcibly())
+        unended.destroyForcibly()
+      // A PNG's request line is longer, so its longest body is shorter.
+      val screenshot = Files.write(host.resolve("shot.png"), whole)
+      val pngCopy = Seq("xclip", "-selection", "clipboard", "-t", "image/png", "-i", screenshot.toString)
+      val png = failure(Map.empty, sandboxBin, Array.empty, pngCopy*)
+      assert(png.contains(tooLong), png)
+      assertEquals(Files.size(host.resolve("copied.txt")), longest.toLong, "a refused copy reached the host")
+
+  test("the shim names each way that a relay leaves a call unserved"):
+    assume(programs.forall(onPath), s"needs ${programs.mkString(", ")} on PATH")
+    val (copy, read) = (Seq("wl-copy"), Seq("wl-paste", "-l"))
+    val session = Map("KO_AGENT_SANDBOX_CLIPBOARD" -> "bidirectional")
+    /** A channel of its own, with or without its FIFOs, and a shell script in the relay's place. The script takes
+      * the channel's directory as `$1`. */
+    case class Unserved(
+      expected: String,
+      command: Seq[String],
+      environment: Map[String, String] = session,
+      fifos: Boolean = true,
+      relay: String = ":",
+    )
+    def answering(word: String): String = s"cat $$1/req >/dev/null; printf '$word' > $$1/rsp"
+    val silent = "while :; do cat $1/req >/dev/null; done"
+    val cases = Seq(
+      Unserved("--clipboard=bidirectional to copy, or =paste only to paste images", copy, Map.empty, fifos = false),
+      Unserved("the clipboard's FIFOs are unavailable; try again", copy, fifos = false),
+      Unserved("another clipboard call is still running", copy, relay = "exec flock $1/lock sleep 60"),
+      Unserved("could not send the request to the host's clipboard relay", copy),
+      Unserved("could not send the request to the host's clipboard relay", read),
+      Unserved("could not pass on an answer from the host's clipboard relay", copy, relay = silent),
+      Unserved("could not pass on an answer from the host's clipboard relay", read, relay = silent),
+      Unserved("is not a PNG", copy, relay = answering("not-png")),
+      Unserved("the host did not confirm the copy", copy, relay = answering("")),
+    )
+    def said(unserved: Unserved): String =
+      val dir = Files.createTempDirectory("clipboard-unserved")
+      val channel = Files.createDirectory(dir.resolve("channel"))
+      if unserved.fifos then
+        for name <- Seq("req", "rsp") do ProcessBuilder("mkfifo", channel.resolve(name).toString).start().waitFor()
+      Files.createSymbolicLink(dir.resolve(unserved.command.head), writeShim(dir.resolve("shim"), channel))
+      val relay = ProcessBuilder("setsid", "sh", "-c", unserved.relay, "sh", channel.toString).start()
+      try
+        Thread.sleep(500)
+        failure(unserved.environment, dir, "copy".getBytes(UTF_8), unserved.command*)
+      finally
+        signalGroup(relay, "KILL")
+        relay.waitFor()
+        deleteRecursively(dir)
+    // The cases wait out the shim's own timeouts, so they run at once.
+    val calls = cases.map: unserved =>
+      unserved -> CompletableFuture.supplyAsync(() => said(unserved), Thread(_).start())
+    for (unserved, call) <- calls do
+      val line = call.get()
+      assert(line.contains(unserved.expected), s"$unserved: $line")
+
+  test("the Windows relay answers a copy with ok, failed or not-png"):
+    assume(onPath("sh"), "the stand-ins for PowerShell and podman are shell scripts")
+    import ClipboardRelay.Request
+    val dir = Files.createTempDirectory("powershell")
+    def exiting(status: Int): Path =
+      val script = dir.resolve(s"exit-$status")
+      executable(script, s"#!/bin/sh\ncat >/dev/null\nexit $status\n")
+      script
+    val png = Request.SetPng(Array[Byte](0x89.toByte, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'))
+    val text = Request.Set("text".getBytes(UTF_8))
+    val notPng = Request.SetPng(Image)
+    def answer(mode: String, powershell: Path, request: Request): String =
+      String(ClipboardRelay.answer(powershell, exiting(1).toString, "sandbox", mode, request), UTF_8)
+    try
+      for (request, status, expected) <- Seq(
+          (text, 0, "ok"), (text, 1, "failed"), (png, 0, "ok"), (png, 1, "failed"), (notPng, 0, "not-png"),
+        )
+      do
+        assertEquals(answer("bidirectional", exiting(status), request), expected, s"$request, $status")
+        // Paste mode drops every copy and runs no host program.
+        assertEquals(answer("paste", dir.resolve("absent"), request), "ok", s"$request under paste")
+    finally deleteRecursively(dir)
 
   test("the Windows relay stores a PNG copy only when the body starts with the PNG signature"):
     val png = Array[Byte](0x89.toByte, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13)

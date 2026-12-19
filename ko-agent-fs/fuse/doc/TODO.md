@@ -19,6 +19,11 @@ Decisions that research has already closed are in **Non-TODOs**, so they stop co
 can put a second name of a guarded entry there first (`../../policy/doc/security-research.md`,
 "Windows 8.3 short names"; `SECURITY.md` states the exception to its claims).
 
+The BPF backend does not have this race: on Windows it refuses every rename and unlink through a
+name of the short-name form, and its documents record what it leaves open, the removal of empty
+directories (`../../../doc/bpf-lsm-cgroup.md`, "Directories") and some hard links
+(`../../bpf/doc/architecture.md`, "The policy").
+
 - [ ] A deterministic reproducer, with its outcome recorded. It places the host's change between
   `allow_child` or `allow_create` and the backing syscall:
   - for a rename source, a rename destination, a `RENAME_EXCHANGE` operand and a removal;
