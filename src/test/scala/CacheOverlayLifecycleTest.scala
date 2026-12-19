@@ -32,10 +32,6 @@ class CacheOverlayLifecycleTest extends munit.FunSuite:
   /** macOS refuses the option (CacheOverlay.MacRefusal), which CacheOverlayTest covers. */
   private def supportedHost(): Unit = assume(currentOs != Os.Mac, "macOS refuses --cache-overlay")
 
-  private val selinuxEnforcing =
-    currentOs == Os.Linux &&
-      findOnPath("getenforce", Os.Linux).exists(path => run(path.toString).text.trim == "Enforcing")
-
   /** Every entry under `root` with its type, size, modification time, mode, owner, group, extended attributes, SELinux
     * label and content: what SECURITY.md, "Cache overlay", says a session cannot change. */
   private def snapshot(root: Path): Map[String, String] =
@@ -78,10 +74,7 @@ class CacheOverlayLifecycleTest extends munit.FunSuite:
       Files.writeString(cache.resolve("marker"), "lower\n")
       Files.createDirectories(cache.resolve("https/repo1.maven.org"))
       Files.writeString(cache.resolve("https/repo1.maven.org/artifact.jar"), "fixture\n")
-      // The launcher refuses a cache that an enforcing host keeps from containers, and never relabels one.
-      if selinuxEnforcing then
-        val labeled = run("chcon", "-R", "-t", "container_file_t", "-l", "s0", cache.toString)
-        assert(labeled.ok, s"could not label $cache for containers: ${labeled.err}")
+      labelForContainers(cache)
       body(cache, workspace)
     finally
       discard(workspace)

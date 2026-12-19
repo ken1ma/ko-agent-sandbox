@@ -162,6 +162,17 @@ Mechanism:
 Those are the conditions under which Claude Code counts a mod as the organization's
 (https://code.claude.com/docs/en/plugins/mods/admin#install-your-organizations-mods).
 
+Measured on Windows (WSL2 6.18.58.1), with plugins under `%TEMP%`:
+
+- A plugin holding a file with a second name (`New-Item -ItemType HardLink`) is refused with "has
+  a second name (a hard link)", so `FFMHelper.kernel32.numberOfLinks` counts links (podman 6.2.0,
+  2026-11-23).
+- A plugin holding a directory junction (`New-Item -ItemType Junction`) is refused as "a junction,
+  device or pipe" (podman 6.2.0, 2026-11-23).
+- In a `live,bpf` session launched with managed-probe, `SessionBoundaryTest`'s plugin test passed:
+  the marketplace root, the plugin and the drop-in are read-only mounts (podman 6.2.1, 2026-12-19).
+  The run does not show whether the plugin's hooks run.
+
 ### LSP plugin recommendations
 
 The recommendation dialog is off in a session: the entrypoint sets `lspRecommendationDisabled`

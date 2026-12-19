@@ -229,6 +229,19 @@ class ClaudePluginsTest extends munit.FunSuite:
         |""".stripMargin,
     )
 
+  test("the run's files: a manifest and a drop-in, and under the root a directory to mount each plugin on"):
+    val run = Files.createTempDirectory("claude-plugins-run").toRealPath()
+    val (root, dropIn) = (run.resolve(RunFilesDirectory), run.resolve(DropInFile))
+    writeRunFiles(root, dropIn, Vector.empty)
+    assertEquals(FileHelper.directoryEntries(run).toVector, Vector.empty)
+    val plugins = Vector("status-band", "questions").map(name => Plugin(name, Path.of(s"/h/$name")))
+    writeRunFiles(root, dropIn, plugins)
+    assertEquals(Files.readString(root.resolve(MarketplaceFile)), marketplaceText(plugins))
+    assertEquals(Files.readString(dropIn), dropInText(plugins))
+    plugins.foreach: plugin =>
+      val mountedOn = root.resolve(plugin.mountPath.stripPrefix(s"$MountRoot/"))
+      assert(Files.isDirectory(mountedOn), s"$mountedOn is missing")
+
   test("the mounts: the generated root and drop-in relabeled on an enforcing host, the user's directories never"):
     val (band, root, dropIn) =
       (Path.of("/h/status-band"), Path.of("/run/claude-plugins"), Path.of("/run/50-host-plugins.json"))

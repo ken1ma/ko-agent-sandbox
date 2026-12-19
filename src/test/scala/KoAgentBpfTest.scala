@@ -652,13 +652,27 @@ class KoAgentBpfTest extends munit.FunSuite:
     // and the launcher does not await the report.
     val good = s"status=initialized pid=1196 cgroup=$cgroupfsLine waited_ms=0"
     val failedInit = HostCommands.Run(125, Array.emptyByteArray, "Error: no such container")
-    assertEquals(
-      confirmPlacement(failedInit, fail("the report is awaited after a failed init"), directory),
-      Left("could not initialize the sandbox container: Error: no such container"),
+    val live = settings("live,bpf,unix-socket")
+    val fuseOption = "launch with --workspace=live,fuse,no-unix-socket in place of any --workspace"
+    val unmade = confirmPlacement(live, failedInit, fail("the report is awaited after a failed init"), directory)
+      .swap.getOrElse(fail("a failed init was accepted"))
+    // A mount that fails under either backend fails the init, so podman's error comes before the FUSE backend.
+    assert(
+      unmade.startsWith(
+        "error: could not initialize the sandbox container: Error: no such container; the container has not started. " +
+          s"Fix what podman's error reports, then launch again. If it does not say what to fix, $fuseOption",
+      ),
+      unmade,
     )
     val initialized = HostCommands.Run(0, Array.emptyByteArray, "")
-    assert(confirmPlacement(initialized, Some(good), directory).isRight)
-    assert(confirmPlacement(initialized, None, directory).isLeft)
+    assert(confirmPlacement(live, initialized, Some(good), directory).isRight)
+    val unplaced = confirmPlacement(live, initialized, None, directory).swap.getOrElse(fail("no report was accepted"))
+    assert(
+      unplaced.startsWith(
+        s"error: the podman machine reported no placement; the container has not started. ${fuseOption.capitalize}",
+      ),
+      unplaced,
+    )
 
   test("the placement watcher reports the initialized container's process and its cgroup line, written whole"):
     assume(!scala.util.Properties.isWin, "the watcher is a /bin/sh script")

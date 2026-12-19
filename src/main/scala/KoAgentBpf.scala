@@ -839,11 +839,27 @@ object KoAgentBpf:
   /**
    * Step 4's decision of "Lifecycle": the launcher's own `podman init` succeeded, and then the
    * watcher's report places the container below the attach cgroup. After a failed init, the method
-   * does not await the report.
+   * does not await the report. Left is the launch's error, with the next step:
+   * - Only this backend checks the placement, so a failed check names the FUSE backend.
+   * - `podman init` also makes the mounts and everything else that a container has under either backend, and the
+   *   policy can refuse one of its writes. The launcher cannot tell those causes apart, so a failed init names the
+   *   FUSE backend only for an error that leaves the user nothing to fix.
    */
-  def confirmPlacement(initialized: Run, report: => Option[String], attachCgroup: String): Either[String, String] =
-    if !initialized.ok then Left(s"could not initialize the sandbox container: ${initialized.err.trim}")
-    else report.toRight("the podman machine reported no placement").flatMap(placementVerdict(attachCgroup, _))
+  def confirmPlacement(
+    settings: WorkspaceSettings,
+    initialized: Run,
+    report: => Option[String],
+    attachCgroup: String,
+  ): Either[String, String] =
+    if !initialized.ok then
+      Left(
+        s"error: could not initialize the sandbox container: ${initialized.err.trim}; the container has not started. " +
+          "Fix what podman's error reports, then launch again. If it does not say what to fix, " +
+          fuseAdvice(settings),
+      )
+    else
+      report.toRight("the podman machine reported no placement").flatMap(placementVerdict(attachCgroup, _))
+        .left.map(reason => s"error: $reason; the container has not started. ${fuseRemedy(settings)}")
 
   /** The podman machine's boot id, which changes at each boot (proc(5), `/proc/sys/kernel/random/boot_id`). */
   val BootIdFile = "/proc/sys/kernel/random/boot_id"

@@ -3022,11 +3022,7 @@ object AgentSandboxLauncher:
         // the layout). The plugin directories are bound where they are.
         val marketplaceRoot = runFiles.resolve(ClaudePlugins.RunFilesDirectory)
         val pluginDropIn = runFiles.resolve(ClaudePlugins.DropInFile)
-        if claudePlugins.nonEmpty then
-          val manifest = marketplaceRoot.resolve(ClaudePlugins.MarketplaceFile)
-          Files.createDirectories(manifest.getParent)
-          writeReadable(manifest, ClaudePlugins.marketplaceText(claudePlugins))
-          writeReadable(pluginDropIn, ClaudePlugins.dropInText(claudePlugins))
+        ClaudePlugins.writeRunFiles(marketplaceRoot, pluginDropIn, claudePlugins)
 
         val preparedSandboxFiles = sandboxFileArgs(
           carried(bundleFile), carried(caCertFile),
@@ -3787,7 +3783,9 @@ object AgentSandboxLauncher:
       val initialized = timings.timed("waited for podman init")(task.get())
       val waiting = System.nanoTime()
       val report = KoAgentBpf.placementFile(runFiles)
-      val placed = KoAgentBpf.confirmPlacement(initialized, KoAgentBpf.awaitPlacement(report), done.cgroup)
+      val placed = KoAgentBpf.confirmPlacement(
+        workspaceSettings, initialized, KoAgentBpf.awaitPlacement(report), done.cgroup,
+      )
       timings.since("waited for the placement report", waiting)
       placed match
         case Right(_) =>
@@ -3796,8 +3794,7 @@ object AgentSandboxLauncher:
             s"the container lies below the attach cgroup, confirmed after " +
               s"${(System.nanoTime() - waiting) / 1_000_000}ms of waiting",
           )
-        case Left(reason) =>
-          fail(s"error: $reason; the container has not started. ${KoAgentBpf.fuseRemedy(workspaceSettings)}")
+        case Left(error) => fail(error)
 
     // Separate the launch diagnostics from the agent's terminal UI.
     System.err.println()

@@ -11,7 +11,7 @@ import java.nio.file.{Files, LinkOption, Path}
 import java.nio.file.attribute.BasicFileAttributes
 import scala.jdk.CollectionConverters.*
 
-import FileHelper.{hasSecondName, realPath}
+import FileHelper.{hasSecondName, realPath, writeReadable}
 import HostCommands.{colorStderr, Os, weakened}
 import Podman.fileBind
 import SandboxWorkspace.overlapsInAnySpelling
@@ -249,6 +249,19 @@ object ClaudePlugins:
        |  "prependPlugins": [${order.mkString(", ")}]
        |}
        |""".stripMargin
+
+  /**
+   * Writes what mountArgs binds beside the plugins' own directories: the marketplace root with its manifest, and the
+   * drop-in. The root also gets an empty directory for each plugin to be mounted on, because the root is mounted
+   * read-only and the container runtime cannot create the directory there.
+   */
+  def writeRunFiles(marketplaceRoot: Path, dropIn: Path, plugins: Vector[Plugin]): Unit =
+    if plugins.nonEmpty then
+      val manifest = marketplaceRoot.resolve(MarketplaceFile)
+      Files.createDirectories(manifest.getParent)
+      plugins.foreach(plugin => Files.createDirectories(marketplaceRoot.resolve(plugin.name)))
+      writeReadable(manifest, marketplaceText(plugins))
+      writeReadable(dropIn, dropInText(plugins))
 
   /**
    * The sandbox's `--volume` words:

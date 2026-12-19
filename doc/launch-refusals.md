@@ -368,8 +368,15 @@ a failure of the host or of a step has no reason beyond its message.
     to the layout's lock that a session of a launcher from before the layout made lets a session
     hold that lock (`PersistentVolume.LayoutTimeoutSeconds`). Otherwise, fix what podman's error
     reports.
-- `<reason>; the container has not started`: launch with
-  `--workspace=<mode>,fuse,no-unix-socket` meanwhile, as the message shows ([architecture.md](../ko-agent-fs/bpf/doc/architecture.md#lifecycle), step 4).
+- `could not initialize the sandbox container: <podman's error>; the container has not started`: fix
+  what podman's error reports, then launch again.
+  - `podman init` makes every mount, so a mount that fails under either backend fails here.
+  - If the error does not say what to fix, launch with `--workspace=<mode>,fuse,no-unix-socket` as
+    the message shows: the BPF backend's policy can also refuse a step of `podman init`.
+- `<reason>; the container has not started`, where the reason says that the container's cgroup is
+  wrong, unread or unreported: launch with `--workspace=<mode>,fuse,no-unix-socket` meanwhile, as
+  the message shows
+  ([architecture.md](../ko-agent-fs/bpf/doc/architecture.md#lifecycle), step 4).
 - `the egress proxy stopped before the sandbox started, as podman volume rm --force of the
   persistent volume stops it`: launch again, and report it if it recurs.
 - `could not determine the egress proxy's address on <network>`: launch again, and report it if it

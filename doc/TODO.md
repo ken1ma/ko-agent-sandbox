@@ -965,21 +965,6 @@ worktree whose `.git` holds the hand-written pointer `gitdir: ../<main>/.git/wor
 - `git status` in the session works, and `git add` fails: git cannot create `index.lock` in the
   main worktree's gitdir, a read-only file system there.
 
-## Claude Code plugins (`--claude-plugin-dir`)
-
-- [ ] Inside a session launched with the probe (`src/test/claude-plugins/managed-probe/README.md`),
-  run `sbt testFull`. `SessionBoundaryTest`'s plugin-mount test runs only there, and has not run
-  yet.
-
-Recorded Windows results (WSL2 6.18.58.1, podman 6.2.0; 2026-11-23), from launches with
-`--claude-plugin-dir` on plugins under `%TEMP%`:
-
-- A plugin holding a file with a second name (`New-Item -ItemType HardLink`) is refused with "has
-  a second name (a hard link)", so `FFMHelper.kernel32.numberOfLinks` counts links.
-- A plugin holding a directory junction (`New-Item -ItemType Junction`) is refused as "a junction,
-  device or pipe".
-- A plugin with neither is accepted, and the banner lists it as `ok@host`.
-
 ## A managed Stop hook that asks the host user's question
 
 Asked whether its additions are needed, an agent removes parts that it kept under the rule in

@@ -207,6 +207,16 @@ object WithPodman extends munit.Assertions:
     updateRegistry(_ :+ Scratch(SandboxWorkspace.workspaceIdOf(workspace, currentOs), pid, start, workspace))
     workspace
 
+  /** Labels a directory that a launch binds as it is, where the host enforces SELinux: a plugin, a cache, or the
+    * workspace of a read-only session. The launcher refuses such a directory when the host keeps it from containers,
+    * and never relabels one. */
+  def labelForContainers(directory: Path): Unit =
+    val enforcing = currentOs == Os.Linux &&
+      findOnPath("getenforce", Os.Linux).exists(path => run(path.toString).text.trim == "Enforcing")
+    if enforcing then
+      val labeled = run("chcon", "-R", "-t", "container_file_t", "-l", "s0", directory.toString)
+      assert(labeled.ok, s"could not label $directory for containers: ${labeled.err}")
+
   /**
    * The shared sessions state --egress=deny-unless-allowed rather than inherit it as the default.
    * The suites' assertions are written against the defaults and must not drift with the default.
@@ -227,6 +237,7 @@ object WithPodman extends munit.Assertions:
     // session instead could select a session that another suite started concurrently.
     val id = launcherId(workspace)
     val prefix = AgentSandboxLauncher.sandboxRunContainer(id, "")
+    if options.exists(_.startsWith("--workspace=read-only")) then labelForContainers(workspace)
 
     val before = running()
     val builder = ProcessBuilder((launchCommand ++ onThisHost(options) ++ Vector("sleep", Linger))*)
