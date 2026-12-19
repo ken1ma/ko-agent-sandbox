@@ -447,9 +447,10 @@ The program classifies by object and position, never by a path string:
   - Every workspace a podman machine serves is on its one share type, which the one-hook suite's
     `findmnt` row records (on Windows the launcher takes `/mnt/<drive>` paths alone,
     `SandboxWorkspace`). So another workspace's object is of the root's type.
-  - Nothing the session may write lies there. The container's one other host bind, a linked
-    worktree's main gitdir (`SandboxWorkspace.linkedGitdirBind`), is read-only, and the rest is
-    volumes and its own filesystems. What the rule denies:
+  - Nothing the session may write lies there. The container's other host binds there are
+    read-only: a linked worktree's main gitdir (`SandboxWorkspace.linkedGitdirBind`), and on
+    Windows the `.git` pointer file the launch writes for it (`SandboxWorkspace.GitdirBind`). The
+    rest is volumes and the container's own filesystems. What the rule denies:
     - another workspace's directory, reached through a descriptor a sandbox passed ("The hooks",
       `file_receive`);
     - the whole share, for a read-only session;
@@ -614,6 +615,9 @@ The program classifies by object and position, never by a path string:
       (`SandboxWorkspace.linkedGitdirBind` refuses a target inside the workspace mount or holding
       it). A mount the host adds mid-session does not propagate into the container under podman's
       default `rprivate`. What remains is the share.
+    - The launcher's one file there, a linked worktree's `.git` pointer on Windows
+      (`SandboxWorkspace.GitdirBind`), lies in this run's files. Its bind is read-only, and a walk
+      from it meets no recorded root.
     - The launcher mounts an anonymous volume over each sbt build's `project/target`
       (`SbtBuildVolumes`). The volume is on a superblock of another type than the share's, so the
       policy allows every write beneath it, as beneath `~`, and none of those writes reaches the

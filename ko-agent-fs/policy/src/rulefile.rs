@@ -8,6 +8,7 @@
 //!
 //! ```text
 //! host-view /Users /private /var/folders   directories whose objects the guard sees as the host does
+//! host-drives /mnt                          on a Windows host: where the guard finds drive `X:` (`/mnt/x`)
 //! read-only .vscode                         a rule line: a name at any depth, `*` within a component
 //! writable node_modules
 //! ```
@@ -39,6 +40,9 @@ pub struct RuleFile {
     /// Absolute directories whose objects the guard sees as the host does. A chain leaving
     /// them is one the guard cannot verify (`guard.rs`, `resolve`).
     pub host_view: Vec<PathBuf>,
+    /// On a Windows host, the directory holding each drive under its lowercase letter, where the
+    /// guard reads a drive path in the host's Git files (`guard.rs`, `host_path`).
+    pub host_drives: Option<PathBuf>,
     /// The rule lines as written, for the resolved output.
     rule_text: Vec<String>,
 }
@@ -50,6 +54,7 @@ impl RuleFile {
         RuleFile {
             rules: FileRules::default(),
             host_view: vec![PathBuf::from("/")],
+            host_drives: None,
             rule_text: Vec::new(),
         }
     }
@@ -109,11 +114,13 @@ fn anchored_line(word: RuleWord, path: &str) -> RuleLine {
     }
 }
 
-/// Parse the launcher's file. Every line is a rule, the `host-view` line or blank.
+/// Parse the launcher's file. Every line is a rule, the `host-view` line, the `host-drives` line or
+/// blank.
 pub fn parse(text: &str) -> Result<RuleFile, String> {
     let mut lines = Vec::new();
     let mut rule_text = Vec::new();
     let mut host_view: Option<Vec<PathBuf>> = None;
+    let mut host_drives: Option<PathBuf> = None;
     for (number, line) in text.lines().enumerate() {
         let words: Vec<&str> = line.split(' ').collect();
         let at = || format!("file rules line {}: {line:?}", number + 1);
@@ -127,6 +134,18 @@ pub fn parse(text: &str) -> Result<RuleFile, String> {
                     return Err(format!("{}: a host-view directory is not absolute", at()));
                 }
                 host_view = Some(roots.iter().map(PathBuf::from).collect());
+            }
+            ["host-drives", drives] => {
+                if host_drives.is_some() {
+                    return Err(format!("{}: a second host-drives line", at()));
+                }
+                if !drives.starts_with('/') {
+                    return Err(format!(
+                        "{}: the host-drives directory is not absolute",
+                        at()
+                    ));
+                }
+                host_drives = Some(PathBuf::from(drives));
             }
             [word @ ("read-only" | "writable"), name] => {
                 if !valid_name(name) {
@@ -149,6 +168,7 @@ pub fn parse(text: &str) -> Result<RuleFile, String> {
     Ok(RuleFile {
         rules: FileRules::new(lines),
         host_view: host_view.unwrap_or_else(|| vec![PathBuf::from("/")]),
+        host_drives,
         rule_text,
     })
 }
@@ -168,8 +188,13 @@ pub fn resolve(
             parse(&text)?
         }
     };
-    let additions = guard::resolve(source, &rule_file.rules, &rule_file.host_view)
-        .map_err(|refusal| format!("refusing to serve {source:?}\n{refusal}"))?;
+    let additions = guard::resolve(
+        source,
+        &rule_file.rules,
+        &rule_file.host_view,
+        rule_file.host_drives.as_deref(),
+    )
+    .map_err(|refusal| format!("refusing to serve {source:?}\n{refusal}"))?;
     let (rules, text) = rule_file.with_additions(&additions.lines(), &additions.aliases);
     Ok((rules, text, additions.guarded))
 }
@@ -262,6 +287,9 @@ mod tests {
             "allow .vscode\n",
             "host-view relative\n",
             "host-view /\nhost-view /\n",
+            "host-drives mnt\n",
+            "host-drives /mnt /media\n",
+            "host-drives /mnt\nhost-drives /mnt\n",
             "read-only .vs code\n",
         ] {
             assert!(parse(text).is_err(), "{text:?} was accepted");
@@ -270,9 +298,15 @@ mod tests {
 
     #[test]
     fn without_a_host_view_line_the_guard_sees_the_host_namespace() {
-        assert_eq!(
-            parse("read-only .idea\n").unwrap().host_view,
-            vec![PathBuf::from("/")],
-        );
+        let file = parse("read-only .idea\n").unwrap();
+        assert_eq!(file.host_view, vec![PathBuf::from("/")]);
+        assert_eq!(file.host_drives, None);
+    }
+
+    #[test]
+    fn the_host_drives_line_names_the_drives_directory_and_is_not_echoed() {
+        let file = parse("host-view /mnt/c\nhost-drives /mnt\nread-only .idea\n").unwrap();
+        assert_eq!(file.host_drives, Some(PathBuf::from("/mnt")));
+        assert_eq!(file.with_additions(&[], &[]).1, "read-only .idea\n");
     }
 }

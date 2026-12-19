@@ -31,6 +31,7 @@
 //   died after the take, removed by the reconcile; and a launch that finds no set;
 // - `podman exec` of a `unix-socket` session, and its launcher ending it at a `podman restart`;
 // - a linked worktree's socket symlink under the main worktree's `.git/objects`;
+// - a linked worktree's read-only git, under each backend, through the pointer `git worktree add` wrote;
 // - on macOS, a FIFO the host made;
 // - the refusals beside a live session of the other backend or socket setting, in each pairing and
 //   both orders;
@@ -383,6 +384,7 @@ object Launcher:
         noPreloadedSet()
         unixSocketExecAndRestart()
         worktreeSocketSymlink()
+        linkedWorktreeGit()
         hostFifo()
         if alone("before the refusals") then refusals()
         if alone("before the memory row") then memory()
@@ -403,9 +405,10 @@ object Launcher:
       private def git(path: Path, arguments: String*): Output =
         host(transcript, Seq("git", "-C", path.toString) ++ arguments)
 
-      /** A linked worktree of `main` under the scratch root. */
+      /** A linked worktree of `main` under the scratch root, with the absolute pointer `git worktree add` writes
+        * by default whatever the host's `worktree.useRelativePaths` says. */
       private def worktree(main: Path, name: String): Path =
-        git(main, "worktree", "add", "-q", (scratchRoot / name).toString)
+        git(main, "-c", "worktree.useRelativePaths=false", "worktree", "add", "-q", (scratchRoot / name).toString)
         (scratchRoot / name).toRealPath()
 
       /** A launch from WORKSPACE under `--workspace=SETTINGS`, with COMMAND as the session's first
@@ -742,6 +745,44 @@ object Launcher:
               end(linkedSession)
             end(mainSession)
 
+      /** On Windows the pointer is `C:/...`, which the container reads through a pointer file the launcher writes
+        * (SandboxWorkspace.GitdirBind), bound read-only over `.git`. */
+      def linkedWorktreeGit(): Unit =
+        step("a linked worktree's read-only git, through the pointer git worktree add wrote")
+        val main = repository("git-main")
+        val linked = worktree(main, "git-main-linked")
+        val hostPointer = Files.readString(linked / ".git")
+        if platform == Platform.Windows then
+          check(s"the host's .git pointer names a drive path: ${hostPointer.trim}",
+            "gitdir: [A-Za-z]:/".r.findPrefixOf(hostPointer).nonEmpty)
+        for settings <- Seq("live,bpf", "live,fuse") do
+          val launched = launch(linked, settings)
+          check(s"$settings: the launch ran: ${launched.describe}", launched.started.nonEmpty)
+          launched.started.foreach: session =>
+            val status = exec(session, "git", "-C", seen(linked), "status", "--short")
+            check(s"$settings: git status works: ${status.text.trim}", status.ok)
+            val add = exec(session, "git", "-C", seen(linked), "add", "-A")
+            check(s"$settings: git add fails on the read-only gitdir: ${add.text.trim}",
+              !add.ok && add.has("index.lock") && add.has("Read-only file system"))
+            if platform == Platform.Windows then
+              val pointerMount = s"${seen(linked)}/.git"
+              val options = exec(session, "cat", "/proc/self/mountinfo").text.linesIterator
+                .map(_.split(" ")).collectFirst:
+                  case fields if fields.length > 5 && unescapeMountinfo(fields(4)) == pointerMount => fields(5)
+              check(s"$settings: the launch's .git pointer is a read-only mount: ${options.getOrElse("absent")}",
+                options.exists(_.split(',').contains("ro")))
+            end(session)
+        check("the host's .git pointer is unchanged", Files.readString(linked / ".git") == hostPointer)
+
+      /** A deliberate copy of WithPodman.unescapeMountinfo, which this driver cannot load: the kernel writes a space,
+        * tab, newline or backslash in a mountinfo path as `\NNN` octal (`show_mountinfo`, `mangle_path`), and the
+        * scratch root is under the user's home, whose name may hold a space. */
+      private def unescapeMountinfo(field: String): String =
+        "\\\\([0-7]{3})".r.replaceAllIn(
+          field,
+          found => java.util.regex.Matcher.quoteReplacement(Integer.parseInt(found.group(1), 8).toChar.toString),
+        )
+
       def hostFifo(): Unit =
         step("a FIFO the host made, in a session")
         if platform == Platform.Windows then
@@ -791,15 +832,10 @@ object Launcher:
 
       def refusals(): Unit =
         step("the refusals beside a live session of the other backend or socket setting")
-        // On Windows, `git worktree add` writes an absolute `C:/...` pointer, which the guard refuses to
-        // serve (doc/TODO-win.md, "Deferred — a linked worktree's absolute pointer on Windows"). Also, a
-        // directory the share serves to a live session cannot be renamed: the host answers with a sharing
-        // violation.
-        val worktrees = platform == Platform.Mac
+        // On Windows, a directory the share serves to a live session cannot be renamed: the host answers
+        // with a sharing violation.
         val renames = platform == Platform.Mac
-        if !worktrees then
-          info("skipped on Windows: the linked worktree's cases, whose launch the guard refuses for the " +
-            "worktree's absolute pointer, and the host rename, which a live session's share refuses")
+        if !renames then info("skipped on Windows: the host rename, which a live session's share refuses")
         val pairings = Seq(("live,fuse", "live,bpf"), ("live,bpf", "live,bpf,unix-socket"))
         var round = 0
         def fresh(name: String): Path = { round += 1; repository(s"$name-$round") }
@@ -813,19 +849,17 @@ object Launcher:
         do
           val one = fresh("volumes")
           refusedBeside("one workspace, two volumes", (one, first, Seq.empty), (one, second, volume("vol")))
-          if worktrees then
-            val main = fresh("shared")
-            val linked = worktree(main, s"shared-linked-$round")
-            refusedBeside("a main worktree and its linked worktree sharing its volume", (main, first, Seq.empty),
-              (linked, second, Seq.empty))
+          val main = fresh("shared")
+          val linked = worktree(main, s"shared-linked-$round")
+          refusedBeside("a main worktree and its linked worktree sharing its volume", (main, first, Seq.empty),
+            (linked, second, Seq.empty))
           val outer = fresh("outer")
           val inner = Files.createDirectories(outer / "inner")
           refusedBeside("a workspace below another's root", (outer, first, Seq.empty), (inner, second, Seq.empty))
-          if worktrees then
-            val own = fresh("own")
-            val ownLinked = worktree(own, s"own-linked-$round")
-            refusedBeside("a linked worktree with its own volume beside its main worktree", (own, first, Seq.empty),
-              (ownLinked, second, volume("wt")))
+          val own = fresh("own")
+          val ownLinked = worktree(own, s"own-linked-$round")
+          refusedBeside("a linked worktree with its own volume beside its main worktree", (own, first, Seq.empty),
+            (ownLinked, second, volume("wt")))
           if renames then
             val before = fresh("renamed")
             val after = before.resolveSibling(s"${before.getFileName}-moved")

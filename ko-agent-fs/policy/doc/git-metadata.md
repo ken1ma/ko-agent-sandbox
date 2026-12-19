@@ -408,6 +408,18 @@ policy classifies as writable.
     `$GIT_DIR` for the receive side, and the common gitdir, to be safe. A relative value means a
     different directory to each;
   - the hook directory and every entry in it.
+- On a Windows host, the guard reads a path as Git for Windows does (`guard.rs`, `host_path`):
+  - a drive path, `C:/...`, at the drive's directory in the podman machine, `/mnt/c/...`;
+  - a backslash in a pointer or `commondir` as `/`;
+  - `..` applied to the text before any lookup, as Windows applies it.
+  - It refuses a path it cannot place there, such as `C:hooks` or one rooted without a drive.
+  - A symlink's target needs no such reading. The WSL share reports an NTFS symlink's or a
+    junction's absolute target as `/mnt/c/...`, and a relative one with `/` (measured on
+    2026-12-19; the share's mount options carry `symlinkroot=/mnt/`).
+- A chain is inside the workspace from the first directory with the root's identity, however the
+  value spells it. A case-insensitive host filesystem (APFS, NTFS) resolves another case of the
+  root's path to the root itself. A `..` out of that directory leads to the parent of the spelling
+  the walk took, as the kernel leads out of a bind mount.
 - Every component inside the workspace that a chain passes through must classify as `Protected`,
   or the chain must have left the workspace for good.
   - A hook directory's chain may instead pass through ordinary data. That data then becomes a

@@ -197,9 +197,14 @@ object FileRules:
       case Os.Mac     => Vector("/Users", "/private", "/var/folders")
       case Os.Windows => Vector(mountPath.split("/").take(3).mkString("/"))
 
-  /** What the guard reads: the host-view line, then the lines. */
-  def ruleFileText(lines: Vector[Line], hostView: Vector[String]): String =
-    (s"host-view ${hostView.mkString(" ")}" +: lines.map(_.text)).map(_ + "\n").mkString
+  /** Where the podman machine has the host's drives, for the guard to read the host's `C:/...` paths in its Git
+    * files (`guard.rs`, `host_path`): on Windows alone, the directory mountPathOf spells them under. */
+  def hostDrives(os: Os): Option[String] = Option.when(os == Os.Windows)(SandboxWorkspace.MachineDrives)
+
+  /** What the guard reads: the host-view line, the host-drives line if any, then the lines. */
+  def ruleFileText(lines: Vector[Line], hostView: Vector[String], hostDrives: Option[String] = None): String =
+    (Vector(s"host-view ${hostView.mkString(" ")}") ++ hostDrives.map(drives => s"host-drives $drives")
+      ++ lines.map(_.text)).map(_ + "\n").mkString
 
   /**
    * The resolved set out of the workspace policy's output: `--resolve`'s output, or the mount
@@ -275,7 +280,10 @@ object FileRules:
 
   /** The rule lines of a text ruleFileText wrote, as a running mount serves them. */
   def parseRuleFileText(text: String): Either[String, Vector[Line]] =
-    parseResolved(text.linesIterator.filterNot(_.startsWith("host-view ")).mkString("\n")).map(_.lines)
+    parseResolved(
+      text.linesIterator.filterNot(line => line.startsWith("host-view ") || line.startsWith("host-drives "))
+        .mkString("\n"),
+    ).map(_.lines)
 
   /** What the workspace policy's guard added, once the guard has answered. */
   def guardLines(resolved: Resolved): Vector[String] =

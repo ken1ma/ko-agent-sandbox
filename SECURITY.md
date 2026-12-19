@@ -260,8 +260,10 @@ hooks.
 A launch from a linked worktree is the exception:
 
 - The launch mounts the main worktree's gitdir read-only, at the path that the worktree's
-  `.git` names. The launch does so when the container resolves that path as the host does: a
-  relative pointer anywhere, an absolute pointer on macOS and Linux.
+  `.git` names, as the container spells it.
+  - On Windows, `git worktree add` writes that path as `C:/...`. The container's `.git` is then a
+    read-only pointer file the launcher writes, naming the `/mnt/<drive>/...` spelling, and the
+    host's git keeps reading its own pointer.
 - Git there reads the repository (`status`, `log`, `diff`), and every write to that directory fails.
   `git clean` and a plain `git apply` write only the working tree, so they run where the workspace
   is writable.
@@ -269,8 +271,9 @@ A launch from a linked worktree is the exception:
   does, and can change nothing in that directory.
 - The writable form is in `doc/TODO.md` for the BPF backend and in `ko-agent-fs/fuse/doc/TODO.md`
   for the FUSE backend ("writable git from a linked worktree").
-- `doc/TODO-win.md` holds why the relative pointer that git writes is not yet a route on Windows,
-  where a hand-written one is ("a linked worktree's absolute pointer on Windows").
+- A worktree made with `git worktree add --relative-paths` gets no git, because the image's git
+  refuses the extension that option sets (`doc/TODO.md`, "a linked worktree made with
+  `--relative-paths`").
 
 These are the default protections. "Not defended" qualifies them:
 

@@ -681,8 +681,15 @@ class SessionBoundaryTest extends munit.FunSuite:
     // is a real file, so its mount stays where the launcher put it. The test therefore names the mount from JAVA_HOME
     // rather than matching it by a fixed prefix.
     val netProperties = env("JAVA_HOME").map(_ + "/conf/net.properties")
+    // A linked worktree's session has the main worktree's gitdir, read-only, where git finds the common gitdir
+    // (SandboxWorkspace.GitdirBind), and that one host path beside the workspace.
+    val mainGitdir = Option.when(env(AgentSandboxLauncher.GitVariable).contains("read-only"))(
+      run("git", "-C", workspace.toString, "rev-parse", "--path-format=absolute", "--git-common-dir").text.trim,
+    )
+    mainGitdir.foreach: gitdir =>
+      assert(mountOptions(gitdir).exists(_.split(',').contains("ro")), s"$gitdir is not a read-only mount")
     val unexpected = mountPoints.distinct.filterNot: at =>
-      expected.matches(at) || alsoExpected.matches(at) || netProperties.contains(at)
+      expected.matches(at) || alsoExpected.matches(at) || netProperties.contains(at) || mainGitdir.contains(at)
     assertEquals(unexpected, Vector.empty[String], "a mount outside the launcher's set is present")
 
   test("a plugin the launch named is mounted read-only where the managed drop-in says, in place"):

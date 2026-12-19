@@ -400,6 +400,10 @@ for that reason ("One hook on WSL").
     (`../../../doc/TODO.md`, "Writable git from a linked worktree, under the BPF backend"), and
     a symlink under its main worktree's `.git/objects` to a socket outside. The worktree's
     container cannot connect through the symlink;
+  - a linked git worktree made by `git worktree add`, under each backend: `git status` works in
+    its session and `git add` fails, and the host's `.git` pointer is unchanged. On Windows that
+    pointer is absolute, `C:/...`, and the container reads a pointer file the launcher writes
+    (`SandboxWorkspace.GitdirBind`);
   - the preloaded set ("Lifecycle"):
     - a launch takes it by rename and fills its maps through the pinned programs' ids. It passes
       the read-back and the proof, and its step 2 costs what a recreate's does;
@@ -1452,6 +1456,9 @@ manager, crun 1.31, through the launcher's jar from `sbt dist` and its `--build`
 - The run of 2026-11-23 under the cgroupfs manager, on the podman machine that podman 6.1 had
   created (podman 6.2.0, crun 1.30), passed the same 42 rows. Its proof's cgroup row is kept and
   named with that date.
+- The run of 2026-12-19, on the same podman machine, object and digest, added the linked
+  worktree's git and the refusals with a linked worktree. It passed all 60 rows in 48 launches.
+  The two rows that it changed are named with that date.
 
 | row                      | measured                                                              |
 | ------------------------ | --------------------------------------------------------------------- |
@@ -1476,12 +1483,18 @@ manager, crun 1.31, through the launcher's jar from `sbt dist` and its `--build`
 |                          | stubbed                                                               |
 | the linked worktree      | not measured: the share answers a socket bind `ENOTSUP`, so no socket |
 |                          | lies in the main worktree                                             |
+| the linked worktree's    | on 2026-12-19, from the `C:/...` pointer that `git worktree add`      |
+| git                      | wrote: under `live,bpf` and `live,fuse` the launch warned `git is     |
+|                          | read-only in this session`, `git status` worked, and `git add` failed |
+|                          | to create `index.lock` under `/mnt/c/.../.git/worktrees/<name>`, a    |
+|                          | read-only file system. `/proc/self/mountinfo` shows the run's         |
+|                          | `git-pointer` at `<worktree>/.git` as `ro,noatime`, so podman binds   |
+|                          | it inside the FUSE backend's mount too. The host's pointer was        |
+|                          | unchanged                                                             |
 | a FIFO the host made     | not measured: NTFS makes none                                         |
-| the refusals             | the cases without a linked worktree or a host rename, 8 refusals, as  |
-|                          | on macOS. A linked worktree's launch is refused by the guard for the  |
-|                          | worktree's absolute pointer (`../../../doc/TODO-win.md`,              |
-|                          | "Deferred — a linked worktree's absolute pointer on Windows"), and   |
-|                          | the host refuses to rename a directory a live session's share holds   |
+| the refusals             | on 2026-12-19, every case but the host rename, 16 refusals, as on     |
+|                          | macOS; the host refuses to rename a directory a live session's share  |
+|                          | holds                                                                 |
 | in a session             | measured on 2026-10-27 in a `live,bpf,unix-socket` session, the rows  |
 |                          | of macOS's; the share's `ENOTSUP` answers every bind on it, so the    |
 |                          | share rows measure the share, not the policy. A launch took the       |

@@ -518,6 +518,8 @@ class SandboxWorkspaceTest extends munit.FunSuite:
     // The main worktree itself has no main worktree; an absolute commondir names the same directory.
     assertEquals(mainWorktreeOf(main, homes, Os.Linux), None)
     assertEquals(mainWorktreeOf(underMain("absolute", Some(s"$mainGitdir\n")), homes, Os.Linux), Some(main))
+    // git strips only the commondir's line end, so a trailing space names another directory.
+    assertEquals(mainWorktreeOf(underMain("spaced", Some("../.. \n")), homes, Os.Linux), None)
     // The main worktree is spelled as a launch from the main worktree spells it: a pointer through a
     // symlink to the main worktree still names the real path, and so the same workspace id.
     val alias = root.resolve("alias")
@@ -533,8 +535,6 @@ class SandboxWorkspaceTest extends munit.FunSuite:
     // names no main worktree.
     assertEquals(mainWorktreeOf(underMain("no-commondir", None), homes, Os.Linux), None)
     assertEquals(mainWorktreeOf(underMain("dangling", Some("../../gone\n")), homes, Os.Linux), None)
-    // The NUL sits between path characters, because trim would remove a NUL at the end along with the
-    // newline.
     assertEquals(mainWorktreeOf(underMain("malformed", Some("../" + 0.toChar + "..\n")), homes, Os.Linux), None)
     val other = gitdirAt(root.resolve("other/.git"))
     assertEquals(mainWorktreeOf(underMain("elsewhere", Some(s"$other\n")), homes, Os.Linux), None)
@@ -637,8 +637,8 @@ class SandboxWorkspaceTest extends munit.FunSuite:
     import worktrees.*
     val bind = GitdirBind(mainGitdir, mainGitdir.toString)
     // The pointer as `git worktree add` writes it, absolute: followed where the container spells
-    // the workspace root as the host does, and not on Windows, whose drives the container has under
-    // /mnt.
+    // the workspace root as the host does. This fixture's host spelling has no drive, which
+    // mountPathOf refuses on Windows.
     val absolute = linkedAt("absolute", worktreeAt("absolute").toString)
     assertEquals(linkedGitdirBind(absolute, main, Os.Linux), Some(bind))
     assertEquals(linkedGitdirBind(absolute, main, Os.Mac), Some(bind))
@@ -683,6 +683,9 @@ class SandboxWorkspaceTest extends munit.FunSuite:
     assertEquals(linkedGitdirBind(realBehindAlias, main, Os.Linux), None)
     val climbingCommon = linkedAt("climbing-common", worktreeAt("climbing-common", "../../../.git\n").toString)
     assertEquals(linkedGitdirBind(climbingCommon, main, Os.Linux), Some(bind))
+    // git strips only the commondir's line end, so a trailing space names another directory.
+    val spacedCommon = linkedAt("spaced-common", worktreeAt("spaced-common", "../.. \n").toString)
+    assertEquals(linkedGitdirBind(spacedCommon, main, Os.Linux), None)
     val noCommon = linkedAt("no-common", worktreeAt("no-common").toString)
     Files.delete(mainGitdir.resolve("worktrees/no-common/commondir"))
     assertEquals(linkedGitdirBind(noCommon, main, Os.Linux), None)
@@ -723,7 +726,7 @@ class SandboxWorkspaceTest extends munit.FunSuite:
     assert(instruction.contains(s"`$Mount/.git`") && instruction.contains(s"`$mainGitdir`"), instruction)
     assert(instruction.contains("`commit`") && instruction.contains("`clean`"), instruction)
 
-  test("a Windows linked worktree's relative pointer is bound as the podman machine spells it, an absolute one is not"):
+  test("a Windows linked worktree's main gitdir is bound as the podman machine spells it, with a pointer of its own"):
     assume(isWindows, "the case needs a temporary directory on a drive")
     val worktrees = Worktrees("gitdir-bind")
     import worktrees.*
@@ -732,12 +735,37 @@ class SandboxWorkspaceTest extends munit.FunSuite:
     worktreeAt("relative")
     val relative = linkedAt("relative", "../main/.git/worktrees/relative")
     assertEquals(linkedGitdirBind(relative, main, Os.Windows), Some(bind))
-    // git worktree add writes the pointer absolute, as C:/..., which the container has under /mnt.
+    // git worktree add writes the pointer absolute, as C:/..., which the container has under /mnt. The
+    // container gets a pointer of its own, which names the gitdir there; a relative pointer needs none.
     val absolute = linkedAt("absolute", worktreeAt("absolute").toString.replace('\\', '/'))
-    assertEquals(linkedGitdirBind(absolute, main, Os.Windows), None)
+    assertEquals(
+      linkedGitdirBind(absolute, main, Os.Windows),
+      Some(bind.copy(pointer = Some(s"${bind.target}/worktrees/absolute"))),
+    )
     worktreeAt("absolute-common", s"$mainGitdir\n")
     val absoluteCommon = linkedAt("absolute-common", "../main/.git/worktrees/absolute-common")
     assertEquals(linkedGitdirBind(absoluteCommon, main, Os.Windows), None)
+    // The container's git reads a backslash as part of a name: a relative pointer with one gets a
+    // pointer of its own, and a commondir with one gets no bind. So does a `..` after a name.
+    worktreeAt("backslash")
+    val backslash = linkedAt("backslash", "..\\main\\.git\\worktrees\\backslash")
+    assertEquals(
+      linkedGitdirBind(backslash, main, Os.Windows),
+      Some(bind.copy(pointer = Some(s"${bind.target}/worktrees/backslash"))),
+    )
+    worktreeAt("backslash-common", "..\\..\n")
+    val backslashCommon = linkedAt("backslash-common", "../main/.git/worktrees/backslash-common")
+    assertEquals(linkedGitdirBind(backslashCommon, main, Os.Windows), None)
+    // Windows cancels `absent/..` as text, and the container's git looks `absent` up.
+    worktreeAt("cancelled")
+    val cancelled = linkedAt("cancelled", "absent/../../main/.git/worktrees/cancelled")
+    assertEquals(
+      linkedGitdirBind(cancelled, main, Os.Windows),
+      Some(bind.copy(pointer = Some(s"${bind.target}/worktrees/cancelled"))),
+    )
+    worktreeAt("cancelled-common", "absent/../../..\n")
+    val cancelledCommon = linkedAt("cancelled-common", "../main/.git/worktrees/cancelled-common")
+    assertEquals(linkedGitdirBind(cancelledCommon, main, Os.Windows), None)
 
   test("a refused symlink form leaves no artifact through the link"):
     // bazelbuild/bazel#28515: setup must not write through a pre-seeded symlink, so the refusal comes before any

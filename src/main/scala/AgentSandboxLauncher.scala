@@ -2700,7 +2700,8 @@ object AgentSandboxLauncher:
     val workspaceFileRules = FileRules.readRuleFile(boundaryDir.resolve("file")).fold(fail(_), identity)
     val fileRuleLines = FileRules.resolve(workspaceFileRules.fold(Vector.empty[FileRules.Line])(_(1)))
     val fileRulesInForce = workspaceMode == "live" || runOnHost.nonEmpty
-    val fileRulesText = FileRules.ruleFileText(fileRuleLines, FileRules.hostView(os, mountPath))
+    val fileRulesText =
+      FileRules.ruleFileText(fileRuleLines, FileRules.hostView(os, mountPath), FileRules.hostDrives(os))
     val readOnlyFileRules = Option.when(workspaceMode == "read-only" && runOnHost.nonEmpty)(
       resolveFileRules(podman, os, workspaceId, mountPath, fileRulesText),
     )
@@ -2982,6 +2983,14 @@ object AgentSandboxLauncher:
           ).stripPrefix("\n"),
         )
 
+        // The container's own `.git` pointer, where the host's names the gitdir in a spelling the container lacks
+        // (SandboxWorkspace.GitdirBind). podman mounts it after the workspace, since it orders mounts by the depth of
+        // their destination (`sortMounts`, libpod/util.go).
+        val gitPointerArgs = git.mountedGitdir.flatMap(_.pointer).toVector.map: pointer =>
+          val pointerFile = runFiles.resolve("git-pointer")
+          writeReadable(pointerFile, s"gitdir: $pointer\n")
+          fileBind(pointerFile, s"$mountPath/.git", "ro", selinuxEnforcing)
+
         // This run's copies, made while the lock still holds, so no concurrent launch's rewrite can happen between a
         // staleness check above and a copy below.
         // - A file that this run wrote into its own directory is mounted where it is.
@@ -3025,6 +3034,7 @@ object AgentSandboxLauncher:
           selinuxEnforcing,
         )
           ++ ClaudePlugins.mountArgs(marketplaceRoot, pluginDropIn, claudePlugins, selinuxEnforcing)
+          ++ gitPointerArgs
           // The JDK files' facts once more, as `-D` words, for the JVMs that read no file (JdkTrust.scala).
           ++ javaHomeOf(imageEnv).map(home =>
             s"--env=KO_AGENT_SANDBOX_JAVA_OPTS=${jdkJavaOpts(home, EgressProxyHost, EgressProxyPort)}"

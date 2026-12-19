@@ -12,6 +12,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
 use crate::policy::{
@@ -93,11 +94,13 @@ pub enum GuardedKind {
 /// Refuse the tree, or say what the mount protects beyond names: the relocated hook directories
 /// and the ends of symlinks at or below the entries `rules` make read-only or immovable.
 /// `host_view` names the directories whose objects the guard sees as the host does; a chain leaving
-/// them refuses.
+/// them refuses. `host_drives`, on a Windows host, holds each drive under its lowercase letter
+/// ([`Workspace::host_path`]).
 pub fn resolve(
     backing_root: &Path,
     rules: &FileRules,
     host_view: &[PathBuf],
+    host_drives: Option<&Path>,
 ) -> Result<Additions, Refusal> {
     let root = backing_root.canonicalize().map_err(|err| Refusal {
         reason: format!("cannot resolve the workspace root {backing_root:?}: {err}"),
@@ -106,7 +109,12 @@ pub fn resolve(
             .to_string(),
     })?;
 
-    let mut workspace = Workspace::open(root, host_view.to_vec(), rules.clone())?;
+    let mut workspace = Workspace::open(
+        root,
+        host_view.to_vec(),
+        host_drives.map(Path::to_path_buf),
+        rules.clone(),
+    )?;
     match workspace.locate_gitdir()? {
         Some(gitdir) => workspace.check_repository(&gitdir)?,
         None => workspace.check_bare_root()?,
@@ -128,13 +136,21 @@ enum OnOrdinary {
 /// A resolved chain: where it ends, whether that exists, and the ordinary workspace components
 /// it traversed, the end included when it is one.
 struct Chain {
+    /// The end as the workspace spells it, for judging and recording it.
     end: PathBuf,
+    /// The end as the walk reached it, for every later lookup from it. It differs from `end` below
+    /// a second spelling of the root, whose `..` leads to that spelling's parent.
+    walked: PathBuf,
     exists: bool,
     traversed: Vec<PathBuf>,
 }
 
 struct Workspace {
     root: PathBuf,
+    /// The root's `(st_dev, st_ino)`. A walk that reaches the root under another spelling, such as
+    /// another case on a case-insensitive share, judges what lies below it as below `root`
+    /// ([`Self::resolve_chain`]).
+    root_identity: (u64, u64),
     /// Submodule gitdir roots as workspace-relative byte paths, found by the `HEAD` each gitdir
     /// holds. The FUSE layer asks the tree the same question (`fs.rs`, `is_gitdir_root`), so this
     /// guard's `Protected` means the runtime's `Protected`.
@@ -145,6 +161,8 @@ struct Workspace {
     gitdir_roots: Vec<Vec<u8>>,
     /// `resolve`'s `host_view`.
     host_view: Vec<PathBuf>,
+    /// `resolve`'s `host_drives`.
+    host_drives: Option<PathBuf>,
     /// The rule lines, which decide what the walk descends into and what needs no addition.
     rules: FileRules,
     additions: Additions,
@@ -154,12 +172,21 @@ impl Workspace {
     fn open(
         root: PathBuf,
         host_view: Vec<PathBuf>,
+        host_drives: Option<PathBuf>,
         rules: FileRules,
     ) -> Result<Workspace, Refusal> {
+        let metadata = fs::metadata(&root).map_err(|err| Refusal {
+            reason: format!("cannot read the workspace root {root:?}: {err}"),
+            remedy: "The workspace policy will not serve a tree it cannot resolve. Make the \
+                     reported path readable on the host, then relaunch."
+                .to_string(),
+        })?;
         let mut workspace = Workspace {
+            root_identity: (metadata.dev(), metadata.ino()),
             root,
             gitdir_roots: Vec::new(),
             host_view,
+            host_drives,
             rules,
             additions: Additions::default(),
         };
@@ -320,14 +347,18 @@ impl Workspace {
     /// The workspace-relative path of the `.git` pointer file in the worktree that the config of
     /// the gitdir `gitdir_rel` names, when that is a regular file inside the workspace. The
     /// worktree is resolved as git resolves `core.worktree` (`setup.c`, `set_git_work_tree`,
-    /// `real_pathdup`), every symlink and `..` followed, and compared with the canonical root, so
-    /// a worktree spelled through a symlink or a `..` leading outside records nothing.
+    /// `real_pathdup`), every symlink and `..` followed, and placed by the root's spelling or
+    /// identity ([`Self::workspace_spelling`]). A worktree spelled through a symlink or a `..`
+    /// leading outside records nothing, and one that names the root in another spelling records its
+    /// pointer as below the root. The walk that judges Git paths does not serve here: it refuses a
+    /// value through `.git/objects/..`, whose end is still the worktree.
     fn submodule_pointer_file(&self, gitdir_rel: &[u8]) -> Option<Vec<u8>> {
         let gitdir = self.root.join(OsStr::from_bytes(gitdir_rel));
         let text = fs::read_to_string(gitdir.join("config")).ok()?;
-        let worktree = resolve_against(&gitdir, &core_worktree(&text)?)
-            .canonicalize()
+        let named = self
+            .host_path(&gitdir, &core_worktree(&text)?, "core.worktree")
             .ok()?;
+        let worktree = self.workspace_spelling(&named.canonicalize().ok()?)?;
         let rel = worktree.strip_prefix(&self.root).ok()?;
         if rel.as_os_str().is_empty() {
             return None;
@@ -411,10 +442,26 @@ impl Workspace {
     }
 
     /// [`Self::resolve_chain`] for a path whose chain must stay among protected components: Git
-    /// configuration and redirection files. `None` when it does not exist.
+    /// configuration and redirection files. The answer is the walked end, for the lookups that
+    /// start from it, or `None` when it does not exist.
     fn resolve_checked(&self, path: &Path, subject: &str) -> Result<Option<PathBuf>, Refusal> {
         let chain = self.resolve_chain(path, subject, OnOrdinary::Refuse)?;
-        Ok(chain.exists.then_some(chain.end))
+        Ok(chain.exists.then_some(chain.walked))
+    }
+
+    /// `path` as the workspace spells it when an ancestor of it, or `path` itself, is the root by
+    /// its spelling or its identity, as [`Self::resolve_chain`] judges what it walks.
+    fn workspace_spelling(&self, path: &Path) -> Option<PathBuf> {
+        if path.starts_with(&self.root) {
+            return Some(path.to_path_buf());
+        }
+        path.ancestors().find_map(|ancestor| {
+            let metadata = fs::metadata(ancestor).ok()?;
+            if (metadata.dev(), metadata.ino()) != self.root_identity {
+                return None;
+            }
+            Some(self.root.join(path.strip_prefix(ancestor).ok()?))
+        })
     }
 
     /// Resolve an absolute `path` the way the host kernel will, and prove the binding rule while
@@ -426,6 +473,11 @@ impl Workspace {
     ///   the caller to protect. A gitdir's writable state still refuses.
     /// - A component outside the workspace must be one the guard sees as the host does
     ///   ([`Self::verifiable`]).
+    /// - A directory with the root's identity is the root, so what lies below it is judged as below
+    ///   `root`. A case-insensitive share resolves `/mnt/c/Work` to `/mnt/c/work`, and a comparison
+    ///   of spellings alone would judge the workspace behind it as outside. The walk itself keeps
+    ///   the spelling it took: a `..` out of a bind mount's second path leads to that path's
+    ///   parent, not the root's.
     ///
     /// `subject` names what is being resolved, for the refusal an operator reads.
     fn resolve_chain(
@@ -437,6 +489,18 @@ impl Workspace {
         let roots: Vec<&[u8]> = self.gitdir_roots.iter().map(Vec::as_slice).collect();
         let mut pending: VecDeque<OsString> = components_of(path).into();
         let mut current = PathBuf::from("/");
+        // The spelling under which the walk last reached the root, and `path` in the root's.
+        let mut root_spelled_as: Option<PathBuf> = None;
+        let as_root = |path: &Path, spelled_as: &Option<PathBuf>| -> PathBuf {
+            match spelled_as
+                .as_ref()
+                .and_then(|alias| path.strip_prefix(alias).ok())
+            {
+                Some(below) if below.as_os_str().is_empty() => self.root.clone(),
+                Some(below) => self.root.join(below),
+                None => path.to_path_buf(),
+            }
+        };
         let mut traversed: Vec<PathBuf> = Vec::new();
         let mut hops = 0usize;
         let mut missing = false;
@@ -447,7 +511,8 @@ impl Workspace {
             } else if part == ".." {
                 current.pop();
             } else {
-                let next = current.join(&part);
+                let walked = current.join(&part);
+                let next = as_root(&walked, &root_spelled_as);
                 match self.relative_bytes(&next) {
                     Some(rel) => {
                         let context = context_of_relative_path(&rel, &roots);
@@ -468,13 +533,13 @@ impl Workspace {
                     }
                 }
                 if missing {
-                    current = next;
+                    current = walked;
                     continue;
                 }
-                match fs::symlink_metadata(&next) {
+                match fs::symlink_metadata(&walked) {
                     Err(err) if err.kind() == ErrorKind::NotFound => {
                         missing = true;
-                        current = next;
+                        current = walked;
                     }
                     Err(err) => {
                         return Err(Refusal {
@@ -497,7 +562,7 @@ impl Workspace {
                                     .to_string(),
                             });
                         }
-                        let target = fs::read_link(&next).map_err(|err| Refusal {
+                        let target = fs::read_link(&walked).map_err(|err| Refusal {
                             reason: format!("cannot read the symlink {next:?}: {err}"),
                             remedy: "Repair the reported Git path or symlink on the host, then relaunch."
                                 .to_string(),
@@ -506,17 +571,24 @@ impl Workspace {
                             pending.push_front(component);
                         }
                     }
-                    Ok(_) => current = next,
+                    Ok(metadata) => {
+                        if (metadata.dev(), metadata.ino()) == self.root_identity {
+                            root_spelled_as = Some(walked.clone());
+                        }
+                        current = walked;
+                    }
                 }
             }
         }
+        let end = as_root(&current, &root_spelled_as);
         // The loop lets a chain pass through an ancestor of a shared directory; one ending there,
         // `/var/..` say, ends where the guard's objects are not the host's.
-        if !current.starts_with(&self.root) && !self.verifiable(&current, false) {
-            return Err(self.refuse_unverifiable(subject, &current, ordinary));
+        if !end.starts_with(&self.root) && !self.verifiable(&end, false) {
+            return Err(self.refuse_unverifiable(subject, &end, ordinary));
         }
         Ok(Chain {
-            end: current,
+            end,
+            walked: current,
             exists: !missing,
             traversed,
         })
@@ -589,6 +661,64 @@ impl Workspace {
         })
     }
 
+    /// The path a `.git` pointer, a `commondir` file or a config value names, as the host's git
+    /// reads it: relative to `base`, or absolute.
+    ///
+    /// With `host_drives`, the host is Windows, where git reads both `/` and `\` as separators, and
+    /// a path with a drive prefix (`C:`) as absolute (`is_absolute_path`, `abspath.h`;
+    /// `win32_has_dos_drive_prefix`, `compat/win32/path-utils.c`):
+    /// - `C:/rest` reads as `<host_drives>/c/rest`, where the podman machine has the drive;
+    /// - every backslash reads as `/`;
+    /// - `.` and `..` apply to the text before any lookup, never above the drive's root, as Windows
+    ///   applies them to a full path (`GetFullPathNameW`). The walk would otherwise look up a
+    ///   component that `..` cancels, and stop at one that does not exist;
+    /// - any other drive prefix refuses. Windows resolves `C:rest` against that drive's own current
+    ///   directory, which the guard does not know. git also takes any ASCII character or one
+    ///   non-ASCII character before the `:` as a drive, which `host_drives` holds no directory for;
+    /// - a path rooted without a drive refuses too. Windows resolves it on the current drive, and
+    ///   reads a leading `//` as a network share;
+    /// - a `:` past the drive prefix refuses: no Windows name holds one, and git turns
+    ///   `./C:/rest` into `C:/rest` when it builds a hook's path (`strbuf_cleanup_path`, path.c).
+    ///
+    /// `origin` names the file or setting, for the refusal.
+    fn host_path(&self, base: &Path, value: &str, origin: &str) -> Result<PathBuf, Refusal> {
+        let Some(drives) = &self.host_drives else {
+            return Ok(resolve_against(base, value));
+        };
+        let value = value.replace('\\', "/");
+        let mut chars = value.chars();
+        let first = chars.next();
+        let drive_prefix = chars.next() == Some(':');
+        let rest = chars.as_str();
+        match first {
+            Some(letter)
+                if drive_prefix
+                    && letter.is_ascii_alphabetic()
+                    && rest.starts_with('/')
+                    && !rest.contains(':') =>
+            {
+                let drive = drives.join(letter.to_ascii_lowercase().to_string());
+                Ok(lexical_below(&drive, Path::new(rest)))
+            }
+            _ if drive_prefix || value.starts_with('/') || value.contains(':') => Err(Refusal {
+                reason: format!(
+                    "{origin} names {value:?}, a Windows path that the workspace policy cannot \
+                     place in the podman machine"
+                ),
+                remedy: "Spell the path from its drive letter (C:/...), or relative to the \
+                         directory git resolves it from, then relaunch."
+                    .to_string(),
+            }),
+            _ => Ok(match drive_of(drives, base) {
+                Some(drive) => {
+                    let below = base.strip_prefix(&drive).unwrap_or(base).join(&value);
+                    lexical_below(&drive, &below)
+                }
+                None => base.join(value),
+            }),
+        }
+    }
+
     /// The gitdir of the workspace-root repository: `.git` itself when it is a directory, or the
     /// resolved path a `.git` pointer file names. `None` when there is no `.git` entry at all —
     /// the caller then asks whether the root is itself a bare layout.
@@ -624,7 +754,10 @@ impl Workspace {
             });
         }
 
-        // A pointer file: `gitdir: <path>`, absolute or relative to the worktree.
+        // A pointer file: `gitdir: <path>`, absolute or relative to the worktree, read as git reads
+        // it: the file begins with exactly `gitdir: `, and the path is the rest less its trailing
+        // CR and LF (`read_gitfile_gently`, setup.c). Trimming more would judge another directory
+        // than git uses, such as `wt` for a worktree named `wt` and a trailing space.
         let text = fs::read_to_string(&dotgit).map_err(|err| Refusal {
             reason: format!("cannot read the .git pointer file {dotgit:?}: {err}"),
             remedy: "The workspace policy will not serve a repository whose gitdir it cannot \
@@ -632,17 +765,18 @@ impl Workspace {
                 .to_string(),
         })?;
         let Some(target) = text
-            .lines()
-            .find_map(|line| line.trim().strip_prefix("gitdir:"))
+            .strip_prefix("gitdir: ")
+            .map(without_line_end)
+            .filter(|target| !target.is_empty())
         else {
             return Err(Refusal {
-                reason: format!("{dotgit:?} is a file but names no gitdir"),
-                remedy: "Give the file a `gitdir: <path>` line naming the repository's gitdir, \
-                         then relaunch."
+                reason: format!("{dotgit:?} is a file but names no gitdir as git reads one"),
+                remedy: "Make the file begin with `gitdir: <path>`, naming the repository's \
+                         gitdir, then relaunch."
                     .to_string(),
             });
         };
-        let named = resolve_against(&self.root, target.trim());
+        let named = self.host_path(&self.root, target, &format!("{dotgit:?}"))?;
         let subject = format!("the gitdir that {dotgit:?} names");
         match self.resolve_checked(&named, &subject)? {
             None => Err(Refusal {
@@ -693,7 +827,11 @@ impl Workspace {
             }
             Ok(text) => text,
         };
-        let named = resolve_against(gitdir, text.trim());
+        let named = self.host_path(
+            gitdir,
+            without_line_end(&text),
+            &format!("{commondir_path:?}"),
+        )?;
         let subject = format!("the common gitdir that {commondir_path:?} names");
         match self.resolve_checked(&named, &subject)? {
             None => Err(Refusal {
@@ -803,8 +941,9 @@ impl Workspace {
                         }
                     }
                     for value in values {
+                        let origin = format!("a hooksPath in {config_path:?}");
                         for base in &bases {
-                            let named = resolve_against(base, &value);
+                            let named = self.host_path(base, &value, &origin)?;
                             if !hooks_dirs.iter().any(|(dir, _)| *dir == named) {
                                 let subject =
                                     format!("{config_path:?} sets a hooksPath to {value:?}, which");
@@ -839,7 +978,10 @@ impl Workspace {
             ("objects/info/alternates", false),
             ("objects/info/http-alternates", false),
         ];
-        if self.relative_bytes(common).is_none() {
+        let inside = self
+            .workspace_spelling(common)
+            .is_some_and(|spelled| spelled != self.root);
+        if !inside {
             for (name, _) in ENTRIES {
                 let path = common.join(name);
                 let subject = format!("the object store entry {path:?}");
@@ -921,7 +1063,7 @@ impl Workspace {
         if !chain.exists {
             return Ok(());
         }
-        let resolved = chain.end;
+        let resolved = chain.walked;
         let entries = match fs::read_dir(&resolved) {
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
             // A hooks *file* runs nothing — git opens the directory or finds none — so it is an
@@ -1051,8 +1193,8 @@ impl Workspace {
         }
         self.record(&chain, subject)?;
         let is_dir =
-            chain.exists && fs::metadata(&chain.end).is_ok_and(|metadata| metadata.is_dir());
-        Ok((chain.exists.then_some(chain.end), is_dir))
+            chain.exists && fs::metadata(&chain.walked).is_ok_and(|metadata| metadata.is_dir());
+        Ok((chain.exists.then_some(chain.walked), is_dir))
     }
 
     /// A directory's entries as (name, path), refused when it cannot be listed; an absent
@@ -1189,6 +1331,35 @@ fn link_target(directory: &Path, target: &Path) -> PathBuf {
             _ => return base.join(rest),
         }
     }
+}
+
+/// The drive directory below `drives` that holds `path`, such as `/mnt/c` for `/mnt/c/work`.
+fn drive_of(drives: &Path, path: &Path) -> Option<PathBuf> {
+    let letter = path.strip_prefix(drives).ok()?.components().next()?;
+    Some(drives.join(letter))
+}
+
+/// `below` under `floor`, its `.` and `..` components applied as text, and a `..` at `floor` kept
+/// there, as Windows keeps one at a drive's root.
+fn lexical_below(floor: &Path, below: &Path) -> PathBuf {
+    let mut path = floor.to_path_buf();
+    for component in below.components() {
+        match component {
+            Component::ParentDir => {
+                if path != floor {
+                    path.pop();
+                }
+            }
+            Component::Normal(name) => path.push(name),
+            Component::RootDir | Component::CurDir | Component::Prefix(_) => {}
+        }
+    }
+    path
+}
+
+/// `text` less its trailing CR and LF, as git reads a `.git` pointer and a `commondir` file.
+fn without_line_end(text: &str) -> &str {
+    text.trim_end_matches(['\n', '\r'])
 }
 
 fn resolve_against(base: &Path, value: &str) -> PathBuf {
@@ -1800,7 +1971,7 @@ mod tests {
 
     /// The guard with no file rules, in the host's own namespace: the repository checks alone.
     fn check_hook_location(root: &Path) -> Result<Additions, Refusal> {
-        resolve(root, &FileRules::default(), &[PathBuf::from("/")])
+        resolve(root, &FileRules::default(), &[PathBuf::from("/")], None)
     }
 
     /// No rule line added; the guarded objects are every tree's.
@@ -2010,6 +2181,40 @@ mod tests {
     }
 
     #[test]
+    fn a_pointer_file_is_read_as_git_reads_it() {
+        // git takes the path after exactly `gitdir: `, less only the trailing CR and LF. `gd `
+        // and `gd` are two directories, and the pointer names the first.
+        let root = scratch("pointer-exact");
+        let base = scratch("pointer-exact-gitdirs");
+        fs::create_dir_all(root.join("githooks")).unwrap();
+        for name in ["gd ", "gd"] {
+            fs::create_dir_all(base.join(name)).unwrap();
+        }
+        fs::write(
+            base.join("gd ").join("config.worktree"),
+            b"[core]\n\thooksPath = ./githooks\n",
+        )
+        .unwrap();
+        let named = base.join("gd ");
+        fs::write(
+            root.join(".git"),
+            format!("gitdir: {}\r\n", named.display()).as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(
+            served_read_only(&root).read_only,
+            BTreeSet::from(["githooks".to_string()]),
+        );
+        // A file git reads as no pointer at all.
+        for text in ["gitdir:x\n", " gitdir: x\n", "\ngitdir: x\n", "gitdir: \n"] {
+            fs::write(root.join(".git"), text).unwrap();
+            refused_with(&root, "names no gitdir");
+        }
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn a_pointer_file_naming_an_in_workspace_gitdir_is_refused() {
         // `git init --separate-git-dir admin .` run by the host: the gitdir's config and hooks
         // then have ordinary workspace names, and the host's next `git status` reads them.
@@ -2055,6 +2260,229 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&gitdir);
         let _ = fs::remove_dir_all(&main);
+    }
+
+    /// A linked worktree on a Windows host's drive C, as the podman machine has it under
+    /// `<scratch>/mnt`: the workspace at `C:/work/wt`, the main gitdir at `C:/work/main/.git`.
+    /// `pointer` and `common_config` are the host's own text. The answer is the guard's under
+    /// `host-drives <scratch>/mnt`, then without that line.
+    fn windows_worktree(
+        name: &str,
+        pointer: &str,
+        commondir: &str,
+        common_config: &str,
+    ) -> (Result<Additions, Refusal>, Result<Additions, Refusal>) {
+        let base = scratch(name);
+        let drives = base.join("mnt");
+        let root = drives.join("c/work/wt");
+        let main = drives.join("c/work/main/.git");
+        let gitdir = main.join("worktrees/wt");
+        fs::create_dir_all(root.join("githooks")).unwrap();
+        fs::create_dir_all(&gitdir).unwrap();
+        fs::create_dir_all(drives.join("d/hooks")).unwrap();
+        fs::write(gitdir.join("HEAD"), b"ref: refs/heads/wt\n").unwrap();
+        fs::write(gitdir.join("commondir"), commondir).unwrap();
+        fs::write(main.join("HEAD"), b"ref: refs/heads/main\n").unwrap();
+        fs::write(main.join("config"), common_config).unwrap();
+        fs::write(root.join(".git"), pointer).unwrap();
+        // The launcher's host view on Windows: the workspace's own drive.
+        let host_view = [drives.join("c")];
+        let answers = (
+            resolve(&root, &FileRules::default(), &host_view, Some(&drives)),
+            resolve(&root, &FileRules::default(), &host_view, None),
+        );
+        let _ = fs::remove_dir_all(&base);
+        answers
+    }
+
+    #[test]
+    fn a_windows_drive_path_is_read_where_the_podman_machine_has_the_drive() {
+        // `git worktree add` on Windows writes the pointer as `C:/...`, and a hooksPath may name
+        // a workspace directory the same way. Read as relative, the hooksPath protected
+        // `C:/work/wt/githooks` below the root, while the host runs the hooks in `githooks`.
+        let config = "[core]\n\thooksPath = C:/work/wt/githooks\n";
+        let (with_drives, without) = windows_worktree(
+            "drive",
+            "gitdir: C:/work/main/.git/worktrees/wt\n",
+            "../..\n",
+            config,
+        );
+        let additions = with_drives.unwrap_or_else(|refusal| panic!("refused: {refusal}"));
+        assert_eq!(
+            additions.read_only,
+            BTreeSet::from(["githooks".to_string()])
+        );
+        assert!(additions.immovable.is_empty(), "{additions:?}");
+        let refusal = without.expect_err("a C:/ pointer read as relative was served");
+        assert!(refusal.reason.contains("inside the workspace"), "{refusal}");
+        // Backslashes, a lowercase drive and an absolute commondir, as Git for Windows reads them.
+        let (with_drives, _) = windows_worktree(
+            "drive-backslash",
+            "gitdir: c:\\work\\main\\.git\\worktrees\\wt\n",
+            "C:\\work\\main\\.git\n",
+            config,
+        );
+        let additions = with_drives.unwrap_or_else(|refusal| panic!("refused: {refusal}"));
+        assert_eq!(
+            additions.read_only,
+            BTreeSet::from(["githooks".to_string()])
+        );
+    }
+
+    #[test]
+    fn a_windows_dot_dot_applies_to_the_text_before_any_lookup() {
+        // Windows cancels `absent/..` without looking `absent` up, and keeps `..` at a drive's
+        // root. A walk that looked `absent` up would stop there and leave `githooks` writable.
+        for (name, pointer, config) in [
+            (
+                "dotdot-hooks",
+                "gitdir: C:/work/main/.git/worktrees/wt\n",
+                "[core]\n\thooksPath = C:/absent/../work/wt/githooks\n",
+            ),
+            (
+                "dotdot-root",
+                "gitdir: C:/work/main/.git/worktrees/wt\n",
+                "[core]\n\thooksPath = C:/../work/wt/githooks\n",
+            ),
+            (
+                "dotdot-pointer",
+                "gitdir: absent/../../main/.git/worktrees/wt\n",
+                "[core]\n\thooksPath = githooks\n",
+            ),
+        ] {
+            let (with_drives, _) = windows_worktree(name, pointer, "../..\n", config);
+            let additions =
+                with_drives.unwrap_or_else(|refusal| panic!("{name} was refused: {refusal}"));
+            assert_eq!(
+                additions.read_only,
+                BTreeSet::from(["githooks".to_string()]),
+                "{name}",
+            );
+        }
+    }
+
+    /// The guard over `root` with `alias` standing in for a second spelling of the root, such as a
+    /// bind mount or another case on a case-insensitive share: the walk takes `alias`'s identity
+    /// for the root's.
+    fn resolve_with_alias(root: &Path, alias: &Path) -> Result<Additions, Refusal> {
+        let root = root.canonicalize().unwrap();
+        let mut workspace =
+            Workspace::open(root, vec![PathBuf::from("/")], None, FileRules::default())?;
+        let metadata = fs::metadata(alias).unwrap();
+        workspace.root_identity = (metadata.dev(), metadata.ino());
+        match workspace.locate_gitdir()? {
+            Some(gitdir) => workspace.check_repository(&gitdir)?,
+            None => workspace.check_bare_root()?,
+        }
+        workspace.collect_guarded()?;
+        Ok(workspace.additions)
+    }
+
+    #[test]
+    fn a_second_spelling_of_the_root_is_judged_below_the_root_and_left_by_its_own_parent() {
+        let base = scratch("alias").canonicalize().unwrap();
+        let root = base.join("work/wt");
+        let alias = base.join("alias");
+        for dir in [
+            root.join(".git/modules/sub"),
+            root.join("githooks"),
+            root.join("sub"),
+            alias.join("sub"),
+            alias.join("hooks3"),
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(root.join("payload"), b"#!/bin/sh\n").unwrap();
+        // Through the second spelling: hook directories, a hook that links back by `..`, and a
+        // submodule's worktree. A `..` out of the second spelling leads to its own parent, `base`,
+        // as the kernel leads out of a bind mount, in one walk and in the walks that start where
+        // another ended.
+        std::os::unix::fs::symlink("../../work/wt/payload", alias.join("hooks3/pre-commit"))
+            .unwrap();
+        fs::write(
+            root.join(".git/config"),
+            format!(
+                "[core]\n\thooksPath = {alias}/hooks2\n\thooksPath = {alias}/../work/wt/githooks\n\
+                 \thooksPath = {alias}/hooks3\n",
+                alias = alias.display(),
+            ),
+        )
+        .unwrap();
+        fs::write(
+            root.join(".git/modules/sub/HEAD"),
+            b"ref: refs/heads/main\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join(".git/modules/sub/config"),
+            format!("[core]\n\tworktree = {}/sub\n", alias.display()),
+        )
+        .unwrap();
+        for pointer in [alias.join("sub/.git"), root.join("sub/.git")] {
+            fs::write(pointer, b"gitdir: ../.git/modules/sub\n").unwrap();
+        }
+        let additions = resolve_with_alias(&root, &alias)
+            .unwrap_or_else(|refusal| panic!("refused: {refusal}"));
+        assert_eq!(
+            additions.read_only,
+            BTreeSet::from(["githooks", "hooks2", "hooks3", "payload"].map(str::to_string)),
+        );
+        assert!(
+            additions
+                .guarded
+                .iter()
+                .any(|object| object.kind == GuardedKind::GitEntry && object.path == b"sub/.git"),
+            "{additions:?}",
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_windows_path_the_podman_machine_does_not_place_is_refused() {
+        let pointer = "gitdir: C:/work/main/.git/worktrees/wt\n";
+        // Another drive is outside the host view, as a path outside the shares is.
+        let config = "[core]\n\thooksPath = D:/hooks\n";
+        let (with_drives, _) = windows_worktree("drive-other", pointer, "../..\n", config);
+        let refusal = with_drives.expect_err("a hooksPath on another drive was served");
+        assert!(
+            refusal.reason.contains("outside the directories"),
+            "{refusal}"
+        );
+        // A drive-relative path, a path rooted without a drive, a network share and a drive
+        // that is no letter: Windows resolves each where the guard cannot tell.
+        for (name, pointer, config) in [
+            (
+                "drive-relative",
+                "gitdir: C:work/main/.git/worktrees/wt\n",
+                "",
+            ),
+            ("drive-rooted", "gitdir: /work/main/.git/worktrees/wt\n", ""),
+            (
+                "drive-share",
+                "gitdir: //server/share/.git/worktrees/wt\n",
+                "",
+            ),
+            ("drive-digit", pointer, "[core]\n\thooksPath = 1:/hooks\n"),
+            (
+                "drive-relative-hooks",
+                pointer,
+                "[core]\n\thooksPath = C:githooks\n",
+            ),
+            // git strips the `./` when it builds a hook's path, which leaves `C:/../work/...`.
+            (
+                "drive-dot-slash-hooks",
+                pointer,
+                "[core]\n\thooksPath = ./C:/../work/wt/githooks\n",
+            ),
+        ] {
+            let (with_drives, _) = windows_worktree(name, pointer, "../..\n", config);
+            let refusal = with_drives.expect_err(&format!("{name} was served"));
+            assert!(
+                refusal.reason.contains("a Windows path"),
+                "{name}: {refusal}"
+            );
+            assert!(refusal.remedy.contains("drive letter"), "{name}: {refusal}");
+        }
     }
 
     #[test]
@@ -2343,7 +2771,7 @@ mod tests {
     }
 
     fn protected(root: &Path, rules: &FileRules) -> Additions {
-        resolve(root, rules, &[PathBuf::from("/")])
+        resolve(root, rules, &[PathBuf::from("/")], None)
             .unwrap_or_else(|refusal| panic!("{root:?} was refused: {refusal}"))
     }
 
@@ -2457,7 +2885,7 @@ mod tests {
         .unwrap();
         std::os::unix::fs::symlink(&outside, root.join(".vscode")).unwrap();
         let shares = [outside.parent().unwrap().to_path_buf()];
-        let refusal = resolve(&root, &listed(&[".vscode"]), &shares)
+        let refusal = resolve(&root, &listed(&[".vscode"]), &shares, None)
             .expect_err("a link out of the shares was served");
         assert!(
             refusal.reason.contains("outside the directories"),
@@ -2553,12 +2981,12 @@ mod tests {
     fn a_listed_symlink_to_a_directory_holding_the_workspace_is_refused() {
         let root = scratch("listed-ancestor");
         std::os::unix::fs::symlink("..", root.join(".vscode")).unwrap();
-        let refusal = resolve(&root, &listed(&[".vscode"]), &[PathBuf::from("/")])
+        let refusal = resolve(&root, &listed(&[".vscode"]), &[PathBuf::from("/")], None)
             .expect_err("a listed entry holding the workspace was served");
         assert!(refusal.reason.contains("holds the workspace"), "{refusal}");
         fs::remove_file(root.join(".vscode")).unwrap();
         std::os::unix::fs::symlink(".", root.join(".vscode")).unwrap();
-        let refusal = resolve(&root, &listed(&[".vscode"]), &[PathBuf::from("/")])
+        let refusal = resolve(&root, &listed(&[".vscode"]), &[PathBuf::from("/")], None)
             .expect_err("a listed entry leading to the workspace root was served");
         assert!(
             refusal.reason.contains("the workspace root itself"),
@@ -2615,7 +3043,7 @@ mod tests {
         .unwrap();
         // The workspace itself is in a shared directory, as it is on every launch.
         let elsewhere = [PathBuf::from("/nonexistent-share"), root.clone()];
-        let refusal = resolve(&root, &FileRules::default(), &elsewhere)
+        let refusal = resolve(&root, &FileRules::default(), &elsewhere, None)
             .expect_err("a hooksPath outside the shares was served");
         assert!(refusal.reason.contains("sets a hooksPath"), "{refusal}");
         assert!(
@@ -2630,7 +3058,7 @@ mod tests {
             "{refusal}",
         );
         let shared = [outside.parent().unwrap().to_path_buf()];
-        assert!(resolve(&root, &FileRules::default(), &shared).is_ok());
+        assert!(resolve(&root, &FileRules::default(), &shared, None).is_ok());
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&outside);
     }
@@ -2646,7 +3074,7 @@ mod tests {
         )
         .unwrap();
         let elsewhere = [root.clone(), PathBuf::from("/nonexistent-share")];
-        let refusal = resolve(&root, &FileRules::default(), &elsewhere)
+        let refusal = resolve(&root, &FileRules::default(), &elsewhere, None)
             .expect_err("a gitdir outside the shares was served");
         assert!(refusal.reason.starts_with("the gitdir that"), "{refusal}");
         assert!(
@@ -2678,6 +3106,8 @@ mod tests {
             ("linked", "../../../link".to_string()),
             // A symlink within the workspace: recorded under the real name.
             ("aliased", "../../../alias".to_string()),
+            // Through a gitdir's writable state, which the walk of Git paths refuses.
+            ("through", "../../objects/../../through".to_string()),
         ] {
             let gitdir = root.join(".git/modules").join(module);
             fs::create_dir_all(&gitdir).unwrap();
@@ -2695,6 +3125,13 @@ mod tests {
         fs::create_dir_all(root.join("real")).unwrap();
         fs::write(root.join("real/.git"), b"gitdir: ../.git/modules/aliased\n").unwrap();
         std::os::unix::fs::symlink("real", root.join("alias")).unwrap();
+        fs::create_dir_all(root.join(".git/objects")).unwrap();
+        fs::create_dir_all(root.join("through")).unwrap();
+        fs::write(
+            root.join("through/.git"),
+            b"gitdir: ../.git/modules/through\n",
+        )
+        .unwrap();
         fs::create_dir_all(root.join(".ko-agent-sandbox")).unwrap();
         let mut guarded: Vec<(GuardedKind, String)> = served_read_only(&root)
             .guarded
@@ -2713,9 +3150,11 @@ mod tests {
                 (GuardedKind::Gitdir, ".git/modules/linked".to_string()),
                 (GuardedKind::Gitdir, ".git/modules/out".to_string()),
                 (GuardedKind::Gitdir, ".git/modules/sub".to_string()),
+                (GuardedKind::Gitdir, ".git/modules/through".to_string()),
                 (GuardedKind::GitEntry, ".git".to_string()),
                 (GuardedKind::GitEntry, "real/.git".to_string()),
                 (GuardedKind::GitEntry, "sub/.git".to_string()),
+                (GuardedKind::GitEntry, "through/.git".to_string()),
                 (GuardedKind::SandboxEntry, ".ko-agent-sandbox".to_string()),
             ],
         );

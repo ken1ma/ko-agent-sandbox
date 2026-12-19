@@ -116,13 +116,16 @@ object SandboxWorkspace:
       case Os.Windows =>
         if text.length >= 3 && text(0).isLetter && text(1) == ':'
           && (text(2) == '\\' || text(2) == '/')
-        then Right(s"/mnt/${text(0).toLower}/${text.drop(3).replace('\\', '/')}")
+        then Right(s"$MachineDrives/${text(0).toLower}/${text.drop(3).replace('\\', '/')}")
         else
           Left(
             s"error: cannot map $text, ${mounted.named}, into the podman machine\n" +
               "The machine reaches host paths at /mnt/<drive>/..., which only drive-letter paths (C:\\...) have. " +
               mounted.driveStep,
           )
+
+  /** Where the Windows podman machine, a WSL distribution, has each drive, under the drive's lowercase letter. */
+  val MachineDrives = "/mnt"
 
   /** What a path that mountPathOf spells is, and the next steps of its refusals: for a POSIX path
     * with a `:` and for a Windows path without a drive letter. */
@@ -546,6 +549,11 @@ object SandboxWorkspace:
       Some(Gitdir(target, resolved, stays))
     catch case _: InvalidPathException => None
 
+  /** `text` less its trailing CR and LF, as git reads a `.git` pointer and a `commondir` file (setup.c,
+    * `read_gitfile_gently` and `get_common_dir_noenv`). Trimming more would name another directory than git uses. */
+  private def withoutLineEnd(text: String): String =
+    text.substring(0, text.lastIndexWhere(char => char != '\n' && char != '\r') + 1)
+
   /** A pointer file's path, read as git's `read_gitfile_gently` reads it (setup.c):
     * - the file holds at most 1 MiB and begins with `gitdir: `, in that spelling;
     * - the path is the rest of the file, less trailing CR and LF.
@@ -554,9 +562,7 @@ object SandboxWorkspace:
   private def gitfileTarget(gitfile: Path): Option[String] =
     boundedText(gitfile).flatMap: text =>
       Option
-        .when(text.startsWith("gitdir: ")):
-          val body = text.substring("gitdir: ".length)
-          body.substring(0, body.lastIndexWhere(char => char != '\n' && char != '\r') + 1)
+        .when(text.startsWith("gitdir: "))(withoutLineEnd(text.substring("gitdir: ".length)))
         .filter(_.nonEmpty)
 
   /** A metadata file of at most 1 MiB, or None for a larger or unreadable one. The bound applies to
@@ -575,9 +581,9 @@ object SandboxWorkspace:
    * `get_main_worktree` names the main worktree (worktree.c). The metadata of a linked worktree of a
    * main worktree meets four conditions:
    *
-   *   - The gitdir that the worktree's `.git` names holds a `commondir`, whose trimmed content
-   *     resolves against the gitdir. `git worktree add` writes `../..`, and the workspace policy's guard reads
-   *     the file the same way (`common_of` in guard.rs).
+   *   - The gitdir that the worktree's `.git` names holds a `commondir`, whose content, excluding
+   *     trailing CR and LF, resolves against the gitdir. `git worktree add` writes `../..`, and the
+   *     workspace policy's guard reads the file the same way (`common_of` in guard.rs).
    *   - The `commondir` names a directory called `.git`, and the gitdir is one component under that
    *     directory's `worktrees` (ko-agent-fs/policy/doc/git-metadata.md, P1).
    *   - That directory's `config` is readable, and neither that file nor the gitdir's
@@ -602,7 +608,7 @@ object SandboxWorkspace:
     for
       gitdir <- repositoryAt(workspaceRoot, os).map(_.resolved)
       commondir <- boundedText(gitdir.resolve("commondir")).flatMap: text =>
-        try Some(gitdir.resolve(text.trim).normalize)
+        try Some(gitdir.resolve(withoutLineEnd(text)).normalize)
         catch case _: InvalidPathException => None
       if Option(commondir.getFileName).exists(_.toString == ".git") && Files.isDirectory(commondir)
       worktrees <- Option(gitdir.getParent)
@@ -682,8 +688,8 @@ object SandboxWorkspace:
    * - The image's git does not know the extension and refuses the whole repository over it, so a
    *   bind would promise git that the session does not have.
    * - The config is read as scanBare reads `bare`, in any section, and a doubt counts as set.
-   * - This check goes with the image's git upgrade (doc/TODO-win.md, "Deferred — a linked worktree's
-   *   absolute pointer on Windows").
+   * - This check goes with the image's git upgrade (doc/TODO.md, "Deferred — a linked worktree made with
+   *   `--relative-paths`").
    */
   def setsRelativeWorktrees(commonGitdir: Path): Boolean =
     boundedText(commonGitdir.resolve("config")).flatMap(scanSettings).forall(_.exists(_._1 == "relativeworktrees"))
@@ -798,7 +804,8 @@ object SandboxWorkspace:
    *   serve;
    * - a pointer whose common gitdir is not `main`'s `.git`. The method checks this rather than
    *   taking it from the caller, since source and target must be one directory;
-   * - an absolute step on Windows, where the container spells drives under /mnt;
+   * - an absolute `commondir` on Windows, where the container spells drives under /mnt;
+   * - a `commondir` that the container's git reads otherwise on Windows (readAsWritten);
    * - a relative step that climbs past the drive root, which the two spellings resolve differently;
    * - an absolute `commondir` in another spelling than the pointer's, at which the container has
    *   nothing. git uses the value as written (`get_common_dir_noenv` in setup.c);
@@ -808,8 +815,19 @@ object SandboxWorkspace:
    * The target is the pointer's own spelling of the common gitdir; through a symlink alias of the
    * main worktree, the target is the alias's spelling. The source is the real directory. The bind
    * therefore sits where git looks and holds what git looks for.
+   *
+   * An absolute pointer that the container cannot follow, as `git worktree add` writes it on Windows
+   * (`C:/...`), gets a `pointer`: the gitdir in the container's spelling, which the launch writes
+   * into a `.git` file of its own and binds read-only over the workspace's `.git`. So does a relative
+   * pointer that the container's git reads otherwise on Windows (readAsWritten).
+   * - Only the container sees that file; the host's git keeps reading the host's pointer.
+   * - The file is bound rather than named in `GIT_DIR` and `GIT_WORK_TREE`, which would redirect git in
+   *   every other repository the agent uses, such as a clone under `~`.
+   * - The gitdir's own `gitdir` file keeps the host's `C:/` spelling of the worktree. In the session,
+   *   `git worktree list` shows that spelling, and `git worktree prune` would remove the entry as
+   *   missing but fails on the read-only bind.
    */
-  final case class GitdirBind(source: Path, target: String)
+  final case class GitdirBind(source: Path, target: String, pointer: Option[String] = None)
 
   def linkedGitdirBind(workspaceRoot: Path, main: Path, os: Os): Option[GitdirBind] =
     val dotGit = workspaceRoot.resolve(".git")
@@ -821,14 +839,28 @@ object SandboxWorkspace:
       common <- Option(gitdir.resolved.getParent).flatMap(worktrees => Option(worktrees.getParent))
       if realized(common) == realized(main.resolve(".git"))
       if !common.startsWith(normalizedRoot) && !normalizedRoot.startsWith(common)
-      if followable(pointer, from = normalizedRoot, os)
-      commondir <- boundedText(gitdir.resolved.resolve("commondir")).flatMap: text =>
-        try Some(gitdir.resolved.getFileSystem.getPath(text.trim)) catch case _: InvalidPathException => None
+      containerPointer <-
+        val lands = followable(pointer, from = normalizedRoot, os)
+        if lands && readAsWritten(gitdir.named, os) then Some(None)
+        else if pointer.isAbsolute || lands then mountPathOf(os, gitdir.resolved).toOption.map(Some(_))
+        else None
+      commondirText <- boundedText(gitdir.resolved.resolve("commondir")).map(withoutLineEnd)
+      if readAsWritten(commondirText, os)
+      commondir <-
+        try Some(gitdir.resolved.getFileSystem.getPath(commondirText)) catch case _: InvalidPathException => None
       if followable(commondir, from = gitdir.resolved, os) && gitdir.resolved.resolve(commondir).normalize == common
       source = main.resolve(".git")
       if mountPathOf(os, source).isRight  // its own spelling, which an alias without a `:` may hide
       target <- mountPathOf(os, common).toOption
-    yield GitdirBind(source, target)
+    yield GitdirBind(source, target, containerPointer)
+
+  /** Whether the container's git reads a step's text as the host's does. On Windows it does not:
+    * - for a backslash, which Git for Windows reads as a separator, and the container's git as part of a name;
+    * - for a `..` after a name, which Windows cancels with the name as text (`GetFullPathNameW`), while the
+    *   container's git looks the name up and fails where it does not exist. */
+  private def readAsWritten(step: String, os: Os): Boolean =
+    os != Os.Windows || !step.contains('\\')
+      && !step.split('/').iterator.filter(name => name.nonEmpty && name != ".").dropWhile(_ == "..").contains("..")
 
   /** Whether the container, resolving `step` from its own spelling of `from`, lands where the host
     * does.

@@ -19,9 +19,11 @@ Run the commands in this section from the repository root.
            the URL and the test command, which uses `sbt --server` so the variable reaches the
            tests.
 
-1. On the host, start a sandbox with the default egress rules:
+1. On the host, start a sandbox with the default egress rules and the presets whose hosts
+   `SessionBoundaryTest` expects inspected:
 
-       java -jar dist/ko-agent-sandbox.jar --no-options-file --session-start=immediate bash
+       java -jar dist/ko-agent-sandbox.jar --no-options-file --session-start=immediate \
+           --egress-preset=anthropic,openai bash
 
    Inside that session, run `sbt testFull`, which also runs `SessionBoundaryTest`.
 
@@ -294,3 +296,33 @@ Alternatively, on the host: copy the worktree
     1. An earlier sbt server is still running, and the thin client cannot reach it.
        `sbt shutdownall` ends that server; `sbt shutdown` does not.
     1. `sbt dist` is needed because the next start recompiles.
+1. When a BPF suite refuses to run for lack of free space on the host drive, compact the podman
+   machine's disk in an Administrator PowerShell. This ends every sandbox session and stops every
+   WSL distribution, and keeps the images and volumes:
+
+   ```powershell
+   $lxss = Get-ChildItem HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss
+   $machine = $lxss | Where-Object { $_.GetValue('DistributionName') -eq 'podman-machine-default' }
+   $disk = ($machine.GetValue('BasePath') -replace '^\\\\\?\\') + '\ext4.vhdx'
+   (Get-Item $disk).Length / 1GB
+   podman machine ssh df -h /
+   ```
+
+   Go on when the file is much larger than the `Used` column:
+
+   ```powershell
+   podman machine ssh sudo fstrim -av
+   podman machine stop
+   wsl --shutdown
+   $script = "$env:TEMP\compact-vdisk.txt"
+   "select vdisk file=`"$disk`"", 'attach vdisk readonly', 'compact vdisk', 'detach vdisk' |
+     Set-Content -Encoding ascii $script
+   diskpart /s $script
+   podman machine start
+   ```
+
+    1. Deleting images alone frees nothing on the host drive: the disk file grows with use and does
+       not shrink by itself
+       (https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/compact-vdisk).
+    1. On 2026-12-19 this took the file from 47 GiB to 22 GiB, with 20 GiB used in the podman
+       machine.

@@ -76,7 +76,7 @@ class FileRulesTest extends munit.FunSuite:
 
   test("a joined mount's rules are described beyond the defaults, and read back from the daemon's text"):
     val extra = lines("writable .claude/skills\nread-only .envrc\n")
-    val text = ruleFileText(Defaults ++ extra, Vector("/"))
+    val text = ruleFileText(Defaults ++ extra, Vector("/mnt/c"), hostDrives(HostCommands.Os.Windows))
     assertEquals(parseRuleFileText(text), Right(Defaults ++ extra))
     assertEquals(
       runningLaunchLines(Defaults ++ extra, color = false),
@@ -136,6 +136,11 @@ class FileRulesTest extends munit.FunSuite:
     )
     assertEquals(hostView(HostCommands.Os.Linux, "/home/u/p"), Vector("/"))
     assertEquals(hostView(HostCommands.Os.Windows, "/mnt/d/src/p"), Vector("/mnt/d"))
+    assertEquals(
+      ruleFileText(Vector.empty, Vector("/mnt/d"), hostDrives(HostCommands.Os.Windows)),
+      "host-view /mnt/d\nhost-drives /mnt\n",
+    )
+    assertEquals(hostDrives(HostCommands.Os.Mac), None)
     val resolved = Resolved(
       Vector(Line(Word.Writable, "node_modules")),
       Vector(".husky/_"),

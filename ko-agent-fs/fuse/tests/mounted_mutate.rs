@@ -1164,9 +1164,13 @@ fn an_ordinary_repository_passes_the_startup_guard() {
     // needs nothing beyond the names. The guarded objects are the record of what the names
     // protect, for the BPF backend, not an addition to the rules.
     let mount = TestMount::new(repository);
-    let additions =
-        ko_agent_fs::guard::resolve(&mount.backing, &FileRules::default(), &[PathBuf::from("/")])
-            .expect("an ordinary repository is served");
+    let additions = ko_agent_fs::guard::resolve(
+        &mount.backing,
+        &FileRules::default(),
+        &[PathBuf::from("/")],
+        None,
+    )
+    .expect("an ordinary repository is served");
     assert!(
         additions.read_only.is_empty()
             && additions.immovable.is_empty()
@@ -1194,8 +1198,13 @@ fn an_ordinary_repository_passes_the_startup_guard() {
 fn mount_with_rules(rule_lines: &str, setup: impl FnOnce(&Path)) -> TestMount {
     let file = rulefile::parse(rule_lines).expect("resolved rule lines");
     TestMount::with_rules(setup, |backing| {
-        let additions = ko_agent_fs::guard::resolve(backing, &file.rules, &file.host_view)
-            .expect("the guard serves the tree");
+        let additions = ko_agent_fs::guard::resolve(
+            backing,
+            &file.rules,
+            &file.host_view,
+            file.host_drives.as_deref(),
+        )
+        .expect("the guard serves the tree");
         file.with_additions(&additions.lines(), &additions.aliases)
             .0
     })

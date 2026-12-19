@@ -534,6 +534,62 @@ Decided 2026-10-26: the rule stays for every session, and the routes become valu
   - for `CAP_SYS_CHROOT`, the `same-uid` launch line (`LaunchMessages.scala`, `nestingLine`) and
     `README.md`'s `--nesting` entry, which name the capability as what `same-uid` adds.
 
+## The guard's root identity on macOS
+
+The guard judges a path as inside the workspace from the first directory with the root's identity,
+however the host's Git files spell it (`../ko-agent-fs/policy/doc/git-metadata.md`, "The binding
+rule"). APFS resolves another case of the workspace's path to the workspace itself.
+
+- [ ] On macOS, with a jar and images built from a tree that has the check (`sbt dist`, then
+  `--build`), launch under `live,bpf` and under `live,fuse` from a repository whose
+  `core.hooksPath` names its own `githooks` in another case:
+
+  ```sh
+  mkdir ~/casetest && cd ~/casetest
+  git init -q && mkdir githooks && git commit -q --allow-empty -m init
+  git config core.hooksPath "/Users/$USER/CASETEST/githooks"
+  ```
+
+  - Each launch prints `file rules: read-only by the workspace policy's guard: githooks`, and the
+    session's `touch githooks/probe` fails.
+  - Keep `/Users` as spelled: the guard compares the shared directory byte for byte, so `/users`
+    refuses the launch instead.
+  - Measured on 2026-12-19 with a jar without the check (commit `05a37b2`), under `live,bpf`: no
+    guard line, and the session's `touch` succeeded.
+  - On WSL, the same check with `core.hooksPath = C:/WORK/CASETEST/githooks` passed under both
+    backends on 2026-12-19.
+
+## Deferred — a linked worktree made with `--relative-paths`
+
+`git worktree add --relative-paths`, or `git worktree repair --relative-paths` for an existing
+worktree (git 2.48 or later), writes a relative pointer and sets `extensions.relativeWorktrees`.
+The image's git, Debian trixie's 2.47.3, refuses a repository with an extension it does not know,
+in the main worktree as in the linked one.
+
+- The launch reads the extension from the common config, and keeps the no-git warning with a note
+  rather than promise git (`SandboxWorkspace.setsRelativeWorktrees`).
+- That check goes when the image's git is 2.48 or later.
+- [ ] Option, to serve such a worktree before a Debian base whose git is 2.48 or later: build
+  forky's git source package on trixie in a build stage, and install the resulting `git` and
+  `git-man` packages.
+  - The stage adds forky as a `deb-src` entry only, so apt can install no forky binary.
+    `apt-get source git/forky` checks the source against the archive's signed index, so the
+    Containerfile names no version and no checksum.
+  - A version in forky was uploaded to unstable by a Debian developer and waited there some
+    days. A release-critical bug that forky's version lacks holds a version back, unless the
+    release team forces it (Debian Developer's Reference, "Updates from unstable").
+  - The source of git `1:2.53.0-1`, forky's version on 2026-11-25, declares no build dependency
+    newer than trixie's `Packages` index has that day:
+    https://deb.debian.org/debian/pool/main/g/git/git_2.53.0-1.dsc
+  - Not yet run: the build itself.
+  - Each image rebuild takes the version forky has that day. A security release needs no edit
+    but arrives only after it migrates, and a new minor version arrives unannounced.
+  - Upstream git plans to make Rust mandatory in 3.0, and trixie's rustc is 1.85
+    (`Documentation/BreakingChanges.adoc` in git 2.53.0). A forky source that build-depends on
+    a package newer than trixie's stops this build.
+  - Installing forky's binary by apt pinning is excluded: forky's git declares
+    `libc6 (>= 2.42)` and trixie has 2.41, so apt would replace the image's C library.
+
 ## Writable git from a linked worktree, under the BPF backend
 
 A launch from a linked worktree binds the main worktree's gitdir read-only under both backends
