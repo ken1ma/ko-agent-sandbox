@@ -207,16 +207,11 @@ object EgressRules:
    *   - A retention rule that counts sessions rather than liveness does this to a workspace that runs
    *     more than `retain` sessions at once.
    *   - More than `retain` directories can remain while their runs are live.
-   * - The method also deletes the flat log files of launchers that wrote no run directories, unless their run
-   *   is live (TODO.md says when this branch goes).
    */
   def runLogDirsToPrune(names: Seq[String], retain: Int, liveRuns: Set[String]): Seq[String] =
-    val runDirs = names.filter(_.matches(RunLogDirPattern)).sorted
+    names.filter(_.matches(RunLogDirPattern)).sorted
       .dropRight((retain - 1).max(0))
       .filterNot(name => liveRuns.exists(run => name.endsWith(s"-$run")))
-    val flatLogs = names.filter(_.matches("(proxy|run-on-host|microphone)-.*\\.log"))
-      .filterNot(name => liveRuns.exists(run => name.endsWith(s"-$run.log")))
-    runDirs ++ flatLogs
 
   val RetainedRuns = 20
 

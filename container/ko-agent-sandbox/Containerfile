@@ -131,12 +131,12 @@ RUN set -euxo pipefail; \
         /opt/node/README.md
 
 # The builtin config file is npm's lowest-precedence layer, so a project's `.npmrc` overrides it.
-# SECURITY.md says what the seven days defend against, what they let through, and why uv gets no counterpart
-# (SECURITY.md, "The supply chain").
+# SECURITY.md says why the window is three days, what it lets through, and why uv gets no counterpart ("The supply
+# chain").
 # - npm reports a refused unpinned request as `ENOVERSIONS` with no cause, in the log too.
 # - npm reports a refused pinned request with its date cutoff.
 # - `npm config ls` prints the setting under this file's path.
-RUN printf 'min-release-age=7\n' > /opt/node/lib/node_modules/npm/npmrc
+RUN printf 'min-release-age=3\n' > /opt/node/lib/node_modules/npm/npmrc
 
 
 # ---------------------------------------------------------------------------
@@ -899,6 +899,14 @@ RUN --mount=type=bind,target=/mnt/context \
         ln -s "$toolchain" /home/nonroot/.rustup/toolchains/; \
         chown -h nonroot:nonroot "/home/nonroot/.rustup/toolchains/${toolchain##*/}"; \
     done; \
+    #
+    # Cargo's window
+    #
+    # Cargo reads the .cargo/config.toml of the working directory and of every directory above it, and the nearest
+    # one wins. So this file applies in every directory, and a project's own file overrides it.
+    # SECURITY.md says why the window is three days and what it lets through ("The supply chain").
+    install -d -m 0755 /.cargo; \
+    printf '[registry]\nglobal-min-publish-age = "3 days"\n' > /.cargo/config.toml; \
     #
     # Environment documentation for the agents
     #

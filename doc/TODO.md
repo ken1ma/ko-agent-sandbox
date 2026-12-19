@@ -657,15 +657,8 @@ on Windows, podman 6.2.0).
 
 ## Deferred — package-manager settings against malicious packages
 
-SECURITY.md, "The supply chain", has npm's seven-day window and why uv gets none.
+SECURITY.md, "The supply chain", has npm's and Cargo's three-day windows and why uv gets none.
 
-- [ ] Set Cargo's window, `registry.global-min-publish-age`, in `/.cargo/config.toml` once
-  `--build` installs Rust 1.100 (2026-11-12), which stabilizes the setting. Rust 1.98.1 ignores
-  the setting with a warning.
-  - That file lets a `.cargo/config.toml` in the workspace shorten the window, as `.npmrc` does
-    for npm's window. `CARGO_REGISTRY_GLOBAL_MIN_PUBLISH_AGE` would override the workspace's file.
-  - A version already in `Cargo.lock` installs even when younger than the window. Measure first
-    that `Cargo.lock` does not record the window, for uv's reason.
 - [ ] Add a window for `cs`, Maven and Gradle, only once one of them offers a resolution-time
   setting that its lockfile does not record. A search on 2026-09-30 found none.
 - [ ] Set npm's `ignore-scripts` only after measuring that the image's agents and the common `npx`
@@ -1142,12 +1135,6 @@ style"), and has complained more than once about the two usages below.
   - Such passages share no wording that a search finds whole. On 2026-12-19 a search for "take"
     before "read", "write", "method", "grant", "request" or "upgrade" found 16 lines in 12
     files, some of them in the plain sense of the verb.
-
-## The flat log files' cleanup
-
-- [ ] After 2026-12-17, two months after launchers began writing run directories, delete
-  `EgressRules.runLogDirsToPrune`'s branch for the flat log files (`proxy-*.log`,
-  `run-on-host-*.log`, `microphone-*.log`) and its case in `EgressRulesTest`.
 
 ## Before the first release — continuous integration
 

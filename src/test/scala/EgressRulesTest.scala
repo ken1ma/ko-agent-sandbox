@@ -525,17 +525,6 @@ class EgressRulesTest extends munit.FunSuite:
     val strays = Vector("run-20260810-090000-aaaaaaaa", "run-20260810T090000Z-AAAAAAAA", "notes.txt", "proxy.log")
     assertEquals(runLogDirsToPrune(strays ++ names, 2, Set.empty), runLogDirsToPrune(names, 2, Set.empty))
 
-    // Flat files in the layout that predates run directories are pruned whatever the count, unless their run
-    // is live.
-    val flat = Vector(
-      "proxy-20260812-110000-dddddddd.log",
-      "proxy-20260812-110000-r123-proxy-sbt-0a-dddddddd.log",
-      "run-on-host-20260812-110000-dddddddd.log",
-      "microphone-20260812-110000-eeeeeeee.log",
-    )
-    assertEquals(runLogDirsToPrune(flat, 20, Set.empty), flat)
-    assertEquals(runLogDirsToPrune(flat, 20, Set("dddddddd")), Seq("microphone-20260812-110000-eeeeeeee.log"))
-
   test("--egress-log lists each run's proxy logs, oldest run first and the container proxy's first within a run"):
     val logDir = Files.createTempDirectory("egress-log")
     try
@@ -544,7 +533,7 @@ class EgressRulesTest extends munit.FunSuite:
         files.foreach(file => Files.writeString(directory.resolve(file), file))
       run("run-20261005T080000Z-bbbbbbbb", "proxy.log", "proxy-r2.log", "run-on-host.log", "mic.log")
       run("run-20261004T120000Z-aaaaaaaa", "proxy-sbt-0a-r1.log", "proxy.log", "proxy-r1-2.log", "proxy-r1.log")
-      // These belong to no run: an old layout's flat file and a directory outside the pattern.
+      // These belong to no run: a file beside the run directories and a directory outside the pattern.
       Files.writeString(logDir.resolve("proxy-20261003-120000-cccccccc.log"), "old")
       run("run-elsewhere", "proxy.log")
       assertEquals(

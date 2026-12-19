@@ -924,15 +924,39 @@ launching in an unfamiliar workspace, as you would its build scripts.
 
 - Base images, the JDK, and whatever `cs`, `uvx` or `npx` fetches at the agent's request are
   trusted as they arrive.
-- When npm resolves a version from the registry, npm refuses a version published in the last seven
+- When npm resolves a version from the registry, npm refuses a version published in the last three
   days, even an exact pin (`min-release-age` in npm's builtin config file, which
   `container/ko-agent-sandbox/Containerfile` writes).
   - The window exists because an agent chooses to run `npx`.
   - The window costs a locked install nothing. `npm ci`, and an argument-free `npm install` with an
     up-to-date lockfile, install the lockfile's resolved versions without resolving, young versions
     included. So a lockfile written outside the sandbox brings in what it names.
-  - A project's `.npmrc` shortens the window. `npm install -g` does not read that file, so a global
-    install shortens the window on the command line.
+  - A project's `.npmrc` can shorten the window by setting `min-release-age`. `npm install -g` does
+    not read that file, so a global install shortens the window on the command line.
+- When Cargo resolves a dependency from crates.io, Cargo refuses a version published in the last
+  three days, even an exact pin (`registry.global-min-publish-age` in `/.cargo/config.toml`, which
+  `container/ko-agent-sandbox/Containerfile` writes).
+  - The window exists because an agent chooses which crates to add to a project.
+  - `cargo install <crate>` ignores the window, for the crate and for its dependencies, and Cargo
+    1.100.1 has no setting that changes this. So an agent can still install a crate published an
+    hour ago.
+  - A version that `Cargo.lock` already names is used, young or not. So a lockfile written outside
+    the sandbox brings in what it names, until `cargo update` in a session downgrades a version
+    that is too young.
+  - `Cargo.lock` does not record the window, so `--locked` accepts a lock written on the host in a
+    session, and a lock written in a session on the host.
+  - A project's `.cargo/config.toml` can shorten the window by setting
+    `registry.global-min-publish-age`, and `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow` turns it
+    off for one command.
+  - A toolchain older than Rust 1.100, which a project's `rust-toolchain.toml` can pin, ignores the
+    window. Rust 1.98.1 prints a warning that says so.
+- Both windows are three days, following Dependabot's default cooldown. Dependabot's reason is that
+  most compromised releases are caught within hours or days
+  (https://github.com/dependabot/dependabot-core/discussions/15582).
+  - Dependabot exempts security updates from its cooldown. These windows hold back security fixes
+    too.
+  - A longer window would also stop a compromise that takes longer to notice. But it would hold back
+    fixes for as long, and make `cargo update` downgrade more of the versions locked on the host.
 - uv gets no counterpart. uv records `exclude-newer` in `uv.lock`, so an image-level window would
   make a lock written on the host fail `uv sync --locked` in a session, and a lock written in a
   session fail it on the host. A project that wants the window sets `exclude-newer` under

@@ -556,15 +556,47 @@ class SessionBoundaryTest extends munit.FunSuite:
     assert(aliases.exists(_.contains("isrgrootx1")), s"a shipped root is gone: ${aliases.take(5)}")
     assert(aliases.size > 100, s"the store holds ${aliases.size} roots, not the image's set")
 
-  test("npm refuses package versions younger than seven days, and uv has no window"):
+  test("npm refuses package versions younger than three days, and uv has no window"):
     inSession()
     // This project has no `.npmrc` and no `[tool.uv]` table, so npm and uv read the image's layer (SECURITY.md, "The
     // supply chain").
-    assertEquals(run("npm", "config", "get", "min-release-age").text, "7")
+    assertEquals(run("npm", "config", "get", "min-release-age").text, "3")
     // uv logs the cutoff that it solves with at -vv. An empty requirement list on stdin needs no index.
     val solve = run("uv", "-vv", "--offline", "pip", "compile", "--no-cache", "-")
     assert(solve.ok, s"uv could not solve an empty requirement list: ${solve.err}")
     assert(!solve.err.contains("Solving with exclude-newer"), s"uv solves under a window:\n${solve.err}")
+
+  test("cargo refuses dependency versions younger than three days"):
+    inSession()
+    // Stable cargo has no command that prints a setting, so the test resolves against a registry of its own, with one
+    // version an hour on each side of the window. cargo reads its settings from the working directory, not from the
+    // manifest's, and this project has no `.cargo/config.toml`, so cargo reads the image's (SECURITY.md, "The supply
+    // chain").
+    val probe = Files.createTempDirectory("cargo-window")
+    try
+      val registry = Files.createDirectory(probe.resolve("registry"))
+      val now = java.time.Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+      val entries = Vector("1.0.0" -> 73, "1.1.0" -> 71).map: (version, hours) =>
+        Files.createFile(registry.resolve(s"probe-dep-$version.crate"))
+        s"""{"name":"probe-dep","vers":"$version","deps":[],"cksum":"${"0" * 64}","features":{},"yanked":false,""" +
+          s""""pubtime":"${now.minus(java.time.Duration.ofHours(hours))}"}\n"""
+      val index = Files.createDirectories(registry.resolve("index/pr/ob"))
+      Files.writeString(index.resolve("probe-dep"), entries.mkString)
+      val manifest = probe.resolve("Cargo.toml")
+      Files.writeString(
+        manifest,
+        "[package]\nname = \"probe\"\nversion = \"0.0.0\"\n[dependencies]\nprobe-dep = \"1\"\n",
+      )
+      Files.createFile(Files.createDirectory(probe.resolve("src")).resolve("lib.rs"))
+      val resolved = run(
+        "cargo", "generate-lockfile", "--manifest-path", manifest.toString,
+        "--config", "source.crates-io.replace-with='probe'",
+        "--config", s"source.probe.local-registry='$registry'",
+      )
+      assert(resolved.ok, s"cargo could not resolve against the probe's registry: ${resolved.err}")
+      val lock = Files.readString(probe.resolve("Cargo.lock"))
+      assert(lock.contains("name = \"probe-dep\"\nversion = \"1.0.0\""), s"cargo resolved another version:\n$lock")
+    finally deleteRecursively(probe)
 
   test("a git host serves an anonymous clone"):
     inSession()

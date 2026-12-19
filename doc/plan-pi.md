@@ -95,7 +95,7 @@ Besides model traffic, pi contacts these hosts. Each item names what stops the c
     refuses both.
 - `/bug`: a POST to `radius.pi.dev`, which the proxy refuses the same way.
 - `pi install npm:…` and `git:…`: `registry.npmjs.org` and `github.com`, which the host catalog
-  allows. The image's `min-release-age=7` applies to the npm source.
+  allows. The image's `min-release-age=3` applies to the npm source.
 
 pi honors `HTTPS_PROXY` (`/docs/latest/environment-variables`; `utils/node-http-proxy.ts`). Node
 trusts the proxy CA through the `NODE_EXTRA_CA_CERTS` that the launcher sets
@@ -143,7 +143,7 @@ device codes. README's "Login" section describes the paste-back path.
 ### 1. Image
 
 - Install pi under `/opt/pi` as root at build time, the way pi's managed installer does, for the
-  newest release at least seven days old:
+  newest release at least three days old:
   1. read the package's `time` field from the registry, and pick that version;
   2. download the version's `package.json` and `package-lock.json` from the installer API into
      `/opt/pi`;
@@ -154,12 +154,12 @@ device codes. README's "Login" section describes the paste-back path.
   TLS to `pi.dev` for the lock, and the hashes for the tarballs, are the integrity boundary, as TLS
   to github.com is for Codex.
 - The Containerfile comment carries the reasoning, decided in "Decisions":
-  - The seven days are the window SECURITY.md keeps for a compromised release to be noticed. The
+  - The three days are the window SECURITY.md keeps for a compromised release to be noticed. The
     image applies the window to pi's own version, because pi is the one program that the image
     resolves through npm.
   - The lock gives the dependency set that pi tested for that version. `npm install -g` under the
-    gate would instead resolve a week-old pi against today's dependencies.
-  - The builtin `min-release-age=7` stays, and it costs a locked install nothing, since `npm ci`
+    gate would instead resolve a days-old pi against today's dependencies.
+  - The builtin `min-release-age=3` stays, and it costs a locked install nothing, since `npm ci`
     installs the lock's versions without resolving (SECURITY.md, "The supply chain").
   - The route is pi's own, the managed install of https://pi.dev/install.sh, less its bypass of
     the gate. The lock makes that bypass unnecessary.
@@ -325,7 +325,7 @@ device codes. README's "Login" section describes the paste-back path.
 - The version check is off (step 1). Leaving it on costs one `pi.dev` read per start, and an update
   banner that no session can act on.
   - `PI_OFFLINE` is not set, because it would also stop the model catalog refresh, which is a `read`
-    of an allowed host and keeps a week-old pi's model list current.
+    of an allowed host and keeps a days-old pi's model list current.
 - The terminal mode is open.
   - pi's `tuiMode` defaults to `fullscreen`. `--tui-mode regular` and the setting are the
     alternatives.
@@ -344,9 +344,9 @@ device codes. README's "Login" section describes the paste-back path.
   - The second breaks with the four agents whose trust the entrypoint records (step 2).
 - How the image installs pi, measured in a session on 2026-10-18 with the image's npm, three days
   after 1.3.0's release:
-  - `npm install -g @earendil-works/pi-coding-agent` under the gate installs 1.1.0 (released
-    2026-10-07) and 121 packages. With `--min-release-age=0` it installs 1.3.0 and 118 packages.
-    Other versions of a dozen `@aws-sdk/*` packages are among the differences.
+  - `npm install -g @earendil-works/pi-coding-agent` under a seven-day gate installs 1.1.0
+    (released 2026-10-07) and 121 packages. With `--min-release-age=0` it installs 1.3.0
+    and 118 packages. Other versions of a dozen `@aws-sdk/*` packages are among the differences.
     - The registry tarball has no shrinkwrap. So the gate here does what SECURITY.md says it is
       for, on pi's own version and on every transitive range.
     - pi's installer comment does not apply to this install.
@@ -356,7 +356,7 @@ device codes. README's "Login" section describes the paste-back path.
 
   Settled on 2026-10-18, the user: "I would take the second. Agreed. Make sure to comment our
   reasoning."
-  - The second is the locked `npm ci` for the newest release at least seven days old, chosen from
+  - The second is the locked `npm ci` for the newest release older than the window, chosen from
     the registry's `time` field for the package.
   - The installer API serves every version's lock: 1.0.0, 1.1.0 and 1.2.0 answered on 2026-10-18.
     So the gate applies to pi's own version, and the install is still the set that pi tested for
@@ -364,10 +364,10 @@ device codes. README's "Login" section describes the paste-back path.
   - The cost is the version arithmetic in the Containerfile.
   - The options not taken:
     - the locked `npm ci` of `latest`, which skips the window on pi's version;
-    - `npm install -g` under the gate, which gives a week-old pi against today's dependencies;
+    - `npm install -g` under the gate, which gives a days-old pi against today's dependencies;
     - the same with `--min-release-age=0`, which drops the gate on a hundred unpinned ranges;
     - `min-release-age-exclude=@earendil-works/*`, which takes the newest pi and gates its
-      dependencies, and errors when pi requires a dependency version younger than a week.
+      dependencies, and errors when pi requires a dependency version younger than the window.
   - No other program in the image is installed with npm at build time. The builtin npmrc stays,
     so sessions keep the gate.
 
