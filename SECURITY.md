@@ -43,6 +43,11 @@ The sections below describe the limits and costs of each.
 - Agents' own provider logins are kept in the persistent volume. Some of those logins grant
   authority beyond model access, including repository or cloud access. "The web reached through the
   model provider" describes those exceptions.
+  - A login that the egress proxy brokers, Claude Code's, keeps its real tokens in the volume's
+    `store`, out of the sandbox's view. The sandbox holds placeholders, which work only through
+    this volume's proxies, at the catalog's hosts ("Who holds a brokered value").
+  - A launch with `--egress-login=<login>=no-broker` lets that login's sign-in write real tokens
+    into the volume, where every later session on it reads them until the client replaces them.
 - The guarantee covers automatic forwarding only:
   - A credential placed in the workspace is accessible like any other workspace file.
   - A credential forwarded with `--env` is available in the sandbox's environment. Egress rules
@@ -456,6 +461,10 @@ defense.
       owner retrieves later.
     - A session that signs in interactively, such as `claude` under `/login`, selects no
       credential, and the proxy refuses nothing for it.
+  - A brokered login does not change this. A process can also sign in to its own account, which
+    replaces the volume's login: the agent then works under that account, and what it uploads
+    goes there. The agent's account display, such as `/status`, and a later launch's banner name
+    the account; nothing refuses it.
 - At inspected hosts, the proxy constrains methods, paths and HTTP framing, but does not validate
   application payloads.
   - An allowed `GET` carries its URL. A path grant narrows the recipient, but the path suffix and
@@ -829,7 +838,12 @@ lifecycle, benchmark and launcher suites binds its figures to the digest of its 
     that gap in two phases.
 - The sandbox mounts the volume's `home` at `~/persistent-volume`. The egress proxy alone mounts
   the volume's `store`, which keeps the placeholder of each preset credential that a launch on the
-  volume selected (`doc/design.md`, "The persistent volume's store").
+  volume selected, and each brokered login's real tokens (`doc/design.md`, "The persistent volume's
+  store", "Brokered agent logins").
+  - Every launch on the volume shares its logins, those of agents that it never runs included.
+    `--reset` removes the store with the volume; `--reset-login=<login>` drops one login, and
+    `--reset-login=all` every login, including on a volume named by `--persistent-volume`, on its
+    command line or in the options file, which `--reset` preserves.
   - A session of a launcher from before this layout mounts the volume's root, store included. A
     launch refuses while such a container uses the volume, and the root's mode `0555` ends such a
     session at its entrypoint.
@@ -1172,14 +1186,30 @@ The stages emit the following kinds of events:
 Startup lines precede these events and use a separate format. They record, in order:
 
 1. the transport: direct, or the upstream proxy and its addresses resolved at startup;
-1. the listening port;
 1. the ruleset in `--print-ruleset` format, its digest, and summary counts. The digest excludes
    metadata about the workspace's rule file, so different files that resolve to the same ruleset
    have the same digest;
 1. grants exceeding a host's defaults;
+1. the credential catalog's and the login catalog's digests;
 1. warnings;
 1. the inspection summary;
-1. the brokered credentials' bindings, when a launch has any.
+1. the brokered credentials' bindings, when a launch has any, the credential-locked hosts, and each
+   preset credential's placeholder;
+1. the volume's logins, as a `logins reported:` line, when the proxy brokers a login;
+1. the ready line, with the listening port.
+
+The `logins reported:` line is the one log line with text from a body: each login's email address,
+and its organization's and workspace's names, from the token response of its sign-in. JSON's escapes
+keep a name from adding a line or a control character. An address or a name that holds a token of
+the sign-in, or of the login that it replaces, is left out of the store and so of the line.
+
+- A proxy also logs the line after a sign-in or a revoke changes it. The container that
+  `--reset-login` runs prints it to the launcher, which saves it and shows the user the other lines.
+- The launcher saves the latest line per volume under its state root, for the banner. A reset that
+  removes the volume removes the saved line; the run's log keeps its copies until the run's logs
+  go.
+- A volume that you remove with podman leaves its saved line behind. `--reset` then removes the
+  line of the workspace's own volume, and `--reset-all` every saved line.
 
 The lines have no peer-address field, because the per-run internal network has one client
 container.
@@ -1237,6 +1267,10 @@ with the longest literal path match (`doc/egress-proxy.md`, "The rule file"):
   defaults grant every method only in two places: at the roots of the inspected model hosts and
   of agy's and Kiro's login hosts, and under the paths of the sign-in requests at
   `platform.claude.com` and `auth.openai.com`, such as `/v1/oauth/` ("What is inside TLS").
+  - The `anthropic` preset also grants `POST` at `platform.claude.com/docs/mcp`, Anthropic's
+    documentation server. Each of its tools takes search words, a documentation path or an API
+    path, and none is described as taking another server's address. A query there can still carry
+    workspace data to Anthropic, as a request to its model host can.
   - `doc/egress-rule-example/npm-audit/rule` is the measured case: a `POST` to the audit endpoint
     that the image's npm uses at install time. Older npm endpoints are refused and logged without
     failing the installation.
@@ -1422,10 +1456,29 @@ What brokering leaves open:
 - A response that echoes the credential reaches the sandbox, because responses are not rewritten. A
   bound header that the service stores or sends back is such a route (`doc/egress-proxy.md`, "Where
   the value goes"). So is a write that answers with a new credential.
+  - A brokered login's checked responses are rewritten, and the login catalog refuses the known
+    writes that answer with a new credential. A credential-creating route that the catalog does not
+    list returns its credential unrewritten, as an echo does; each release's measurement reads a
+    new write at an API host for one (`doc/agent-measurement.md`, "The measurement suite").
 - A preset credential's placeholder lasts as long as the persistent volume, whose `store` holds it
   out of the sandbox's view ("What the persistent volume holds", below). A placeholder that a
   session wrote into the workspace is still substituted in later sessions on that volume. The
   store holds no value.
+
+What a brokered login leaves open (`doc/egress-proxy.md`, "Brokered logins"):
+
+- A proxy can read every login in its volume's store, those of agents that its session never runs
+  included, where it otherwise holds only the credentials sent through it.
+- Any process in the session uses the login through the proxy while the session runs: the proxy
+  cannot tell the agent's request from another process's ("What the persistent volume holds").
+- A placeholder permits what its latest sign-in's scopes permit at the provider. A sign-in with
+  other scopes replaces the login, and the user grants those scopes in the host's browser, where
+  the proxy sees nothing.
+- While a sign-in runs, the session holds what completes it, such as an authorization code and its
+  verifier. A process that sends both out before the client exchanges them lets their receiver take
+  the tokens elsewhere.
+- A sign-in in a launch without brokering writes real tokens into the client's credential record,
+  where they stay until the client replaces that record.
 
 ### Why the rules are per workspace, in the workspace, and read-only
 
@@ -1486,6 +1539,13 @@ Each such spelling gains access: a denial by path fails open. The ordering that 
 instead, a host-wide `deny` with the narrower `allow` beneath it, fails closed. Every spelling that
 misses the narrower allow stays governed by the host-wide deny and is refused. A case-folding
 keyword would close one of these spellings on one origin, and none of the others.
+
+The login catalog selects by path what it refuses and what it checks, outside the rule file: the
+writes that answer with a new credential, and the token responses that the proxy rewrites. At a host
+that a brokered login names, the proxy therefore refuses a write whose path is not in a rule path's
+canonical form, so each such path has one spelling there. A spelling that the origin routes within
+that form, such as another letter case at an origin that folds it, still passes, and each login's
+measurement probes for one (`doc/plan-login-brokering.md`, "The rewrite").
 
 A path on an `allow` line, written after a host-wide `deny`, restricts access relative to a
 whole-host grant. The path does not prove tenant isolation for every possible origin. The proxy

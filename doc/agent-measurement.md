@@ -22,10 +22,11 @@ evidence file holds its agents' measurements ("The agents, in order").
    carries, and a client that meets such a failure stays a tunnel. "Measurement" says how each
    failure shows.
    - At `platform.claude.com` and `auth.openai.com`, the presets grant `read` at the root, and
-     the `method=` words only under the paths of the sign-in requests, such as `/v1/oauth/`
-     (`defaults/preset/anthropic`, `defaults/preset/openai`). The proxy refuses a sign-in write
-     that a release moves to another path there, until a measurement adds the path to the preset
-     (`plan-login-brokering.md`, "The rewrite"). Do not restore the root grant.
+     the `method=` words only under the paths of the sign-in requests, such as `/v1/oauth/`, and
+     `POST` at `platform.claude.com/docs/mcp` (`defaults/preset/anthropic`,
+     `defaults/preset/openai`). The proxy refuses a sign-in write that a release moves to another
+     path there, until a measurement adds the path to the preset (`plan-login-brokering.md`, "The
+     rewrite"). Do not restore the root grant.
    - The defaults grant `upgrade=websocket` at a path, never at a root, and only where a
      measurement shows that a feature, or the client's turn, fails without the WebSocket.
      `design.md` has the reason ("WebSocket only at a path that a line names").
@@ -88,6 +89,18 @@ For a release:
      carries the credential has `inject=<name>`. A `deny` line at the entry's hosts is a finding
      unless the agent's record accepts it, as it accepts Codex's and Copilot's refused WebSocket
      upgrades.
+1. For an agent with a brokered login (`egress-proxy.md`, "Brokered logins"), read what the report
+   lists as new, and the proxy log's lines that the report does not judge:
+   - each write that the release adds at a login's API host, for a credential in its response. A
+     write whose response holds one joins the login's refused routes in `defaults/login`, since the
+     proxy returns it unrewritten. The report matches a recorded path without its method, so read
+     the log's writes at those hosts for a method that the records do not name;
+   - each `token-echo` line, which names a response that repeated a real token outside its field.
+     The catalog then declares that field for the path;
+   - for Claude Code, whose binary holds no source, the release's strings beside
+     `anthropic-evidence.md`'s reading of 2.1.330: the fields of Remote Control's answers and its
+     work item's `secret`, the session configuration that a dispatch applies, and the hosts where
+     the HTTP client attaches the OAuth token.
 
 The reader (`MeasurementReport.scala`):
 

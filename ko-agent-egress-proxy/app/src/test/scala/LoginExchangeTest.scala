@@ -502,6 +502,18 @@ class LoginExchangeTest extends munit.FunSuite:
     val signIn = forwarded(respond(claudeSignIn(Some(ClaudeLogin)), replaced))
     assertEquals(signIn(1), 1)
     assert(signIn(0).contains(""""previous":"sk-ant-oat01-ACCESSPH""""), signIn(0))
+    // The address and the names, which the proxy logs and the banner shows, never hold a token of either login.
+    for token <- Vector(NewAccess, NewRefresh, "sk-ant-ort01-realrefresh", "sk-ant-oat01-realaccess") do
+      val naming = s"""{"access_token":"$NewAccess","refresh_token":"$NewRefresh","scope":"user:inference",""" +
+        s""""account":{"uuid":"u","email_address":"$token@example.com"},""" +
+        s""""organization":{"uuid":"o","name":"Org $token"},"workspace":{"id":"w","name":"W"}}"""
+      val stored = respond(claudeSignIn(Some(ClaudeLogin)), naming).store.get(1)
+      assertEquals(
+        (stored.account.email, stored.account.organizationName, stored.account.workspaceName),
+        (None, None, Some("W")),
+      )
+      val line = LoginReport.of(java.time.Instant.EPOCH, Map("claude" -> stored)).line
+      assert(!line.contains(token), line)
     // Any other checked write, such as Codex's device poll, under the logins that the store holds.
     val poll = """{"status":"ok","note":"sk-ant-oat01-realaccess"}"""
     assertEquals(

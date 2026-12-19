@@ -151,8 +151,9 @@ class AgentEgressProxyTest extends munit.FunSuite:
   private val ReadWriteScopes = Map("/" -> Set("read", "POST", "PUT", "PATCH", "DELETE"))
 
   /** The scopes that defaults/preset/anthropic gives platform.claude.com: the preset allows a read at every path,
-    * and a write only under /v1/oauth/. */
-  private val PlatformClaudeScopes = Map("/" -> Set("read"), "/v1/oauth/" -> ReadWriteScopes("/"))
+    * and a write only under /v1/oauth/ and at the documentation server's one path. */
+  private val PlatformClaudeScopes =
+    Map("/" -> Set("read"), "/v1/oauth/" -> ReadWriteScopes("/"), "/docs/mcp" -> Set("read", "POST"))
 
   /** The scopes that defaults/preset/anthropic gives api.anthropic.com. */
   private val AnthropicScopes =
@@ -301,6 +302,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       "allow https://api.github.com/copilot_internal/v2/token read",
       "allow https://runtime.us-east-1.kiro.dev/ read method=POST,PUT,PATCH,DELETE",
       "allow https://platform.claude.com/v1/oauth/ method=POST,PUT,PATCH,DELETE",
+      "allow https://platform.claude.com/docs/mcp method=POST",
       "allow https://auth.openai.com/api/accounts/oauth/ method=POST,PUT,PATCH,DELETE",
       "allow https://api.anthropic.com/ read method=POST,PUT,PATCH,DELETE",
       "allow https://chatgpt.com/ read method=POST,PUT,PATCH,DELETE",
@@ -992,10 +994,12 @@ class AgentEgressProxyTest extends munit.FunSuite:
       lines.contains("allow https://runtime.us-east-1.kiro.dev/ read method=POST,PUT,PATCH,DELETE"),
       lines.toString,
     )
-    // At these two login hosts, the presets allow a write only under the paths of the sign-in requests.
+    // At these two login hosts, the presets allow a write only under the paths of the sign-in requests, and at the
+    // documentation server's path.
     Vector(
       "allow https://platform.claude.com/ read",
       "allow https://platform.claude.com/v1/oauth/ read method=POST,PUT,PATCH,DELETE",
+      "allow https://platform.claude.com/docs/mcp read method=POST",
       "allow https://auth.openai.com/ read",
       "allow https://auth.openai.com/oauth/ read method=POST,PUT,PATCH,DELETE",
       "allow https://auth.openai.com/api/accounts/deviceauth/ read method=POST,PUT,PATCH,DELETE",

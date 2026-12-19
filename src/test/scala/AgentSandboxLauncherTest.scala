@@ -563,6 +563,8 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
         .startsWith(s"nesting: same-uid$source; "),
     )
     assert(clipboardLine("paste", source, color = false).startsWith(s"clipboard: paste$source; "))
+    val unbrokered = unbrokeredLoginLine("claude", source, color = false)
+    assert(unbrokered.startsWith(s"login not brokered: claude$source; a sign-in leaves real tokens"), unbrokered)
     assert(micLine(source, color = false).startsWith(s"audio: mic$source; "))
     assertEquals(
       runOnHostLines(Seq("mvn"), "live", source, color = false),
@@ -582,6 +584,7 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     for (line, grant) <- Seq(
         nestingLine("same-uid", color = true) -> "nesting: same-uid",
         clipboardLine("paste", color = true) -> "clipboard: paste",
+        unbrokeredLoginLine("claude", color = true) -> "login not brokered: claude",
         micLine(color = true) -> "audio: mic",
       )
     do
@@ -1088,7 +1091,7 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       .findAllMatchIn(UsageText).map(_.group(1)).toSet
     assertEquals(
       documentedActions,
-      ManagementActions ++ Set("--egress-check", NoOptionsFileOption) ++ FileOptionNames,
+      ManagementActions ++ Set("--egress-check", ResetLoginAction, NoOptionsFileOption) ++ FileOptionNames,
     )
     Vector(WorkspaceModes, WorkspaceBackends, Vector(UnixSocketValue, NoUnixSocketValue)).foreach: pair =>
       assert(UsageText.contains(s"--workspace=${pair.mkString("|")}\n"), UsageText)

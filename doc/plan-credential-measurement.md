@@ -45,6 +45,12 @@ brokering plan, and the brokering plan's open questions that a session settles, 
 
 ## Claude Code
 
+Items 3 to 7 measure what the provider and Claude Code do with real tokens, and Remote Control,
+which the proxy's brokering of Claude Code's login hides or refuses (`egress-proxy.md`, "Brokered
+logins"). So each of their launches adds `--egress-login=claude=no-broker`, as their launch lines
+show. The production image's checks of brokering itself are in `plan-login-brokering.md`,
+"Verification".
+
 1. The API key's header, and its approval prompt (preset credentials):
 
    ```sh
@@ -73,8 +79,8 @@ brokering plan, and the brokering plan's open questions that a session settles, 
      `inject=` sent the placeholder elsewhere, perhaps in `x-api-key` after reading its prefix:
      record it, since the placeholder then has to keep `sk-ant-oat01-`.
 3. The sign-in and a refresh (brokering plan):
-   - Launch with `--egress-preset=anthropic --persistent-volume=measure-claude-login bash`, run
-     `claude`, sign in with `/login`, and quit.
+   - Launch with `--egress-preset=anthropic --egress-login=claude=no-broker
+     --persistent-volume=measure-claude-login bash`, run `claude`, sign in with `/login`, and quit.
    - Record the shapes of `~/.claude/.credentials.json` and of `oauthAccount` in
      `~/.claude/.claude.json`, which name the account:
 
@@ -108,9 +114,10 @@ brokering plan, and the brokering plan's open questions that a session settles, 
      `cp ~/persistent-volume/signed-in.json ~/.claude/.credentials.json`. Run `/logout`,
      record the allowed revoke request, and delete `signed-in.json`.
 5. The keyless Console sign-in, a refresh, its placeholders and a sign-out (brokering plan):
-   - Launch with `--egress-preset=anthropic --persistent-volume=measure-claude-console bash`, run
-     `claude`, and sign in with `/login`, "Anthropic Console account" and "Sign in with your Console
-     account (recommended)". A claude.ai login on the volume would outrank the profile.
+   - Launch with `--egress-preset=anthropic --egress-login=claude=no-broker
+     --persistent-volume=measure-claude-console bash`, run `claude`, and sign in with `/login`,
+     "Anthropic Console account" and "Sign in with your Console account (recommended)". A claude.ai
+     login on the volume would outrank the profile.
    - Record whether the log has `POST /api/oauth/claude_cli/create_api_key`, which only the legacy
      sign-in sends, and the profile's shape:
 
@@ -180,8 +187,8 @@ brokering plan, and the brokering plan's open questions that a session settles, 
      refusal. `/v1/messages` carries the OAuth token's index; another index is a per-session token.
    - When a refusal stops Remote Control, add an `allow` line for the refused URL to the rule file,
      with `upgrade=websocket` for a WebSocket, and launch again. Record both runs.
-   - Repeat item 2's launch with `--persistent-volume=measure-claude-rc-oat`, and record whether
-     `claude remote-control` starts.
+   - Repeat item 2's launch with `--egress-login=claude=no-broker
+     --persistent-volume=measure-claude-rc-oat`, and record whether `claude remote-control` starts.
 
 ## Codex
 

@@ -150,6 +150,16 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
 
 1. Sign-in prints an authorization URL; open it in an external browser and paste the resulting
    code back.
+1. The egress proxy brokers the sign-in: the persistent volume holds placeholders, and the real
+   tokens stay in its store ([doc/egress-proxy.md](doc/egress-proxy.md#brokered-logins)).
+    1. When Claude Code reports `Failed to authenticate`, run `/login`: a sign-in from before
+       brokering ends at its next refresh.
+    1. For a Console account, choose "Sign in with your Console account". "Create an API key
+       (legacy)" fails with "Unable to create API key", because the proxy refuses the request that
+       creates the key.
+    1. Remote Control fails at its start, because the proxy refuses its registration. Launch with
+       `--egress-login=claude=no-broker` to run it, which keeps real tokens in the volume.
+    1. Run `claude setup-token` outside the sandbox: the proxy refuses its exchange.
 1. Ctrl-V pastes a copied image only under `--clipboard=paste` or `--clipboard=bidirectional`.
 1. `/voice` needs the `--audio=mic` launcher option.
 1. Under `--egress-preset-cred=ANTHROPIC_API_KEY@anthropic`, Claude Code asks once per agent-state
@@ -478,6 +488,16 @@ restore permission prompts and set the Claude Code status line.
                          The session's rules must inspect every host of the entry.
                          Repeatable, each name once; an unknown entry's refusal lists the
                          catalog's entries. See doc/egress-proxy.md "Preset credentials"
+      --egress-login=<login>=no-broker
+                         stop the egress proxy from brokering an agent's own login in this
+                         launch. By default, for each login of the proxy image's catalog,
+                         the persistent volume's store keeps the real tokens and the agent
+                         keeps placeholders. Without brokering, a sign-in writes real tokens
+                         that every session on the volume can read, an agent signed in under
+                         brokering must sign in again, and Claude Code's Remote Control runs.
+                         Refused when the session's rules make one of a brokered login's hosts
+                         a tunnel. Repeatable, each login once; the logins are claude. See
+                         doc/egress-proxy.md "Brokered logins"
       --cache-overlay=<kind>[=<directory>]
                          let the session read a host cache through a podman overlay. Its
                          writes there go to a private layer that podman discards with the
@@ -510,10 +530,10 @@ restore permission prompts and set the Claude Code status line.
     session or Claude Code option per line, spelled as above; # starts a comment, "..." quotes a
     value, ${NAME} expands a variable of the launcher's environment. Every launch prints each
     option it supplies. A command-line option replaces the file's; --workspace replaces the parts
-    it states, --env, --egress-cred and --egress-preset-cred the file's entry of the same name, and
-    --egress-preset adds its names to the file's. Three
-    actions also read some of the file's options, to match what a launch would do. See README.md
-    "Options file"
+    it states, --env, --egress-cred and --egress-preset-cred the file's entry of the same name,
+    --egress-login the file's entry for the same login, and --egress-preset adds its names to the
+    file's. A few actions also read some of the file's options, to match what a launch would do;
+    README.md "Options file" lists them
       --no-options-file  before the command: skip the options file for this launch or action
 
     Management actions, each recognized before the command; whatever follows
@@ -547,6 +567,13 @@ restore permission prompts and set the Claude Code status line.
                          untouched too.
                          Ids, as --stats prints them, name workspaces whose
                          directories are gone instead of the current one
+      --reset-login=<login>|all
+                         drop one agent login, or every login, from the store of the volume
+                         that a launch here would mount, --persistent-volume's or this
+                         directory's own; a running session's next request finds no login.
+                         Signs the agent out where its own sign-out sent no request. For a
+                         linked worktree that shares the main worktree's volume, run it in the
+                         main worktree. See doc/egress-proxy.md "Brokered logins"
       --reset-all        the same as --reset, for every workspace
 
       --egress-effective [--] [<command> [args...]]
@@ -631,23 +658,26 @@ command line:
     1. `--workspace` replaces the parts it states: `--workspace=read-only` keeps the file's
        `fuse`.
     1. `--env`, `--egress-cred` and `--egress-preset-cred` replace the file's entry of the same
-       name, and `--cache-overlay` the file's entry of the same kind; `--claude-plugin-dir` loads a
-       directory both spell alike once, and `--egress-preset` adds its names to the file's.
+       name, `--egress-login` the file's entry for the same login, and `--cache-overlay` the file's
+       entry of the same kind; `--claude-plugin-dir` loads a directory both spell alike once, and
+       `--egress-preset` adds its names to the file's.
     1. An empty value returns an option to its default: `--memory=`, `--run-on-host=`. A closed
        choice names its default instead: `--clipboard=off`, `--nesting=none`.
-    1. The empty value of `--env`, `--egress-cred`, `--egress-preset-cred`, `--cache-overlay`,
-       `--claude-plugin-dir` or `--egress-preset` drops the file's entries of that option; those
-       after it on the command line still add.
+    1. The empty value of `--env`, `--egress-cred`, `--egress-preset-cred`, `--egress-login`,
+       `--cache-overlay`, `--claude-plugin-dir` or `--egress-preset` drops the file's entries of
+       that option; those after it on the command line still add.
 
 1. `--no-options-file`, before the command, skips the file for one launch or action.
-1. Three actions also read the file, to match what a launch would do; the other actions read
-   none.
+1. The following actions also read the file, to match what a launch would do; the other actions
+   read none.
 
     1. `--reset` reads `--persistent-volume` and leaves that shared volume in place.
+    1. `--reset-login` reads `--persistent-volume`, and drops the login from that volume's store.
     1. `--egress-effective` reads `--egress`, `--egress-preset`, `--egress-cred`,
-       `--egress-preset-cred` and `--proxy-image`, and prints the ruleset a launch would enforce.
-    1. `--egress-check` reads the same options except `--egress-cred` and `--egress-preset-cred`,
-       because it sends no credential.
+       `--egress-preset-cred`, `--egress-login` and `--proxy-image`, and prints the ruleset a launch
+       would enforce.
+    1. `--egress-check` reads the same options except `--egress-cred`, `--egress-preset-cred` and
+       `--egress-login`, because it sends no credential and brokers no login.
 1. Forward a secret as `--env=<name>`, with the value in the launcher's environment. A value in the
    file, as `--env=<name>=<value>` or `--env=<name>=${SECRET}`, ends up in podman's arguments
    and in the create command that podman records for the container.

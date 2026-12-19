@@ -369,9 +369,10 @@ a failure of the host or of a step has no reason beyond its message.
 - `the egress proxy exited during startup` or `the egress proxy exited after reporting ready`: fix
   what the proxy's lines under it report, then launch again; report the lines if they name no
   cause you can fix, such as when the proxy wrote nothing.
-- `the egress proxy did not report ready within 30s` or
+- `the egress proxy did not report ready within 80s` or
   `the egress proxy container did not start within 30s`: launch again, and report it if it
-  recurs.
+  recurs. The readiness bound includes 50s for another proxy's refresh of a login on the volume,
+  which the proxy's read of the logins waits for.
 - `the launcher cannot tell whether the egress proxy is ready, because <log> could not be read
   (<exception>)` or `..., because <log> is missing`: keep the log in place and readable by your
   user, then launch again.

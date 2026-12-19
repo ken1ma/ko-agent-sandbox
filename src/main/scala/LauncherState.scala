@@ -7,6 +7,8 @@ package agentsandbox.launcher
 import java.io.IOException
 import java.nio.file.{Files, LinkOption, NoSuchFileException, Path, Paths}
 
+import agentsandbox.egress.LoginReport
+
 import AgentSandboxLauncher.*
 import HostCommands.*
 import Podman.*
@@ -153,6 +155,57 @@ object LauncherState:
     if unknown.nonEmpty then fail(s"error: no workspace ${unknown.mkString(", ")}; --stats lists them")
     sys.exit(0)
 
+  /**
+   * `--reset-login=<login>`, or `--reset-login=all` for every login: drops the login from the store of the volume
+   * that a launch in this directory would use without the start prompt, `--persistent-volume`'s or the directory's
+   * own (doc/plan-login-brokering.md, "The login's account"). A short-lived container of the proxy image writes the
+   * change under the store's lock, so a session on the volume may run, and its next request finds no login.
+   *
+   * - The container's report of the volume's logins is saved for the next banner (LoginReports).
+   * - A volume that does not exist holds no login, and the action runs no container for it.
+   *   PersistentVolume.resetLoginCommand says what happens where a reset removes the volume meanwhile.
+   */
+  def resetLogin(os: Os, login: String, sharedVolume: Option[String], sharedFrom: String): Nothing =
+    import agentsandbox.egress.LoginCatalog
+    if login != LoginCatalog.AllLogins && LoginCatalog.Image.login(login).isEmpty then
+      fail(
+        s"error: ${CommandLine.ResetLoginAction}=$login names no login of the catalog; the logins are " +
+          s"${LoginCatalog.Image.logins.map(_.name).mkString(", ")}, or ${LoginCatalog.AllLogins} for every login",
+      )
+    val workspaceRoot = resolveWorkspaceRoot(os)
+    requireStateRootOutside(os, workspaceRoot)
+    sharedVolume.flatMap(sharedVolumeNameRefusal).foreach(reason => fail(s"error: $reason"))
+    val volume = sharedVolume.getOrElse(persistentVolumeName(workspaceIdOf(workspaceRoot, os)))
+    System.err.println(s"persistent volume: $volume$sharedFrom")
+    def endWithoutVolume(): Unit =
+      val probe = run(podman, "volume", "exists", volume)
+      existsAnswer(probe.exit) match
+        case None => fail(stepFailure(s"could not tell whether the volume $volume exists", probe.err))
+        case Some(false) =>
+          val held = if login == LoginCatalog.AllLogins then "login" else s"$login login"
+          println(s"the persistent volume $volume does not exist, so it holds no $held")
+          sys.exit(0)
+        case Some(true) => ()
+    endWithoutVolume()
+    val (proxyImage, overridden) = proxyImageChoice(None)
+    val inspected = inspectProxyImage(proxyImage)
+    if !inspected.ok then
+      fail(
+        imageInspectRefusal(podman, "egress proxy image", proxyImage, inspected,
+          missingImageStep(proxyImage, CommandLine.ProxyImageOption, overridden)),
+      )
+    val proxyImageId = versionLockedProxyImageId(proxyImage, overridden, inspected.text)
+    val answer = run(PersistentVolume.resetLoginCommand(podman, podmanVersionNumber, volume, proxyImageId, login)*)
+    if !answer.ok then endWithoutVolume()
+    val what = if login == LoginCatalog.AllLogins then "the logins" else s"the $login login"
+    if !answer.ok then fail(stepFailure(s"could not drop $what from the volume $volume", answer.err))
+    val (reports, said) = answer.text.linesIterator.toVector.partition(_.startsWith(LoginReport.LineHead))
+    said.foreach(println)
+    reports.flatMap(LoginReport.parse).maxByOption(_.at).foreach: report =>
+      try LoginReports.save(stateRoot(os), volume, report, () => LoginReports.volumeCreatedAt(podman, volume))
+      catch case ex: IOException => System.err.println(s"note: could not save the reported logins: ${ex.getMessage}")
+    sys.exit(0)
+
   /** The refusal that ends a reset whose steps printed their failures above. It names no command to run: a retry
     * spelled here could drop the ids or `--persistent-volume`, and a bare `--reset` resets the current directory's
     * workspace instead. */
@@ -178,6 +231,12 @@ object LauncherState:
     var failures = 0
     var found = false
     def remove(kind: String, name: String): Unit = if !resetRemoved(podman, kind, name) then failures += 1
+    def forgetLoginReport(volume: String): Unit =
+      try LoginReports.forget(stateRoot(os), volume)
+      catch
+        case ex: IOException =>
+          failures += 1
+          System.err.println(s"could not remove the saved logins of $volume: $ex")
     def deleteTree(dir: Path): Unit =
       found |= Files.exists(dir)
       try removeTree(dir)
@@ -212,9 +271,16 @@ object LauncherState:
         System.err.println(s"note: leaving shared volume $shared in place$sharedFrom")
         volumeExists.contains(true)
       case None =>
-        if volumeExists.contains(true) then
-          found = true
-          remove("volume", volume)
+        val gone = volumeExists match
+          case Some(true) =>
+            found = true
+            val removed = resetRemoved(podman, "volume", volume)
+            if !removed then failures += 1
+            removed
+          case Some(false) => true
+          case None        => false
+        // The saved report of the volume's logins goes with the volume, also where a launch left only the report.
+        if gone then forgetLoginReport(volume)
         false
     // The main worktree's volume, which this directory's launches may have shared, is named for that workspace. The
     // reset leaves the volume in place like a configured shared volume, because removing it would sign the main
@@ -378,6 +444,13 @@ object LauncherState:
       .foreach(name => remove("network", name))
 
     perWorkspaceStateRoots(os).foreach(removeTree)
+    // Every volume's saved report of its logins, those of the user-named volumes that the reset keeps included
+    // (LoginReports.forgetAll).
+    try LoginReports.forgetAll(stateRoot(os))
+    catch
+      case ex: IOException =>
+        failures += 1
+        System.err.println(s"could not remove the saved logins: $ex")
     // Every workspace's BPF proof fixture, as the per-workspace reset removes one.
     removeProofFixtures(KoAgentBpf.fixturesRoot(stateRoot(os)), removeTree).foreach: reason =>
       failures += 1

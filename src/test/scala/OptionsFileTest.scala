@@ -250,13 +250,14 @@ class OptionsFileTest extends munit.FunSuite:
         |--env=A=1
         |--egress-cred=X@a.example
         |--egress-preset-cred=GH_TOKEN@github
+        |--egress-login=claude=no-broker
         |--claude-plugin-dir=/mods/band
         |--cache-overlay=coursier""".stripMargin
     val defaults = Vector(
       "--workspace=live,bpf,no-unix-socket", "--egress=deny-unless-allowed", "--clipboard=off", "--audio=off",
       "--nesting=none", "--session-start=pause", "--env-aws-cred=", "--run-on-host=", "--egress-preset=",
       "--persistent-volume=", "--memory=", "--image=", "--proxy-image=", "--env=", "--egress-cred=",
-      "--egress-preset-cred=", "--claude-plugin-dir=", "--cache-overlay=",
+      "--egress-preset-cred=", "--egress-login=", "--claude-plugin-dir=", "--cache-overlay=",
     )
     // Each option the file can hold has its default value here.
     assertEquals(defaults.map(_.takeWhile(_ != '=')).toSet, FileOptionNames.toSet)
@@ -279,7 +280,7 @@ class OptionsFileTest extends munit.FunSuite:
       (reset.env, reset.credentialBindings, reset.claudePlugins, reset.presets, reset.cacheOverlays),
       (Vector.empty, Vector.empty, Vector.empty, Vector.empty, Vector.empty),
     )
-    assertEquals(reset.presetCredentials, Vector.empty)
+    assertEquals((reset.presetCredentials, reset.loginSettings), (Vector.empty, Vector.empty))
     // --env-aws-cred alone keeps reading AWS_PROFILE.
     assertEquals(inForce("--env-aws-cred=team", "--env-aws-cred").awsCredential, Some(AwsCredential.Request(None)))
     // A repeatable option's empty value drops the file's entries; the entries after the empty value
@@ -328,6 +329,35 @@ class OptionsFileTest extends munit.FunSuite:
     assert(merged("--env-aws-cred", "--env=AWS_SESSION_TOKEN").swap.exists(_.contains("forwards AWS_SESSION_TOKEN")))
     // The action, the command and --no-options-file are the command line's alone.
     assertEquals(inForce("--memory=8g", "--reset", "x").action, Some(("--reset", List("x"))))
+
+  test("--egress-login takes one setting per login; the command line's replaces the file's, its empty value drops it"):
+    def refused(args: String*) = parseArguments(args.toList).swap.toOption.getOrElse(fail(s"accepted $args"))
+    assertEquals(inForce("--egress-login=claude=no-broker").loginSettings,
+      Vector("claude" -> agentsandbox.egress.LoginSetting.NoBroker))
+    assertEquals(inForce("--egress-login=claude=no-broker", "--egress-login=").loginSettings, Vector.empty)
+    assertEquals(inForce("", "--egress-login=claude=no-broker").loginSelection.spelled, "claude=no-broker")
+    assertEquals(
+      refused("--egress-login=claude=no-broker", "--egress-login=claude=no-broker"),
+      "error: --egress-login=claude=no-broker; the login claude is named twice; give one setting per login",
+    )
+    assertEquals(
+      refused("--egress-login=pi=no-broker"),
+      "error: --egress-login=pi=no-broker; 'pi' names no login of the catalog; the logins are claude",
+    )
+    assertEquals(
+      refused("--egress-login=claude=account=me@example.com"),
+      "error: --egress-login=claude=account=me@example.com; 'account=me@example.com' is no setting of a login; " +
+        "the form is <login>=no-broker",
+    )
+    assertEquals(
+      refused("--egress-login", "claude=no-broker"),
+      "error: --egress-login takes its value after an =; spell it --egress-login=<login>=no-broker",
+    )
+    assertEquals(
+      refused("--reset-login"),
+      "error: --reset-login takes its login after an =; spell it --reset-login=<login>",
+    )
+    assertEquals(commandLine("--reset-login=claude").action, Some(("--reset-login", List("claude"))))
 
   test("--workspace merges by part: the command line's parts replace the file's, and a conflict refuses"):
     def settings(file: String, args: String*) = inForce(file, args*).workspaceSettings
@@ -444,6 +474,7 @@ class OptionsFileTest extends munit.FunSuite:
       OptionsFile.inForce(commandLine(args*), used)(Right(Some(OptionsFile.Loaded(Path.of("/f"), file(text)))))
         .fold(fail(_), identity)
     val reset = read(ResetReads, "--reset")
+    assertEquals(read(ResetReads, "--reset-login=claude").parsed.persistentVolume, Some("shared"))
     assertEquals(reset.parsed.persistentVolume, Some("shared"))
     assertEquals(reset.supplied.map(_.option), Vector("--persistent-volume"))
     // The file's --env and --egress-cred of one name conflict only in an action that reads both options.

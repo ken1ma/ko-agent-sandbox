@@ -278,6 +278,14 @@ object WithPodman extends munit.Assertions:
   /** Runs `--reset <id>...` from `from`, because the workspaces' own directories are gone. */
   def resetIds(from: Path, ids: String*): (Boolean, String) = action(from, Vector("--reset") ++ ids, Vector.empty)
 
+  /** Runs `--egress-effective` in a workspace, under `options`. */
+  def egressEffective(workspace: Path, options: Vector[String]): (Boolean, String) =
+    action(workspace, Vector("--egress-effective"), options)
+
+  /** Runs `--reset-login=<login>` in a workspace. */
+  def resetLogin(workspace: Path, login: String): (Boolean, String) =
+    action(workspace, Vector(s"${CommandLine.ResetLoginAction}=$login"), Vector.empty)
+
   def resetRunOnHost(workspace: Path): (Boolean, String) =
     action(workspace, Vector("--reset-run-on-host"), Vector.empty)
 

@@ -51,6 +51,15 @@ class PersistentVolumeTest extends munit.FunSuite:
     do assert(command.contains(argument), command)
     assertEquals(command.takeRight(3), Vector("proxy-id", VolumeLayout.SettleFlag, VolumeLayout.VolumeMountPoint))
 
+  test("--reset-login's container creates no volume that a reset removed meanwhile, where podman can refuse to"):
+    def mount(version: Option[String]) =
+      PersistentVolume.resetLoginCommand("podman", version, "vol", "proxy-id", "claude").find(_.startsWith("type="))
+    val whole = s"type=volume,src=vol,dst=${VolumeLayout.VolumeMountPoint}"
+    assertEquals(mount(Some("6.2.1")), Some(s"$whole,nocreate"))
+    assertEquals(mount(Some("6.0.0")), Some(s"$whole,nocreate"))
+    assertEquals(mount(Some("5.8.0")), Some(whole))
+    assertEquals(mount(None), Some(whole))
+
   test("the sandbox mounts the volume's home and the proxy its store, each by subpath"):
     assertEquals(
       PersistentVolume.homeMount("vol", "/home/nonroot"),

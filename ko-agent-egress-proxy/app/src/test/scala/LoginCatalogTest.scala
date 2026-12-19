@@ -1,7 +1,8 @@
 package agentsandbox.egress
 
 /** A catalog of the tests' own, with the endpoints, client IDs and fields that the evidence files record for Claude
-  * Code, Codex and OpenCode. The image's catalog names no login. */
+  * Code, Codex and OpenCode. Its Claude Code login is the image's, which a test keeps equal; the image names no other
+  * login yet. */
 object LoginFixtures:
 
   val ClaudeSubscription = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
@@ -25,7 +26,10 @@ object LoginFixtures:
        |token claude refresh refresh_token opaque
        |host claude api.anthropic.com
        |route claude api.anthropic.com POST /api/oauth/claude_cli/create_api_key
+       |route claude api.anthropic.com POST /v1/environments/bridge
        |route claude api.anthropic.com POST /v1/code/sessions/*/bridge
+       |route claude api.anthropic.com POST /api/auth/trusted_devices
+       |route claude api.anthropic.com POST /v1/code/local/memory/credential
        |account claude user body account uuid
        |account claude organization body organization uuid
        |account claude workspace body workspace id
@@ -77,8 +81,13 @@ object LoginFixtures:
 class LoginCatalogTest extends munit.FunSuite:
   import LoginFixtures.*
 
-  test("the image's catalog names no login"):
-    assertEquals(LoginCatalog.Image.logins, Vector.empty)
+  test("the image's catalog names Claude Code's login, as the tests' catalog has it"):
+    assertEquals(LoginCatalog.Image.logins, Vector(Claude))
+    // The digest ignores comments and spacing, and follows every word.
+    val text = RulesetHelper.defaultText(LoginCatalog.File)
+    assertEquals(LoginCatalog.digestLine(text), LoginCatalog.DigestLine)
+    assertEquals(LoginCatalog.digestLine(s"# a comment\n${text.replace(" ", "  ")}"), LoginCatalog.DigestLine)
+    assertNotEquals(LoginCatalog.digestLine(text.replace("sk-ant-oat01-", "sk-ant-oat02-")), LoginCatalog.DigestLine)
 
   test("a login is every line that names it"):
     assertEquals(Catalog.logins.map(_.name), Vector("claude", "codex", "opencode"))
@@ -143,6 +152,7 @@ class LoginCatalogTest extends munit.FunSuite:
     Vector(
       "endpoint" -> "is not 'endpoint <login>",
       "endpoint A token h.example /t" -> "names the login 'A'",
+      "endpoint all token h.example /t" -> "names the login 'all', which --reset-login=all reserves",
       "endpoint a other h.example /t" -> "names the endpoint kind 'other'; the endpoint kinds are token, revoke",
       "endpoint a token H.example /t" -> "names H.example, which is not written as h.example",
       "endpoint a token h.example /t?x" -> "names a path that is not an absolute path without a query or %",

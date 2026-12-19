@@ -103,7 +103,7 @@ object VolumeLayout:
 
   private def present(path: Path): Boolean = attributesOf(path).isDefined
 
-  private def isDirectory(path: Path): Boolean = attributesOf(path).exists(_.isDirectory)
+  private[egress] def isDirectory(path: Path): Boolean = attributesOf(path).exists(_.isDirectory)
 
   private def settleLocked(root: Path): Either[Refusal, Unit] =
     val home = root.resolve(Home)
@@ -124,7 +124,7 @@ object VolumeLayout:
     yield ()
 
   /** Whether the volume has this layout's version file, or the refusal of a version file that names another. */
-  private def layoutOf(root: Path): Either[Refusal, Boolean] =
+  private[egress] def layoutOf(root: Path): Either[Refusal, Boolean] =
     val file = root.resolve(VersionFile)
     val attributes = attributesOf(file)
     if attributes.isEmpty then Right(false)

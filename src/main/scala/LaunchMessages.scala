@@ -99,6 +99,13 @@ object LaunchMessages:
   def sharedVolumeLine(volume: String, source: String = "", color: Boolean = colorStderr): String =
     s"agent state: volume $volume, ${chosen("shared", color, source.nonEmpty)} by --persistent-volume=$volume$source"
 
+  /** The line for a login that this launch does not broker, printed whether or not a report names the login: the
+    * report can lag a sign-in in another workspace on the volume. */
+  def unbrokeredLoginLine(login: String, source: String = "", color: Boolean = colorStderr): String =
+    weakened(s"login not brokered: $login", color) +
+      s"$source; a sign-in leaves real tokens in the persistent volume, where every session on it can read them, " +
+      "and a client that signed in under brokering must sign in again"
+
   def clipboardLine(mode: String, source: String = "", color: Boolean = colorStderr): String =
     weakened(s"clipboard: $mode", color) + s"$source; the agent can read an image you copy" +
       (if mode == "bidirectional" then " and set your clipboard" else "")

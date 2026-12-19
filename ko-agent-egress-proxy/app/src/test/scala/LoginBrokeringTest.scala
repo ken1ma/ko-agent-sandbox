@@ -24,7 +24,7 @@ class LoginBrokeringTest extends munit.FunSuite:
   )
 
   private def brokering(directory: Path, refreshMillis: Int = LoginBrokering.RefreshExchangeMillis) =
-    LoginBrokering(Catalog, LoginStore(directory), SecureRandom(), refreshMillis)
+    LoginBrokering(Catalog, LoginStore(directory), SecureRandom(), refreshMillis, report = _ => ())
 
   private val Writes = Map("/" -> Set("read", "POST", "PUT", "PATCH", "DELETE"))
 
@@ -358,15 +358,69 @@ class LoginBrokeringTest extends munit.FunSuite:
       )
       assertEquals(logins.logins()("claude").refreshToken, "sk-ant-ort01-REALREFRESH1")
 
+  store.test("the proxy reports the logins at its start and after a sign-in or a revoke, never after a refresh"):
+    directory =>
+      val lines = java.util.concurrent.ConcurrentLinkedQueue[String]()
+      val at = java.time.Instant.parse("2026-12-19T10:00:00.123456Z")
+      val logins = LoginBrokering(Catalog, LoginStore(directory), SecureRandom(), report = lines.add(_), now = () => at)
+      def reported() =
+        val seen = lines.asScala.toVector
+        lines.clear()
+        seen
+      logins.reportLogins()
+      assertEquals(reported(), Vector(s"logins reported: $at {}"))
+      val (_, refresh) = signedIn(logins)
+      val signedInLine = s"""logins reported: $at {"claude": {"email": "a@example.com", "organization-name": "Org"}}"""
+      assertEquals(reported(), Vector(signedInLine))
+      assertEquals(LoginReport.parse(signedInLine).map(_.logins("claude").organizationName), Some(Some("Org")))
+      exchange(logins, "api.anthropic.com", post("api.anthropic.com", "/v1/oauth/token", refreshBody(refresh))): _ =>
+        ok(claudeAnswer("sk-ant-oat01-REALACCESS2", "sk-ant-ort01-REALREFRESH2"))
+      assertEquals(reported(), Vector.empty)
+      val revoked = exchange(
+        logins, "platform.claude.com",
+        post("platform.claude.com", "/v1/oauth/token/revoke", s"""{"token":"$refresh"}"""),
+      )(_ => ok("{}"))
+      assertEquals(revoked.status, "HTTP/1.1 200 OK", revoked.client)
+      assertEquals(reported(), Vector(s"logins reported: $at {}"))
+
+  test("a report escapes every character outside printable ASCII, and reads back as reported"):
+    val report = LoginReport(
+      java.time.Instant.parse("2026-12-19T10:00:00Z"),
+      Map("claude" -> ReportedLogin(Some("a@example.com"), Some("Org\n2026-12-19T10:00:01Z allow \u001b[31m\u00e9"))),
+    )
+    assertEquals(
+      report.line,
+      """logins reported: 2026-12-19T10:00:00Z {"claude": {"email": "a@example.com", "organization-name": """ +
+        """"Org\u000a2026-12-19T10:00:01Z allow \u001b[31m\u00e9"}}""",
+    )
+    assertEquals(LoginReport.parse(report.line), Some(report))
+    assertEquals(
+      LoginReport.latestIn(
+        Vector(report.line, report.copy(at = report.at.minusSeconds(1), logins = Map.empty).line, "other")
+          .map(line => s"2026-12-19T10:00:02Z $line").mkString("\n"),
+      ),
+      Some(report),
+    )
+
   store.test("a store that cannot be read refuses the proxy's start, and fails a request that waits on it"):
     directory =>
-      def configured(catalog: LoginCatalog, variables: Map[String, String], inspecting: Boolean = true) =
-        LoginBrokering.configured(catalog, inspecting, variables.get)
+      def configured(
+        catalog: LoginCatalog, variables: Map[String, String], inspecting: Boolean = true,
+        tunnels: Set[String] = Set.empty,
+      ) = LoginBrokering.configured(catalog, inspecting, tunnels, variables.get)
       val named = Map(VolumeLayout.StoreVariable -> directory.toString)
-      // The image's catalog names no login, and a run-on-host proxy gets no store.
-      assertEquals(configured(LoginCatalog.Image, named), None)
+      // A catalog without a login brokers nothing, and a run-on-host proxy gets no store.
+      assertEquals(configured(LoginCatalog(Vector.empty), named), None)
       assertEquals(configured(Catalog, Map.empty), None)
       assertEquals(configured(Catalog, named, inspecting = false), None)
+      // A tunnel at a brokered login's host is refused, also where the ruleset inspects nothing. A selection that
+      // brokers no login there, and a run-on-host proxy, which has no store, pass it.
+      val tunnels = Set("api.anthropic.com")
+      for inspecting <- Vector(true, false) do
+        val tunneled = intercept[IllegalArgumentException](configured(Catalog, named, inspecting, tunnels)).getMessage
+        assert(tunneled.startsWith("EGRESS_LOGIN: the ruleset makes api.anthropic.com an opaque tunnel"), tunneled)
+        assertEquals(configured(LoginCatalog(Vector.empty), named, inspecting, tunnels), None)
+        assertEquals(configured(Catalog, Map.empty, inspecting, tunnels), None)
       val logins = configured(Catalog, named).get
       assertEquals(logins.logins(), Map.empty[String, StoredLogin])
       Files.writeString(directory.resolve(LoginStore.File), "not the proxy's")

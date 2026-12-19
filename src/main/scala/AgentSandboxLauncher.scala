@@ -117,8 +117,8 @@ import java.nio.file.{Files, Path, Paths, StandardCopyOption}
 import java.time.{Instant, ZoneId, ZoneOffset}
 import java.time.format.DateTimeFormatter
 import agentsandbox.egress.{
-  AgentEgressProxy, BrokeredCredential, CredentialBinding, CredentialCatalog, CredentialGrammar, RepositoryDocument,
-  X509Helper,
+  AgentEgressProxy, BrokeredCredential, CredentialBinding, CredentialCatalog, CredentialGrammar, LoginCatalog,
+  LoginSelection, RepositoryDocument, X509Helper,
 }
 import agentsandbox.egress.LogHelper.sha256Hex
 
@@ -219,6 +219,12 @@ object AgentSandboxLauncher:
   /** The bound covers a JVM start in a loaded podman machine or on a loaded Linux host. The launch fails a proxy that
     * stays silent past the bound, rather than waiting for it. */
   val EgressProxyReadyBound: java.time.Duration = java.time.Duration.ofSeconds(30)
+
+  /** The readiness bound of a session's proxy, which reads the volume's logins before its ready line: the read waits
+    * while another proxy on the volume refreshes a login, for up to the refresh's bound (LoginBrokering,
+    * RefreshExchangeMillis). */
+  val SessionProxyReadyBound: java.time.Duration =
+    EgressProxyReadyBound.plusMillis(agentsandbox.egress.LoginBrokering.RefreshExchangeMillis.toLong)
 
   /** The reason of a proxy start in which a podman call gave no answer: it outlasted its bound, or its output could
     * not be read (runWithin). */
@@ -1373,8 +1379,12 @@ object AgentSandboxLauncher:
    */
   val ResetReads: Set[String] = Set(PersistentVolumeOption)
   val EgressEffectiveReads: Set[String] =
-    Set("--egress", PresetOption, "--egress-cred", EgressCredentials.PresetCredentialOption, ProxyImageOption)
-  val EgressCheckReads: Set[String] = EgressEffectiveReads - "--egress-cred" - EgressCredentials.PresetCredentialOption
+    Set(
+      "--egress", PresetOption, "--egress-cred", EgressCredentials.PresetCredentialOption, LoginSelection.OptionName,
+      ProxyImageOption,
+    )
+  val EgressCheckReads: Set[String] =
+    EgressEffectiveReads - "--egress-cred" - EgressCredentials.PresetCredentialOption - LoginSelection.OptionName
 
   /**
    * Whether KoAgentBpf.NoBpfOption is among an action's operands, which take nothing else. Native Linux refuses the
@@ -1440,6 +1450,13 @@ object AgentSandboxLauncher:
         requirePodman(currentOs, refuseRootful = false)
         resetWorkspace(currentOs, givenIds, options.parsed.persistentVolume, options.from(PersistentVolumeOption))
 
+      case Some((ResetLoginAction, login :: rest)) =>
+        refuseGiven(ResetLoginAction, ResetReads)
+        if rest.nonEmpty then fail(s"error: $ResetLoginAction=$login takes no further arguments")
+        val options = inForce(ResetReads)
+        requirePodman(currentOs)
+        resetLogin(currentOs, login, options.parsed.persistentVolume, options.from(PersistentVolumeOption))
+
       // This action has no id form. A gone workspace's cache goes with `--reset <id>`, and this action exists for the
       // live workspace, whose directory is there to run from.
       case Some(("--reset-run-on-host", rest)) =>
@@ -1483,7 +1500,7 @@ object AgentSandboxLauncher:
         requirePodman(currentOs)
         egressEffective(
           currentOs, parsed.egressProfile, parsed.presets, parsed.proxyImage, rest, parsed.credentialBindings,
-          parsed.presetCredentials,
+          parsed.presetCredentials, parsed.loginSelection,
         )
 
       case Some(("--egress-check", operands)) =>
@@ -1965,7 +1982,7 @@ object AgentSandboxLauncher:
       timings.timed("started the egress proxy and waited until it was ready"):
         startProxyContainer(podman, proxyContainer, sessionCredentials)(
           timings.timed("waited for the egress proxy's ready line"):
-            awaitProxyReady(podman, proxyContainer, hostLogFile, EgressProxyReadyBound),
+            awaitProxyReady(podman, proxyContainer, hostLogFile, SessionProxyReadyBound),
         )
 
     val mount =
@@ -2043,6 +2060,12 @@ object AgentSandboxLauncher:
     // --add-host supplies the one name that the sandbox must resolve (sandboxCreateCommand). The address is read back
     // from podman, so no subnet is reserved. The preset credentials' placeholders follow.
     val proxyArguments = () =>
+      // The start report goes to the next launch's banner; this launch's banner printed before the proxy started.
+      // A report that cannot be saved costs a banner that is one launch late, less than refusing the launch.
+      agentsandbox.egress.LoginReport.latestIn(proxyReady.log).foreach: report =>
+        val volume = workspace.persistentVolume
+        try LoginReports.save(stateRoot(os), volume, report, () => LoginReports.volumeCreatedAt(podman, volume))
+        catch case ex: IOException => System.err.println(s"note: could not save the reported logins: ${ex.getMessage}")
       val proxyIp = addressOn(proxyReady.networks, sandboxNetwork)
         .getOrElse(
           fail(
@@ -2088,6 +2111,7 @@ object AgentSandboxLauncher:
       Option.when(settings.credentials.exists(_.entry.isEmpty))("--egress-cred"),
       Option.when(settings.credentials.exists(_.entry.isDefined))(EgressCredentials.PresetCredentialOption),
       Option.when(settings.awsCredential.nonEmpty)(AwsCredential.OptionName),
+      Option.when(parsed.loginSettings.nonEmpty)(LoginSelection.OptionName),
       Option.when(settings.clipboard != "off")("--clipboard"),
       Option.when(settings.mic.nonEmpty)(AudioOption),
       Option.when(settings.nesting != "none")("--nesting"),
@@ -2605,7 +2629,7 @@ object AgentSandboxLauncher:
     // hold the stamp. Concurrent launches of one workspace under different session options write here without a lock,
     // and a stamp beside the content could end up describing the other launch's content (FileHelper.stampedEntry).
     val rulesetStamp =
-      s"$proxyImageId $egressProfile ${presets.getOrElse("")} " +
+      s"$proxyImageId $egressProfile ${presets.getOrElse("")} ${parsed.loginSelection.spelled} " +
         sha256Hex(ruleFiles.map((name, text) => s"$name: $text").mkString("\n"))
 
     // The launch caches the dry run's warnings beside the hosts, so every launch reports an idle denial or an
@@ -2619,7 +2643,7 @@ object AgentSandboxLauncher:
       cachedRuleset match
         case (Some(hosts), Some(warnings)) => (hosts, warnings)
         case _ =>
-          val resolved = resolvedRuleset(podman, proxyImageId, egressProfile, presets, ruleFiles)
+          val resolved = resolvedRuleset(podman, proxyImageId, egressProfile, presets, ruleFiles, parsed.loginSelection)
           if !resolved.ok then
             fail(rulesetRefusal(resolved))
           val warnings = resolved.err.linesIterator.filter(_.startsWith("warning:")).mkString("\n")
@@ -2648,6 +2672,7 @@ object AgentSandboxLauncher:
       egressProfile,
     ).fold(fail(_), identity)
     checkCredentialCatalog(rulesetText, parsed.presetCredentials, settings.proxyImageOverridden).fold(fail(_), identity)
+    checkLoginCatalog(rulesetText, settings.proxyImageOverridden).fold(fail(_), identity)
     EgressCredentials.checkPresetHosts(
       parsed.presetCredentials, inspectedHosts.toSet, tunnelHostsOf(rulesetText).toSet, egressProfile,
       presets.toVector.flatMap(_.split(",")).toSet,
@@ -2774,6 +2799,7 @@ object AgentSandboxLauncher:
       val prepared = joiningAfter(pruning):
         createPrivateDirectories(runLogs)
         writePrivate(hostLogFile, "")
+        LoginReports.recordVolume(runLogs, persistentVolume)
 
         // This run's directory comes first, because the copies below are written into it.
         createPrivateDirectories(runFiles)
@@ -2931,8 +2957,8 @@ object AgentSandboxLauncher:
               UidGidMapping,
               PersistentVolume.LabelArgument,
             ) ++ PersistentVolume.storeArguments(persistentVolume)
-            ++ rulesetEnvArgs(egressProfile, presets, ruleFiles) ++ upstreamProxyArgs(env)
-            ++ proxyCredentialArgs(sessionCredentials)
+            ++ rulesetEnvArgs(egressProfile, presets, ruleFiles) ++ loginEnvArgs(parsed.loginSelection)
+            ++ upstreamProxyArgs(env) ++ proxyCredentialArgs(sessionCredentials)
             ++ proxyTls ++ proxyLogArgs(hostLogFile, selinuxEnforcing) ++ Vector(proxyImageId)*
         )
         if !proxyCreated.ok then
@@ -3037,6 +3063,11 @@ object AgentSandboxLauncher:
       val source = options.from(ClaudePlugins.OptionName, os)
       val sourceOf = (plugin: ClaudePlugins.Plugin) => if fromFile(plugin.directory) then source else ""
       System.err.println(ClaudePlugins.bannerLine(workspace.claudePlugins, sourceOf))
+    val unbrokeredFromFile = options.fileValues(LoginSelection.OptionName).map(_.takeWhile(_ != '=')).toSet
+    LoginCatalog.Image.logins.map(_.name).filterNot(parsed.loginSelection.brokers).foreach: login =>
+      val source = if unbrokeredFromFile(login) then options.from(LoginSelection.OptionName, os) else ""
+      System.err.println(unbrokeredLoginLine(login, source))
+    loginLines(parsed, workspace, credentials, rulesetText, os).foreach(System.err.println)
     if credentials.nonEmpty then
       val fromFile = options.fileValues("--egress-cred").toSet
       val presetsFromFile = options.fileValues(EgressCredentials.PresetCredentialOption).toSet
@@ -3054,6 +3085,34 @@ object AgentSandboxLauncher:
       val fromFile = options.fileValues(CacheOverlay.OptionName).exists(_.takeWhile(_ != '=') == overlay.kind.name)
       val source = if fromFile then options.from(CacheOverlay.OptionName, os) else ""
       System.err.println(CacheOverlay.line(overlay, source, os))
+
+  /**
+   * The banner's lines on the volume's logins (LoginReports.bannerLines), from the saved report and the reports that
+   * this workspace's earlier runs on the volume logged since. A launch whose catalog names no login prints none.
+   * A report that cannot be read or saved costs the lines, not the launch.
+   */
+  private def loginLines(
+    parsed: ParsedCommandLine,
+    workspace: LaunchWorkspace,
+    credentials: Seq[BrokeredCredential],
+    rulesetText: String,
+    os: Os,
+  ): Vector[String] =
+    if LoginCatalog.Image.logins.isEmpty then Vector.empty
+    else
+      val volume = workspace.persistentVolume
+      // A report from before the volume's creation belongs to an earlier volume of its name (LoginReports.current).
+      val createdAt = LoginReports.volumeCreatedAt(podman, volume)
+      val locked = EgressCredentials.lockedHostsOf(credentials, CredentialCatalog.lockedHostsOf(rulesetText)).toSet
+      LoginReports.bannerAfterReading(parsed.loginSelection, locked):
+        val saved = LoginReports.current(LoginReports.saved(stateRoot(os), volume), createdAt)
+        val fromRuns = LoginReports.current(
+          LoginReports.latestOfRuns(logStateRoot(os).resolve(workspace.workspaceId), volume),
+          createdAt,
+        )
+        fromRuns.foreach: report =>
+          LoginReports.save(stateRoot(os), volume, report, () => LoginReports.volumeCreatedAt(podman, volume))
+        (saved ++ fromRuns).maxByOption(_.at)
 
   /** The sandbox container's `podman create`: the options, then the image and the command. The split lets the start
     * add the options that are known only once the backend's steps ran (KoAgentBpf).

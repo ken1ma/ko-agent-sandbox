@@ -5,7 +5,7 @@
 
 package agentsandbox.launcher
 
-import agentsandbox.egress.VolumeLayout
+import agentsandbox.egress.{AgentEgressProxy, VolumeLayout}
 
 import HostCommands.*
 
@@ -82,9 +82,32 @@ object PersistentVolume:
     * failures too, so the refusal offers the timeout's cause as a possibility. */
   private val TimeoutExit = 255
 
+  /** The container of --reset-login: the proxy image's ResetLoginFlag run, mounted as the layout container is, so
+    * that it reads a volume whose layout no launch has settled too. It carries the layout's label, so a launch beside
+    * it does not refuse it as a container from before the layout.
+    *
+    * A reset can remove the volume after the action found it, and podman creates a missing named volume. `nocreate`
+    * makes podman refuse instead. A podman from before NoCreatePodman does not parse the option, so there the action
+    * can leave an empty volume behind. */
+  def resetLoginCommand(
+    podman: String, version: Option[String], volume: String, proxyImageId: String, login: String,
+  ): Vector[String] =
+    val noCreate = version.exists(!olderVersion(_, NoCreatePodman))
+    onWholeVolume(podman, volume, proxyImageId, if noCreate then ",nocreate" else "") ++
+      Vector(AgentEgressProxy.ResetLoginFlag, VolumeLayout.VolumeMountPoint, login)
+
   /** The layout container: the proxy image's SettleFlag run, with the whole volume mounted, no network, and the
     * sandbox's uid mapping, so that what it creates is the sandbox's and the proxy's own. */
   def layoutCommand(podman: String, volume: String, proxyImageId: String): Vector[String] =
+    onWholeVolume(podman, volume, proxyImageId) ++ Vector(VolumeLayout.SettleFlag, VolumeLayout.VolumeMountPoint)
+
+  /** The release whose `--mount type=volume` takes `nocreate`
+    * (https://github.com/containers/podman/blob/v6.0.0/pkg/specgenutil/volumes.go). */
+  val NoCreatePodman = "6.0.0"
+
+  private def onWholeVolume(
+    podman: String, volume: String, proxyImageId: String, mountOptions: String = "",
+  ): Vector[String] =
     Vector(
       podman, "run",
       "--rm",
@@ -98,9 +121,8 @@ object PersistentVolume:
       "--http-proxy=false",
       AgentSandboxLauncher.UidGidMapping,
       LabelArgument,
-      "--mount", s"type=volume,src=$volume,dst=${VolumeLayout.VolumeMountPoint}",
+      "--mount", s"type=volume,src=$volume,dst=${VolumeLayout.VolumeMountPoint}$mountOptions",
       proxyImageId,
-      VolumeLayout.SettleFlag, VolumeLayout.VolumeMountPoint,
     )
 
   /** What the launch needs to word the layout container's answers: the volume, the sandbox image for a shell in the

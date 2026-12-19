@@ -50,12 +50,16 @@ final class CheckedWrite(decide: OriginExchange => ResponseOutcome):
  * - Every decision reads the store under its lock, so a sign-in or a dropped login in another proxy applies to
  *   this proxy's next request (LoginStore).
  * - `refreshMillis` bounds a refresh's exchange, which runs under the store's exclusive lock.
+ * - `report` logs a LoginReport's line: at the proxy's start (reportLogins), and after each write that changes the
+ *   report, under the lock that the write holds.
  */
 final class LoginBrokering(
   val catalog: LoginCatalog,
   store: LoginStore,
   random: SecureRandom,
   refreshMillis: Int = LoginBrokering.RefreshExchangeMillis,
+  report: String => Unit = System.err.println,
+  now: () => java.time.Instant = () => java.time.Instant.now(),
 ):
   /** The hosts that a brokered login names, where a write's path has one spelling (checkWrite). */
   val hosts: Set[String] = catalog.logins.flatMap(_.hosts).toSet
@@ -70,6 +74,15 @@ final class LoginBrokering(
 
   /** The logins as the store holds them now. */
   def logins(): Map[String, StoredLogin] = storing(store.logins())
+
+  /** Logs the volume's logins, under the shared lock, so that no change lands between the read and the line. */
+  def reportLogins(): Unit = storing(store.reading(logins => report(LoginReport.of(now(), logins).line)))
+
+  /** Logs the logins after a sign-in or a revoke that changes what a report shows. A refresh changes only the
+    * tokens, so it reports nothing. */
+  private def reportChange(before: Map[String, StoredLogin], after: Map[String, StoredLogin]): Unit =
+    if LoginReport.of(java.time.Instant.EPOCH, before) != LoginReport.of(java.time.Instant.EPOCH, after) then
+      report(LoginReport.of(now(), after).line)
 
   private def freshSecrets(): FreshSecrets =
     def secret() = CredentialGrammar.prefixedPlaceholder("", Set.empty, random)
@@ -168,7 +181,7 @@ final class LoginBrokering(
     ): ResponseOutcome =
       val answered = exchange.run(Some(bytes), mark(login, "sign-in"))
       val decided = decision(Exchange.SignIn(login, grantType, stored.get(login.name)), answered)
-      decided.store.foreach(entry => storing(store.update(logins => (logins + entry, ()))))
+      decided.store.foreach(entry => storing(store.update(logins => (logins + entry, ()), reportChange)))
       decided.outcome
 
     /**
@@ -215,10 +228,13 @@ final class LoginBrokering(
     ): ResponseOutcome =
       val sentFrom = earlier
       val dropped = storing:
-        store.update: logins =>
-          decided(logins.get(login.name)) match
-            case revoke: RequestDecision.Revoke => (logins - login.name, revoke)
-            case other                          => (logins, other)
+        store.update(
+          logins =>
+            decided(logins.get(login.name)) match
+              case revoke: RequestDecision.Revoke => (logins - login.name, revoke)
+              case other                          => (logins, other),
+          reportChange,
+        )
       dropped match
         case RequestDecision.Revoke(_, body, carried, retired) =>
           val answered = exchange.run(Some(body), mark(login, "revoke"))
@@ -244,18 +260,24 @@ object LoginBrokering:
 
   /**
    * The brokering of `catalog`'s logins on the store that EGRESS_STORE names, for a proxy that inspects. None for a
-   * catalog without a login, as the image's is, and without the variable, as in a run-on-host proxy, whose programs
-   * need no agent's login.
+   * catalog without a login, as when the launch gives `no-broker` for each, and without the variable, as in a
+   * run-on-host proxy, whose programs need no agent's login.
    *
-   * A store that the proxy cannot read is refused with IllegalArgumentException, which names the store and leaves
-   * it for recovery: the proxy could resolve no placeholder.
+   * Refused with IllegalArgumentException:
+   * - a host of a brokered login among `tunnels` (LoginSelection.tunnelProblem), also for a proxy that inspects
+   *   nothing: it would pass the login's real tokens through the tunnel;
+   * - a store that the proxy cannot read: the proxy could resolve no placeholder. The refusal names the store and
+   *   leaves it for recovery.
    */
   def configured(
     catalog: LoginCatalog,
     inspecting: Boolean,
+    tunnels: Set[String],
     read: String => Option[String] = variable => Option(System.getenv(variable)),
   ): Option[LoginBrokering] =
     val named = read(VolumeLayout.StoreVariable).filter(_.nonEmpty)
+    named.flatMap(_ => LoginSelection.tunnelProblem(catalog, tunnels))
+      .foreach(problem => throw IllegalArgumentException(LoginSelection.tunnelRefusal(problem)))
     named.filter(_ => catalog.logins.nonEmpty && inspecting).map: store =>
       def refuse(problem: String) = throw IllegalArgumentException(s"cannot read the logins in $store: $problem")
       try

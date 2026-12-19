@@ -1,5 +1,5 @@
 # The agents' logins that the proxy brokers (doc/plan-login-brokering.md, "The rewrite"). A login is every line that
-# names it. The image's catalog names none.
+# names it.
 #
 # endpoint <login> token|revoke <host> <path>
 #   Where the login's client exchanges a code and refreshes, or revokes a token. The proxy reads a write there whole
@@ -41,3 +41,40 @@
 #
 # Before adding a line, cite the measurement or the client's source that shows the endpoint, the field or the route.
 # The preset's evidence file under ko-agent-egress-proxy/doc/preset/ holds each measurement.
+
+# Claude Code, whose subscription and Console sign-ins and `ant auth login` share one login. Each line comes from
+# ko-agent-egress-proxy/doc/preset/anthropic-evidence.md:
+# - the endpoints, from "a sign-in and a forced refresh", "the Console sign-in without a key" and "the sign-ins'
+#   bodies": the sign-ins and revokes at platform.claude.com, the Console refresh and `ant`'s exchange and revokes
+#   at api.anthropic.com;
+# - the client IDs, the grants, the token fields and the account fields, from "the sign-ins' bodies";
+# - `setup-token`'s refusal by `expires_in`, from "`claude setup-token` and its token";
+# - the routes: create_api_key from the 2.1.326 binary (doc/plan-login-brokering.md, "The rewrite"), and Remote
+#   Control's registration, session bridge and trusted-device enrollment from "Remote Control" and "Read in the
+#   claude 2.1.330 binary", and the organization memory's token from "Read in the claude 2.1.337 binary".
+endpoint claude token platform.claude.com /v1/oauth/token
+endpoint claude token api.anthropic.com /v1/oauth/token
+endpoint claude revoke platform.claude.com /v1/oauth/token/revoke
+endpoint claude revoke api.anthropic.com /v1/oauth/token/revoke
+prefix claude platform.claude.com /v1/oauth/
+prefix claude api.anthropic.com /v1/oauth/
+client claude 9d1c250a-e61b-44d9-88ed-5944d1962f5e
+client claude 41077d10-94b8-4194-be48-d251e9eb21b4
+grant claude authorization_code sign-in
+grant claude refresh_token refresh
+refuse claude authorization_code expires_in Run `claude setup-token` outside the sandbox.
+token claude access access_token opaque sk-ant-oat01-
+token claude refresh refresh_token opaque
+host claude api.anthropic.com
+route claude api.anthropic.com POST /api/oauth/claude_cli/create_api_key
+route claude api.anthropic.com POST /v1/environments/bridge
+route claude api.anthropic.com POST /v1/code/sessions/*/bridge
+route claude api.anthropic.com POST /api/auth/trusted_devices
+route claude api.anthropic.com POST /v1/code/local/memory/credential
+account claude user body account uuid
+account claude organization body organization uuid
+account claude workspace body workspace id
+account claude scope body scope
+account claude email body account email_address
+account claude organization-name body organization name
+account claude workspace-name body workspace name

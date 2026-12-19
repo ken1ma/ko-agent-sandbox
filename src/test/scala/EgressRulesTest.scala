@@ -345,6 +345,14 @@ class EgressRulesTest extends munit.FunSuite:
     // An exit 2 that is no recognized refusal, such as another image's usage error, blames neither.
     val usage = rulesetRefusal(failed(AgentEgressProxy.RefusedExit, "ko-agent-egress-proxy takes no arguments, ..."))
     assert(usage.startsWith("error: the egress proxy's dry run of the ruleset failed\n"), usage)
+    // The proxy's refusal of a tunnel at a brokered login's host is the launch's refusal, in the proxy's words.
+    val problem = agentsandbox.egress.LoginSelection.tunnelProblem(
+      agentsandbox.egress.LoginCatalog.Image, Set("api.anthropic.com"),
+    ).get
+    val tunnel = rulesetRefusal(
+      failed(AgentEgressProxy.RefusedExit, s"${agentsandbox.egress.LoginSelection.tunnelRefusal(problem)}\n"),
+    )
+    assertEquals(tunnel, s"error: $problem")
     // A container that podman could not start blames neither the rules nor the preset.
     val unstarted = rulesetRefusal(failed(125, "Error: crun: cannot allocate memory"))
     assert(unstarted.startsWith("error: the egress proxy's dry run of the ruleset failed\nError: crun"), unstarted)

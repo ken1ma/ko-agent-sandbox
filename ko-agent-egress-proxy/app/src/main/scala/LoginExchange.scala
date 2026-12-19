@@ -322,6 +322,17 @@ object LoginExchange:
       workspaceName = named(parsed, login, AccountField.WorkspaceName),
     )
 
+  /** The account without each address or name that holds a token of `reals`: the proxy logs these fields
+    * (LoginReport), and the launcher saves and shows them. */
+  private def withoutTokens(account: StoredAccount, reals: Vector[String]): StoredAccount =
+    def clean(field: Option[String]) =
+      field.filterNot(text => reals.exists(real => real.nonEmpty && text.contains(real)))
+    account.copy(
+      email = clean(account.email),
+      organizationName = clean(account.organizationName),
+      workspaceName = clean(account.workspaceName),
+    )
+
   /** Each real token of `login` with the placeholder that stands for it. */
   private def pairs(login: StoredLogin): Vector[(String, String)] =
     Vector(login.access -> login.accessToken, login.refresh -> login.refreshToken)
@@ -370,7 +381,7 @@ object LoginExchange:
     def placeholder(token: LoginToken, secret: String) = Placeholder(token.shape, token.prefix + secret)
     val (access, accessSent) = required(TokenKind.Access)
     val (refresh, refreshSent) = required(TokenKind.Refresh)
-    val stored = StoredLogin(
+    val issued = StoredLogin(
       placeholder(access, fresh.access), real(access, accessSent),
       placeholder(refresh, fresh.refresh), real(refresh, refreshSent),
       login.token(TokenKind.Id).map(placeholder(_, fresh.id)),
@@ -380,14 +391,15 @@ object LoginExchange:
     // claims that name the account.
     val id = sent(TokenKind.Id).filterNot((token, _) => login.passes.contains((exchange.grantType, token.field))).map:
       (_, idSent) =>
-        val standing = stored.id.flatMap(_.standingFor(idSent.value))
+        val standing = issued.id.flatMap(_.standingFor(idSent.value))
         idSent -> standing.getOrElse(throw Unreadable("the id token is not a JWT"))
     val byField = Vector(
-      accessSent -> stored.access.standingFor(stored.accessToken).get,
-      refreshSent -> stored.refresh.standingFor(stored.refreshToken).get,
+      accessSent -> issued.access.standingFor(issued.accessToken).get,
+      refreshSent -> issued.refresh.standingFor(issued.refreshToken).get,
     ) ++ id
-    val known = pairs(stored) ++ id.map((idSent, standing) => idSent.value -> standing)
+    val known = pairs(issued) ++ id.map((idSent, standing) => idSent.value -> standing)
       ++ exchange.before.toVector.flatMap(pairs)
+    val stored = issued.copy(account = withoutTokens(issued.account, known.map(_(0))))
     // A sign-in that the proxy does not forward stores nothing, whatever refuses it.
     forwarded(parsed, byField, known) match
       case refuse: ResponseOutcome.Refuse => ResponseDecision(None, refuse)

@@ -109,12 +109,14 @@ class EgressSessionTest extends munit.FunSuite:
 
   private val OriginAttempts = 6
 
-  private def withSession(rule: Option[String], presets: Option[String] = None)(body: Session => Unit): Unit =
+  private def withSession(rule: Option[String], presets: Option[String] = None, extra: Vector[String] = Vector.empty)(
+    body: Session => Unit,
+  ): Unit =
     val workspace = scratchWorkspace()
     var live: Option[Session] = None
     try
       ruleFile(workspace, rule)
-      val options = Vector("--egress=deny-unless-allowed") ++ presets.map(names => s"--egress-preset=$names")
+      val options = Vector("--egress=deny-unless-allowed") ++ presets.map(names => s"--egress-preset=$names") ++ extra
       val session = launchWith(workspace, workspace.resolve("session.log"), options)
       live = Some(session)
       body(session)
@@ -331,8 +333,9 @@ class EgressSessionTest extends munit.FunSuite:
     def caSubject(session: Session): String =
       exec(session, "openssl", "x509", "-noout", "-subject", "-in", "/etc/ko-agent-sandbox/egress-proxy-ca.crt")
         .text.stripPrefix("subject=").trim
-    def launched(rule: Option[String])(body: Session => Unit): Unit =
-      withSession(rule, presets = Some("anthropic,openai,google,aws,github"))(body)
+    val presets = "anthropic,openai,google,aws,github"
+    def launched(rule: Option[String], extra: Vector[String] = Vector.empty)(body: Session => Unit): Unit =
+      withSession(rule, presets = Some(presets), extra)(body)
 
     // The leaf names the host through the launcher's reading of the ruleset (EgressRules.inspectedHostsOf).
     launched(None): session =>
@@ -347,13 +350,22 @@ class EgressSessionTest extends munit.FunSuite:
         assertEquals(reachedIssuer(session, host), caSubject(session), s"$host is not inspected")
       assert(Files.readString(session.log).contains(", 0 tunnel"), Files.readString(session.log))
 
-    // The way back to the tunnel: deny defaults, then the whole ruleset (egress-proxy.md, "The rule file").
-    launched(
-      Some(
-        "deny defaults\nallow preset anthropic\ndeny https://api.anthropic.com/\n" +
-          "allow https://api.anthropic.com/ tunnel\n",
-      ),
-    ): session =>
+    // The way back to the tunnel: deny defaults, then the whole ruleset (egress-proxy.md, "The rule file"). A tunnel
+    // at a host of a brokered login also needs that login's brokering off (egress-proxy.md, "Brokered logins").
+    val tunnelRule = "deny defaults\nallow preset anthropic\ndeny https://api.anthropic.com/\n" +
+      "allow https://api.anthropic.com/ tunnel\n"
+    val refused = scratchWorkspace()
+    try
+      ruleFile(refused, Some(tunnelRule))
+      val options = Vector("--egress=deny-unless-allowed", s"--egress-preset=$presets")
+      val problem = "the ruleset makes api.anthropic.com an opaque tunnel, where the proxy cannot broker the claude " +
+        "login; remove the tunnel rule for api.anthropic.com, or launch with --egress-login=claude=no-broker"
+      val (exit, output) = launchOutcome(refused, refused.resolve("refused.log"), options)
+      assert(exit != 0 && output.contains(s"error: $problem"), output)
+      val (effectiveOk, effective) = egressEffective(refused, options)
+      assert(!effectiveOk && effective.contains(s"error: $problem"), effective)
+    finally discard(refused)
+    launched(Some(tunnelRule), Vector("--egress-login=claude=no-broker")): session =>
       assertNotEquals(
         reachedIssuer(session, "api.anthropic.com"), caSubject(session), "api.anthropic.com is still inspected",
       )

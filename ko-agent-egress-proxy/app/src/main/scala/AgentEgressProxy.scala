@@ -12,8 +12,8 @@
 // - VolumeLayout.scala: the persistent volume's layout, which SettleFlag settles, and the store;
 // - LoginCatalog.scala: the agents' logins; LoginStore.scala: a volume's logins; TokenBody.scala and
 //   LoginExchange.scala: a token request's and response's body, and what the proxy decides about each;
-//   LoginBrokering.scala: what a run does with those decisions. The image's catalog names no login yet
-//   (doc/plan-login-brokering.md, "Delivery order", step 3);
+//   LoginBrokering.scala: what a run does with those decisions; LoginSelection.scala: the launch's setting per login;
+//   LoginReport.scala: the report of a volume's logins;
 // - IPAddrHelper.scala: hostname and address vetting;
 // - TransportHelper.scala: how a vetted address is reached, directly or through the upstream proxy that
 //   HTTPS_PROXY names.
@@ -103,6 +103,7 @@ object AgentEgressProxy:
   val RefusedExit = 2
   val ProvenanceFlag = "--provenance"
   val CheckHostFlag = "--check-host"
+  val ResetLoginFlag = "--reset-login"
 
   def main(args: Array[String]): Unit =
     args.toList match
@@ -111,12 +112,14 @@ object AgentEgressProxy:
       case PrintRulesetFlag :: ProvenanceFlag :: Nil => printRuleset(provenance = true)
       case CheckHostFlag :: host :: Nil              => checkHost(host)
       case VolumeLayout.SettleFlag :: root :: Nil    => settleVolume(Path.of(root))
+      case ResetLoginFlag :: root :: login :: Nil    => resetLogin(Path.of(root), login)
       case _ =>
         System.err.println(
           s"ko-agent-egress-proxy takes no arguments, $PrintRulesetFlag [$ProvenanceFlag] to " +
             s"resolve the ruleset, print it, and exit, $CheckHostFlag <host> to report " +
-            s"one host's ruleset decision and current DNS resolution, or ${VolumeLayout.SettleFlag} <directory> to " +
-            "settle the persistent volume's layout there",
+            s"one host's ruleset decision and current DNS resolution, ${VolumeLayout.SettleFlag} <directory> to " +
+            s"settle the persistent volume's layout there, or $ResetLoginFlag <directory> <login>|" +
+            s"${LoginCatalog.AllLogins} to drop a login, or every login, from the volume's store there",
         )
         sys.exit(2)
 
@@ -135,12 +138,76 @@ object AgentEgressProxy:
         System.err.println(refusal.reason)
         sys.exit(refusal.exit)
 
+  /**
+   * The container of the launcher's --reset-login (doc/plan-login-brokering.md, "The login's account"): drops the
+   * login from the store of the volume mounted at `root`, under the store's exclusive lock, so a session on the volume
+   * may run meanwhile. Prints what it did, then the volume's logins as a report (LoginReport), which the launcher saves
+   * for the banner.
+   *
+   * - A volume without `store` holds no login: a launch has not settled its layout yet.
+   * - A volume whose version file names an unknown layout is refused, as the layout container refuses it.
+   */
+  def resetLogin(root: Path, name: String): Unit =
+    droppedLogin(root, name, () => java.time.Instant.now()) match
+      case Right(lines) => lines.foreach(println)
+      case Left((exit, reason)) =>
+        System.err.println(reason)
+        sys.exit(exit)
+
+  /**
+   * resetLogin's lines, or its exit status and reason.
+   *
+   * - `name` is a login of the catalog, or LoginCatalog.AllLogins for every login that the store holds.
+   * - The lines name the store: a client's own credentials file can still hold real tokens, from before brokering or
+   *   from a launch without it, and the action does not read that file.
+   * - A volume without the layout's version file holds no store: its root's entries are the sandbox's, a `store`
+   *   among them (doc/design.md, "The persistent volume's store"), so the action touches nothing there.
+   * - `store` must be a directory, not a symlink, as the layout container requires.
+   * - The report's instant is read under the lock of the write or of the read it reports, so it orders with the
+   *   reports of the proxies on the volume (LoginReport).
+   */
+  def droppedLogin(root: Path, name: String, now: () => java.time.Instant): Either[(Int, String), Vector[String]] =
+    val every = name == LoginCatalog.AllLogins
+    def report(logins: Map[String, StoredLogin]) = LoginReport.of(now(), logins).line
+    def none(reported: String) =
+      Vector(s"the persistent volume's store holds no ${if every then "" else s"$name "}login", reported)
+    // `all` drops every login that the store holds, including logins that the image's catalog no longer names.
+    def dropped(logins: Map[String, StoredLogin]) =
+      if every then logins.keys.toVector.sorted else Vector(name).filter(logins.contains)
+    val what = if every then "the logins" else s"the $name login"
+    if !every && LoginCatalog.Image.login(name).isEmpty then
+      Left((RefusedExit, s"'$name' names no login of the catalog"))
+    else
+      try
+        VolumeLayout.layoutOf(root).left.map(refusal => (refusal.exit, refusal.reason)).flatMap: versioned =>
+          val directory = root.resolve(VolumeLayout.Store)
+          if !versioned then Right(none(report(Map.empty)))
+          else if !VolumeLayout.isDirectory(directory) then
+            Left((VolumeLayout.VolumeEditExit, s"${VolumeLayout.Store} is not a directory; launch once to settle it"))
+          else
+            Right(LoginStore(directory).update: logins =>
+              val names = dropped(logins)
+              if names.isEmpty then (logins, none(report(logins)))
+              else
+                val kept = logins -- names
+                // A name outside the catalog came from the store's file, so it prints escaped, as the report has it:
+                // it adds no line, such as a report of its own, and no control character.
+                val shown = names.map(each => TokenBody.jsonString(each).drop(1).dropRight(1))
+                val said = shown.map(each => s"dropped the $each login from the persistent volume's store")
+                (kept, said :+ report(kept)))
+      catch
+        case ex: IOException              => Left((1, s"could not drop $what: ${VolumeLayout.described(ex)}"))
+        case ex: IllegalArgumentException => Left((1, s"could not drop $what: ${ex.getMessage}"))
+
   /*
    * The dry run behind --egress-effective and every launch: no port, no log. The launcher runs this pure
    * computation with --network=none to read back what would be enforced.
    *
    * - The launcher also reads the leaf certificate's names from the ruleset lines.
    * - Warnings (RulesetHelper, `resolveRuleset`) go to stderr, so the data lines pipe cleanly.
+   * - The dry run refuses a tunnel at a host of each login that EGRESS_LOGIN leaves brokered, which the launch's
+   *   proxy would refuse at its start. The dry run has no store, so it refuses by the selection alone, and a
+   *   --print-ruleset without the variable refuses for every login of the catalog.
    *
    * The dry run receives no inspection material, so these counts describe the configured treatments. serve()
    * reports actual inspection separately: a host-command proxy or a standalone image without material forwards even
@@ -149,9 +216,13 @@ object AgentEgressProxy:
   def printRuleset(provenance: Boolean): Unit =
     try
       val resolved = configuredRuleset()
+      val selection = LoginSelection.configured(LoginCatalog.Image, variable => Option(System.getenv(variable)))
+      LoginSelection.tunnelProblem(selection.brokered(LoginCatalog.Image), resolved.tunnelHosts)
+        .foreach(problem => throw IllegalArgumentException(LoginSelection.tunnelRefusal(problem)))
       rulesetLines(resolved).foreach(println)
       metadataLines(resolved).foreach(println)
       println(CredentialCatalog.DigestLine)
+      println(LoginCatalog.DigestLine)
       println(CredentialCatalog.lockedLine(resolved.scopesOf))
       if provenance then provenanceLines(resolved).foreach(println)
       resolved.warnings.foreach(warning => System.err.println(s"warning: $warning"))
@@ -303,7 +374,14 @@ object AgentEgressProxy:
             case ex: IOException =>
               System.err.println(ex.getMessage)
               sys.exit(2)
-        val logins = LoginBrokering.configured(LoginCatalog.Image, inspection.isDefined)
+        // The launcher's dry run refuses a tunnel at a brokered login's host too (printRuleset), so a launch never
+        // gets that refusal here.
+        val logins = LoginBrokering.configured(
+          LoginSelection.configured(LoginCatalog.Image, variable => Option(System.getenv(variable)))
+            .brokered(LoginCatalog.Image),
+          inspection.isDefined,
+          resolved.tunnelHosts,
+        )
         (
           Run(resolved, inspection, transport, () => logFailure, credentials, logins = logins),
           parseBind(Option(System.getenv(BindVariable))),
@@ -331,6 +409,7 @@ object AgentEgressProxy:
     System.err.println(s"ruleset digest: ${sha256Hex(lines.mkString("\n"))}")
     metadataLines(run.resolved).foreach(System.err.println)
     System.err.println(CredentialCatalog.DigestLine)
+    System.err.println(LoginCatalog.DigestLine)
     run.resolved.warnings.foreach(warning => System.err.println(s"warning: $warning"))
     System.err.println(run.inspectionSummary)
     if run.credentials.nonEmpty then
@@ -338,6 +417,13 @@ object AgentEgressProxy:
     CredentialLock.logLine(run.locks, CredentialCatalog.Image).foreach(System.err.println)
     run.credentials.flatMap(credential => credential.entry.map(entry => (entry.spelled, credential.placeholder)))
       .distinct.foreach((entry, placeholder) => System.err.println(VolumeLayout.placeholderLine(entry, placeholder)))
+
+    // Before the ready line, so that the launcher reads the report with the placeholders.
+    try run.logins.foreach(_.reportLogins())
+    catch
+      case ex: StoreFailure =>
+        System.err.println(s"cannot read the logins in the store: ${ex.message}")
+        sys.exit(2)
 
     logFailure.foreach: ex =>
       System.err.println(s"${auditLogFailure(ex)}; not starting")

@@ -297,7 +297,9 @@ path api.anthropic.com /v1/code/sessions/<id>/worker/events/delivery
 path api.anthropic.com /v1/code/sessions/<id>/worker/events/stream
 path api.anthropic.com /v1/code/sessions/<id>/worker/internal-events
 path api.anthropic.com /v2/ccr-sessions/<id>/mcp
-path platform.claude.com /v1/oauth/hello /v1/oauth/token /v1/oauth/token/revoke
+path platform.claude.com /v1/oauth/hello /v1/oauth/token /v1/oauth/token/revoke /docs/mcp
+path api.anthropic.com /v1/privacy-consents/check /v1/privacy-consents/checkup
+path api.anthropic.com /v1/code/local/memory/local/status
 path github.com /anthropics/claude-plugins-official.git/info/refs
 path github.com /anthropics/claude-plugins-official.git/git-upload-pack
 refused mcp-proxy.anthropic.com CONNECT
@@ -345,6 +347,60 @@ anthropic-cli's `go.mod` names.
   `tengu_oauth_refresh_token_marked_dead_invalid_grant` and `known_dead_refresh_token` name a
   body's `invalid_grant` as what marks a refresh token dead. Which statuses it retries, and how
   long it waits for a refresh, are unread.
+
+## Measured with claude 2.1.353 on 2026-12-19: a brokered subscription sign-in
+
+In the production image on macOS, on a new volume, with the login catalog's `claude` entry: `/login`
+with a Claude subscription account and a turn; `claudeAiOauth.expiresAt` set to `0` and
+`claude -p "say ok"`; the same command in a second launch; `--reset-login=all` on the host; and, in
+a third launch, `claude -p "say ok"`, `/login`, a turn and `/logout`. The Console sign-in is below;
+`ant` was not run.
+
+- Claude Code accepted both placeholders. `.credentials.json` held an access token of 35 characters
+  and a refresh token of 22, before and after the refresh, and `expiresAt` moved forward.
+- The audit lines were `login=claude:sign-in`, one `login=claude:refresh` at `platform.claude.com`,
+  and `login=claude:revoke`. Each turn's `/v1/messages` carried `inject=login:claude`. No
+  `token-echo` line appeared.
+- After `--reset-login=all`, the proxy refused the refresh with a `403`. `claude -p` sent it three
+  times in three seconds, then printed "Failed to authenticate. API Error: 401 OAuth access token is
+  invalid.", without the refusal's text. `/login` then signed in.
+- Of the writes at `api.anthropic.com` that carried the login, one has a path that no record lists:
+  `POST /v1/privacy-consents/check`, with 65 bytes. Open: whether its response holds a credential.
+- `GET /v1/code/local/memory/local/status` was the one request with the login under
+  `/v1/code/local/memory/`, whose other routes are below ("Read in the claude 2.1.337 binary").
+- Each start of the TUI sent `POST /docs/mcp` to `platform.claude.com`, and the proxy refused it:
+  the preset granted writes there only under `/v1/oauth/`. The TUI said "1 MCP server needs
+  authentication", and its turns completed.
+
+## Measured with claude 2.1.353 on 2026-12-19: a brokered Console sign-in
+
+In the production image on macOS, on a new volume: `/login`, "Anthropic Console account", "Sign in
+with your Console account (recommended)"; a turn; `expires_at` set to `0` in the profile and
+`claude -p "say ok"`; then `/logout`.
+
+- The profile held an access token of 35 characters and a refresh token of 22, before and after the
+  refresh, and `expires_at` moved forward.
+- The audit lines were `login=claude:sign-in` at `platform.claude.com`, `login=claude:refresh` at
+  `api.anthropic.com` from `claude-cli/2.1.353`, and `login=claude:revoke` at `platform.claude.com`.
+- The first turn ended in "Credit balance too low", and the turn after the refresh completed.
+
+## Measured on 2026-12-19: the documentation server at `platform.claude.com/docs/mcp`
+
+Claude Code 2.1.349 added the built-in plugin "Claude Platform", which connects to the server on
+Pro, Max and Ultra in interactive terminal sessions
+(https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md). `/plugin` turns it off.
+
+- With curl and without a credential, the server answered `tools/list` and a `tools/call` of
+  `search_docs` with a 200.
+  - It lists `search_docs`, `get_navigation`, `get_doc` and `get_api_endpoint`, each marked
+    `readOnlyHint` true and `openWorldHint` false. Their inputs are search words, a documentation
+    path or one of the server's own result URLs, and an API method and path.
+- Claude Code 2.1.353 reported an MCP server that answered each `POST` with a plain 403 as "Needs
+  authentication", and one that answered 404 as "Failed to connect" (`claude mcp list`, against a
+  local server). So the proxy's refusal alone produces the notice.
+- The server's metadata names an optional sign-in: its registration is at `/docs/mcp/register`, its
+  token endpoint is `api.anthropic.com` `/v1/oauth/token`, and its scope is
+  `user:console_flags:read` (`/.well-known/oauth-authorization-server/docs/mcp`).
 
 ## Read in the claude 2.1.330 binary on 2026-12-18: Remote Control, connectors and token hosts
 
@@ -397,6 +453,21 @@ could not be read, so a later release is compared by those strings or by a measu
   token "Comes from `decodeWorkSecret(work.secret).session_ingress_token`", that the "JWT is 4h;
   backend mints a new one every dispatch", and that `POST /v1/code/sessions/{id}/bridge` answers
   `worker_jwt`, `api_base_url`, `expires_in` and `worker_epoch`.
+
+## Read in the claude 2.1.337 binary on 2026-12-19: the memory routes
+
+The npm package `@anthropic-ai/claude-code-linux-arm64` 2.1.337 holds Claude Code's JavaScript as
+text, and 2.1.339 does not.
+
+- `POST /v1/code/local/memory/credential`, with the OAuth token, answers `access_token`,
+  `expires_in_seconds` and `stores`. Claude Code calls it the "org memory credential" and sends the
+  `access_token` as a bearer of its own. A request can ask for `write_access` and a `selection`.
+- `/v1/code/local/memory/mounts` answers `enabled`, `stores`, `write_opt_in_available` and
+  `candidates`, and no credential.
+- The 2.1.353 binary also names `local/enroll`, `local/leave`, `local/status`, `local/sessions`,
+  `local/notes/status`, `local/export`, `local/import/check`, `local/import/create` and
+  `local/tools/mcp` under `/v1/code/local/memory/`. None is in 2.1.337. Open: whether
+  `local/enroll` answers with a credential.
 
 ## References
 

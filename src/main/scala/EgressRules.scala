@@ -17,7 +17,8 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 
 import agentsandbox.egress.{
-  AgentEgressProxy, CredentialBinding, CredentialCatalog, PresetCredential, RepositoryDocument, RulesetHelper,
+  AgentEgressProxy, CredentialBinding, CredentialCatalog, LoginCatalog, LoginSelection, PresetCredential,
+  RepositoryDocument, RulesetHelper,
 }
 
 import AgentSandboxLauncher.*
@@ -83,13 +84,14 @@ object EgressRules:
       .distinct
 
   /** The prefixes of the lines that the proxy prints after the ruleset lines: the summary line, the widening line,
-    * the credential catalog's digest, then its credential-locked hosts. These lines describe the ruleset's size, the
-    * workspace's file and the image's catalog rather than the ruleset. Everything from the first of them on is
-    * metadata (RulesetHelper.metadataLines, CredentialCatalog.DigestLine, CredentialCatalog.lockedLine). */
+    * the credential catalog's digest, the login catalog's, then the credential-locked hosts. These lines describe the
+    * ruleset's size, the workspace's file and the image's catalogs rather than the ruleset. Everything from the first
+    * of them on is metadata (RulesetHelper.metadataLines, CredentialCatalog.DigestLine, LoginCatalog.DigestLine,
+    * CredentialCatalog.lockedLine). */
   val MetadataPrefixes: Vector[String] =
     Vector(
       RulesetHelper.SummaryLineHead, RulesetHelper.WideningLineHead, CredentialCatalog.DigestLineHead,
-      CredentialCatalog.LockedLineHead,
+      LoginCatalog.DigestLineHead, CredentialCatalog.LockedLineHead,
     )
 
   /** Refuses a dry run whose image names another credential catalog than this launcher's, when `entries` select a
@@ -108,6 +110,23 @@ object EgressRules:
             "catalog is not this launcher's, so the image could send the value to hosts that this launch does not " +
             s"check\n${otherBuildImageStep(CommandLine.ProxyImageOption, proxyImageOverridden)}",
         )
+
+  /**
+   * Refuses a dry run whose image names another login catalog than this launcher's. The launch checks the tunnels
+   * and shows the logins of its own catalog, while the image brokers at the hosts of the image's. An image from before
+   * the catalog prints no digest, and is refused alike.
+   *
+   * Unlike the credential catalog's check, this one applies whatever the launch selects: the image brokers by
+   * default every login of its own catalog, so `no-broker` for each login that the launcher knows still leaves the
+   * image's others brokered.
+   */
+  def checkLoginCatalog(dryRunOutput: String, proxyImageOverridden: Boolean): Either[String, Unit] =
+    if dryRunOutput.linesIterator.contains(LoginCatalog.DigestLine) then Right(())
+    else
+      Left(
+        "error: the proxy image's login catalog is not this launcher's, so the image could broker at hosts that " +
+          s"this launch does not check\n${otherBuildImageStep(CommandLine.ProxyImageOption, proxyImageOverridden)}",
+      )
 
   /** Removes the metadata about the workspace's file from the resolved rules. The launcher exports the
     * result in `KO_AGENT_SANDBOX_EGRESS_RULESET`, and selects the inspection certificate's hosts from it. */
@@ -294,7 +313,12 @@ object EgressRules:
       s"error: ${CommandLine.PresetOption} is not valid\n${failed.err}"
     else if refused && ruleStarts.exists(failed.err.startsWith) then
       s"error: this workspace's egress rules are not valid\n${failed.err}"
-    else stepFailure("the egress proxy's dry run of the ruleset failed", failed.err)
+    else if refused then
+      LoginSelection.tunnelProblemOf(failed.err.trim).fold(dryRunFailure(failed))(problem => s"error: $problem")
+    else dryRunFailure(failed)
+
+  private def dryRunFailure(failed: Run): String =
+    stepFailure("the egress proxy's dry run of the ruleset failed", failed.err)
 
   /**
    * A --print-ruleset dry run of the proxy image (--rm, --network=none, nothing mounted): the ruleset,
@@ -311,11 +335,12 @@ object EgressRules:
     profile: String,
     presets: Option[String],
     ruleFiles: Vector[(String, String)],
+    logins: LoginSelection,
     provenance: Boolean = false,
   ): Run =
     run(
       (Vector(podman, "run", "--rm", "--pull=never", "--network=none")
-        ++ rulesetEnvArgs(profile, presets, ruleFiles)
+        ++ rulesetEnvArgs(profile, presets, ruleFiles) ++ loginEnvArgs(logins)
         ++ Vector(proxyImage, AgentEgressProxy.PrintRulesetFlag)
         ++ Option.when(provenance)(AgentEgressProxy.ProvenanceFlag))*
     )
@@ -364,6 +389,11 @@ object EgressRules:
     ) ++ ruleFiles.map: (name, text) =>
       val variable = RuleFiles.find(_(0) == name).fold(fail(s"error: no rule file $name"))(_(1))
       s"--env=$variable=$text"
+
+  /** The launch's login settings, for the dry run and the session's proxy alike: the dry run refuses the tunnels that
+    * the proxy would refuse at its start (LoginSelection.tunnelProblem). */
+  def loginEnvArgs(logins: LoginSelection): Vector[String] =
+    Vector(s"--env=${LoginSelection.Variable}=${logins.spelled}")
 
   /** The run directories (runLogDir) in the workspace's log directory, oldest first. */
   def runLogDirs(logDir: Path): Vector[Path] =
@@ -547,11 +577,12 @@ object EgressRules:
     operands: List[String],
     bindings: Vector[CredentialBinding] = Vector.empty,
     entries: Vector[PresetCredential] = Vector.empty,
+    logins: LoginSelection = LoginSelection(Vector.empty),
   ): Nothing =
     val (workspaceId, proxyImageId, ruleFiles, selection) =
       egressPreflight(os, profile, presets, proxyImage, operands)
 
-    val resolved = resolvedRuleset(podman, proxyImageId, profile, selection, ruleFiles, provenance = true)
+    val resolved = resolvedRuleset(podman, proxyImageId, profile, selection, ruleFiles, logins, provenance = true)
     System.out.print(effectiveRulesetText(resolved.out))
     System.out.flush()
     if !resolved.ok then
@@ -559,6 +590,7 @@ object EgressRules:
     val overridden = proxyImageChoice(proxyImage)._2
     val inspected = inspectedHostsOf(resolved.text, overridden).fold(fail(_), identity).toSet
     checkCredentialCatalog(resolved.text, entries, overridden).fold(fail(_), identity)
+    checkLoginCatalog(resolved.text, overridden).fold(fail(_), identity)
     val tunnels = tunnelHostsOf(resolved.text).toSet
     EgressCredentials.effectiveLines(bindings, inspected, tunnels).foreach(println)
     EgressCredentials.effectivePresetLines(entries, inspected, tunnels, CredentialCatalog.lockedHostsOf(resolved.text))

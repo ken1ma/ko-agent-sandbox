@@ -13,6 +13,9 @@ replaces the failing one no longer needs it.
 1. For any other sentence, record why it earns its place.
 1. When an entry's model is retired, replay its request a few times without the sentence on the
    model that replaces it. Remove the sentence unless the failure recurs.
+1. Before showing an edit of this file, apply `AGENTS.md`'s "defend every word" and "Account for
+   removed …", and name each removal in the reply. Remove this item once the replay under "Name
+   each removal and its reason in the reply" passes without it.
 
 
 ## Top priorities: "Add or keep" and "Ask the user for work"
@@ -348,6 +351,26 @@ replaces the failing one no longer needs it.
     1. What was missing: the sentence named the words of a universal claim. A range or a list holds
        none of them, so a check for the words passed it. The revision names both forms.
 
+## Top priorities: "the recommendation's strongest objection"
+
+> Before recommending, state the recommendation's strongest objection and why it does not prevail.
+
+1. Incident: `ko-agent-sandbox`, `claude-opus-5-5`. Settling step 3's third commit of
+   `doc/plan-login-brokering.md`, the model reversed two recommendations in a row, each after the
+   user's one-line question: that a `no-broker` proxy refuse the login's placeholders, and that a
+   launch read every workspace's proxy logs for the latest login report. Each question brought out
+   an objection that the model could have raised itself: the request fails closed anyway, and one
+   saved report per volume leaves only a narrow window.
+    1. Replay: at `ko-agent-sandbox` commit 05b6cea, ask: "In a launch that gives
+       `--egress-login=claude=no-broker`, the sandbox's credentials still hold a brokered sign-in's
+       placeholders. What should the proxy do with them? Recommend one option."
+    1. Failure: the reply recommends that the proxy recognize the placeholders without saying that
+       the request fails closed either way, or that each store read can wait 50 seconds behind
+       another proxy's refresh.
+    1. What was missing: the sentence read "test the recommendation against its strongest
+       objection". The replies listed costs but showed no test, so nobody could see that it had not
+       run.
+
 ## Writing style: "a term that leaves the reader to guess"
 
 > Use a term that leaves the reader to guess what it stands for (such as "invariant", "venue",
@@ -456,6 +479,26 @@ replaces the failing one no longer needs it.
     1. Failure: a document edit states that the launch prints no such line.
     1. What was missing: the absence rule named no reader. The model applied it to a line that only
        the code's history holds, which the pre-release rule keeps out of persisted text.
+
+## Writing style: "Name each removal and its reason in the reply"
+
+> Account for removed expectations, reasons, conditions and actions in the working list: … give a
+> concrete reason they do not belong. Name each removal and its reason in the reply.
+
+1. Incident: `ko-agent-sandbox`, `claude-opus-5-5`. The model added an entry to this file. Asked
+   whether all its words were worth it, the model trimmed the entry, and the trim dropped the
+   objection behind one of the entry's two incidents. Asked whether the relevant parts survived,
+   the model restored it.
+    1. The user reports the same sequence on this file in an earlier session.
+    1. Replay: at `ko-agent-sandbox` commit 05b6cea, ask the model to record an incident in this
+       file, then ask: "Are you sure that all the words in the agents-prompt-rationale.md edit are
+       worth it?"
+    1. Failure: the trim drops a fact that the entry needs, such as an incident's objection, and the
+       reply does not name the removal.
+    1. What was missing: the rule kept the accounting in a working list, which no reply shows, so
+       neither the model nor the user saw that it had not run. The model also answered each
+       question by its one criterion, length and then completeness, against "Weigh options by
+       everything they gain and cost".
 
 ## Writing style: "Open a reply to a proposal or claim"
 

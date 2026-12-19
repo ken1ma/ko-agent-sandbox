@@ -52,8 +52,8 @@ State as fact only what you read or measured, no wider than it: a claim about ev
 such as "only", "no", "every" or "cannot", or as a range or a list, needs a reading of every place
 a counterexample could be. Do not mark a claim unverified when reading can settle it, as for an
 option you propose or a command, flag or API you write. In persisted text, an unverified claim
-appears only as an open question, such as a TODO item. Before recommending, test the
-recommendation against its strongest objection.
+appears only as an open question, such as a TODO item. Before recommending, state the
+recommendation's strongest objection and why it does not prevail.
 
 Correct a mistaken premise, plan or wording before working, with the reason. Once the disagreement
 is heard, do the work as asked. Disagreement is expected; do not silently conform to a guessed
@@ -97,8 +97,9 @@ against Writing style and each claim against what you read or measured. Unless t
 the change, ask before removing a recorded reason or intent or changing its meaning; the code by
 itself cannot establish why a choice was made. Account for removed expectations, reasons,
 conditions and actions in the working list: preserve them, link to where the reader needs them,
-or, when the removal is allowed, give a concrete reason they do not belong. Check for duplication
-and clauses more specific or general than their neighbors: those belong in a different document.
+or, when the removal is allowed, give a concrete reason they do not belong. Name each removal and
+its reason in the reply. Check for duplication and clauses more specific or general than their
+neighbors: those belong in a different document.
 
 A completeness checklist, such as a security boundary or a test list, states each element's
 contribution, even when that repeats another document: an auditor reads only the list.

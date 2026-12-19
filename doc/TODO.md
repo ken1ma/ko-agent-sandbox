@@ -128,8 +128,10 @@ measurement showing whether Claude Code or Codex sends what it refuses:
 - [ ] Refuse a request whose body declares `web_fetch` or `mcp_toolset` in its `tools` at
   `api.anthropic.com`, or `mcp` at `api.openai.com`
   (https://developers.openai.com/api/docs/guides/tools-connectors-mcp.md).
-  - The proxy parses no body today. design.md rules out a body field only as a log field ("Model
-    hosts inspected by default"), so a refusal by body needs a decision of its own.
+  - The proxy parses a body only at a brokered login's token and revoke endpoints, where
+    `plan-login-brokering.md` decided to refuse by body ("The rewrite"). A refusal by body at a
+    model host's API endpoints needs a decision of its own, since the proxy would then read every
+    model request whole before forwarding it.
   - The tool types carry version dates, so the check follows each release's names.
   - Claude Code's WebSearch runs on the provider's servers, so the check leaves the search tool
     alone.

@@ -16,7 +16,10 @@ import java.util.Base64
 import java.util.concurrent.atomic.AtomicReference
 import scala.jdk.CollectionConverters.*
 
-import agentsandbox.egress.{CredentialGrammar, LogHelper, VolumeLayout}
+import agentsandbox.egress.{
+  CredentialGrammar, LogHelper, LoginStore, Placeholder, ReportedLogin, StoredAccount, StoredLogin, TokenShape,
+  VolumeLayout,
+}
 
 import HostCommands.*
 import Podman.*
@@ -369,6 +372,71 @@ class ProxyContainerTest extends munit.FunSuite:
     finally
       session.foreach(stop)
       discard(workspace)
+
+  test("--reset-login drops the store's logins beside a running session, and each report is saved for the banner"):
+    requireTestWithPodman()
+
+    val workspace = scratchWorkspace()
+    val volume = SandboxWorkspace.persistentVolumeName(launcherId(workspace))
+    def saved() = LoginReports.saved(LauncherState.stateRoot(currentOs), volume).map(_.logins)
+    var session: Option[Session] = None
+    try
+      // The first launch settles the layout, so that the volume has a store to seed.
+      val settling = launch(workspace, workspace.resolve("session.log"))
+      session = Some(settling)
+      stop(settling)
+      session = None
+      val login = StoredLogin(
+        Placeholder(TokenShape.Opaque, "sk-ant-oat01-PLACEHOLDER"), "sk-ant-oat01-notreal",
+        Placeholder(TokenShape.Opaque, "REFRESHPLACEHOLDER"), "notreal",
+        None, StoredAccount(user = Some("user"), email = Some("a@example.com")),
+      )
+      // The store's JSON crosses base64-encoded, since a Windows command line loses its quotes (quoteFreeSh).
+      val logins = LoginStore.text(Map("claude" -> login)).getBytes(StandardCharsets.UTF_8)
+      val seeding = quoteFreeSh(
+        s"""umask 077 && printf %s "$$1" | base64 -d > /store/${LoginStore.File}""",
+        Base64.getEncoder.encodeToString(logins),
+      )
+      val seeded = run(
+        Vector(
+          podman, "run", "--rm", "--pull=never", "--network=none", AgentSandboxLauncher.UidGidMapping, "--entrypoint=",
+          "--mount", s"type=volume,src=$volume,dst=/store,subpath=${VolumeLayout.Store}", LauncherImages.SandboxImage,
+        ) ++ seeding*
+      )
+      assert(seeded.ok, seeded.err)
+
+      // The launch saves its proxy's start report only once podman has named the volume's creation.
+      val live = launch(workspace, workspace.resolve("session-2.log"))
+      session = Some(live)
+      assertEquals(saved(), Some(Map("claude" -> ReportedLogin(email = Some("a@example.com")))), live.output)
+
+      val (dropped, droppedOutput) = resetLogin(workspace, "all")
+      assert(dropped, droppedOutput)
+      assert(
+        droppedOutput.linesIterator.contains("dropped the claude login from the persistent volume's store"),
+        droppedOutput,
+      )
+      assertEquals(saved(), Some(Map.empty[String, ReportedLogin]), droppedOutput)
+      for (login, answer) <- Vector(
+          "all" -> "the persistent volume's store holds no login",
+          "claude" -> "the persistent volume's store holds no claude login",
+        )
+      do
+        val (ok, output) = resetLogin(workspace, login)
+        assert(ok && output.linesIterator.contains(answer), output)
+      // A volume that a reset removed after the action found it: podman refuses the mount, and creates no volume.
+      if podmanVersionNumber.exists(!olderVersion(_, PersistentVolume.NoCreatePodman)) then
+        val gone = s"$volume-gone"
+        val refused = run(
+          PersistentVolume.resetLoginCommand(podman, podmanVersionNumber, gone, LauncherImages.ProxyImage, "all")*,
+        )
+        assert(!refused.ok, refused.text)
+        assertEquals(run(podman, "volume", "exists", gone).exit, 1)
+    finally
+      session.foreach(stop)
+      discard(workspace)
+    // The reset that discards the workspace removes its volume, and the report with it.
+    assertEquals(saved(), None)
 
   test("a brokered value reaches the proxy by its attached start alone, and the proxy runs on without that client"):
     requireTestWithPodman()

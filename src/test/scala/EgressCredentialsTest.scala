@@ -231,6 +231,19 @@ class EgressCredentialsTest extends munit.FunSuite:
         ),
       )
       assertEquals(EgressRules.checkCredentialCatalog(output, Vector.empty, overridden), Right(()))
+    // Every launch checks the login catalog's digest, whatever it selects: the image brokers each login of its own.
+    import agentsandbox.egress.LoginCatalog
+    val withLogins = s"$dryRun\n${LoginCatalog.DigestLine}"
+    assertEquals(EgressRules.checkLoginCatalog(withLogins, proxyImageOverridden = false), Right(()))
+    assertEquals(
+      EgressRules.checkLoginCatalog(dryRun, proxyImageOverridden = false),
+      Left(
+        "error: the proxy image's login catalog is not this launcher's, so the image could broker at hosts that " +
+          "this launch does not check\nRebuild the image with --build.",
+      ),
+    )
+    assertEquals(EgressRules.rulesetLinesOf(s"allow https://a.example/ read\n${LoginCatalog.DigestLine}"),
+      "allow https://a.example/ read")
     // The digest line and the locked line are metadata, outside the ruleset that the sandbox's variable carries.
     assertEquals(EgressRules.rulesetLinesOf(s"allow https://a.example/ read\n${CredentialCatalog.DigestLine}"),
       "allow https://a.example/ read")

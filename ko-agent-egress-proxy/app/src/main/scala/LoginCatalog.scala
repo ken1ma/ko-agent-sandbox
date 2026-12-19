@@ -105,6 +105,9 @@ object LoginCatalog:
 
   val File = "defaults/login"
 
+  /** The word that --reset-login takes for every login of the volume's store, which no login of a catalog is named. */
+  val AllLogins = "all"
+
   /** The segment of a route's path that stands for any one segment. */
   val AnySegment = "*"
 
@@ -159,6 +162,8 @@ object LoginCatalog:
       tokens match
         case _ +: name +: _ if !loginName(name) =>
           refuseLine(tokens)(s"names the login '$name', which is not a lower-case letter, then letters, digits and -")
+        case _ +: AllLogins +: _ =>
+          refuseLine(tokens)(s"names the login '$AllLogins', which --reset-login=$AllLogins reserves for every login")
         case _ +: name +: _ => (name, tokens, parseLine(refuseLine(tokens), tokens))
         case _              => refuseLine(tokens)(s"is not $LineGrammar")
     val logins = lines.map(_(0)).distinct.map: name =>
@@ -287,3 +292,14 @@ object LoginCatalog:
 
   /** The image's catalog. */
   val Image: LoginCatalog = requireDefaultHosts(File, parse(File, RulesetHelper.defaultText(File)))
+
+  val DigestLineHead = "login catalog: "
+
+  /** What --print-ruleset and the proxy's log name a catalog's text by: a digest of its lines' words, in order, so a
+    * comment or a space changes nothing. The launcher compares the dry run's line with its own before a launch
+    * brokers a login (EgressRules.checkLoginCatalog): the launch checks the tunnels and shows the logins of its own
+    * catalog, while the image brokers at the hosts of the image's. */
+  def digestLine(text: String): String =
+    s"$DigestLineHead${LogHelper.sha256Hex(RulesetHelper.tokenized(File, text).map(_.mkString(" ")).mkString("\n"))}"
+
+  val DigestLine: String = digestLine(RulesetHelper.defaultText(File))

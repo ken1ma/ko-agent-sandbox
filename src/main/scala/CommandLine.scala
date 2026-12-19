@@ -8,7 +8,9 @@
 
 package agentsandbox.launcher
 
-import agentsandbox.egress.{CredentialBinding, CredentialGrammar, PresetCredential, RulesetHelper}
+import agentsandbox.egress.{
+  CredentialBinding, CredentialGrammar, LoginCatalog, LoginSelection, LoginSetting, PresetCredential, RulesetHelper,
+}
 
 import AgentSandboxLauncher.*
 
@@ -308,6 +310,8 @@ object CommandLine:
     runOnHost: Option[Vector[String]] = None,
     credentialBindings: Vector[CredentialBinding] = Vector.empty,
     presetCredentials: Vector[PresetCredential] = Vector.empty,
+    /** `--egress-login=<login>=<setting>`, by login. */
+    loginSettings: Vector[(String, LoginSetting)] = Vector.empty,
     /** `--env-aws-cred=`, as one source gives it, is `Request(Some(""))`. */
     awsCredential: Option[AwsCredential.Request] = None,
     clipboard: Option[String] = None,
@@ -333,6 +337,7 @@ object CommandLine:
     def nestingMode: String = nesting.getOrElse(DefaultNestingMode)
     def sessionStartMode: String = sessionStart.getOrElse(DefaultSessionStartMode)
     def mic: Boolean = audio.exists(_.contains("mic"))
+    def loginSelection: LoginSelection = LoginSelection(loginSettings)
 
   /** An option that the options file supplied to a launch or an action, as the startup line spells the option. */
   case class FileSupplied(option: String, spelled: String)
@@ -428,6 +433,10 @@ object CommandLine:
       EgressCredentials.PresetCredentialOption, _.presetCredentials, (p, v) => p.copy(presetCredentials = v), _.name,
       entry => s"${EgressCredentials.PresetCredentialOption}=${entry.spelled}",
     ),
+    Repeated[(String, LoginSetting)](
+      LoginSelection.OptionName, _.loginSettings, (p, v) => p.copy(loginSettings = v), _(0),
+      (name, setting) => s"${LoginSelection.OptionName}=$name=${setting.spelled}",
+    ),
     Repeated[String](
       ClaudePlugins.OptionName, _.claudePlugins, (p, v) => p.copy(claudePlugins = v), identity,
       directory => s"${ClaudePlugins.OptionName}=$directory",
@@ -511,6 +520,10 @@ object CommandLine:
             )
           case None => Right(parsed)
 
+  /** Drops one login from the volume's store (doc/plan-login-brokering.md, "The login's account"). It takes its
+    * login after `=`, as --egress-check takes its host. */
+  val ResetLoginAction = "--reset-login"
+
   val ManagementActions: Set[String] =
     Set(
       "--help", "--build", "--update", "--reset", "--reset-run-on-host", "--reset-all", "--stats",
@@ -525,6 +538,7 @@ object CommandLine:
     "--session-start" -> "pause|immediate", "--memory" -> "<size>", PersistentVolumeOption -> "<name>",
     "--image" -> "<reference>", ProxyImageOption -> "<reference>", "--env" -> "<name>[=<value>]",
     "--egress-cred" -> "<name>@<host>", EgressCredentials.PresetCredentialOption -> "<name>@<preset>",
+    LoginSelection.OptionName -> LoginSelection.Forms,
     "--run-on-host" -> "<programs>", ClaudePlugins.OptionName -> "<dir>",
     CacheOverlay.OptionName -> "<kind>[=<directory>]",
   )
@@ -631,6 +645,17 @@ object CommandLine:
                   )
                 else update(parsed.copy(presetCredentials = parsed.presetCredentials :+ entry))
           },
+        () =>
+          valueOf(LoginSelection.OptionName).map {
+            case "" => drop(LoginSelection.OptionName)(_.copy(loginSettings = Vector.empty))
+            case value =>
+              LoginSelection.parseValue(value, LoginCatalog.Image)
+                .left.map(problem => s"error: ${LoginSelection.OptionName}=$value; $problem")
+                .flatMap: setting =>
+                  LoginSelection.combined(parsed.loginSettings :+ setting)
+                    .left.map(problem => s"error: ${LoginSelection.OptionName}=$value; $problem")
+                    .flatMap(selection => update(parsed.copy(loginSettings = selection.settings)))
+          },
         // The parser keeps the paths as spelled. ClaudePlugins.resolve reads the paths against the host at launch.
         () =>
           valueOf(ClaudePlugins.OptionName).map {
@@ -690,6 +715,10 @@ object CommandLine:
           Left("error: --egress-check takes its host after an =; spell it --egress-check=<host>")
         case arg :: tail if arg.startsWith("--egress-check=") =>
           Right(parsed.copy(action = Some(("--egress-check", arg.stripPrefix("--egress-check=") :: tail))))
+        case ResetLoginAction :: _ =>
+          Left(s"error: $ResetLoginAction takes its login after an =; spell it $ResetLoginAction=<login>")
+        case arg :: tail if arg.startsWith(s"$ResetLoginAction=") =>
+          Right(parsed.copy(action = Some((ResetLoginAction, arg.stripPrefix(s"$ResetLoginAction=") :: tail))))
         case action :: tail if ManagementActions(action) => Right(parsed.copy(action = Some((action, tail))))
         case arg :: tail if arg.startsWith("--") =>
           option(arg) match

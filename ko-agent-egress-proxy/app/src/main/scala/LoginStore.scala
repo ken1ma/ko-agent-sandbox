@@ -68,7 +68,10 @@ final class LoginStore(directory: Path):
 
   /** The logins, read under the shared lock: the read waits while another proxy changes them. A file that does not
     * parse is refused with IllegalArgumentException, naming the file. */
-  def logins(): Map[String, StoredLogin] = lock.holding(shared = true)(stored())
+  def logins(): Map[String, StoredLogin] = reading(identity)
+
+  /** Runs `use` on the logins under the shared lock, so that no change lands before `use` returns. */
+  def reading[A](use: Map[String, StoredLogin] => A): A = lock.holding(shared = true)(use(stored()))
 
   /**
    * Changes the logins under the exclusive lock, held from the read to the write: `change` gets the logins and
@@ -77,12 +80,19 @@ final class LoginStore(directory: Path):
    *
    * - The file is written only when the logins differ, whole (VolumeLayout.replaceStoreFile).
    * - A `change` that throws leaves the file as it is.
+   * - `written` gets the logins before and after a write, still under the lock, so that what it reports keeps the
+   *   order of the writes across proxies.
    */
-  def update[A](change: Map[String, StoredLogin] => (Map[String, StoredLogin], A)): A =
+  def update[A](
+    change: Map[String, StoredLogin] => (Map[String, StoredLogin], A),
+    written: (Map[String, StoredLogin], Map[String, StoredLogin]) => Unit = (_, _) => (),
+  ): A =
     lock.holding(shared = false):
       val before = stored()
       val (after, result) = change(before)
-      if after != before then VolumeLayout.replaceStoreFile(file, LoginStore.text(after))
+      if after != before then
+        VolumeLayout.replaceStoreFile(file, LoginStore.text(after))
+        written(before, after)
       result
 
 object LoginStore:

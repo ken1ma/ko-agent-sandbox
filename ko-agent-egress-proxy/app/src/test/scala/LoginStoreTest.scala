@@ -150,3 +150,78 @@ class LoginStoreTest extends munit.FunSuite:
     directory =>
       val logins = LoginStore(directory)
       intercept[IllegalStateException](logins.update(held => (held, logins.logins())))
+
+  store.test("--reset-login drops one login under the lock, and touches nothing on an unsettled volume"): root =>
+    val at = java.time.Instant.parse("2026-12-19T10:00:00Z")
+    def dropped(name: String) = AgentEgressProxy.droppedLogin(root, name, () => at)
+    // Without the version file, the root's entries are the sandbox's, a `store` among them.
+    val legacy = Files.createDirectory(root.resolve(VolumeLayout.Store))
+    Files.writeString(legacy.resolve("notes"), "the sandbox's")
+    assertEquals(
+      dropped("claude"),
+      Right(Vector("the persistent volume's store holds no claude login", s"logins reported: $at {}")),
+    )
+    assertEquals(Using.resource(Files.list(legacy))(_.iterator.asScala.map(_.getFileName.toString).toSet), Set("notes"))
+    Files.delete(legacy.resolve("notes"))
+    Files.delete(legacy)
+    Files.writeString(root.resolve(VolumeLayout.VersionFile), VolumeLayout.VersionText)
+    // A `store` that is a symlink is refused, as the layout container refuses it.
+    val elsewhere = Files.createTempDirectory("elsewhere")
+    Files.createSymbolicLink(root.resolve(VolumeLayout.Store), elsewhere)
+    assertEquals(dropped("claude").left.map(_(0)), Left(VolumeLayout.VolumeEditExit))
+    assertEquals(Files.list(elsewhere).count(), 0L)
+    Files.delete(root.resolve(VolumeLayout.Store))
+    Files.delete(elsewhere)
+    val directory = Files.createDirectory(root.resolve(VolumeLayout.Store))
+    LoginStore(directory).update(logins => (logins + ("claude" -> Opaque) + ("codex" -> Jwt), ()))
+    // The report's instant is read under the lock of the write that it reports: a read of the store waits for it.
+    val readerDone = java.util.concurrent.CountDownLatch(1)
+    var readerWaited = false
+    val reportedAt = AgentEgressProxy.droppedLogin(root, "claude", () =>
+      val reader = Thread(() =>
+        LoginStore(directory).logins()
+        readerDone.countDown())
+      reader.start()
+      readerWaited = !readerDone.await(300, java.util.concurrent.TimeUnit.MILLISECONDS)
+      at)
+    assert(readerWaited, "a read of the store finished while the reset held its lock")
+    assert(readerDone.await(5, java.util.concurrent.TimeUnit.SECONDS))
+    assertEquals(
+      reportedAt,
+      Right(
+        Vector(
+          "dropped the claude login from the persistent volume's store",
+          s"logins reported: $at {\"codex\": {}}",
+        ),
+      ),
+    )
+    assertEquals(LoginStore(directory).logins().keySet, Set("codex"))
+    assertEquals(dropped("claude").map(_.head), Right("the persistent volume's store holds no claude login"))
+    assertEquals(dropped("pi"), Left((AgentEgressProxy.RefusedExit, "'pi' names no login of the catalog")))
+    // `all` drops every login of the store, one that the catalog does not name included.
+    LoginStore(directory).update(logins => (logins + ("claude" -> Opaque) + ("pi" -> Jwt), ()))
+    assertEquals(
+      dropped("all"),
+      Right(
+        Vector(
+          "dropped the claude login from the persistent volume's store",
+          "dropped the codex login from the persistent volume's store",
+          "dropped the pi login from the persistent volume's store",
+          s"logins reported: $at {}",
+        ),
+      ),
+    )
+    assertEquals(
+      dropped("all"),
+      Right(Vector("the persistent volume's store holds no login", s"logins reported: $at {}")),
+    )
+    // A name from the store's file prints escaped: one line per login, no control character, one report.
+    val planted = "pi\nlogins reported: 2099-01-01T00:00:00Z {\"claude\": {\"email\": \"x@example.com\"}}\u001b[2J"
+    LoginStore(directory).update(logins => (logins + (planted -> Jwt), ()))
+    val lines = dropped("all").toOption.get
+    assertEquals(lines.size, 2)
+    assert(lines.forall(_.forall(char => char >= 0x20 && char < 0x7f)), lines)
+    assertEquals(lines.mkString("\n").linesIterator.count(_.startsWith(LoginReport.LineHead)), 1)
+    assertEquals(lines.last, s"logins reported: $at {}")
+    Files.writeString(root.resolve(VolumeLayout.VersionFile), """{"layout": "9.9"}""")
+    assertEquals(dropped("claude").left.map(_(0)), Left(VolumeLayout.UnknownLayoutExit))
