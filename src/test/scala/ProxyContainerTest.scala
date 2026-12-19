@@ -16,7 +16,7 @@ import java.util.Base64
 import java.util.concurrent.atomic.AtomicReference
 import scala.jdk.CollectionConverters.*
 
-import agentsandbox.egress.{LogHelper, VolumeLayout}
+import agentsandbox.egress.{CredentialGrammar, LogHelper, VolumeLayout}
 
 import HostCommands.*
 import Podman.*
@@ -395,7 +395,7 @@ class ProxyContainerTest extends munit.FunSuite:
 
       // The sandbox holds the placeholder, which the proxy substitutes on the bound host alone.
       val placeholder = execSh(live, "printf %s \"$BROKERED_TOKEN\"").text
-      assertEquals(placeholder.length, EgressCredentials.UnformattedPlaceholderLength)
+      assertEquals(placeholder.length, CredentialGrammar.UnformattedPlaceholderLength)
       assertNotEquals(placeholder, value)
       val bannerLine =
         s"brokered credential: BROKERED_TOKEN -> docs.python.org (Authorization), placeholder $placeholder"

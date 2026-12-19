@@ -6,12 +6,24 @@ import java.util.concurrent.{CompletableFuture, Executors, TimeUnit}
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
 
+object StoreFixtures:
+
+  /** Skips a case that writes a store's file where the file system has no POSIX modes, as on Windows: the store
+    * creates its file with one (VolumeLayout.replaceStoreFile), in the podman machine's Linux. */
+  def assumePosix(): Unit =
+    munit.Assertions.assume(
+      java.nio.file.FileSystems.getDefault.supportedFileAttributeViews.contains("posix"),
+      "the layout and the store set POSIX modes, which this file system lacks",
+    )
+
 /** The logins of a store, on a directory that stands for it. VolumeLayoutTest holds the store's lock in one process
   * against another. */
 class LoginStoreTest extends munit.FunSuite:
 
   private val store = FunFixture[Path](
-    _ => Files.createTempDirectory("store"),
+    _ =>
+      StoreFixtures.assumePosix()
+      Files.createTempDirectory("store"),
     directory => Using.resource(Files.walk(directory))(_.iterator.asScala.toVector).reverse.foreach(Files.delete),
   )
 

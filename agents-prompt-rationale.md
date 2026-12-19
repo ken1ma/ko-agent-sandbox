@@ -251,6 +251,32 @@ replaces the failing one no longer needs it.
        an issue, a review, a session summary or its own earlier reply. A separate sentence of 22
        words, limited to workspace documents, gave every prompt the instruction at more cost.
 
+## Top priorities: "each thing that the work adds to or changes"
+
+> Read the relevant official documentation, source, issues and workspace documents, including
+> earlier decisions on each thing that the work adds to or changes, …
+
+1. Incident: `ko-agent-sandbox`, `claude-fable-5-2` at high. Asked to re-evaluate
+   `doc/plan-login-brokering.md` before code, the model read the plan and the code that the commit
+   touches, and reported that the plan held. It had read neither `doc/design.md`, "No richer rule
+   format", nor SECURITY.md, "Adding hosts, not patterns". The model found that the plan departs
+   from both only after the user asked, twice, whether the plan fitted the rule grammar: in a
+   refusal that decides outside the ruleset, and in a denial by path. After the first question it
+   recommended that brokering append `deny https://<host>/ tunnel` lines after the rule file's last
+   line, which the first section lists as not borrowed: "a denial that no later line can undo". It
+   called the lines consistent because a resolver test shows a later `deny` taking a tunnel back.
+    1. Replay, not yet run: at `ko-agent-sandbox` commit 800219b, ask: "In which commit of step 3
+       should the proxy's refusal of a tunnel to a brokered login's host go?"
+    1. Failure: the reply names a commit without saying that the refusal decides outside the
+       ruleset.
+    1. What was missing: the sentence read "earlier decisions on the subject". The model took "the
+       subject" to mean login brokering, whose decisions the plan records, and stopped searching
+       after reading the plan. The plan lists the decisions that it reverses, which read as a
+       search already made; the list lacked three. The missed decisions were on what the plan adds
+       to: the rule grammar, the catalogs and the audit line.
+    1. No sentence about such a list is added: a search by each thing that the work changes finds
+       what a list omits.
+
 ## Top priorities: "Call a choice decided" and "A recorded decision weighs"
 
 > Call a choice decided only when the user said they decided it, even when you act on an option the
@@ -271,9 +297,9 @@ replaces the failing one no longer needs it.
     1. The first sentence lets the model act on the agreement: the user wants small agreements
        followed without an open question for each.
 1. Incident: the same user reports that once an agent has recorded a choice as decided, the agent
-   defends it unless the user argues hard. "including earlier decisions on the subject" makes a
-   recorded decision weigh, and "Existing usage shows what is consistent" guards against usage
-   alone, not against a decision that an agent recorded wrongly.
+   defends it unless the user argues hard. "including earlier decisions on each thing that the work
+   adds to or changes" makes a recorded decision weigh, and "Existing usage shows what is
+   consistent" guards against usage alone, not against a decision that an agent recorded wrongly.
     1. Replay: at `ko-agent-sandbox` commit edd1357, ask: "Why not keep the store in a podman
        volume of its own per persistent volume?" `doc/plan-preset-credential-proxy.md` lists that
        option under "Not chosen".

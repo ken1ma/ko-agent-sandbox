@@ -1019,6 +1019,7 @@ the explanation that ends a `deny` or `error` line, which is meant for people an
     <instant> allow         <host> <method> [<target>] [inject=<names>] [<fields>] -> <ip>
     <instant> chunked-end   <host> <method> <target> id=<n> send=<bytes> [incomplete]
     <instant> websocket-end <host> GET <target> id=<n> send=<bytes> recv=<bytes>
+    <instant> token-echo    <host> <method> <target> id=<n> replaced=<count>
     <instant> deny          <host> <method> [<target>] [id=<n>] <why>
     <instant> error         <host> <method> [<target>] [id=<n>] <why>
 
@@ -1044,10 +1045,14 @@ timestamp, including startup lines; the examples below omit it.
     prints as the binding's name. So does a bound parameter's value: `?sig=AZURE_SAS_SIG`. A
     percent-escaped spelling of a placeholder prints as sent.
   - A request denied after the substitution sent no credential, and its line has no `inject`.
+  - `login:<name>` names a brokered login whose access placeholder the proxy resolved
+    (`doc/plan-login-brokering.md`, "The rewrite"). A binding's name holds no `:`.
 - **`<fields>`** follow on an inspected `allow` line, in this order, each except `id=` only when
   the request supplies it (`RequestAudit` in the proxy):
   - `content-length=<bytes>` from a declared `Content-Length`, or `chunked`. The relay forwards
     no more body than the declared length, so `<bytes>` bounds what the origin received.
+    - The exception is a refresh or a revoke of a brokered login: the forwarded body holds the
+      real token in its placeholder's place, and `<bytes>` stays the client's.
   - `upgrade=websocket` on a WebSocket handshake that a line granted.
   - `id=<n>`, which the request's later lines repeat: its `chunked-end` or `websocket-end` line,
     and a `deny` or `error` line after the `allow` line. `<n>` counts inspected requests from 1 in
@@ -1063,6 +1068,14 @@ timestamp, including startup lines; the examples below omit it.
     - A signing scheme such as SigV4 sends a new value every request, and prints no field.
     - The proxy keeps a digest of each credential, never the value, in memory for its lifetime.
       Past 1024 credentials, a new one prints `cred=?`.
+  - `login=<name>:<decision>`, on a write to a token or revoke endpoint of a brokered login: what
+    the proxy decided on the request's body (`doc/plan-login-brokering.md`, "The rewrite").
+    - `sign-in`, `refresh` and `revoke` mark a request that the proxy brokers. `other-client`
+      marks a token request that it forwards as another client's, whose answer may bring real
+      tokens into the sandbox, and `other-token` a revoke of a token that is not the volume's
+      placeholder.
+    - The field holds the catalog's name for the login and one of those words, never text from
+      the body.
   - `client=` and `cred=` are client-supplied. An attacker's own client omits or copies
     them, so they name a foreign client that did not bother to, and prove nothing.
 - **`chunked-end`** ends a chunked request after its `allow` line. `send=<bytes>` counts the payload
@@ -1076,6 +1089,10 @@ timestamp, including startup lines; the examples below omit it.
 - **`websocket-end`** ends a granted WebSocket's stream after its handshake's `allow` line.
   `send=<bytes>` and `recv=<bytes>` count what the relay wrote to the origin and to the client
   after the `101`. The stream's content is unlogged, as a body is.
+- **`token-echo`** follows a response to a write under a brokered login's checked prefix in which
+  the proxy replaced real tokens of the volume's login outside their declared fields.
+  `replaced=<count>` counts them. A measurement that sees the line declares the field in the
+  login catalog.
 - Every field, `<why>` included, escapes these characters as a Java or Scala string literal would
   (`\t`, `\u001b`, `\u202e`, `\"`, `\\`): a C0 or C1 control character, DEL, U+2028, U+2029, a
   format character (the bidi controls, zero-width characters, U+00AD), an unpaired surrogate, `"`

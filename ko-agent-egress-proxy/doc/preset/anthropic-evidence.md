@@ -309,6 +309,43 @@ error api.anthropic.com relay: client: Connection reset by peer
 error github.com relay: client: Connection reset by peer
 ```
 
+## Measured with curl on 2026-12-19: which spellings of a path `api.anthropic.com` routes
+
+`POST` with the body `{}` and no credential, at two paths and at other spellings of each. An
+answer equal to the path's own shows that the host routes the spelling to it.
+
+- `/api/oauth/claude_cli/create_api_key` answered 401 "Missing Authorization header", and
+  `/v1/oauth/token` 400 "Unsupported grant_type: None". A path that names no route,
+  `/api/oauth/claude_cli/no_such_route`, answered 404.
+- With an empty first segment, `//api/oauth/claude_cli/create_api_key` and `//v1/oauth/token`,
+  each answered as its path does. So the host drops that segment before it routes.
+- With an upper-case first segment, `/API/…` and `/V1/…`, each answered 404, and so did a `;`
+  parameter, `…/create_api_key;x=1` and `/v1;x/oauth/token`.
+- With a trailing slash, each answered 307.
+
+## Read on 2026-12-19: a failed token request in `ant` and in the claude 2.1.348 binary
+
+anthropic-cli at `2acdb45` (`v2.22.0`) and anthropic-sdk-go at `63fa93a` (`v2.25.0`), which
+anthropic-cli's `go.mod` names.
+
+- The SDK refreshes a profile's token for an API command, and writes the credentials file only
+  after a 200 (`internal/auth/credentials_file.go`). No failure deletes the file.
+  - Its error says "re-run `ant auth login` to re-authenticate" for a body's `invalid_grant` and
+    for a status of 400, 401 or 403, and not for a 5xx (`internal/auth/error.go`).
+  - The refresh has no timeout of its own: it uses the API client's HTTP client and the request's
+    context (`internal/auth/middleware.go`).
+- `ant auth print-credentials`, `ant auth login`'s code exchange and the revoke requests use a
+  client with a timeout of 30 seconds (anthropic-sdk-go `config/https.go`, `NewTokenHTTPClient`).
+  `ant auth logout` also bounds a profile's two revoke requests at 5 seconds together
+  (anthropic-cli `pkg/cmd/cmd_auth_revoke.go`, `revokeTimeout`).
+  - A failed refresh in `print-credentials` prints a warning and the stored token. A code
+    exchange that is not answered 200 ends the sign-in before any file is written
+    (`pkg/cmd/cmd_auth.go`).
+- The claude 2.1.348 binary holds its code compiled, without source text. Among its strings,
+  `tengu_oauth_refresh_token_marked_dead_invalid_grant` and `known_dead_refresh_token` name a
+  body's `invalid_grant` as what marks a refresh token dead. Which statuses it retries, and how
+  long it waits for a refresh, are unread.
+
 ## Read in the claude 2.1.330 binary on 2026-12-18: Remote Control, connectors and token hosts
 
 The npm package `@anthropic-ai/claude-code-linux-arm64` 2.1.330 holds Claude Code's JavaScript as

@@ -34,8 +34,13 @@ This plan reverses these recorded decisions, and delivery step 5 rewrites each w
   rewrite is "never in a body or a response", with "Response and body rewriting" under "Left out".
 - `design.md`, the same section, "Copilot CLI's `copilot login`" under "Left out", once that
   login's measurement lands (Delivery order, step 6).
-- `design.md`, "Model hosts inspected by default": "Refusing paths on a model host" under "Not
-  done", and "A host's treatment is chosen in the ruleset alone".
+- `design.md`, "Model hosts inspected by default", under "Not done": "Refusing paths on a model
+  host", and "Any log field from a body".
+- SECURITY.md, "Adding hosts, not patterns": "A `deny` names a host or a subtree, never a path".
+  The catalog refuses a route, and checks a response, by the request's path.
+- `design.md`, "Proxy-Status on the proxy's own responses": "A refusal is a `403` whatever its
+  type", for a response that the proxy does not forward, and the list of the responses that the
+  proxy generates, which gains its own `100`.
 - `TODO.md`, "Server tools that connect where a request says", says that a refusal by body "needs
   a decision of its own". This plan makes that decision for the token and revoke endpoints alone.
 
@@ -68,9 +73,21 @@ This plan reverses these recorded decisions, and delivery step 5 rewrites each w
   rewrite"). A release that moves one of them returns its credential unrewritten until the
   catalog follows. Each release's measurement already compares the paths that the client calls
   with the records (`agent-measurement.md`, "The measurement suite").
-- "A host's treatment is chosen in the ruleset alone": unless the launch turns brokering off for a
-  login, the proxy refuses a workspace's tunnel to that login's hosts ("The rewrite"). A tunnel
-  there would bring a sign-in's real tokens into the volume.
+- "A denial by path fails open", since "a denial by path needs every spelling that reaches the
+  tenant" (SECURITY.md, "Adding hosts, not patterns"): at a host that a brokered login names, the
+  proxy refuses a write whose path is not in a rule path's canonical form, so a route or a checked
+  prefix has one spelling there ("The rewrite"). A spelling that an origin routes within that form
+  still passes, and each release's measurement probes for one (Delivery order, step 1).
+- "Any log field from a body": a field that the proxy derives from a token body holds a login's
+  name from the catalog, a fixed word or a count, never text from a body ("The rewrite"). A
+  refusal's reason has the same bound.
+- "A refusal is a `403` whatever its type": a `403` reads to a client as a rejected credential,
+  and the response that the proxy withholds answered a request that the provider has already
+  acted on ("The rewrite"). A refused request stays a `403`.
+
+"A host's treatment is chosen in the ruleset alone" (`design.md`, "Model hosts inspected by
+default") stays: a launch that brokers a login refuses to start on a ruleset that makes one of
+the login's hosts a tunnel ("The rewrite").
 
 ## Prior art
 
@@ -306,7 +323,11 @@ The proxy:
     `Transfer-Encoding`, as it forwards a token request. A `204` goes without either header, which
     HTTP forbids on it (RFC 9110, section 8.6). An interim head, such as `103 Early Hints`,
     reaches the client before the final head, as the relay forwards it today, but without either
-    header, which HTTP forbids on every `1xx`;
+    header, which HTTP forbids on every `1xx`. Where the proxy sends the request's body whole, the
+    interim heads wait for the decision on the final response: a write to the client under the
+    store's lock could outlast a refresh's bound, and a failed one would abandon an exchange whose
+    answer the store needs ("The store"). They reach the client before the proxy's own answer
+    too, when the proxy does not forward the final response;
 - reads each request to a token or revoke endpoint whole before it forwards any part of it, so
   that it decides and substitutes on the bytes that it sends:
   - the body is at most 64 KiB, enforced while the proxy reads a declared length or a chunked body,
@@ -316,7 +337,9 @@ The proxy:
     `Transfer-Encoding`, since a real token and its placeholder can differ in length;
   - the proxy answers `Expect: 100-continue` with its own `100` and forwards the request without
     `Expect`, since the provider sees nothing until the body has arrived. Elsewhere the relay sends
-    no interim response of its own (`AgentEgressProxy.scala`, `relayInspected`);
+    no interim response of its own (`AgentEgressProxy.scala`, `relayInspected`). The `100` carries
+    `Proxy-Status: ko-agent-egress-proxy` without an `error`, which tells the client that the
+    provider did not send it (`design.md`, "Proxy-Status on the proxy's own responses");
 - refuses a token or revoke request, or a checked response with a body, that it cannot read
   (`TokenBody`): one with no `Content-Type` or several, or with a type that is neither JSON nor a
   form; a JSON body outside RFC 8259's grammar, such as one with text after its object; and a
@@ -360,7 +383,7 @@ The proxy:
       is such a case.
     - A provider may leave an unchanged scope out of a response (RFC 6749, section 5.1). If a
       measured provider starts to leave it out, each refresh ends the login until the catalog
-      follows, and `--egress-login=<login>:no-broker` is the way back.
+      follows, and `--egress-login=<login>=no-broker` is the way back.
   - A response over the bound, or one that does not parse, stores nothing either.
   - A response that stores nothing ends a login whose provider no longer accepts the old refresh
     token: the next refresh fails, and the user signs in again.
@@ -395,17 +418,72 @@ The proxy:
     truncated or re-encoded token passes.
   - The audit line counts the replacements, so that a release's measurement sees the echo and the
     catalog can declare its field. A real token in a field's name is refused instead;
+- answers the client with a `502` in place of a checked response that it does not forward, with
+  the reason and the next step in the body, as a refusal has them. The audit line is a `deny`
+  with the request's `id=`.
+  - A `403`, the status of a refused request, reads as a rejected credential: `ant`'s SDK then
+    says to sign in again, though the store may hold the refreshed tokens. Codex and OpenCode
+    take a `403` and a `502` alike, as a failure to retry, and neither drops its login on either
+    (`openai-evidence.md`, `anthropic-evidence.md`, "a failed token request").
+  - Claude Code's handling is unread: its binary holds no source, and names a body's
+    `invalid_grant` alone as what marks a refresh token dead (`anthropic-evidence.md`).
+  - The `Proxy-Status` type is `http_response_body_size` for a body over the bound,
+    `http_response_content_coding` for a compressed one, and `http_protocol_error` otherwise.
+    RFC 9209 registers no type for a response refused by policy, and its `http_request_denied`
+    says that "the request wasn't forwarded to the next hop" (section 2.3.17).
+- refuses a write at a host that a brokered login names, as an endpoint's, a prefix's, an API
+  host or a route's, unless its path is in a rule path's canonical form (`egress-proxy.md`, "The
+  rule file"). The catalog selects by path what it refuses and what it checks, and such a
+  selection fails open for another spelling that the origin routes to the same place
+  (SECURITY.md, "Adding hosts, not patterns").
+  - Measured on 2026-12-19, `api.anthropic.com` answered `//v1/oauth/token` and
+    `//api/oauth/claude_cli/create_api_key` as it answers each path without the empty segment. It
+    answered 404 to an upper-case segment and to a `;` parameter, and 307 to a trailing slash
+    (`anthropic-evidence.md`).
+  - The presets grant `platform.claude.com` and `auth.openai.com` their writes below the root,
+    where the ruleset already requires the form. `api.anthropic.com`, `chatgpt.com` and
+    `api.openai.com` take writes at the root, where it does not.
+  - A spelling that an origin routes within the canonical form still passes, such as another
+    letter case at an origin that folds it. Open: `chatgpt.com` and `api.openai.com` are not
+    probed.
+  - Not chosen: the form for every write under every scope. A workspace's storage host may need
+    a `;` or an empty segment in a write's path, which nothing measures.
+- marks its decisions on the audit line (SECURITY.md, "The audit line grammar"), in fields that
+  hold a login's name from the catalog, a fixed word or a count, never text from a body:
+  - `login=<name>:<decision>`, the last field of the `allow` line of each write to a login's
+    token or revoke endpoint. The decision is `sign-in`, `refresh` or `revoke` for a request that
+    the proxy brokers, `other-client` for a token request that it forwards as another client's,
+    and `other-token` for a revoke of a token that is not the volume's placeholder;
+  - `inject=login:<name>` where the access placeholder resolved at an API host. On a request
+    that carries one credential, such a line's `cred=<n>` is the placeholder's index, so a line
+    with that index and no `inject=` shows a host that received the placeholder unresolved;
+  - a line `token-echo <host> <method> <target> id=<n> replaced=<count>` after a response in which
+    the proxy replaced real tokens outside their declared fields;
+  - `content-length=` stays the length that the client declared, though the forwarded body of a
+    refresh or a revoke holds the real token in its placeholder's place.
 - puts the real refresh token in place of its placeholder in a token request, and the real access
   token in place of its placeholder at the API hosts.
 
 A login host that a workspace made a tunnel gets no brokering, as a tunnel host gets no
-substitution (`design.md`, "Preset credentials"). So for each login that the launch brokers, the
-proxy refuses a tunnel to that login's login host or an API host, and the refusal names the rule and
-`--egress-login=<login>:no-broker`. A tunnel at the login host would let a sign-in's real tokens
-into the volume, and one at an API host would pass foreign credentials beside the refusal, as a
-launch refuses a tunnel at a preset credential's host.
+substitution (`design.md`, "Preset credentials"). So a launch refuses to start while its ruleset
+makes a tunnel of a host that a login it brokers names, as a launch refuses a tunnel at a preset
+credential's host (`EgressCredentials.checkPresetHosts`). The refusal names the tunnel rule and
+`--egress-login=<login>=no-broker`, and the proxy refuses to start on the same condition. A
+tunnel at the login host would let a sign-in's real tokens into the volume, and one at an API
+host would pass foreign credentials beside the refusal.
 
-- `--egress-login=<login>:no-broker` turns brokering off for one login in one launch. The proxy
+- A workspace that tunnels a login's host needs `no-broker` for that login at every launch, also
+  for a client that the user does not run there. A user of that client needs the option anyway.
+  Tunnels at those hosts serve a client release that fails under inspection, so the refusal is
+  rare.
+- Not chosen: a launch that starts, with a proxy that refuses the `CONNECT`. `--egress-effective`
+  would print a tunnel that the proxy refuses: a second decision beside the ruleset's
+  (`design.md`, "No richer rule format").
+- Not chosen: `deny https://<host>/ tunnel` lines that brokering adds after the rule file's last
+  line. No line of the file could follow them, and the grammar has no "denial that no later line
+  can undo" (the same section).
+
+- `--egress-login=<login>=no-broker` turns brokering off for one login in one launch. The proxy
   then treats that login as before this plan: its sign-in and refresh responses pass with their
   real tokens, the proxy checks no response under the login's checked prefixes, and it refuses none
   of the login's credential-creating routes. The login's placeholders resolve nothing in that
@@ -414,8 +492,9 @@ launch refuses a tunnel at a preset credential's host.
     client release that fails under inspection, and it is the way back from a token response that
     the catalog does not yet read.
   - Claude Code's Remote Control, whose registration a brokered launch refuses, works there.
-  - The proxy opens a tunnel to those of the login's hosts that no brokered login of the launch
-    names. `codex` and `opencode` share `auth.openai.com`, so a tunnel there needs both off.
+  - A tunnel at one of the login's hosts then stands, unless another login that the launch
+    brokers names the host. `codex` and `opencode` share `auth.openai.com`, so a tunnel there
+    needs both off.
   - The option's other value declares the login's account, and a launch takes one value per
     login, so no launch both declares a login and turns its brokering off. Without brokering, the
     session's own token is a real one, which the proxy cannot tell from a foreign one ("Declaring
@@ -436,9 +515,6 @@ launch refuses a tunnel at a preset credential's host.
     brokering apart.
 - The option comes from the command line or the options file, never from a repository file, as
   `--egress-preset-cred` does: a workspace's file could otherwise bring real tokens into the volume.
-- A proxy reports at its start each tunnel of its ruleset that it refuses, before the sandbox's
-  container starts. Tunnels at those hosts serve a client release that fails under inspection, so
-  this is rare.
 - Turning brokering off or on for a login takes a sign-in: without brokering, the placeholders in
   the client's credentials resolve nothing, and with brokering the proxy refuses the client's
   refresh of its real tokens ("The login's account").
@@ -583,18 +659,26 @@ An undeclared launch does neither ("What an undeclared launch leaves open").
   other than the volume's placeholder, such as a real refresh token. So a login from before
   brokering brings no real token into the volume: its next refresh fails, and the refusal says to
   sign in again, which brokers the login. A real access token works until it expires.
-- On the host, the launcher's management action `--forget-login=<login>` drops the volume's
+- On the host, the launcher's management action `--reset-login=<login>` drops the volume's
   login, to sign out when the agent's own sign-out sent no revoke request. It writes under the
   store's exclusive lock, so it needs no session stopped ("The store"). It acts on the volume that
   `--persistent-volume` names, or else on the directory's own volume, a linked worktree's
-  included. A linked worktree that shares its main worktree's volume forgets that login from the
+  included. A linked worktree that shares its main worktree's volume drops that login from the
   main worktree.
+  - The action is one of the `--reset` family, and takes its login after `=`, as
+    `--egress-check=<host>` takes its host. `--reset` signs a workspace's agents out by removing
+    the workspace's own volume, and leaves a user-named volume and a main worktree's (README,
+    "Reference"). `--reset-login` drops one login, on such a shared volume too.
+  - It reads `--persistent-volume` from the options file, as `--reset` does, so that it drops the
+    login of the volume that a launch would use (README, "Options file").
 
 ## Declaring the account
 
-`--egress-login=<login>:account=<identity>`, such as
-`--egress-login=codex:account=me@example.com`, names the account that the launch trusts for a
-login. The label leaves room for another identifier and for more fields, such as an organization
+`--egress-login=<login>=account=<identity>`, such as
+`--egress-login=codex=account=me@example.com`, names the account that the launch trusts for a
+login. The setting follows the login after `=`, as a value follows its key in
+`--env=<name>=<value>` and `--cache-overlay=<kind>=<directory>`; `--egress-cred` keeps `:` for a
+header. The label leaves room for another identifier and for more fields, such as an organization
 (Open questions). The refusal covers a login only in a launch that
 declares it ("Selection and the refusal"). The option is not required: a required declaration would
 ask every user for each client's exact identity before the client first starts.
@@ -614,7 +698,10 @@ ask every user for each client's exact identity before the client first starts.
   - It merges as `--egress-cred` does: a command-line `--egress-login` replaces the file's entry
     for its login, and an empty value drops the file's entries. So a workspace with another
     account declares that account on its command line, and a launch that needs one login without
-    brokering gives `<login>:no-broker` there.
+    brokering gives `<login>=no-broker` there.
+  - `--egress-effective` reads the option too, with the options that it already reads, and
+    prints the refusal of a tunnel at a brokered login's host that a launch would print ("The
+    rewrite").
   - A launch that names one login twice, after the options file and the command line merge, is
     refused.
 - A declaration writes nothing to the store. The proxy keeps the launch's declarations in memory,
@@ -631,9 +718,9 @@ ask every user for each client's exact identity before the client first starts.
   - a session without a sign-in leaves the store unchanged.
 - A launch that declares another address than the store's login names starts. Its refusal names
   both addresses, and a sign-in to the declared address in that launch replaces the login.
-- A launch that declares a login brokers it, so its proxy refuses a tunnel to that login's hosts,
-  through which a foreign credential would pass the refusal ("The rewrite").
-- After `--forget-login` drops the login while the launch runs, the login's placeholder resolves
+- A launch that declares a login brokers it, so it refuses to start on a tunnel to one of that
+  login's hosts, through which a foreign credential would pass the refusal ("The rewrite").
+- After `--reset-login` drops the login while the launch runs, the login's placeholder resolves
   nothing in that launch. The launch's preset entries and bindings at those hosts keep passing,
   and every other credential stays refused.
 
@@ -702,12 +789,18 @@ its own volume's store, and its administrator signs in inside the gateway's sand
   - A change governs later requests and WebSocket handshakes. A WebSocket opened before it runs
     on, since the proxy relays an upgraded stream without further decisions
     (`AgentEgressProxy.scala`).
-- A sign-in, a revoke and `--forget-login` take the lock exclusively too, so an in-flight refresh
+- A sign-in, a revoke and `--reset-login` take the lock exclusively too, so an in-flight refresh
   cannot bring a retired login back: a refresh that holds the lock finishes before the retire, and
   one that starts after it finds no login.
-- The proxy bounds a refresh's exchange in time, since every request that resolves a placeholder
-  waits for the lock meanwhile. It treats a timed-out exchange as one whose outcome it does not
-  know, as for a proxy that dies (below).
+- The proxy bounds a refresh's exchange at 50 seconds, from the request that it sends under the
+  lock to the response read whole, since every request that resolves a placeholder waits for the
+  lock meanwhile. It treats a timed-out exchange as one whose outcome it does not know, as for a
+  proxy that dies (below).
+  - The bound is longer than each client's own wait for a refresh that was read: Codex's 45
+    seconds, and the 30 seconds of OpenCode and of `ant auth print-credentials`
+    (`openai-evidence.md`, `anthropic-evidence.md`, "a failed token request"). So the proxy does
+    not abandon an exchange that its client still waits for, and it stores an answer that arrives
+    after the client left. Claude Code's wait is unread.
 - The lock cannot make the provider's rotation and the store's write one step. A proxy that dies
   after the provider answers and before the store holds the new tokens leaves the old refresh token
   in the store.
@@ -735,7 +828,7 @@ its own volume's store, and its administrator signs in inside the gateway's sand
     follows the request, not the answer: claude 2.1.326 warns that the login may still work, and
     codex 0.169.0 reports a successful logout (`anthropic-evidence.md`, `openai-evidence.md`).
   - A sign-out that sends no request leaves the login in the store until the next sign-in
-    replaces it, `--forget-login` drops it, or the volume goes. claude 2.1.326's `/logout`
+    replaces it, `--reset-login` drops it, or the volume goes. claude 2.1.326's `/logout`
     called the revoke endpoint; a user reported in March 2026 that `claude logout` revoked
     nothing (anthropics/claude-code #34198).
   - A revoke request that a workspace rule refuses is such a sign-out: the client deletes its
@@ -753,7 +846,7 @@ its own volume's store, and its administrator signs in inside the gateway's sand
     across the refresh request (`codex-rs/login/src/auth/manager.rs`, `refresh_token_with_reason`,
     `persist_tokens`).
 - The launcher reaches the store only through a proxy container:
-  - `--forget-login` runs a short-lived container of the proxy image that mounts the store,
+  - `--reset-login` runs a short-lived container of the proxy image that mounts the store,
     takes the lock, writes the change and exits, whether or not a session runs on the volume.
   - A proxy reports the volume's logins at its start and after each sign-in: each client, its
     address and names. The launcher saves the report, and each launch's
@@ -782,7 +875,7 @@ its own volume's store, and its administrator signs in inside the gateway's sand
 ## Selection and the refusal
 
 - Brokering is on by default for every login that the catalog names, unless the launch gives
-  `--egress-login=<login>:no-broker` ("The rewrite"). A problem found in delivery reopens this.
+  `--egress-login=<login>=no-broker` ("The rewrite"). A problem found in delivery reopens this.
   Codex's login is on by default once the Codex TUI passes the production-image check
   (Verification), and OpenCode's once OpenCode passes it.
 - The refusal is decided per launch. At each credential-locked host, it accepts one set: the
@@ -831,7 +924,7 @@ its own volume's store, and its administrator signs in inside the gateway's sand
     2.1.330 binary"). So the store keeps the latest token of each environment and session, not
     one per login.
     - The store keeps these tokens inside the login whose access token created them, so a sign-in
-      that replaces the login, a revoke and `--forget-login` retire them with it. A registration
+      that replaces the login, a revoke and `--reset-login` retire them with it. A registration
       or poll answer that arrives after its login was retired stores nothing.
   - The session token is a JWT whose claims the client decodes without checking the signature
     (the same section). So its placeholder keeps the real claims, as Codex's do ("One placeholder
@@ -852,11 +945,6 @@ its own volume's store, and its administrator signs in inside the gateway's sand
     - Docker Sandboxes withholds remote MCP configuration and environment variables (Prior art).
     - A release that applies more of these fields reopens this, so each release's reading of the
       binary compares them with that section.
-- Which status the client receives in place of a checked response that the proxy does not
-  forward ("The rewrite"). A `403`, the status of the proxy's other refusals, reads as a rejected
-  credential, on which a client may drop its login; a `502` reads as a failure to retry. Step 3's
-  second commit settles it, with the time that the proxy waits for a refresh's exchange ("The
-  store").
 - Whether `account=` takes the email address or the provider's account ID ("Declaring the
   account"). An ID needs no evidence that the provider verifies an address, and no rule for an
   address's letter case, but the user must look it up, such as in the banner.
@@ -912,7 +1000,9 @@ its own volume's store, and its administrator signs in inside the gateway's sand
 1. Measure each login's sign-in, refresh and sign-out, each sign-out with its revoke request
    succeeding and failing, with its hosts inspected: the endpoints, the headers at the API hosts,
    the account that each sign-in names, where each token endpoint reads the client ID (the
-   body, a `Basic` header or the query), and whether the client accepts each placeholder. Claude
+   body, a `Basic` header or the query), which other spellings of each catalog path each host
+   that takes writes at its root routes ("The rewrite"), and whether the client accepts each
+   placeholder. Claude
    Code's and Codex's logins were measured on 2026-11-21, and Claude Code's keyless Console
    sign-in on 2026-11-22. OpenCode's "Sign in with ChatGPT", and every entry's bodies, were
    measured on 2026-12-15, and where their token endpoints read the client ID on 2026-12-19;
@@ -944,15 +1034,18 @@ its own volume's store, and its administrator signs in inside the gateway's sand
       catalog's format (`defaults/login`, `LoginCatalog`); and the decisions on token bodies
       (`TokenBody`, `LoginExchange`), with no login in the image's catalog;
    2. the relay's whole-body exchange and brokering, tested with a catalog of the tests' own,
-      with the audit line's mark on a token request that the proxy forwards as another client's,
-      and its count of the real tokens that it replaced in a response;
-   3. `--egress-login=<login>:no-broker`, `--forget-login` and the banner's logins, with Claude
-      Code's entry, which `ant` shares, and its sign-ins in the production image;
+      with the canonical form of a write's path at a login's hosts, the refused routes, the
+      refusal to start on a store that the proxy cannot read, and the audit line's marks;
+   3. `--egress-login=<login>=no-broker`, `--reset-login` and the banner's logins, with the
+      launch's refusal of a tunnel at a brokered login's host, the launch's refusal of a proxy
+      image whose login catalog is not the launcher's own, as for the credential catalog
+      (`design.md`, "Preset credentials"), Claude Code's entry, which `ant` shares, and its
+      sign-ins in the production image;
    4. Codex's and OpenCode's entries, with their sign-ins in the production image. If OpenCode
       refuses its placeholders, its entry waits, and Codex's ships.
 
    Remote Control ships unsupported from the third commit, which refuses its registration. The
-   README says so, and that `--egress-login=claude:no-broker` runs it. The user chose to broker
+   README says so, and that `--egress-login=claude=no-broker` runs it. The user chose to broker
    Remote Control: a commit of its own follows step 1's measurement of it. Docker Sandboxes
    documents such brokering (Prior art, Open questions).
    - README's `opencode` section takes this text in place of its line on a ChatGPT plan. The
@@ -969,15 +1062,16 @@ its own volume's store, and its administrator signs in inside the gateway's sand
    each login that the launch declares, and add `--egress-login`'s `account=` value.
 5. Rewrite the documents that record what this plan reverses, and delete each plan fact once they
    record it:
-   - `design.md`, "Credential brokering at the egress proxy" and "Model hosts inspected by
-     default", in the items that "Outcome" lists;
-   - SECURITY.md: "Agents' own provider logins", "Exfiltration through allowed network traffic"
-     and "What the persistent volume holds"; in "Who holds a brokered value", that a proxy can
-     read every login in its volume's store; what an undeclared launch leaves open and what a
-     declaration closes; that a placeholder permits what its latest sign-in's scopes permit; that
-     a session holds a sign-in's code and verifier while the sign-in runs; that OpenCode receives
-     its sign-in's real ID token; and, beside echoed credentials, a credential-creating route that
-     the catalog does not list;
+   - `design.md`, "Credential brokering at the egress proxy", "Model hosts inspected by default"
+     and "Proxy-Status on the proxy's own responses", in the items that "Outcome" lists;
+   - SECURITY.md: "Agents' own provider logins", "Exfiltration through allowed network traffic" and
+     "What the persistent volume holds"; in "Adding hosts, not patterns", the catalog's selection by
+     path and the form that it requires; in "Who holds a brokered value", that a proxy can read
+     every login in its volume's store; what an undeclared launch leaves open and what a declaration
+     closes; that a placeholder permits what its latest sign-in's scopes permit; that a session
+     holds a sign-in's code and verifier while the sign-in runs; that OpenCode receives its
+     sign-in's real ID token; and, beside echoed credentials, a credential-creating route that the
+     catalog does not list;
    - `egress-proxy.md`, "Where the value goes", which says that no response is rewritten;
    - `agent-measurement.md`: a reading of each write that a release adds at an API host, for a
      credential in its response; and a comparison of each Claude Code release's Remote Control
@@ -1000,7 +1094,7 @@ its own volume's store, and its administrator signs in inside the gateway's sand
      - Open: whether the token expires or refreshes, the token response's format and fields,
        which field names the account, and whether Copilot's local token check accepts a
        placeholder (github/copilot-cli #2431). `/logout` fails in the sandbox before any request
-       (`github-evidence.md`), so `--forget-login` is this login's sign-out.
+       (`github-evidence.md`), so `--reset-login` is this login's sign-out.
    - agy's Google sign-in, which exchanges its code and refreshes at `oauth2.googleapis.com`
      `/token` and keeps the token in `~/.gemini/antigravity-cli/antigravity-oauth-token`
      (`google-evidence.md`).
@@ -1024,18 +1118,21 @@ its own volume's store, and its administrator signs in inside the gateway's sand
   sign-in's client saves its credentials last, its requests fail, and the next sign-in works.
 - After a sign-out, a sign-in to another account replaces the login. A keyless Console sign-in on
   a volume that holds Claude Code's subscription login replaces it.
-- A revoke while a refresh holds the lock leaves no login afterwards. A refresh exchange past its
-  time bound leaves the old token in the store and is not retried.
-- `--forget-login` while a proxy on the volume runs applies to that proxy's next request: the
+- A revoke while a refresh holds the lock leaves no login afterwards. A refresh exchange that its
+  time bound ends before the whole response has arrived leaves the old token in the store and is
+  not retried.
+- `--reset-login` while a proxy on the volume runs applies to that proxy's next request: the
   login's placeholders then authenticate nothing. The action changes the store through its
   short-lived container, with or without a session on the volume, and leaves no container behind.
+- With `--persistent-volume=<name>` in the options file, `--reset-login` drops the login of that
+  volume, and `--no-options-file` makes it act on the directory's own volume.
 - A first launch on a fresh volume starts, and two concurrent first launches on one name share a
   volume and its store.
 - `--reset` during a delayed refresh exchange removes the proxy (`podman rm --force`) and the
   volume with its store.
 - A proxy killed at each point of a store write leaves the old state or the new one, whole.
 - After the agent deletes its credentials without a revoke request, its placeholders keep working
-  until `--forget-login` drops the login, and authenticate nothing afterwards.
+  until `--reset-login` drops the login, and authenticate nothing afterwards.
 - In a launch that brokers the login, a refresh request with a real refresh token is refused, and
   the refusal says to sign in again. A volume whose client holds real tokens is brokered at the
   sign-in that its refused refresh asks for.
@@ -1060,6 +1157,19 @@ its own volume's store, and its administrator signs in inside the gateway's sand
 - An `ant auth login` replaces the volume's Claude Code login, as a Console sign-in does; Claude
   Code then uses that profile, and a refresh by either client changes only that login's store
   entries.
+- A write at a brokered login's host whose path holds an empty segment, a `;`, a backslash or a
+  character outside printable ASCII is refused before it is forwarded, at an endpoint, under a
+  checked prefix, at a refused route and at any other path of the host: `//v1/oauth/token` and
+  `//api/oauth/claude_cli/create_api_key` at `api.anthropic.com`. A read there passes in any
+  spelling that the ruleset admits.
+- A checked response that the proxy does not forward reaches the client as a `502` whose
+  `Proxy-Status` names `http_response_body_size`, `http_response_content_coding` or
+  `http_protocol_error`, and the log as a `deny` line with the request's `id=`. A refused token
+  or revoke request reaches the client as a `403`.
+- The `allow` line of a write to a token or revoke endpoint ends in `login=<name>:` and the
+  proxy's decision, and no audit line holds text from a body. A request whose access placeholder
+  resolved carries `inject=login:<name>`, and one at a host outside the entry carries the same
+  `cred=<n>` without it.
 - A response to a write under `/v1/oauth/` on `api.anthropic.com` with an undeclared token field is
   refused, and a `/v1/messages` stream passes as it arrives. A documentation page of 1 MiB at
   `platform.claude.com` passes as it arrives, and so does a read under `/v1/oauth/`. Under the
@@ -1084,21 +1194,21 @@ its own volume's store, and its administrator signs in inside the gateway's sand
   forwarded. So is a sign-in's exchange that names no client ID.
 - On one volume, Codex and OpenCode's "Sign in with ChatGPT" are signed in at once. Whichever signs
   in last, each completes a turn and refreshes. A launch that gives `no-broker` for one of
-  `codex` and `opencode` still refuses a tunnel to `auth.openai.com`.
+  `codex` and `opencode` still refuses to start on a tunnel to `auth.openai.com`.
 - OpenCode's legacy device code sign-in completes a turn and refreshes on Codex's placeholders. On
   one volume it signs Codex out, and a later Codex sign-in signs it out; a "Sign in with ChatGPT"
   login there stays signed in through both.
 - OpenCode's "Sign in with ChatGPT" completes with the real ID token and placeholders for its access
   and refresh tokens, and a refresh returns no real token, the ID token included. A revoke request
   at `/api/accounts/oauth/revoke` retires the login where `auth.openai.com` is not
-  credential-locked, and after an `opencode auth logout` that sends none, `--forget-login=opencode`
+  credential-locked, and after an `opencode auth logout` that sends none, `--reset-login=opencode`
   does. A second account replaces the first.
 - With `CODEX_ACCESS_TOKEN@openai` selected, `auth.openai.com` is credential-locked, and the
   catalog lists no `sign-in` line for OpenCode's revoke until a measurement shows it without a
   credential (`defaults/credential`'s header). That revoke is then refused, and
-  `--forget-login=opencode` retires the login.
+  `--reset-login=opencode` retires the login.
 - A sign-in or a dropped login in one proxy applies to the next request in another running proxy.
-- Under `--egress-login=codex:account=EMAIL`, a foreign key at `chatgpt.com` is refused before any
+- Under `--egress-login=codex=account=EMAIL`, a foreign key at `chatgpt.com` is refused before any
   sign-in, and a session without a sign-in leaves the store unchanged. A sign-in to the declared
   address replaces the login, and its placeholder passes. A sign-in to another address, one whose
   response names no address, or one whose `email_verified` is false, is refused, names both
@@ -1134,12 +1244,13 @@ its own volume's store, and its administrator signs in inside the gateway's sand
   died before reporting it, the next launch's banner names the new address where that launch's
   proxy reported before the banner printed, and the old one where it had not; the launch after
   names the new one in both orders.
-- A launch that brokers a login refuses a tunnel to its login host or an API host, reports it at
-  the proxy's start, and names the rule and `no-broker`. A launch that gives `no-broker` for the
-  login opens the tunnel, unless another login that it brokers names the host. A running launch
-  that declares the login still refuses the tunnel after `--forget-login`; at the login's API
-  hosts it then refuses the login's placeholder and a foreign token, and a preset entry's
-  placeholder that it selected there still passes.
+- A launch that brokers a login refuses to start on a ruleset that makes its login host or an API
+  host a tunnel, and names the tunnel rule and `no-broker`; the proxy refuses to start on the
+  same ruleset. `--egress-effective` prints the same refusal. A launch that gives `no-broker`
+  for the login starts and opens the tunnel, unless another login that it brokers names the host.
+- After `--reset-login`, a running launch that declares the login refuses the login's
+  placeholder and a foreign token at the login's API hosts, and a preset entry's placeholder that
+  it selected there still passes.
 - Under `no-broker`, the login's sign-in, refresh and Remote Control pass with real tokens, its
   checked prefixes' responses pass unchecked, and its credential-creating routes pass. Another
   login's brokering in the same launch is unchanged.
@@ -1154,7 +1265,8 @@ its own volume's store, and its administrator signs in inside the gateway's sand
 - A proxy whose store is missing starts with no login, and one whose store exists but cannot be
   read refuses to start and leaves the store.
 - A brokered login, then a `no-broker` launch with a tunnel and a sign-in, completes a request; a
-  later brokered launch refuses its refresh, and a sign-in brokers it again.
+  later brokered launch, on a ruleset without the tunnel, refuses its refresh, and a sign-in
+  brokers it again.
 - A response to a checked write with a token-like field at an undeclared path, with an error
   status, or beside a declared field at a token endpoint is refused, as is a body over the bound,
   whether its length is declared, chunked or ended by the connection's close. An error response
@@ -1199,7 +1311,7 @@ its own volume's store, and its administrator signs in inside the gateway's sand
   token. Codex refreshes before the access token's `exp` without a 401, and an older access
   placeholder still resolves.
 - `--reset-all` keeps a user-named volume and its login.
-- A revoke request that a workspace rule refuses leaves the login until `--forget-login` drops
+- A revoke request that a workspace rule refuses leaves the login until `--reset-login` drops
   it. Codex's revoke of an access token, which carries no `client_id`, retires the login.
 - Codex's sign-out receives its placeholder in the revoke answer's `token` field, and no real token.
 - Once a sign-in is brokered, no real token of it reaches the sandbox's environment or persistent

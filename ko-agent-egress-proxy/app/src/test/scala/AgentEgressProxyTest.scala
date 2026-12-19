@@ -14,6 +14,7 @@ import Refusals.*
 import IPAddrHelper.*
 import TLSHelper.*
 import TransportHelper.*
+import RelayFixtures.*
 
 class AgentEgressProxyTest extends munit.FunSuite:
 
@@ -1427,13 +1428,6 @@ class AgentEgressProxyTest extends munit.FunSuite:
   // the wire. These tests catch what head-level assertions cannot: the bytes that a client actually receives, and
   // what a straggling client does to the close.
 
-  private def socketPair(): (java.net.Socket, java.net.Socket) =
-    val server = java.net.ServerSocket(0, 1, InetAddress.getLoopbackAddress)
-    val connecting = java.net.Socket(InetAddress.getLoopbackAddress, server.getLocalPort)
-    val accepted = server.accept()
-    server.close()
-    (connecting, accepted)
-
   private def playOrigin(socket: java.net.Socket, response: Array[Byte]): Thread =
     Thread.startVirtualThread: () =>
       try
@@ -1930,19 +1924,6 @@ class AgentEgressProxyTest extends munit.FunSuite:
     client.close()
     served.join()
     assertEquals(clientPeer.getInputStream.readAllBytes().length, 0)
-
-  /** The leaf the test's TLS servers present, naming both hosts they serve, and a client context
-    * trusting the CA it chains to. */
-  private def testTls(): (TlsInspection, javax.net.ssl.SSLContext) =
-    val hosts = Set("docs.example", "proxy.corp.example", "chatgpt.com")
-    val (ca, caKey) = X509HelperTest.testCa(java.time.Instant.now(), days = 825)
-    val directory = java.nio.file.Files.createTempDirectory("test-leaf")
-    val leaf = X509Helper.issueLeaf(hosts.toVector.sorted, ca, caKey)
-    val (certificateFile, keyFile) = X509HelperTest.writePem(directory, "leaf", leaf.certificate, leaf.privateKey)
-    val inspection = TlsInspection.load(certificateFile, keyFile, hosts)
-    val clientContext = javax.net.ssl.SSLContext.getInstance("TLS")
-    clientContext.init(null, X509HelperTest.trusting(ca).getTrustManagers, null)
-    (inspection, clientContext)
 
   /**
    * The ClientHello that a JDK client sends for `host`, with an ECH extension of GREASE's form appended (RFC 9849,
@@ -2452,57 +2433,6 @@ class AgentEgressProxyTest extends munit.FunSuite:
     assert(!codexHeaders.linesIterator.exists(_.toLowerCase.startsWith("upgrade:")), codexHeaders)
     assert(codexHeaders.contains("http_request_denied"), codexHeaders)
     assertEquals(statusAndHeaders("docs.example", "/backend-api/codex/responses")._1, "HTTP/1.1 403 Forbidden")
-
-  private def writeFlushed(socket: java.net.Socket, text: String): Unit =
-    socket.getOutputStream.write(ascii(text))
-    socket.getOutputStream.flush()
-
-  /**
-   * One connection over the whole inspected path between a TLS client that `send` drives and a TLS origin that
-   * `serve` drives, each socket closed when its function returns. Returns the audit lines. The origin's TLS client
-   * trusts the default context (TlsInspection.connect), which this method sets to the test CA's context for the call.
-   */
-  private def inspectedExchange(
-    host: String,
-    credentials: Vector[BrokeredCredential],
-    scopes: Map[String, Set[String]],
-    send: java.net.Socket => Unit,
-    serve: java.net.Socket => Unit,
-    lock: Option[CredentialLock] = None,
-  ): Vector[String] =
-    val (inspection, clientContext) = testTls()
-    val (proxySide, clientSide) = socketPair()
-    val (transport, originSide) = socketPair()
-    val origin = Thread.startVirtualThread: () =>
-      try
-        val tls = inspection.accept(originSide, Array.emptyByteArray)
-        try serve(tls)
-        finally tls.close()
-      catch case _: Exception => ()
-    val client = Thread.startVirtualThread: () =>
-      try
-        val tls = clientContext.getSocketFactory.createSocket(clientSide, host, 443, true)
-        try send(tls)
-        finally tls.close()
-      catch case _: Exception => ()
-    val log = java.io.ByteArrayOutputStream()
-    val savedErr = System.err
-    val savedDefault = javax.net.ssl.SSLContext.getDefault
-    System.setErr(java.io.PrintStream(log, true))
-    javax.net.ssl.SSLContext.setDefault(clientContext)
-    try
-      runInspectedConnection(
-        proxySide, OriginSocket(transport, transport, InetAddress.getLoopbackAddress), host,
-        TlsClientHello(Array.emptyByteArray, Some(host), echPresent = false), inspection, scopes, _ => false,
-        () => (), credentials, lock = lock,
-      )
-    finally
-      javax.net.ssl.SSLContext.setDefault(savedDefault)
-      System.setErr(savedErr)
-      transport.close()
-    client.join(java.time.Duration.ofSeconds(10))
-    origin.join(java.time.Duration.ofSeconds(10))
-    String(log.toByteArray, StandardCharsets.UTF_8).linesIterator.toVector
 
   private val docsToken = BrokeredCredential(
     CredentialBinding("DOCS_TOKEN", "docs.example", RulePath.Root, CredentialGrammar.DefaultPlace),
@@ -3925,6 +3855,15 @@ class AgentEgressProxyTest extends munit.FunSuite:
               s"GET /models HTTP/1.1\r\nHost: $copilot\r\nAuthorization: Bearer PH\r\n" +
                 "Authorization: Bearer PH\r\n\r\n",
             ),
+          ),
+      ),
+      RefusalRow(
+        "LoginBrokering.checkWrite", "api.anthropic.com", loginRoute,
+        () =>
+          val store = java.nio.file.Files.createTempDirectory("store")
+          val logins = LoginBrokering(LoginFixtures.Catalog, LoginStore(store), java.security.SecureRandom())
+          logins.Request("api.anthropic.com").checkWrite(
+            head("POST /api/oauth/claude_cli/create_api_key HTTP/1.1\r\nHost: api.anthropic.com\r\n\r\n"),
           ),
       ),
     )

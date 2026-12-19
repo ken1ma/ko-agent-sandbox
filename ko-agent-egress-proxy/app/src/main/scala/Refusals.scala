@@ -159,6 +159,15 @@ object RefusalAdvice:
     "The refresh token is not this volume's brokered login: the client holds credentials from before brokering, " +
       "or of a login that a later sign-in or a sign-out replaced. Sign in again with the client."
 
+  val loginRoute =
+    "This request answers with a new credential, which would reach the sandbox outside the brokered login, so " +
+      "the proxy refuses it whatever credential it carries. Tell the user which feature needs it."
+
+  val loginResponse =
+    "The proxy reads a login host's answer to a write whole, and forwards none that its login catalog does not " +
+      "describe. The provider has acted on the request, so do not send it again: tell the user, with the line " +
+      "above. A sign-in starts over."
+
   val originForm = "Send the path, not the absolute URL."
 
   val hostHeader = "The Host header must name the host the tunnel was opened to."
@@ -207,6 +216,18 @@ object RefusalAdvice:
     else methodNotGranted
 
 case class BadTls(message: String) extends RuntimeException(message)
+
+/**
+ * A response to a checked write that the proxy read whole and does not forward (doc/plan-login-brokering.md, "The
+ * rewrite"). The client receives a `502` in its place: a `403` reads as a rejected credential, and the provider has
+ * already acted on the request. `proxyError` is the RFC 9209 type, which has none for a response refused by policy.
+ */
+case class ResponseRefused(message: String, proxyError: String = "http_protocol_error")
+    extends RuntimeException(message)
+
+/** A read or a write of the persistent volume's store that failed while a request waited on it. The message names
+  * the store's path, so it goes to the log alone. */
+case class StoreFailure(message: String) extends RuntimeException(message)
 
 object Refusals:
 

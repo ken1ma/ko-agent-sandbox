@@ -53,7 +53,7 @@ case class CredentialLock(
         if !isRead(head) && !routesWithoutCredential((head.method, head.path)) then
           refuse(CredentialLock.WriteWithoutCredential, RefusalAdvice.credentialMissing)
       case 1 =>
-        val bound = credentials.filter(_.binding.covers(host, head.path))
+        val bound = credentials.filter(_.binding.covers(host, head.path)).map(_.substitute)
         val accepted = headers.headOption match
           case Some((name, value)) => CredentialRewrite.headerWith(name, value, bound).isDefined
           case None                => CredentialRewrite.parameterWith(parameters.head, bound).isDefined

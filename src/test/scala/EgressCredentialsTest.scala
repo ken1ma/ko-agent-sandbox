@@ -159,7 +159,7 @@ class EgressCredentialsTest extends munit.FunSuite:
     // A recognized prefix keeps the value's format, as for a binding; an entry's prefix comes with letters and digits.
     assert(EgressCredentials.keepsFormat(ghValue) && placeholders(1).startsWith("ghp_"), placeholders(1))
     assertEquals(placeholders(1).length, ghValue.length)
-    val prefixed = s"at-[A-Za-z0-9]{${EgressCredentials.UnformattedPlaceholderLength}}"
+    val prefixed = s"at-[A-Za-z0-9]{${CredentialGrammar.UnformattedPlaceholderLength}}"
     assert(placeholders(3).matches(prefixed), placeholders(3))
     def ghResolved(value: Option[String]) =
       EgressCredentials.resolve(Vector.empty, _ => value, entries = Vector(entry("GH_TOKEN@github")))
@@ -358,7 +358,8 @@ class EgressCredentialsTest extends munit.FunSuite:
     assertNotEquals(two(0).placeholder, two(1).placeholder)
 
   test("any other value's placeholder is letters and digits of one length, showing nothing of the value"):
-    import EgressCredentials.{UnformattedPlaceholderBits, UnformattedPlaceholderLength, formatBits, keepsFormat}
+    import CredentialGrammar.{UnformattedPlaceholderBits, UnformattedPlaceholderLength}
+    import EgressCredentials.{formatBits, keepsFormat}
     val random = SecureRandom()
     def placeholder(value: String) = EgressCredentials.placeholderFor(value, Set(value), random)
     // An unformatted placeholder uses the fewest letters and digits that hold 128 bits, at 5.95 bits for

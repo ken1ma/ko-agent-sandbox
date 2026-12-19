@@ -33,7 +33,7 @@ object EgressCredentials:
   private val Digits = '0' to '9'
   private val Uppers = 'A' to 'Z'
   private val Lowers = 'a' to 'z'
-  private val LettersAndDigits = Digits ++ Uppers ++ Lowers
+  private val LettersAndDigits = CredentialGrammar.LettersAndDigits
 
   /** RFC 3986's unreserved punctuation. A placeholder keeps these characters in place, because they read
     * the same in a header and in a query. */
@@ -98,7 +98,7 @@ object EgressCredentials:
                     case Right(entry) =>
                       val placeholder =
                         if entry.placeholderPrefix.isEmpty then placeholderFor(value, taken, random)
-                        else prefixedPlaceholder(entry.placeholderPrefix, taken, random)
+                        else CredentialGrammar.prefixedPlaceholder(entry.placeholderPrefix, taken, random)
                       Right(done ++ entry.targets.map(BrokeredCredential(_, placeholder, value, Some(entry))))
 
   /**
@@ -109,15 +109,7 @@ object EgressCredentials:
    */
   val MinimumPlaceholderBits = 64
 
-  /** The randomness of a placeholder that does not take its value's length, so no format limits the
-    * randomness. */
-  val UnformattedPlaceholderBits = 128
-
   private def bits(choices: Int): Double = math.log(choices.toDouble) / math.log(2)
-
-  /** The fewest letters and digits that hold UnformattedPlaceholderBits. */
-  val UnformattedPlaceholderLength: Int =
-    math.ceil(UnformattedPlaceholderBits / bits(LettersAndDigits.size)).toInt
 
   /** The random bits of a placeholder in `value`'s format. The recognized prefix and the kept separators
     * add no bits. */
@@ -137,13 +129,6 @@ object EgressCredentials:
   private def recognizedPrefix(value: String): String =
     RecognizedPrefixes.find(known => value.startsWith(known) && value.length > known.length).getOrElse("")
 
-  /** `prefix` and UnformattedPlaceholderLength letters and digits, equal to none of `taken`, for a catalog entry
-    * whose client reads a value by its prefix (CredentialCatalog). */
-  def prefixedPlaceholder(prefix: String, taken: Set[String], source: SecureRandom): String =
-    val placeholder =
-      prefix + String(Array.fill(UnformattedPlaceholderLength)(LettersAndDigits(source.nextInt(LettersAndDigits.size))))
-    if taken.contains(placeholder) then prefixedPlaceholder(prefix, taken, source) else placeholder
-
   /**
    * A fresh random placeholder for `value` that equals none of `taken`.
    *
@@ -156,7 +141,7 @@ object EgressCredentials:
    *       of the same case for a letter.
    *     - Other punctuation becomes a letter or a digit, because `&`, `=`, `#` and `%` would split or
    *       re-parse the query that a `?<param>` placeholder is composed into.
-   *   - Any other value gets UnformattedPlaceholderLength letters and digits.
+   *   - Any other value gets CredentialGrammar.UnformattedPlaceholderLength letters and digits.
    *     - A placeholder in the value's format shows the sandbox the value's length, where its separators
    *       are, and each other character's class. For a password that a person chose, this narrows the
    *       guesses.
@@ -174,7 +159,7 @@ object EgressCredentials:
       if keepsFormat(value) then
         val prefix = recognizedPrefix(value)
         prefix + value.drop(prefix.length).map(replaced)
-      else String(Array.fill(UnformattedPlaceholderLength)(from(LettersAndDigits)))
+      else CredentialGrammar.prefixedPlaceholder("", taken, source)
     if taken.contains(placeholder) then placeholderFor(value, taken, source) else placeholder
 
   /**

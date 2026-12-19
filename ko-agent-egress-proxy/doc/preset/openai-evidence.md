@@ -242,6 +242,30 @@ openai/codex at `96316fb`, after `rust-v0.179.0`, under `codex-rs/`.
   - `POST /cloud/environment/<id>/connect` answers with `harness_key_authorization`
     (`exec-server/src/remote.rs`, `connect_environment`). Open: which host serves it.
 
+## Read in the codex source on 2026-12-19: a failed token request
+
+openai/codex at `50c90d2` (`rust-v0.177.4`), under `codex-rs/`.
+
+- A refresh waits 45 seconds for its answer (`login/src/auth/manager.rs`, the request's
+  `timeout`). The code exchange of a sign-in has no response timeout: "A response timeout could
+  mean the one-time code was consumed" (`login/src/server.rs`).
+- Codex takes a refresh's failure as permanent for a 401, for a 400 whose body names
+  `invalid_grant`, and for a body's `refresh_token_expired`, `refresh_token_reused` or
+  `refresh_token_invalidated` under any status. It takes every other failure as transient: a 403,
+  a 5xx, a transport error and a timeout (`manager.rs`, `classify_refresh_token_failure` and its
+  caller).
+  - No refresh failure deletes the stored tokens: the stores are cleared on a sign-out and on a
+    login restriction alone (`logout_all_stores`).
+  - A permanent failure is kept in memory for the credentials that it answered, so later
+    refreshes of them fail without a request until the stored login changes
+    (`permanent_refresh_failure`).
+  - After a transient failure, the request goes on with the token that it has, and the next
+    request tries the refresh again.
+- A code exchange that is not answered 2xx ends the sign-in with the status in its message,
+  whatever the status (`login/src/server.rs`, `login/src/device_code_auth.rs`).
+- A revoke request waits 10 seconds, and a sign-out deletes the stored tokens whether or not the
+  revoke succeeded (`login/src/auth/revoke.rs`, `REVOKE_HTTP_TIMEOUT`).
+
 ## OpenCode
 
 `opencode` 1.19.5, the image's version on 2026-11-14. OpenCode has no preset: a launch names
@@ -337,6 +361,20 @@ error registry.npmjs.org tunnel: Remote host terminated the handshake
 refused models.opencode.ai CONNECT
 refused registry.npmjs.org CONNECT
 ```
+
+## Read in the opencode source on 2026-12-19: a failed token request
+
+anomalyco/opencode at `d98c6c18` (`v2.5.1`), under `packages/core/src/`.
+
+- A refresh waits 30 seconds (`credential.ts`, `Effect.timeout("30 seconds")`), and a revoke 5
+  seconds (`plugin/provider/chatgpt.ts`). The code exchange has no timeout of its own: the sign-in
+  attempt ends after 10 minutes (`integration.ts`, `attemptLifetime`).
+- "Sign in with ChatGPT" takes a refresh's failure as permanent only when a response that is not
+  2xx holds `invalid_grant` in a JSON body. Every other failure is "Request failed: <status>",
+  whatever the status (`chatgpt.ts`, `request`). The legacy Codex sign-ins tell no failure from
+  another (`plugin/provider/openai.ts`).
+- No refresh failure removes the stored credential, which is written after a successful refresh
+  alone (`credential.ts`).
 
 ## References
 

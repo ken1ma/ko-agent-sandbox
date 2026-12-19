@@ -28,12 +28,16 @@ enum RequestDecision:
     * `carried`. The store drops `retired` before the request is forwarded, whatever the provider then answers. */
   case Revoke(login: Login, body: Array[Byte], carried: String, retired: StoredLogin)
 
-/** The request that a checked response answers, with the volume's login as the store held it when the request was
-  * decided. */
+/**
+ * The request that a checked response answers, with the volume's login as the store held it when the request was
+ * decided. A refresh and a revoke are decided under the store's exclusive lock, after the request's head was
+ * resolved from an earlier read: `earlier` are the logins of that read, whose real tokens the head may carry, so
+ * the response must not repeat them either.
+ */
 enum Exchange:
   case SignIn(login: Login, grantType: String, before: Option[StoredLogin])
-  case Refresh(login: Login, grantType: String, before: StoredLogin)
-  case Revoke(login: Login, carried: String, retired: StoredLogin)
+  case Refresh(login: Login, grantType: String, before: StoredLogin, earlier: Vector[StoredLogin] = Vector.empty)
+  case Revoke(login: Login, carried: String, retired: StoredLogin, earlier: Vector[StoredLogin] = Vector.empty)
 
   /** Any other write under a checked prefix. `declared` are the token fields that the catalog declares for its path,
     * which pass as sent, and `known` the logins whose real tokens the response must not repeat. */
@@ -244,7 +248,8 @@ object LoginExchange:
                 case signIn: Exchange.SignIn if successful   => signedIn(signIn, parsed, fresh)
                 case refresh: Exchange.Refresh if successful => refreshed(refresh, parsed)
                 case Exchange.SignIn(login, _, before)  => other(parsed, login.tokens.map(_.field), before.toVector)
-                case Exchange.Refresh(login, _, before) => other(parsed, login.tokens.map(_.field), Vector(before))
+                case Exchange.Refresh(login, _, before, earlier) =>
+                  other(parsed, login.tokens.map(_.field), before +: earlier)
                 case revoke: Exchange.Revoke            => revoked(revoke, parsed)
                 case Exchange.Other(declared, known)    => other(parsed, declared, known)
             catch case unreadable: Unreadable => refuse(unreadable.reason)
@@ -256,8 +261,8 @@ object LoginExchange:
   private def declaredFor(exchange: Exchange): Vector[String] =
     exchange match
       case Exchange.SignIn(login, _, _)  => login.tokens.map(_.field)
-      case Exchange.Refresh(login, _, _) => login.tokens.map(_.field)
-      case Exchange.Revoke(login, _, _)  => login.echo.toVector
+      case Exchange.Refresh(login, _, _, _) => login.tokens.map(_.field)
+      case Exchange.Revoke(login, _, _, _)  => login.echo.toVector
       case Exchange.Other(declared, _)   => declared
 
   private def undeclared(parsed: ParsedBody, declared: Vector[String]): Option[String] =
@@ -434,6 +439,7 @@ object LoginExchange:
         val byField = Vector(accessSent -> accessStanding) ++ refresh.map((_, sent) => sent -> refreshStanding)
           ++ id.map((_, idSent) => idSent -> idStanding.get)
         val known = pairs(stored) ++ pairs(before) ++ id.map((_, idSent) => idSent.value -> idStanding.get)
+          ++ exchange.earlier.flatMap(pairs)
         forwarded(parsed, byField, known)
     ResponseDecision(Some(login.name -> stored), outcome)
 
@@ -449,4 +455,5 @@ object LoginExchange:
         val retired = exchange.retired
         val carried = retired.resolveRefresh(exchange.carried).orElse(retired.resolveAccess(exchange.carried))
           .map(_ -> exchange.carried)
-        ResponseDecision(None, forwarded(parsed, byField, carried.toVector ++ pairs(retired)))
+        val known = carried.toVector ++ pairs(retired) ++ exchange.earlier.flatMap(pairs)
+        ResponseDecision(None, forwarded(parsed, byField, known))

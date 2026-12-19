@@ -6,7 +6,7 @@ package agentsandbox.egress
 
 import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets
-import java.nio.file.{FileSystems, Files, Path, StandardOpenOption}
+import java.nio.file.{Files, Path, StandardOpenOption}
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.{CompletableFuture, TimeUnit}
 import scala.jdk.CollectionConverters.*
@@ -21,10 +21,7 @@ class VolumeLayoutTest extends munit.FunSuite:
     * as on Windows, these cases are skipped and the parsers' cases run. */
   private val volume = FunFixture[Path](
     _ =>
-      assume(
-        FileSystems.getDefault.supportedFileAttributeViews.contains("posix"),
-        "the layout and the store set POSIX modes, which this file system lacks",
-      )
+      StoreFixtures.assumePosix()
       Files.createTempDirectory("volume"),
     root =>
       Using.resource(Files.walk(root))(_.iterator.asScala.toVector).filter(Files.isDirectory(_))

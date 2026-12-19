@@ -99,6 +99,12 @@ object RequestAudit:
     val incomplete = if relayed.complete then "" else " incomplete"
     auditLine("chunked-end", host, method, target, s"id=$id send=${relayed.payloadBytes}$incomplete")
 
+  /** The line after a checked response in which the proxy replaced `replaced` real tokens of the volume's login
+    * outside their declared fields, with the `id=` of the request's `allow` line. A measurement that sees the line
+    * declares the field (doc/plan-login-brokering.md, "The rewrite"). */
+  def tokenEchoLine(host: String, method: String, target: String, id: Long, replaced: Int): String =
+    auditLine("token-echo", host, method, target, s"id=$id replaced=$replaced")
+
   /** The line that ends a WebSocket's stream, after its handshake's `allow` line with the same `id=`. */
   def webSocketEndLine(host: String, method: String, target: String, id: Long, relayed: StreamRelayed): String =
     auditLine("websocket-end", host, method, target, s"id=$id send=${relayed.sentBytes} recv=${relayed.receivedBytes}")

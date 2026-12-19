@@ -11,6 +11,7 @@ package agentsandbox.egress
 
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
+import java.security.SecureRandom
 import java.util.Locale
 import scala.annotation.tailrec
 
@@ -54,6 +55,16 @@ case class BrokeredCredential(
 ):
   override def toString: String = s"BrokeredCredential(${binding.spelled})"
 
+  def substitute: Substitute =
+    Substitute(binding.name, binding.place, sent => Option.when(sent == placeholder)(value))
+
+/**
+ * What the rewrite puts in a placeholder's place (CredentialRewrite): `name` is what the audit line's `inject=`
+ * prints, and `valueFor` gives the value behind a token that is the placeholder. A login's access placeholder may
+ * be any JWT under the login's signature, so a substitute is a function and not one string (LoginStore).
+ */
+case class Substitute(name: String, place: CredentialPlace, valueFor: String => Option[String])
+
 object CredentialGrammar:
 
   /** The longest value. A value travels in a request head, and the proxy reads no head longer than this. The bound
@@ -79,6 +90,25 @@ object CredentialGrammar:
     * standard input. Without the variable, the proxy reads nothing from its standard input. */
   val StdinVariable = "EGRESS_CREDS"
   val StdinValue = "stdin"
+
+  val LettersAndDigits: IndexedSeq[Char] = ('0' to '9') ++ ('A' to 'Z') ++ ('a' to 'z')
+
+  /** The randomness of a placeholder that does not take its value's length, so no format limits the randomness. */
+  val UnformattedPlaceholderBits = 128
+
+  /** The fewest letters and digits that hold UnformattedPlaceholderBits. */
+  val UnformattedPlaceholderLength: Int =
+    math.ceil(UnformattedPlaceholderBits / (math.log(LettersAndDigits.size.toDouble) / math.log(2))).toInt
+
+  /**
+   * `prefix` and UnformattedPlaceholderLength random letters and digits, equal to none of `taken`. The launcher
+   * draws a credential's placeholder here, and the proxy the placeholders of a sign-in's login (LoginBrokering), so
+   * one generator makes every placeholder that takes no value's format.
+   */
+  def prefixedPlaceholder(prefix: String, taken: Set[String], source: SecureRandom): String =
+    val placeholder =
+      prefix + String(Array.fill(UnformattedPlaceholderLength)(LettersAndDigits(source.nextInt(LettersAndDigits.size))))
+    if taken.contains(placeholder) then prefixedPlaceholder(prefix, taken, source) else placeholder
 
   /** A value is 1 to MaxValueBytes bytes of visible ASCII, so it cannot end a field, start another, or alter framing.
     * `subject` names the value in the refusal, which never contains the value itself. */

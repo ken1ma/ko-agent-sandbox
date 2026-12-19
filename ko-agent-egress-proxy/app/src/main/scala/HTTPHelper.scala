@@ -210,6 +210,29 @@ object HTTPHelper:
     def toOriginUpgradeBytes(upgrade: String): Array[Byte] =
       serialized(s"$method $target HTTP/1.1", headers, ConnectionProtectedHeaders, upgradePair(upgrade))
 
+    private def without(names: String*): Vector[(String, String)] =
+      headers.filterNot((name, _) => names.exists(_.equalsIgnoreCase(name)))
+
+    /**
+     * The head with the headers that toOriginBytes forwards, and no other. A hop that decides on a header's value,
+     * or adds a header of its own, does so on this head: the client's Connection header could otherwise name a
+     * header that the hop judged, such as Content-Type, or one that the hop added, and have it removed.
+     */
+    def withoutHopHeaders: HttpRequestHead = copy(headers = headers.filter((name, _) => forwards(name)))
+
+    /** Whether the client holds its body back for a `100` (RFC 9110 §10.1.1). */
+    def expectsContinue: Boolean = values("Expect").exists(_.equalsIgnoreCase("100-continue"))
+
+    /** The head of a request whose body this hop read whole and sends itself: one Content-Length of the body's
+      * own length, no Transfer-Encoding, and no Expect, which this hop answered. */
+    def withWholeBody(length: Int): HttpRequestHead =
+      copy(headers = without("Content-Length", "Transfer-Encoding", "Expect") :+ ("Content-Length" -> length.toString))
+
+    /** The head that asks the origin for a body without a content coding, so that this hop reads what the client
+      * would. */
+    def acceptingIdentity: HttpRequestHead =
+      copy(headers = without("Accept-Encoding") :+ ("Accept-Encoding" -> "identity"))
+
   val HopByHopHeaders =
     Set(
       "connection",
@@ -414,6 +437,24 @@ object HTTPHelper:
       val hop = if interim then "" else "Connection: close\r\n"
       serialized(s"HTTP/1.1 $status $reason", headers, carried, hop)
 
+    /**
+     * The head of a response whose body this hop read whole and sends itself, as toClientBytes sends a head: one
+     * Content-Length of `length`, and no Transfer-Encoding. Without a `length`, the head has neither: an interim
+     * head, and a final one whose status has no body, on which HTTP forbids both (RFC 9110 §8.6).
+     */
+    def toClientBytesWhole(length: Option[Int]): Array[Byte] =
+      val unframed = headers.filterNot: (name, _) =>
+        name.equalsIgnoreCase("Content-Length") || name.equalsIgnoreCase("Transfer-Encoding")
+      val hop = if interim then "" else "Connection: close\r\n"
+      serialized(
+        s"HTTP/1.1 $status $reason", unframed ++ length.map(count => "Content-Length" -> count.toString),
+        Set("content-length"), hop,
+      )
+
+    /** Whether the body has a content coding, which this hop does not decode. */
+    def coded: Boolean = values("Content-Encoding").flatMap(_.split(',')).map(_.trim).exists: coding =>
+      coding.nonEmpty && !coding.equalsIgnoreCase("identity")
+
     /** A checked `101` as toClientBytes sends a head, with the upgrade's pair that the client checks (RFC 6455
       * §4.1). `upgrade` is the client's own spelling from its handshake. */
     def toClientUpgradeBytes(upgrade: String): Array[Byte] =
@@ -595,6 +636,29 @@ object HTTPHelper:
 
       case BodyFraming.UntilClose =>
         in.transferTo(out)
+
+  /** A body longer than the bound of a whole read. */
+  final class BodyTooLong extends RuntimeException("body too long", null, false, false)
+
+  /**
+   * A body read whole, of at most `maxBytes`, for a hop that decides on the body before it forwards any of it. A
+   * longer one ends in BodyTooLong: at once for a declared length, and for a chunked or close-delimited body when
+   * the bytes read pass the bound. A body that ends early is an EOFException, and malformed chunking a BadRequest.
+   */
+  def readWhole(in: InputStream, framing: BodyFraming, maxBytes: Int): Array[Byte] =
+    val bounded = new ByteArrayOutputStream:
+      override def write(byte: Int): Unit = write(Array(byte.toByte), 0, 1)
+      override def write(bytes: Array[Byte], offset: Int, length: Int): Unit =
+        if size() + length > maxBytes then throw BodyTooLong()
+        super.write(bytes, offset, length)
+    framing match
+      case BodyFraming.Empty => ()
+      case BodyFraming.Length(count) =>
+        if count > maxBytes then throw BodyTooLong()
+        copyExactly(in, bounded, count)
+      case BodyFraming.Chunked    => copyChunked(in, OutputStream.nullOutputStream(), bounded)
+      case BodyFraming.UntilClose => in.transferTo(bounded)
+    bounded.toByteArray
 
   def copyExactly(in: InputStream, out: OutputStream, count: Long): Unit =
     copyExactly(in, out, count, new Array[Byte](RelayBufferBytes))

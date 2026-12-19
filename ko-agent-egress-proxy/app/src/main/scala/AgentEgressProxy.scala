@@ -11,8 +11,9 @@
 // - CredentialGrammar.scala: brokered credentials; CredentialRewrite.scala: their rewrite;
 // - VolumeLayout.scala: the persistent volume's layout, which SettleFlag settles, and the store;
 // - LoginCatalog.scala: the agents' logins; LoginStore.scala: a volume's logins; TokenBody.scala and
-//   LoginExchange.scala: a token request's and response's body, and what the proxy decides about each. The relay
-//   does not call these four yet (doc/plan-login-brokering.md, "Delivery order", step 3);
+//   LoginExchange.scala: a token request's and response's body, and what the proxy decides about each;
+//   LoginBrokering.scala: what a run does with those decisions. The image's catalog names no login yet
+//   (doc/plan-login-brokering.md, "Delivery order", step 3);
 // - IPAddrHelper.scala: hostname and address vetting;
 // - TransportHelper.scala: how a vetted address is reached, directly or through the upstream proxy that
 //   HTTPS_PROXY names.
@@ -22,7 +23,7 @@
 
 package agentsandbox.egress
 
-import java.io.{FileInputStream, FileOutputStream, IOException, InputStream, OutputStream, PrintStream}
+import java.io.{EOFException, FileInputStream, FileOutputStream, IOException, InputStream, OutputStream, PrintStream}
 import java.net.{InetAddress, InetSocketAddress, ServerSocket, Socket, SocketException}
 import java.nio.file.{AccessDeniedException, NoSuchFileException, Path}
 import java.time.{Duration, Instant}
@@ -302,8 +303,9 @@ object AgentEgressProxy:
             case ex: IOException =>
               System.err.println(ex.getMessage)
               sys.exit(2)
+        val logins = LoginBrokering.configured(LoginCatalog.Image, inspection.isDefined)
         (
-          Run(resolved, inspection, transport, () => logFailure, credentials),
+          Run(resolved, inspection, transport, () => logFailure, credentials, logins = logins),
           parseBind(Option(System.getenv(BindVariable))),
         )
       catch
@@ -480,6 +482,8 @@ object AgentEgressProxy:
     auditLogFailure: () => Option[IOException] = () => None,
     credentials: Vector[BrokeredCredential] = Vector.empty,
     audit: RequestAudit = RequestAudit(),
+    // The logins that this run brokers, on its volume's store (LoginBrokering.configured).
+    logins: Option[LoginBrokering] = None,
   ):
     /** The refusal at each credential-locked host of this run (CredentialLock.locks). */
     lazy val locks: Map[String, CredentialLock] =
@@ -654,6 +658,7 @@ object AgentEgressProxy:
             run.credentials,
             run.audit,
             run.locks.get(connectHost),
+            run.logins,
           )
 
         case None =>
@@ -725,6 +730,7 @@ object AgentEgressProxy:
     credentials: Vector[BrokeredCredential] = Vector.empty,
     audit: RequestAudit = RequestAudit(),
     lock: Option[CredentialLock] = None,
+    logins: Option[LoginBrokering] = None,
   ): Unit =
     val clientTls = inspection.accept(client, hello.wireBytes)
 
@@ -750,40 +756,63 @@ object AgentEgressProxy:
           try readHttpHeader(clientTls.getInputStream, MaxHttpHeaderBytes)
           catch case ex: IOException => throw BadRequest(s"unreadable request head: ${ex.getMessage}")
         val asSent = HttpRequestHead.parse(raw)
+        val login = logins.map(_.Request(host))
+        val loginSubstitutes = login.fold(Vector.empty)(_.substitutes)
         method = asSent.method
-        target = asSent.printedTarget(credentials)
+        target = asSent.printedTarget(credentials, loginSubstitutes)
         lock.foreach(_.check(asSent))
-        val substituted = asSent.withCredentials(host, credentials)
+        // A brokered login's access placeholder becomes the real token in the place that the login declares.
+        val substituted = asSent.withCredentials(host, credentials, loginSubstitutes)
         val head = substituted.head
 
         authorizeInspectedRequest(host, head, hostScopes, allowed)
+        login.foreach(_.checkWrite(head))
+        // A token or revoke request is read whole and decided here, so that a refused one reaches no origin.
+        val checked =
+          login.flatMap(_.checkedWrite(head.withoutHopHeaders, () => wholeRequestBody(clientTls, head)))
 
         val originTls = inspection.connect(origin.socket, host)
 
         try
           val injected = Option.when(substituted.injected.nonEmpty)(s"inject=${substituted.injected.mkString(",")} ")
-          // After the origin leg connects, so a request that never reaches the origin takes no id.
-          val fields = audit.allowFields(asSent, head.bodyFraming)
-          allowId = Some(fields.id)
-          System.err.println(
-            auditLine(
-              "allow", host, method, target,
-              s"${injected.getOrElse("")}${fields.text}-> ${origin.address.getHostAddress}",
-            ),
-          )
-          requireAuditLog()
-
           val printedMethod = method
           val printedTarget = target
+
+          /** Prints the request's `allow` line, with the `login=` field of a checked write's decision. The line
+            * comes after the origin leg connects, so a request that never reaches the origin takes no id. */
+          def allow(mark: Option[String]): Long =
+            val fields = audit.allowFields(asSent, head.bodyFraming)
+            allowId = Some(fields.id)
+            System.err.println(
+              auditLine(
+                "allow", host, printedMethod, printedTarget,
+                s"${injected.getOrElse("")}${fields.text}${mark.fold("")(field => s"$field ")}-> " +
+                  origin.address.getHostAddress,
+              ),
+            )
+            requireAuditLog()
+            fields.id
+
+          // A checked write's line waits for its decision under the store's lock, which is the one that the
+          // request goes out under, or does not (relayInspected).
+          if checked.isEmpty then allow(None)
           val switched = relayInspected(
             clientTls, originTls, origin.transport, head,
             relayed =>
               if head.bodyFraming == BodyFraming.Chunked then
-                System.err.println(RequestAudit.chunkedEndLine(host, printedMethod, printedTarget, fields.id, relayed)),
+                allowId.foreach: id =>
+                  System.err.println(RequestAudit.chunkedEndLine(host, printedMethod, printedTarget, id, relayed)),
+            checked,
+            mark => allow(mark),
           )
+          for
+            replaced <- checked.map(_.echoes).filter(_ > 0)
+            id <- allowId
+          do System.err.println(RequestAudit.tokenEchoLine(host, printedMethod, printedTarget, id, replaced))
           if switched then
             val streamed = relayStream(clientTls, client, originTls, origin.transport)
-            System.err.println(RequestAudit.webSocketEndLine(host, printedMethod, printedTarget, fields.id, streamed))
+            allowId.foreach: id =>
+              System.err.println(RequestAudit.webSocketEndLine(host, printedMethod, printedTarget, id, streamed))
         finally closeTlsOutput(originTls, origin.transport)
 
       catch
@@ -812,6 +841,21 @@ object AgentEgressProxy:
           val (status, reason) = if ex.upgradeRequired then (426, "Upgrade Required") else (403, "Forbidden")
           respondInsideTls(clientTls, method, status, reason, ex.proxyError, ex.getMessage, Some(ex.advice))
 
+        // The provider has acted on the request, so the answer is no 403 (ResponseRefused).
+        case ex: ResponseRefused =>
+          System.err.println(auditLine("deny", host, method, target, why(ex.getMessage)))
+          respondInsideTls(
+            clientTls, method, 502, "Bad Gateway", ex.proxyError, ex.getMessage, Some(RefusalAdvice.loginResponse),
+          )
+
+        // As handle() answers an internal failure: the class alone, since the message names the store's path.
+        case ex: StoreFailure =>
+          System.err.println(auditLine("error", host, method, target, why(s"store: ${ex.getMessage}")))
+          respondQuietly(
+            clientTls, 500, "Internal Server Error", "proxy_internal_error",
+            Some(s"internal: ${ex.getClass.getSimpleName}"), bodyless = true,
+          )
+
         case ex: IOException =>
           System.err.println(auditLine("error", host, method, target, why(s"origin: ${ex.getMessage}")))
           respondInsideTls(clientTls, method, 502, "Bad Gateway", originProxyError(ex), ex.getMessage)
@@ -831,13 +875,21 @@ object AgentEgressProxy:
   // Plain sockets also let the tests run the relay on loopback pairs.
   // True when the origin switched a granted WebSocket handshake to its stream, which the caller relays
   // (relayStream). An `Upgrade` in `head` is one that authorizeInspectedRequest granted.
+  //
+  // With `checked`, the request is a write under a brokered login's checked prefix (LoginBrokering): its decision
+  // runs the exchange, and nothing of the final response reaches the client before the decision returns the body
+  // to forward. A response that the decision refuses ends in ResponseRefused. `announce` prints the request's
+  // `allow` line as the exchange sends, with the mark of the decision that the request goes out under.
   def relayInspected(
     clientTls: Socket,
     originTls: Socket,
     originTransport: Socket,
     head: HttpRequestHead,
-    // Called once for a request with a body, from the upload's thread when the body ends.
+    // Called once for a request with a body: from the upload's thread when the body ends, or once a body that this
+    // hop read whole is written.
     bodyRelayed: BodyRelayed => Unit = _ => (),
+    checked: Option[CheckedWrite] = None,
+    announce: Option[String] => Unit = _ => (),
   ): Boolean =
     val toOrigin = originTls.getOutputStream
     val fromOrigin = originTls.getInputStream
@@ -849,17 +901,34 @@ object AgentEgressProxy:
     val framing = head.bodyFraming
     val upgrade = head.values("Upgrade").headOption
 
-    try
-      toOrigin.write(upgrade.fold(head.toOriginBytes)(head.toOriginUpgradeBytes))
-      toOrigin.flush()
-    catch
-      case ex: IOException =>
-        if framing != BodyFraming.Empty then bodyRelayed(BodyRelayed(0, complete = false))
-        throw ex
+    // Set by `send`, on the relay's thread: the upload of a body that the client still sends.
+    var upload: Option[Upload] = None
 
-    val upload =
-      Option.when(framing != BodyFraming.Empty):
-        Upload(clientTls.getInputStream, toOrigin, originTransport, framing, bodyRelayed)
+    // The interim heads of an exchange whose request body this hop sends whole, kept until its decision returns.
+    // Such an exchange may run under the store's exclusive lock (LoginBrokering): a write to the client there
+    // could outlast the exchange's bound, and a failed one would abandon an exchange whose answer the store needs.
+    // A client that still sends its body gets each interim head at once: it may wait for the origin's `100`.
+    var retaining = false
+    val retained = Vector.newBuilder[Array[Byte]]
+
+    /** Sends `request`'s head, then `whole` where this hop read the body whole, or else the client's body as it
+      * arrives, on the upload's thread. */
+    def send(request: HttpRequestHead, whole: Option[Array[Byte]]): Unit =
+      try
+        toOrigin.write(upgrade.fold(request.toOriginBytes)(request.toOriginUpgradeBytes))
+        whole.foreach(toOrigin.write)
+        toOrigin.flush()
+      catch
+        case ex: IOException =>
+          if framing != BodyFraming.Empty then bodyRelayed(BodyRelayed(0, complete = false))
+          throw ex
+      if framing != BodyFraming.Empty then
+        whole match
+          case Some(bytes) => bodyRelayed(BodyRelayed(bytes.length, complete = true))
+          case None =>
+            upload = Some(Upload(clientTls.getInputStream, toOrigin, originTransport, framing, bodyRelayed))
+
+    if checked.isEmpty then send(head, None)
 
     /** A response head to the client, before any of the response body. */
     def headToClient(bytes: Array[Byte]): Unit =
@@ -885,7 +954,8 @@ object AgentEgressProxy:
           case ex: IOException         => throw failed(ex)
       HttpResponseHead.parse(bytes)
 
-    /** Every interim head reaches the client, the origin's 100 among them, and none is this proxy's own.
+    /** Every interim head reaches the client, the origin's 100 among them. None is this proxy's own, but the `100`
+      * for a body that this hop reads whole (wholeRequestBody).
       *
       * - The Expect went to the origin whole (toOriginBytes drops only this hop's headers). So a client that holds
       *   its body back for a 100 that the origin never sends is where it would be against that origin directly: the
@@ -915,33 +985,136 @@ object AgentEgressProxy:
       else if interimRead == MaxInterimResponses then
         throw IOException(s"origin sent more than $MaxInterimResponses interim responses")
       else
-        headToClient(response.toClientBytes(BodyFraming.Empty))
+        // Before a checked response, an interim head goes without a framing header too, which HTTP forbids on it.
+        val interim =
+          if checked.isDefined then response.toClientBytesWhole(None) else response.toClientBytes(BodyFraming.Empty)
+        if retaining then retained += interim else headToClient(interim)
         finalResponseHead(interimRead + 1)
 
-    try
-      val response = finalResponseHead()
-      if response.status == 101 then
-        headToClient(response.toClientUpgradeBytes(upgrade.get))
-        true
-      else
-        val responseFraming = response.bodyFraming(head.method)
+    /** A checked write's exchange: the request, asking for a body without a content coding, and the final
+      * response read whole. The response's head waits in `answered` for the decision. */
+    var answered: Option[(HttpResponseHead, BodyFraming)] = None
+    val exchange = new OriginExchange:
+      def run(body: Option[Array[Byte]], mark: Option[String], withinMillis: Option[Int]): WholeResponse =
+        if answered.isDefined then throw IllegalStateException("a checked write runs one exchange")
+        retaining = body.isDefined
+        announce(mark)
+        within(withinMillis, originTransport):
+          val asked = head.withoutHopHeaders.acceptingIdentity
+          send(body.fold(asked)(bytes => asked.withWholeBody(bytes.length)), body)
+          val response = finalResponseHead()
+          val responseFraming = response.bodyFraming(head.method)
+          val bytes =
+            try readWhole(fromOrigin, responseFraming, TokenBody.MaxBytes)
+            catch
+              case _: BodyTooLong =>
+                throw ResponseRefused(
+                  s"token response: a body longer than ${TokenBody.MaxBytes} bytes", "http_response_body_size",
+                )
+              case ex: EOFException => throw IOException(s"origin response body: ${ex.getMessage}")
+              case ex: BadRequest   => throw IOException(s"origin chunking unparseable: ${ex.getMessage}")
+          if bytes.nonEmpty && response.coded then
+            throw ResponseRefused("token response: a body with a content coding", "http_response_content_coding")
+          answered = Some((response, responseFraming))
+          WholeResponse(response.status, response.values("Content-Type"), bytes)
 
-        headToClient(response.toClientBytes(responseFraming))
-        val bodyToClient = ClientOutput(toClient)
-        try
-          forwardResponseBody(fromOrigin, bodyToClient, responseFraming)
-          bodyToClient.flush()
-        catch
-          case ex: ClientWriteFailure => throw TruncatedResponse(s"client: ${ex.getMessage}")
-          case ex: IOException        => throw TruncatedResponse(ex.getMessage)
-        // The client's input belongs to the upload until the upload ends. An upload still running means that the
-        // client uploads past the final head or holds a body back after it, and that client gets the close as it is.
-        if upload.forall(_.ended(DrainTimeoutMillis)) then drainClient(clientTls)
-        false
+    try
+      checked match
+        case Some(write) =>
+          val body =
+            try write.answer(exchange)
+            catch
+              // The interim heads go to the client whatever ends the exchange, before the proxy's own answer.
+              case NonFatal(ex) =>
+                try retained.result().foreach(headToClient)
+                catch case _: ClientFailure => ()
+                throw ex
+          val (response, responseFraming) =
+            answered.getOrElse(throw IllegalStateException("a checked write's decision ran no exchange"))
+          retained.result().foreach(headToClient)
+          // The body's length is this hop's own: a rewrite changes it, and the origin may have chunked the body.
+          headToClient(response.toClientBytesWhole(Option.when(responseFraming != BodyFraming.Empty)(body.length)))
+          try
+            toClient.write(body)
+            toClient.flush()
+          catch case ex: IOException => throw TruncatedResponse(s"client: ${ex.getMessage}")
+          if upload.forall(_.ended(DrainTimeoutMillis)) then drainClient(clientTls)
+          false
+
+        case None =>
+          val response = finalResponseHead()
+          if response.status == 101 then
+            headToClient(response.toClientUpgradeBytes(upgrade.get))
+            true
+          else
+            val responseFraming = response.bodyFraming(head.method)
+
+            headToClient(response.toClientBytes(responseFraming))
+            val bodyToClient = ClientOutput(toClient)
+            try
+              forwardResponseBody(fromOrigin, bodyToClient, responseFraming)
+              bodyToClient.flush()
+            catch
+              case ex: ClientWriteFailure => throw TruncatedResponse(s"client: ${ex.getMessage}")
+              case ex: IOException        => throw TruncatedResponse(ex.getMessage)
+            // The client's input belongs to the upload until the upload ends. An upload still running means that
+            // the client uploads past the final head or holds a body back after it, and that client gets the close
+            // as it is.
+            if upload.forall(_.ended(DrainTimeoutMillis)) then drainClient(clientTls)
+            false
     finally
       // Whatever ends this, an upload still blocked on writing to an origin that stopped reading would hold the TLS
       // layer's close for its whole deadline (closeTlsOutput). So the transport is closed first.
       if !upload.forall(_.ended(0)) then closeQuietly(originTransport)
+
+  /**
+   * Runs `exchange`, and with a limit closes `transport` when it lasts longer: a read's own timeout bounds each
+   * read, not the exchange, and closing the transport is what ends I/O blocked in a TLS layer (relayInspected). An
+   * exchange that fails after the limit is a timed-out origin.
+   */
+  private def within[A](limitMillis: Option[Int], transport: Socket)(exchange: => A): A =
+    limitMillis match
+      case None => exchange
+      case Some(limit) =>
+        val expired = java.util.concurrent.atomic.AtomicBoolean(false)
+        val watch = Thread.startVirtualThread: () =>
+          try
+            Thread.sleep(limit)
+            expired.set(true)
+            closeQuietly(transport)
+          catch case _: InterruptedException => ()
+        try exchange
+        catch
+          case _: IOException if expired.get =>
+            throw java.net.SocketTimeoutException(s"no whole response within $limit ms")
+        finally watch.interrupt()
+
+  /** The `100` that this hop sends for a body that it reads whole: the origin sees nothing until the body has
+    * arrived, so no `100` of the origin's would come. The field says that the origin did not send it
+    * (doc/design.md, "Proxy-Status on the proxy's own responses"). */
+  val OwnContinue = s"HTTP/1.1 100 Continue\r\nProxy-Status: ${Refusals.ProxyStatusMember}\r\n\r\n"
+
+  /**
+   * The body of a token or revoke request, read whole before any of the request is forwarded, so that the proxy
+   * decides and substitutes on the bytes that it sends (doc/plan-login-brokering.md, "The rewrite").
+   *
+   * - A body over TokenBody.MaxBytes is refused: at once for a declared length, and for a chunked body when the
+   *   bytes read pass the bound.
+   * - A failed read is the client's, as an upload's is (relayInspected).
+   */
+  def wholeRequestBody(clientTls: Socket, head: HttpRequestHead): Array[Byte] =
+    def tooLong = Refusal(s"token request: a body longer than ${TokenBody.MaxBytes} bytes", RefusalAdvice.loginBody)
+    val framing = head.bodyFraming
+    framing match
+      case BodyFraming.Length(count) if count > TokenBody.MaxBytes => throw tooLong
+      case _                                                        => ()
+    try
+      clientTls.setSoTimeout(InspectedIdleTimeoutMillis)
+      if head.expectsContinue then writeAscii(clientTls.getOutputStream, OwnContinue)
+      readWhole(clientTls.getInputStream, framing, TokenBody.MaxBytes)
+    catch
+      case _: BodyTooLong  => throw tooLong
+      case ex: IOException => throw ClientFailure(s"request body: ${ex.getMessage}")
 
   /**
    * The request body, sent to the origin as the client sends it, on its own thread, so that the origin's answer is
