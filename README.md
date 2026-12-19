@@ -194,6 +194,11 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
 
 1. Sign-in: on the ChatGPT website, "Settings" → "Security and login" → "Enable device code
    authorization for Codex", then choose "Sign in with Device Code" in the login UI.
+1. The egress proxy brokers the sign-in, as it does [Claude Code's](#claude).
+    1. A sign-in from before brokering stops working when its access token expires, within ten days:
+       run `codex login --device-auth` again.
+    1. Codex's remote control does not work: the proxy refuses its enrollment, and the WebSocket
+       that it opens afterwards.
 1. The image keeps Codex's conversation in the terminal's scrollback, where you can select and copy
    it. To restore Codex's default, pass `-c tui.fullscreen_transcript=true` for one launch, or set
    `tui.fullscreen_transcript = true` in `~/.codex/config.toml`.
@@ -254,7 +259,11 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
        `allow https://generativelanguage.googleapis.com/ tunnel` in
        `.ko-agent-sandbox/egress/rule`: the defaults have no line for the Gemini API.
     1. For a ChatGPT plan, choose "Sign in with ChatGPT", and paste back the `127.0.0.1` address
-       where the browser ends.
+       where the browser ends. The egress proxy brokers this sign-in, as it does
+       [Claude Code's](#claude). A second account signs the first one out.
+    1. The methods marked "Codex … (legacy)" share Codex's login: on one persistent volume, legacy
+       OpenCode and Codex sign each other out. To use both, choose "Sign in with ChatGPT", or give
+       each its own volume with `--persistent-volume=<name>`.
     1. GitHub Copilot prints a device code, and the token it stores has the `read:user` scope,
        not `repo`. `/models` lists only the models that Copilot marks for its model picker, and
        none when Copilot marks none.
@@ -496,8 +505,8 @@ restore permission prompts and set the Claude Code status line.
                          that every session on the volume can read, an agent signed in under
                          brokering must sign in again, and Claude Code's Remote Control runs.
                          Refused when the session's rules make one of a brokered login's hosts
-                         a tunnel. Repeatable, each login once; the logins are claude. See
-                         doc/egress-proxy.md "Brokered logins"
+                         a tunnel. Repeatable, each login once; the logins are claude, codex
+                         and opencode. See doc/egress-proxy.md "Brokered logins"
       --cache-overlay=<kind>[=<directory>]
                          let the session read a host cache through a podman overlay. Its
                          writes there go to a private layer that podman discards with the

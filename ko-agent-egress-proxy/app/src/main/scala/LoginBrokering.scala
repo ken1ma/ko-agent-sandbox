@@ -110,14 +110,18 @@ final class LoginBrokering(
      *   at a host that a brokered login names has a rule path's one spelling. `api.anthropic.com` routes
      *   `//v1/oauth/token` as `/v1/oauth/token` (ko-agent-egress-proxy/doc/preset/anthropic-evidence.md).
      * - A read passes in any spelling that the ruleset admits: no read is refused or checked by its path.
+     * - `injected` names what the substitution put into the head (Substituted), so a route that refuses the login's
+     *   access placeholder alone lets another credential pass, such as the user's own API key.
      */
-    def checkWrite(head: HttpRequestHead): Unit =
+    def checkWrite(head: HttpRequestHead, injected: Vector[String]): Unit =
       if LoginBrokering.isWrite(head) && hosts(host) then
         RulePath.requireLiteralPath(head.path)
-        catalog.refusedRoute(host, head.method, head.path).foreach: (login, _) =>
+        val carried = injected.filter(_.startsWith(LoginBrokering.InjectPrefix))
+          .map(_.stripPrefix(LoginBrokering.InjectPrefix))
+        catalog.refusedRoute(host, head.method, head.path, carried).foreach: (login, route) =>
           throw Refusal(
             s"a write that answers with a new credential, at a host of the ${login.name} login",
-            RefusalAdvice.loginRoute,
+            if route.placeholderOnly then RefusalAdvice.loginRouteUnderLogin else RefusalAdvice.loginRoute,
           )
 
     /**

@@ -97,6 +97,10 @@ For a release:
      the log's writes at those hosts for a method that the records do not name;
    - each `token-echo` line, which names a response that repeated a real token outside its field.
      The catalog then declares that field for the path;
+   - each `allow` line with `login=<name>:other-client` at the agent's own sign-in or refresh: the
+     proxy forwarded the request as another client's. Read the request's client ID from the
+     release's source or binary, and whether the agent stored real tokens. A client ID that the
+     release changed joins the login's in `defaults/login`;
    - for Claude Code, whose binary holds no source, the release's strings beside
      `anthropic-evidence.md`'s reading of 2.1.330: the fields of Remote Control's answers and its
      work item's `secret`, the session configuration that a dispatch applies, and the hosts where

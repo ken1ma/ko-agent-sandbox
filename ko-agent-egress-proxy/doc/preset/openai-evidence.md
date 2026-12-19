@@ -194,6 +194,30 @@ error shows what the endpoint read.
 - Without `grant_type`, and with `grant_type` in the query, both answered 400 for a missing
   parameter. So neither reads the grant from the query.
 
+## Measured with curl on 2026-12-19: which spellings of a path `chatgpt.com` routes
+
+`POST` with the body `{}` and no credential, at two paths and at other spellings of each. An
+answer equal to the path's own shows that the host routes the spelling to it.
+
+- `/backend-api/accounts/switch-workspace-token` answered 401 "Unauthorized - Access token is
+  missing", and `/backend-api/wham/remote/control/server/enroll` 401 "Unauthorized". A path that
+  names no route, `/backend-api/accounts/no-such-route`, answered 405.
+- With an empty first segment, `//backend-api/…`, each answered as its path does. So the host drops
+  that segment before it routes.
+- With `/Backend-api/…`, each answered 405 with a web page. With a `;x=1` at the end, the first
+  answered 405 and the second 404.
+- With a trailing slash, each answered 307 to a host `chat.gateway.unified-<n>.api.openai.com`,
+  which no preset allows: the first to `/api/accounts/switch-workspace-token`, the second to
+  `/api/codex/remote/control/server/enroll`. `chatgpt.com` itself serves neither path: each
+  answered 405 with a web page.
+- `/backend-api/wham/remote/control/server/refresh`, through a proxy that brokers the `codex`
+  login, was refused by the proxy. With `/Backend-api/…` it answered 405 with a web page, and with
+  a trailing slash 307 to `/api/codex/remote/control/server/refresh` at such a host.
+
+A token exchange at `auth.openai.com` `/api/accounts/oauth/token`, with Codex's client ID, the
+fields of Codex's exchange for an API key and the `subject_token` `invalid`, answered 500
+`server_error`. So it does not show whether that endpoint supports the grant.
+
 ### The lines that MeasurementReport accepts for Codex
 
 `MeasurementReport` reads this block (`doc/agent-measurement.md`, "The measurement suite").
@@ -240,7 +264,8 @@ openai/codex at `96316fb`, after `rust-v0.179.0`, under `codex-rs/`.
     (`app-server-transport/src/transport/remote_control/protocol.rs`,
     `EnrollRemoteServerResponse`; `runtime_auth_tests.rs`);
   - `POST /cloud/environment/<id>/connect` answers with `harness_key_authorization`
-    (`exec-server/src/remote.rs`, `connect_environment`). Open: which host serves it.
+    (`exec-server/src/remote.rs`, `connect_environment`). Its host is the user's own setting ("Read
+    in the codex source on 2026-12-19: credentials", below).
 
 ## Read in the codex source on 2026-12-19: a failed token request
 
@@ -265,6 +290,39 @@ openai/codex at `50c90d2` (`rust-v0.177.4`), under `codex-rs/`.
   whatever the status (`login/src/server.rs`, `login/src/device_code_auth.rs`).
 - A revoke request waits 10 seconds, and a sign-out deletes the stored tokens whether or not the
   revoke succeeded (`login/src/auth/revoke.rs`, `REVOKE_HTTP_TIMEOUT`).
+
+## Read in the codex source on 2026-12-19: credentials
+
+openai/codex at `def35dc` (`rust-v0.179.0`), under `codex-rs/`.
+
+- `POST /cloud/environment/<id>/connect` has no default host and never carries the ChatGPT login.
+  Its one caller outside the tests takes the base URL, the environment's ID and the bearer from
+  `CODEX_EXEC_SERVER_NOISE_REGISTRY_URL` and the variables beside it
+  (`exec-server/src/environment.rs`, `noise_environment_config_from_env`).
+- The workspace switch, `POST /backend-api/accounts/switch-workspace-token`, answers with the other
+  workspace's `access_token` (`login/src/auth/manager/workspace_switching.rs`). The app-server
+  alone offers it (`app-server/src/request_processors/account_processor/workspace_switching.rs`).
+- Codex decodes the claims of the ID token and the access token without checking a signature
+  (`login/src/token_data.rs`, `decode_jwt_payload`).
+- Codex's workload identity sends a `jwt-bearer` grant to `auth.openai.com` `/oauth/token` with
+  `assertion` and `federation_rule_id`, and no `client_id` (`workload-identity/src/exchange.rs`).
+
+## Measured with codex 0.179.0 on 2026-12-19: brokered sign-ins
+
+On a new volume in the production image, with the `codex` login brokered: `codex login
+--device-auth`, `codex exec`, a refresh forced by setting `tokens.access_token` to `invalid`, the
+TUI, and a sign-out; then the browser sign-in, whose redirect `curl` delivered inside the session,
+the same turns and refresh, the TUI with a turn, and `codex logout`.
+
+- Every turn completed. In `~/.codex/auth.json`, both JWTs had a signature of 22 characters and the
+  refresh token was 22 characters, as the placeholders are.
+- The audit lines ended in `login=codex:sign-in`, `login=codex:refresh` and `login=codex:revoke`.
+  The model requests carried `inject=login:codex`, and those under `invalid` did not. No
+  `token-echo` line and no `error` line at `chatgpt.com` or `auth.openai.com` appeared.
+  - The first forced refresh sent two refreshes a second apart, and both succeeded.
+- The browser sign-in's token exchange for an API key was refused, and Codex completed the sign-in.
+- Each sign-out left the store without a login. After it, a request with the retired placeholder
+  carried no `inject=`.
 
 ## OpenCode
 
@@ -339,11 +397,65 @@ field names, as for Codex above.
   (https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites).
   - anomalyco/opencode at `4b74ebca`, read on 2026-12-19, loads its plugins before
     `opencode auth logout` removes a credential, "for a sign-in method to revoke the credential
-    remotely first" (`packages/cli/src/commands/handlers/auth/logout.ts`). So a later release than
-    2.5.1 may send the revoke request, which is unmeasured.
+    remotely first" (`packages/cli/src/commands/handlers/auth/logout.ts`). 2.6.4 sends the revoke
+    request ("Measured with opencode 2.6.4", below).
 - OpenCode refreshes a credential within five minutes of `expires`, and never one whose `expires` is
   `0` (`packages/core/src/credential.ts`, `expiring`).
 - The larger request was 369 bytes, and the larger response 3,717 bytes.
+
+## Measured with opencode 2.6.4 on 2026-12-19: a brokered "Sign in with ChatGPT"
+
+On the same volume and image, with the `opencode` login brokered: `opencode auth login openai`,
+`opencode run`, a refresh forced by setting the credential's `expires` to `1`, `opencode run`, one
+request of a script, and `opencode auth logout openai`.
+
+- OpenCode accepted its placeholders: the sign-in and both turns completed, and the stored access
+  and refresh tokens had the placeholders' lengths.
+- The audit lines ended in `login=opencode:sign-in`, `login=opencode:refresh` and
+  `login=opencode:revoke`. `/v1/responses` carried `inject=login:opencode`.
+- `opencode auth logout` sent `POST /api/accounts/oauth/revoke`, whose line carries no `cred=`, and
+  the store then held no login.
+- `POST /v1/realtime/client_secrets` at `api.openai.com` under the placeholder answered 200 with
+  `value`, `expires_at` and `session`. So the sign-in's token gets a short-lived real key there.
+  - The catalog then refused that route under the placeholder. On the rebuilt image, the proxy
+    answered the same request with 403.
+- On the rebuilt image, "Codex browser (legacy)" signed in beside "Sign in with ChatGPT", and the
+  store then held both logins. Its lines ended in `login=codex:sign-in` and `login=codex:refresh`.
+  Both turns completed at `chatgpt.com` under `inject=login:codex`, one after a forced refresh.
+
+## Read in OpenAI's API specification on 2026-12-19: answers with a credential
+
+openai/openai-openapi `openapi.yaml`, version 2.3.0, searched for each write whose answer has a
+field for a key, a secret or a token; and openai/openai-node at `300a1e9`.
+
+- These answer with a short-lived key for a client application: `POST`
+  `/v1/realtime/client_secrets`, `/v1/realtime/translations/client_secrets`,
+  `/v1/realtime/transcription_sessions` and `/v1/chatkit/sessions`, and `/v1/realtime/sessions`,
+  which the SDK alone names (`src/resources/beta/realtime/sessions.ts`). `POST`
+  `/v1/chatkit/sessions/<id>/cancel` repeats the `client_secret` of the session that it ends.
+- These answer with an API key or a signing secret, and the specification gives them an admin API
+  key as their only credential: `POST` `/v1/organization/admin_api_keys`,
+  `/v1/organization/projects/<id>/service_accounts`, `.../service_accounts/<id>/api_keys` and
+  `/v1/organization/external_storage`.
+- `/v1/webhook_endpoints` answers with a `signing_secret`, with which the receiver of a webhook
+  checks that OpenAI sent it.
+
+## Measured with curl on 2026-12-19: which spellings of a path `api.openai.com` routes
+
+`POST` with the body `{}` and no credential, through a proxy that brokers the `opencode` login, at
+the five routes that the login's entry refuses and at other spellings of each.
+
+- `/v1/realtime/client_secrets`, `/v1/realtime/translations/client_secrets` and
+  `/v1/chatkit/sessions` answered 401, "Missing bearer or basic authentication in header". A path
+  that names no route, `/v1/no-such-route`, answered 404.
+- `/v1/realtime/transcription_sessions` and `/v1/realtime/sessions` answered 403, "RBAC: access
+  denied".
+- With an upper-case first segment, `/V1/…`, each of the five answered 404.
+- With a trailing slash, `/v1/chatkit/sessions/` answered 307 to
+  `chatkitapi.gateway.unified-1.api.openai.com`, which no preset allows, and the other four 403,
+  "RBAC: access denied".
+- At the first and third path, the proxy itself refused an empty first segment and a `;x=1` at the
+  end, so neither reached the host.
 
 ### The lines that MeasurementReport accepts for OpenCode
 
@@ -351,7 +463,7 @@ In order: "Sign in with ChatGPT", its turns and their resets, the TUI's version 
 and handshake, and the refusals under `deny-unless-selected`.
 
 ```measurement-report
-path auth.openai.com /api/accounts/oauth/token /.well-known/jwks.json
+path auth.openai.com /api/accounts/oauth/token /api/accounts/oauth/revoke /.well-known/jwks.json
 path api.openai.com /v1/models
 error api.openai.com relay: client: Connection reset by peer
 error models.opencode.ai client: Connection reset by peer
@@ -375,6 +487,25 @@ anomalyco/opencode at `d98c6c18` (`v2.5.1`), under `packages/core/src/`.
   another (`plugin/provider/openai.ts`).
 - No refresh failure removes the stored credential, which is written after a successful refresh
   alone (`credential.ts`).
+
+## Read in the opencode source on 2026-12-19: the sign-in's tokens
+
+anomalyco/opencode at `a448ad5c` (`v2.6.4`), under `packages/core/src/`.
+
+- "Sign in with ChatGPT" checks the signature of the sign-in's ID token alone. It sends the access
+  token as a bearer and the refresh token in the refresh and the revoke, and reads nothing from
+  either (`plugin/provider/chatgpt.ts`).
+- The legacy Codex sign-ins read the account from the claims of the ID token, then of the access
+  token, and check no signature (`plugin/provider/openai.ts`, `extractAccountID`).
+- `opencode auth logout` sends the revoke request of a "Sign in with ChatGPT" credential, and then
+  removes the credential whether or not the revoke succeeded (`integration.ts`, `remove`). The
+  legacy Codex sign-ins define no revoke.
+- A credential within five minutes of `expires` is refreshed before its use, and a failed refresh
+  fails that use (`integration.ts`, `resolve`).
+- With an OpenAI API key, OpenCode's voice sends `POST /v1/realtime/client_secrets` at
+  `api.openai.com`, whose answer holds a short-lived key
+  (`packages/ai/src/experimental/realtime.ts`). It starts no voice session on a ChatGPT sign-in
+  (`voice.ts`, `missingLiveKeyMessage`).
 
 ## References
 

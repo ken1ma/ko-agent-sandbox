@@ -11,7 +11,7 @@ import CredentialRewrite.*
 import HTTPHelper.*
 
 /** The relay's exchange of a brokered login's writes, over the whole inspected path, against a provider that the
-  * test plays, with a catalog of the tests' own (LoginFixtures). LoginExchangeTest holds the decisions on bodies. */
+  * test plays. LoginExchangeTest holds the decisions on bodies. */
 class LoginBrokeringTest extends munit.FunSuite:
   import LoginFixtures.*
   import RelayFixtures.*
@@ -44,11 +44,12 @@ class LoginBrokeringTest extends munit.FunSuite:
     host: String,
     request: String,
     sending: (java.net.Socket, String) => Unit = writeFlushed,
+    credentials: Vector[BrokeredCredential] = Vector.empty,
   )(answer: Seen => String): Outcome =
     val client = AtomicReference("")
     val seen = AtomicReference(Option.empty[Seen])
     val log = inspectedExchange(
-      host, Vector.empty, Writes,
+      host, credentials, Writes,
       send = tls =>
         sending(tls, request)
         client.set(String(tls.getInputStream.readAllBytes(), ISO_8859_1)),
@@ -129,7 +130,8 @@ class LoginBrokeringTest extends munit.FunSuite:
       assert(outcome.client.startsWith("HTTP/1.1 200 OK\r\n"), outcome.client)
       val response = outcome.client
       val body = response.substring(response.indexOf("\r\n\r\n") + 4)
-      assert(!response.contains("REAL") && !response.contains("Transfer-Encoding"), response)
+      Vector("REALACCESS1", "REALREFRESH1", "Transfer-Encoding").foreach: absent =>
+        assert(!response.contains(absent), response)
       assert(response.contains(s"\r\nContent-Length: ${body.length}\r\n"), response)
       assert(field(body, "access_token").matches("sk-ant-oat01-[A-Za-z0-9]{22}"), body)
       val held = logins.logins()("claude")
@@ -342,6 +344,67 @@ class LoginBrokeringTest extends munit.FunSuite:
         _ => ok("{}")
       assertEquals(read.status, "HTTP/1.1 200 OK")
       assertEquals(refusal("docs.example", "//v1/oauth/token")(0), "HTTP/1.1 200 OK")
+
+  store.test("a route for the placeholder alone is refused with the login's token, and passes with an own key"):
+    directory =>
+      val logins = brokering(directory)
+      LoginStore(directory).update(held => (held + ("opencode" -> CodexLogin), ()))
+      val binding = CredentialGrammar.parseBinding("OPENAI_API_KEY@api.openai.com").fold(fail(_), identity)
+      val bound = Vector(BrokeredCredential(binding, "KEYPH", "sk-bound"))
+      def sent(authorization: String) =
+        val path = "/v1/realtime/client_secrets"
+        val request = post("api.openai.com", path, "{}", s"Authorization: $authorization\r\n")
+        exchange(logins, "api.openai.com", request, credentials = bound)(_ => ok("""{"value":"ek_1"}"""))
+      val placeholder = s"${encoded("{}")}.${encoded("""{"sub":"user-1"}""")}.ACCESSSIG"
+      Vector(s"Bearer $placeholder", s"bearer  $placeholder").foreach: authorization =>
+        val refused = sent(authorization)
+        assertEquals((refused.status, refused.seen), ("HTTP/1.1 403 Forbidden", None))
+        assert(refused.log.head.endsWith("a write that answers with a new credential, at a host of the opencode login"))
+      val own = sent("Bearer sk-own")
+      assertEquals((own.status, own.body), ("HTTP/1.1 200 OK", """{"value":"ek_1"}"""))
+      // The user's key that the launch brokers is substituted, and is not the login's token.
+      val brokeredKey = sent("Bearer KEYPH")
+      assertEquals(brokeredKey.status, "HTTP/1.1 200 OK")
+      assert(brokeredKey.seen.get.head.contains("\r\nAuthorization: Bearer sk-bound\r\n"), brokeredKey.seen.get.head)
+      // A placeholder that resolves nothing authenticates nothing, so it passes as sent.
+      assert(sent(s"Bearer ${placeholder.replace("ACCESSSIG", "RETIRED")}").seen.isDefined)
+
+  store.test("Codex's and OpenCode's logins share a store, and a second OpenCode account replaces the first alone"):
+    directory =>
+      val logins = brokering(directory)
+      val auth = "auth.openai.com"
+      def signIn(path: String, clientId: String, user: String): String =
+        def jwt(signature: String) =
+          val claims = s"""{"sub":"$user","email":"$user@example.com","email_verified":true,""" +
+            """"https://api.openai.com/auth":{"chatgpt_account_id":"workspace-1"}}"""
+          s"${encoded("{}")}.${encoded(claims)}.$signature"
+        val body = s"grant_type=authorization_code&client_id=$clientId&code=c&code_verifier=v"
+        val outcome = exchange(logins, auth, post(auth, path, body, json = false)): _ =>
+          ok(
+            s"""{"access_token":"${jwt(s"REALACCESS-$user")}","refresh_token":"REALREFRESH-$user",""" +
+              s""""id_token":"${jwt("IDTOKEN")}","token_type":"Bearer","scope":"openid email"}""",
+          )
+        assertEquals(outcome.status, "HTTP/1.1 200 OK", outcome.client)
+        Vector(s"REALACCESS-$user", s"REALREFRESH-$user").foreach: real =>
+          assert(!outcome.body.contains(real), outcome.body)
+        field(outcome.body, "access_token")
+      // The last part of the bearer that the provider receives: the real token's signature where one resolved.
+      def sent(host: String, access: String): String =
+        val seen = exchange(logins, host, post(host, "/v1/responses", "{}", s"Authorization: Bearer $access\r\n"))(
+          _ => ok("{}")).seen.get
+        seen.head.linesIterator.collectFirst { case s"Authorization: Bearer $token" => token.split('.').last }.get
+
+      val codex = signIn("/oauth/token", CodexClient, "codex-user")
+      val first = signIn("/api/accounts/oauth/token", "oaiapp_first", "first")
+      assertEquals(sent("chatgpt.com", codex), "REALACCESS-codex-user")
+      assertEquals(sent("api.openai.com", first), "REALACCESS-first")
+
+      val second = signIn("/api/accounts/oauth/token", "oaiapp_second", "second")
+      assertEquals(sent("api.openai.com", second), "REALACCESS-second")
+      assertEquals(sent("api.openai.com", first), first.split('.').last)
+      assertEquals(sent("chatgpt.com", codex), "REALACCESS-codex-user")
+      assertEquals(logins.logins().view.mapValues(_.account.user).toMap,
+        Map("codex" -> Some("codex-user"), "opencode" -> Some("second")))
 
   store.test("a refresh's exchange past its bound ends as a timed-out origin, and the store keeps the old token"):
     directory =>

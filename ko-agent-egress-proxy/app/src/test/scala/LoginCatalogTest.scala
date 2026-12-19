@@ -1,8 +1,6 @@
 package agentsandbox.egress
 
-/** A catalog of the tests' own, with the endpoints, client IDs and fields that the evidence files record for Claude
-  * Code, Codex and OpenCode. Its Claude Code login is the image's, which a test keeps equal; the image names no other
-  * login yet. */
+/** The image's logins, under the names that the tests give them. */
 object LoginFixtures:
 
   val ClaudeSubscription = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
@@ -10,70 +8,7 @@ object LoginFixtures:
   val CodexClient = "app_EMoamEEZ73f0CkXaXp7hrann"
   val SetupTokenAdvice = "Run `claude setup-token` outside the sandbox."
 
-  val Text: String =
-    s"""endpoint claude token platform.claude.com /v1/oauth/token
-       |endpoint claude token api.anthropic.com /v1/oauth/token
-       |endpoint claude revoke platform.claude.com /v1/oauth/token/revoke
-       |endpoint claude revoke api.anthropic.com /v1/oauth/token/revoke
-       |prefix claude platform.claude.com /v1/oauth/
-       |prefix claude api.anthropic.com /v1/oauth/
-       |client claude $ClaudeSubscription
-       |client claude $ClaudeConsole
-       |grant claude authorization_code sign-in
-       |grant claude refresh_token refresh
-       |refuse claude authorization_code expires_in $SetupTokenAdvice
-       |token claude access access_token opaque sk-ant-oat01-
-       |token claude refresh refresh_token opaque
-       |host claude api.anthropic.com
-       |route claude api.anthropic.com POST /api/oauth/claude_cli/create_api_key
-       |route claude api.anthropic.com POST /v1/environments/bridge
-       |route claude api.anthropic.com POST /v1/code/sessions/*/bridge
-       |route claude api.anthropic.com POST /api/auth/trusted_devices
-       |route claude api.anthropic.com POST /v1/code/local/memory/credential
-       |account claude user body account uuid
-       |account claude organization body organization uuid
-       |account claude workspace body workspace id
-       |account claude scope body scope
-       |account claude email body account email_address
-       |account claude organization-name body organization name
-       |account claude workspace-name body workspace name
-       |
-       |endpoint codex token auth.openai.com /oauth/token
-       |endpoint codex revoke auth.openai.com /oauth/revoke
-       |prefix codex auth.openai.com /oauth/
-       |prefix codex auth.openai.com /api/accounts/deviceauth/
-       |client codex $CodexClient
-       |grant codex authorization_code sign-in
-       |grant codex refresh_token refresh
-       |token codex access access_token jwt
-       |token codex refresh refresh_token opaque
-       |token codex id id_token jwt
-       |echo codex token
-       |host codex chatgpt.com
-       |route codex chatgpt.com POST /backend-api/accounts/switch-workspace-token
-       |account codex user claim id_token sub
-       |account codex workspace claim id_token https://api.openai.com/auth chatgpt_account_id
-       |account codex scope body scope
-       |account codex email claim id_token email
-       |account codex email-verified claim id_token email_verified
-       |
-       |endpoint opencode token auth.openai.com /api/accounts/oauth/token
-       |endpoint opencode revoke auth.openai.com /api/accounts/oauth/revoke
-       |prefix opencode auth.openai.com /api/accounts/oauth/
-       |grant opencode authorization_code sign-in
-       |grant opencode refresh_token refresh
-       |token opencode access access_token jwt
-       |token opencode refresh refresh_token opaque
-       |token opencode id id_token jwt
-       |pass opencode authorization_code id_token
-       |host opencode api.openai.com
-       |account opencode user claim id_token sub
-       |account opencode scope body scope
-       |account opencode email claim id_token email
-       |account opencode email-verified claim id_token email_verified
-       |""".stripMargin
-
-  val Catalog: LoginCatalog = LoginCatalog.parse("test/login", Text)
+  val Catalog: LoginCatalog = LoginCatalog.Image
   val Claude: Login = Catalog.login("claude").get
   val Codex: Login = Catalog.login("codex").get
   val OpenCode: Login = Catalog.login("opencode").get
@@ -81,9 +16,7 @@ object LoginFixtures:
 class LoginCatalogTest extends munit.FunSuite:
   import LoginFixtures.*
 
-  test("the image's catalog names Claude Code's login, as the tests' catalog has it"):
-    assertEquals(LoginCatalog.Image.logins, Vector(Claude))
-    // The digest ignores comments and spacing, and follows every word.
+  test("the catalog's digest ignores comments and spacing, and follows every word"):
     val text = RulesetHelper.defaultText(LoginCatalog.File)
     assertEquals(LoginCatalog.digestLine(text), LoginCatalog.DigestLine)
     assertEquals(LoginCatalog.digestLine(s"# a comment\n${text.replace(" ", "  ")}"), LoginCatalog.DigestLine)
@@ -133,15 +66,29 @@ class LoginCatalogTest extends munit.FunSuite:
     assert(!Catalog.checks("api.anthropic.com", "/v1/messages"))
     assert(!Catalog.checks("api.anthropic.com", "/v1/oauth"))
     assert(!Catalog.checks("chatgpt.com", "/oauth/token"))
-    def refused(host: String, method: String, path: String) = Catalog.refusedRoute(host, method, path).map(_(0).name)
-    assertEquals(refused("api.anthropic.com", "POST", "/api/oauth/claude_cli/create_api_key"), Some("claude"))
-    assertEquals(refused("api.anthropic.com", "POST", "/v1/code/sessions/abc/bridge"), Some("claude"))
+    def refused(host: String, method: String, path: String, carried: String*) =
+      Catalog.refusedRoute(host, method, path, carried.toVector).map(_(0).name)
+    Vector(
+      "/api/oauth/claude_cli/create_api_key", "/v1/environments/bridge", "/v1/code/sessions/abc/bridge",
+      "/api/auth/trusted_devices", "/v1/code/local/memory/credential",
+    ).foreach(path => assertEquals(refused("api.anthropic.com", "POST", path), Some("claude"), path))
     assertEquals(refused("api.anthropic.com", "POST", "/v1/code/sessions//bridge"), None)
     assertEquals(refused("api.anthropic.com", "POST", "/v1/code/sessions/a/b/bridge"), None)
     assertEquals(refused("api.anthropic.com", "POST", "/v1/code/sessions/abc/bridge/more"), None)
     assertEquals(refused("api.anthropic.com", "PUT", "/api/oauth/claude_cli/create_api_key"), None)
-    assertEquals(refused("chatgpt.com", "POST", "/backend-api/accounts/switch-workspace-token"), Some("codex"))
+    Vector("accounts/switch-workspace-token", "wham/remote/control/server/enroll", "wham/remote/control/server/refresh")
+      .foreach(path => assertEquals(refused("chatgpt.com", "POST", s"/backend-api/$path"), Some("codex"), path))
+    assertEquals(refused("chatgpt.com", "POST", "/backend-api/codex/responses"), None)
+    // Refused under the login's placeholder alone: the user's own API key uses these paths too.
+    Vector(
+      "realtime/client_secrets", "realtime/translations/client_secrets", "realtime/transcription_sessions",
+      "realtime/sessions", "chatkit/sessions",
+    ).foreach: path =>
+      assertEquals(refused("api.openai.com", "POST", s"/v1/$path", "opencode"), Some("opencode"), path)
+      assertEquals(refused("api.openai.com", "POST", s"/v1/$path"), None, path)
+      assertEquals(refused("api.openai.com", "POST", s"/v1/$path", "codex"), None, path)
     assertEquals(Catalog.loginsAt("chatgpt.com").map(_.name), Vector("codex"))
+    assertEquals(Catalog.loginsAt("api.openai.com").map(_.name), Vector("opencode"))
     assertEquals(Catalog.loginsAt("auth.openai.com"), Vector.empty)
 
   test("a malformed catalog is refused, naming the file and the line or the login"):
@@ -169,6 +116,7 @@ class LoginCatalogTest extends munit.FunSuite:
       "host a h.example/path/" -> "names a path; a login's host is an exact host",
       "host a 10.0.0.1" -> "names a host that --egress-cred refuses",
       "route a h.example GET /x" -> "names the method 'GET'",
+      "route a h.example POST /x other" -> "is not 'endpoint <login>",
       "account a other body x" -> "names the account field 'other'",
       "account a user body" -> "is not 'endpoint <login>",
       "account a user header x" -> "is not 'endpoint <login>",
@@ -188,6 +136,8 @@ class LoginCatalogTest extends munit.FunSuite:
         "reads user from the claims of access_token, which is no JWT token of it",
       s"$base\naccount a user body a\naccount a user body b" -> "names an account field twice: user",
       s"$base\naccount a email-verified body v" -> "declares email-verified and no email",
+      s"$base\nroute a h.example POST /x\nroute a h.example POST /x placeholder" ->
+        "names a route twice: h.example POST /x",
       s"$base\nclient a c\nclient a c" -> "names a client ID twice: c",
       s"$base\n${base.replace(" a ", " b ")}" -> "the logins a and b both name the endpoint h.example /o/token",
     ).foreach: (text, problem) =>

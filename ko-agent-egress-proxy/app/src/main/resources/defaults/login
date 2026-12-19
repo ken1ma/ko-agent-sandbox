@@ -29,9 +29,10 @@
 #   `token` (RFC 7009, section 2.1).
 # host <login> <host>[:<header>|?<param>]
 #   An API host where the access placeholder resolves, in the place that --egress-cred's grammar names.
-# route <login> <host> <method> <path>
+# route <login> <host> <method> <path> [placeholder]
 #   A write that answers with a new credential, which the proxy refuses whatever credential it carries. A `*` stands
-#   for one path segment.
+#   for one path segment. With `placeholder`, the proxy refuses it only in a request that carries the login's access
+#   placeholder: for a host where the user's own keys use the route too.
 # account <login> <what> body <name>...
 # account <login> <what> claim <field> <name>...
 #   Where a token response names the account: at the body's members <name>..., or at those claims of the JWT in
@@ -78,3 +79,60 @@ account claude scope body scope
 account claude email body account email_address
 account claude organization-name body organization name
 account claude workspace-name body workspace name
+
+# Codex signed in with ChatGPT. OpenCode's two "(legacy)" ChatGPT sign-ins send Codex's client ID to Codex's
+# endpoints, so they share this login. Each line comes from ko-agent-egress-proxy/doc/preset/openai-evidence.md:
+# - the endpoints, the client ID, the grants, the token fields, the revoke's `token` and the account claims, from
+#   "Measured with codex 0.177.4 on 2026-12-15: the sign-ins' bodies";
+# - the checked prefix of the device code and its poll, whose answer holds an authorization code and no token, from
+#   the same section;
+# - the routes, from "Read in the codex source on 2026-12-18": the workspace switch, and the two remote control
+#   requests that answer with a remote_control_token.
+# The entry declares no token-exchange grant, so the proxy refuses the exchange of the ID token for an API key.
+endpoint codex token auth.openai.com /oauth/token
+endpoint codex revoke auth.openai.com /oauth/revoke
+prefix codex auth.openai.com /oauth/
+prefix codex auth.openai.com /api/accounts/deviceauth/
+client codex app_EMoamEEZ73f0CkXaXp7hrann
+grant codex authorization_code sign-in
+grant codex refresh_token refresh
+token codex access access_token jwt
+token codex refresh refresh_token opaque
+token codex id id_token jwt
+echo codex token
+host codex chatgpt.com
+route codex chatgpt.com POST /backend-api/accounts/switch-workspace-token
+route codex chatgpt.com POST /backend-api/wham/remote/control/server/enroll
+route codex chatgpt.com POST /backend-api/wham/remote/control/server/refresh
+account codex user claim id_token sub
+account codex workspace claim id_token https://api.openai.com/auth chatgpt_account_id
+account codex scope body scope
+account codex email claim id_token email
+account codex email-verified claim id_token email_verified
+
+# OpenCode's "Sign in with ChatGPT". Each line comes from openai-evidence.md, "Measured with opencode 2.5.1 on
+# 2026-12-15", but the revoke endpoint, which comes from OpenCode's source (the same section).
+# - OpenAI issues a client ID per sign-in of a signed-out OpenCode, so the entry names none. Its token endpoint serves
+#   no Codex request.
+# - OpenCode checks the signature of a sign-in's ID token, so that token passes as sent. It checks none at a refresh.
+# - The routes answer with a short-lived key, from "Measured with opencode 2.6.4 on 2026-12-19" and "Read in OpenAI's
+#   API specification on 2026-12-19". A user's own API key passes there, as OpenCode's voice sends it.
+endpoint opencode token auth.openai.com /api/accounts/oauth/token
+endpoint opencode revoke auth.openai.com /api/accounts/oauth/revoke
+prefix opencode auth.openai.com /api/accounts/oauth/
+grant opencode authorization_code sign-in
+grant opencode refresh_token refresh
+token opencode access access_token jwt
+token opencode refresh refresh_token opaque
+token opencode id id_token jwt
+pass opencode authorization_code id_token
+host opencode api.openai.com
+route opencode api.openai.com POST /v1/realtime/client_secrets placeholder
+route opencode api.openai.com POST /v1/realtime/translations/client_secrets placeholder
+route opencode api.openai.com POST /v1/realtime/transcription_sessions placeholder
+route opencode api.openai.com POST /v1/realtime/sessions placeholder
+route opencode api.openai.com POST /v1/chatkit/sessions placeholder
+account opencode user claim id_token sub
+account opencode scope body scope
+account opencode email claim id_token email
+account opencode email-verified claim id_token email_verified

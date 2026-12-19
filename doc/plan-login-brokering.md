@@ -124,6 +124,9 @@ A closed catalog entry in the proxy image names, per agent login:
   - OpenCode's entry, `opencode`, names none: OpenAI issues a new `client_id` when a signed-out
     OpenCode signs in with ChatGPT (`openai-evidence.md`). Its token endpoint serves no
     Codex request, so the path selects the entry.
+    - OpenAI documents that endpoint for open-source clients in general
+      (https://developers.openai.com/siwc/token-sharing-open-source/sign-in.md), so another such
+      application shares the login, and on one volume it and OpenCode sign each other out.
   - OpenCode's two other ChatGPT sign-ins, "Codex device code (legacy)" and "Codex browser
     (legacy)", send Codex's client ID to Codex's token endpoint, so the proxy brokers them as
     Codex's login. On one volume, such a sign-in signs Codex out, and a Codex sign-in signs the
@@ -136,7 +139,8 @@ A closed catalog entry in the proxy image names, per agent login:
       (anomalyco/opencode #70594) and in a Business workspace that blocks the app (#60915).
     - OpenCode reads the account from the claims of the ID token, then of the access token, and
       checks no signature in these sign-ins (`openai.ts`, `extractAccountID`), so Codex's
-      placeholders should serve it. Unmeasured.
+      placeholders serve it. The browser sign-in is measured (`openai-evidence.md`), and the device
+      code sign-in is not.
   - The `client_id` selects the catalog rule and proves nothing: a client identifier is no secret
     (RFC 6749, section 2.2). A launch's declaration says which account it trusts ("Declaring the
     account").
@@ -190,7 +194,8 @@ A closed catalog entry in the proxy image names, per agent login:
   placeholder unresolved, so a feature that sends the token there fails until a measurement adds
   the host (Open questions);
 - the known writes that answer with a new credential, which the proxy refuses whatever credential
-  they carry. Claude Code's legacy Console sign-in, "Create an API key", sends `POST`
+  they carry, except where the entry limits the refusal to the login's own placeholder, as at
+  `api.openai.com` (below). Claude Code's legacy Console sign-in, "Create an API key", sends `POST`
   `api.anthropic.com` `/api/oauth/claude_cli/create_api_key` with the access token, and stores the
   response's `raw_key`, a real API key; a subscription sign-in, whose token has the
   `user:inference` scope, skips it (2.1.326's binary).
@@ -222,18 +227,29 @@ A closed catalog entry in the proxy image names, per agent login:
     `/v1/code/local/memory/credential` at `api.anthropic.com`, and the answer's `access_token` is a
     bearer of its own (`anthropic-evidence.md`, "Read in the claude 2.1.337 binary"). The entry
     refuses it, so a brokered session reads no organization memory through it.
-  - Two more writes of Codex answer with a credential: `POST`
-    `/backend-api/wham/remote/control/server/enroll` and `.../server/refresh` at `chatgpt.com`,
-    with `remote_control_token`, and `POST` `/cloud/environment/<id>/connect`, with
-    `harness_key_authorization` (`openai-evidence.md`, "Read in the codex source"). By the rule
-    below they join Codex's refused routes with its entry (Delivery order, step 3), so Codex's
-    remote control fails at its enrollment. Open: which host serves
-    `/cloud/environment/<id>/connect`.
+  - Two more writes of Codex answer with `remote_control_token`: `POST`
+    `/backend-api/wham/remote/control/server/enroll` and `.../server/refresh` at `chatgpt.com`
+    (`openai-evidence.md`, "Read in the codex source"). The entry refuses both, so Codex's remote
+    control fails at its enrollment.
+    - `POST` `/cloud/environment/<id>/connect` answers with `harness_key_authorization`, and the
+      entry does not refuse it. The user's own variables name its host and its bearer, with no
+      default, and it never carries the login (the same file, "Read in the codex source on
+      2026-12-19: credentials").
   - A route that creates a credential and that the catalog does not list returns it unrewritten,
     as a response that echoes a credential does (SECURITY.md). Each release's measurement reports
     a path that no record lists (`agent-measurement.md`, "The measurement suite"); a new write at
     an API host is then read for what its response holds, and joins these routes when it holds a
     credential.
+  - Five writes at `api.openai.com` answer with a short-lived key: `POST`
+    `/v1/realtime/client_secrets`, which answered the access token of OpenCode's "Sign in with
+    ChatGPT" with one, and four that OpenAI documents (`openai-evidence.md`). The user chose to
+    refuse them only in a request that carries the login's placeholder. A refusal at every
+    credential would also stop a user's own API key there, in OpenCode's voice and in a workspace's
+    own realtime or ChatKit application.
+    - The entry does not refuse the other writes there that OpenAI documents as answering with a
+      key or a secret (`openai-evidence.md`): the `/v1/organization/` ones take only an admin API
+      key, a ChatKit session's cancellation repeats the secret of the session that it ends, and a
+      webhook's `signing_secret` lets its receiver check the sender.
   - Not chosen: a list of the writes at which a placeholder resolves, with every other write
     refused, for a login or for a preset credential. Such a list fails each time a release adds or
     moves an endpoint, and in every mode that no measurement ran: the image installs each client's
@@ -393,9 +409,14 @@ The proxy:
   - The presets grant `platform.claude.com` and `auth.openai.com` their writes below the root,
     where the ruleset already requires the form. `api.anthropic.com`, `chatgpt.com` and
     `api.openai.com` take writes at the root, where it does not.
+  - Measured on the same day, `chatgpt.com` too answered `//backend-api/…` as it answers the path
+    without the empty segment, at two of the entry's routes. It answered neither an upper-case
+    first segment nor a `;` parameter as the path, and 307 to a trailing slash, to hosts that no
+    preset allows (`openai-evidence.md`).
   - A spelling that an origin routes within the canonical form still passes, such as another
-    letter case at an origin that folds it. Open: `chatgpt.com` and `api.openai.com` are not
-    probed.
+    letter case at an origin that folds it. `api.openai.com` answered an upper-case first segment
+    with 404, and a trailing slash with 403 or a 307 to a host that no preset allows, at each of its
+    refused routes (`openai-evidence.md`).
   - Not chosen: the form for every write under every scope. A workspace's storage host may need
     a `;` or an empty segment in a write's path, which nothing measures.
 - marks its decisions on the audit line (SECURITY.md, "The audit line grammar"), in fields that
@@ -462,8 +483,8 @@ Where a host of the catalog's token or revoke endpoints refuses other credential
 sign-in, refresh and revoke requests that it receives, which carry their codes and tokens in
 bodies with no credential header, are among the writes that its entry lists as sent without one,
 such as Claude Code's Console refresh and `ant`'s sign-in at `api.anthropic.com` (`design.md`,
-"Refusing another credential at a credential-locked host"). An unmeasured one, such as OpenCode's
-revoke, is refused there until a measurement adds it (Verification).
+"Refusing another credential at a credential-locked host"). An unmeasured one is refused there until
+a measurement adds it.
 
 - `ant`'s revoke at `api.anthropic.com` is listed too, as the one exception: on `ant`'s source,
   until a measurement shows its audit line without `cred=` (`design.md`, the same section).
@@ -777,9 +798,8 @@ its own volume's store, and its administrator signs in inside the gateway's sand
     nothing (anthropics/claude-code #34198).
   - A revoke request that a workspace rule refuses is such a sign-out: the client deletes its
     credentials all the same.
-  - OpenCode 2.5.1's `opencode auth logout` is another: it sent no request (`openai-evidence.md`).
-    OpenCode has forgotten the placeholders by then, so the login stays usable only by a process
-    that kept them.
+  - OpenCode 2.5.1's `opencode auth logout` is another: it sent no request, and 2.6.4's sends the
+    revoke (`openai-evidence.md`).
 - Neither client serializes refreshes across sandboxes, so the store's lock does:
   - Claude Code takes a lock directory, `$CLAUDE_CONFIG_DIR.lock`, before it refreshes (nono's
     `docs/cli/clients/claude.mdx`). The image sets `CLAUDE_CONFIG_DIR` to `~/.claude`, a link into
@@ -811,8 +831,6 @@ its own volume's store, and its administrator signs in inside the gateway's sand
 
 - Brokering is on by default for every login that the catalog names, unless the launch gives
   `--egress-login=<login>=no-broker` ("The rewrite"). A problem found in delivery reopens this.
-  Codex's login is on by default once the Codex TUI passes the production-image check
-  (Verification), and OpenCode's once OpenCode passes it.
 - The refusal is decided per launch. At each credential-locked host, it accepts one set: the
   placeholders of the launch's preset entries and `--egress-cred` bindings there
   (`design.md`, "Refusing another credential at a credential-locked host"), and the access
@@ -913,7 +931,8 @@ its own volume's store, and its administrator signs in inside the gateway's sand
   - Open: whether `auth.openai.com` exchanges it for another credential, as Codex's ID token is
     exchanged for an API key. The discovery document lists only `authorization_code` and
     `refresh_token` among its grant types, and Codex's exchange uses neither, so the list does not
-    settle it.
+    settle it. A token exchange with an invalid token answered 500, which does not either
+    (`openai-evidence.md`).
 - Which other hosts Claude Code sends its OAuth token to.
   - `mcp-proxy.anthropic.com` receives it for claude.ai's connectors (`anthropic-evidence.md`,
     "Read in the claude 2.1.330 binary"). The defaults refuse that host, so a workspace that
@@ -952,8 +971,7 @@ its own volume's store, and its administrator signs in inside the gateway's sand
    placeholder. Claude
    Code's and Codex's logins were measured on 2026-11-21, and Claude Code's keyless Console
    sign-in on 2026-11-22. OpenCode's "Sign in with ChatGPT", and every entry's bodies, were
-   measured on 2026-12-15, and where their token endpoints read the client ID on 2026-12-19;
-   open: whether OpenCode accepts its placeholders.
+   measured on 2026-12-15, and where their token endpoints read the client ID on 2026-12-19.
    - The log shows no body, so a proxy built for the measurement recorded the names and types of
      the fields and token claims in each request and response, each request's `client_id`, and no
      token or identifier's value. The evidence files hold the results.
@@ -988,31 +1006,19 @@ its own volume's store, and its administrator signs in inside the gateway's sand
       image whose login catalog is not the launcher's own, as for the credential catalog
       (`design.md`, "Preset credentials"), Claude Code's entry, which `ant` shares, its sign-ins
       in the production image, and the rewrites in step 5 that Claude Code's entry makes true;
-   4. Codex's and OpenCode's entries, with their sign-ins in the production image. If OpenCode
-      refuses its placeholders, its entry waits, and Codex's ships.
+   4. Codex's and OpenCode's entries, with their sign-ins in the production image, and the routes
+      that a login's placeholder alone is refused at.
 
    Remote Control ships unsupported from the third commit, which refuses its registration. The
    README says so, and that `--egress-login=claude=no-broker` runs it. The user chose to broker
    Remote Control: a commit of its own follows step 1's measurement of it. Docker Sandboxes
    documents such brokering (Prior art, Open questions).
-   - README's `opencode` section takes this text in place of its line on a ChatGPT plan. The
-     sign-outs begin with this step:
-
-     ```text
-     1. For a ChatGPT plan, choose "Sign in with ChatGPT", and paste back the `127.0.0.1` address
-        where the browser ends. A second account signs the first one out.
-     1. The methods marked "Codex … (legacy)" share Codex's login: on one persistent volume, legacy
-        OpenCode and Codex sign each other out. To use both, choose "Sign in with ChatGPT", or
-        give each its own volume with `--persistent-volume=<name>`.
-     ```
 4. Let the refusal at a credential-locked host (`CredentialLock`) use the access placeholder of
    each login that the launch declares, and add `--egress-login`'s `account=` value.
 5. Rewrite the documents that record what this plan reverses, and delete each plan fact once they
    record it. Each rewrite lands in the commit that makes it true, so that the documents describe
-   the current design; step 3's third commit rewrote what Claude Code's login made true. These
-   remain:
-   - SECURITY.md, "Who holds a brokered value": that OpenCode receives its sign-in's real ID token,
-     with the fourth commit of step 3;
+   the current design; step 3 rewrote what the logins of Claude Code, Codex and OpenCode made true.
+   These remain:
    - SECURITY.md: what a declaration closes; and the README and the launcher help:
      `--egress-login`'s `account=`, recommended in the options file; with step 4;
    - `design.md`, "Credential brokering at the egress proxy": "Copilot CLI's `copilot login`" under
@@ -1138,13 +1144,11 @@ its own volume's store, and its administrator signs in inside the gateway's sand
   login there stays signed in through both.
 - OpenCode's "Sign in with ChatGPT" completes with the real ID token and placeholders for its access
   and refresh tokens, and a refresh returns no real token, the ID token included. A revoke request
-  at `/api/accounts/oauth/revoke` retires the login where `auth.openai.com` is not
-  credential-locked, and after an `opencode auth logout` that sends none, `--reset-login=opencode`
+  at `/api/accounts/oauth/revoke` retires the login, also where `CODEX_ACCESS_TOKEN@openai` locks
+  `auth.openai.com`. After an `opencode auth logout` that sends none, `--reset-login=opencode`
   does. A second account replaces the first.
-- With `CODEX_ACCESS_TOKEN@openai` selected, `auth.openai.com` is credential-locked, and the
-  catalog lists no `sign-in` line for OpenCode's revoke until a measurement shows it without a
-  credential (`defaults/credential`'s header). That revoke is then refused, and
-  `--reset-login=opencode` retires the login.
+- A `POST` to `/v1/realtime/client_secrets` at `api.openai.com` is refused under the `opencode`
+  placeholder and passes under another credential, and so is each other route of the entry.
 - A sign-in or a dropped login in one proxy applies to the next request in another running proxy.
 - Under `--egress-login=codex=account=EMAIL`, a foreign key at `chatgpt.com` is refused before any
   sign-in, and a session without a sign-in leaves the store unchanged. A sign-in to the declared
@@ -1260,8 +1264,9 @@ its own volume's store, and its administrator signs in inside the gateway's sand
 - A revoke request that a workspace rule refuses leaves the login until `--reset-login` drops
   it. Codex's revoke of an access token, which carries no `client_id`, retires the login.
 - Codex's sign-out receives its placeholder in the revoke answer's `token` field, and no real token.
-- Once a sign-in is brokered, no real token of it reaches the sandbox's environment or persistent
-  volume (`ProxyContainerTest`).
+- Once a sign-in is brokered, no real access or refresh token of it reaches the sandbox's
+  environment or persistent volume (`ProxyContainerTest`). Neither does a real ID token, but in the
+  answer to OpenCode's sign-in, which OpenCode does not store.
 - Removing the volume removes its store, and a placeholder copied out of the session authenticates
   nothing elsewhere.
 - In the production image, Claude Code, the Codex TUI and `codex exec` each sign in, refresh and

@@ -43,9 +43,11 @@ The sections below describe the limits and costs of each.
 - Agents' own provider logins are kept in the persistent volume. Some of those logins grant
   authority beyond model access, including repository or cloud access. "The web reached through the
   model provider" describes those exceptions.
-  - A login that the egress proxy brokers, Claude Code's, keeps its real tokens in the volume's
-    `store`, out of the sandbox's view. The sandbox holds placeholders, which work only through
-    this volume's proxies, at the catalog's hosts ("Who holds a brokered value").
+  - A login that the egress proxy brokers, which is Claude Code's, Codex's or OpenCode's with
+    ChatGPT, keeps its real access and refresh tokens in the volume's `store`, out of the sandbox's
+    view. The sandbox holds placeholders, which work only through this volume's proxies, at the
+    catalog's hosts. "Who holds a brokered value" has the limits, such as the real ID token that
+    OpenCode's sign-in receives.
   - A launch with `--egress-login=<login>=no-broker` lets that login's sign-in write real tokens
     into the volume, where every later session on it reads them until the client replaces them.
 - The guarantee covers automatic forwarding only:
@@ -1477,6 +1479,10 @@ What a brokered login leaves open (`doc/egress-proxy.md`, "Brokered logins"):
 - While a sign-in runs, the session holds what completes it, such as an authorization code and its
   verifier. A process that sends both out before the client exchanges them lets their receiver take
   the tokens elsewhere.
+- OpenCode's "Sign in with ChatGPT" receives its sign-in's real ID token, whose signature OpenCode
+  checks. A process that reads it there can send it out: it names the account, with its email
+  address. Open: whether `auth.openai.com` exchanges it for another credential
+  (`doc/plan-login-brokering.md`, "Open questions"). A refresh's ID token is a placeholder.
 - A sign-in in a launch without brokering writes real tokens into the client's credential record,
   where they stay until the client replaces that record.
 

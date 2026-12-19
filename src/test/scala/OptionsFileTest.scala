@@ -342,7 +342,8 @@ class OptionsFileTest extends munit.FunSuite:
     )
     assertEquals(
       refused("--egress-login=pi=no-broker"),
-      "error: --egress-login=pi=no-broker; 'pi' names no login of the catalog; the logins are claude",
+      "error: --egress-login=pi=no-broker; 'pi' names no login of the catalog; the logins are claude, codex, " +
+        "opencode",
     )
     assertEquals(
       refused("--egress-login=claude=account=me@example.com"),

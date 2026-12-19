@@ -209,8 +209,9 @@ show. The production image's checks of brokering itself are in `plan-login-broke
    from a ChatGPT Business or Enterprise workspace (`TODO.md`). A binding cannot measure it: its
    placeholder lacks `at-`, so Codex reads it as an agent identity JWT.
 10. The sign-in, a refresh and a stored synthetic ID token (brokering plan):
-    - Launch with `--egress-preset=openai --persistent-volume=measure-codex-login bash`, sign in
-      with `codex login --device-auth`, and record the shape of `~/.codex/auth.json` and of the ID
+    - Launch with `--egress-preset=openai --egress-login=codex=no-broker
+      --persistent-volume=measure-codex-login bash`, sign in with `codex login --device-auth`, and
+      record the shape of `~/.codex/auth.json` and of the ID
       token's claims, which name the account. The decoded claims hold your email address, so the
       second command pipes them straight into the shape:
 
@@ -265,8 +266,8 @@ show. The production image's checks of brokering itself are in `plan-login-broke
     `codex logout`, the refused `POST /oauth/revoke`, and the shape of `~/.codex/auth.json` with
     item 10's first command.
 12. The TUI with a stored synthetic ID token (brokering plan, "One placeholder per token kind"):
-    - Launch with `--egress-preset=openai --persistent-volume=measure-codex-tui bash`, and sign in
-      with `codex login --device-auth`.
+    - Launch with `--egress-preset=openai --egress-login=codex=no-broker
+      --persistent-volume=measure-codex-tui bash`, and sign in with `codex login --device-auth`.
     - Copy the sign-in to `/tmp/codex-a` with a fake ID token signature: run item 10's script
       without its last line. The ID token is a JWT, `header.payload.signature`, and the script
       keeps the header and the claims.

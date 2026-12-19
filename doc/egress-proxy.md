@@ -642,6 +642,14 @@ The login catalog, `ko-agent-egress-proxy/app/src/main/resources/defaults/login`
   - A sign-in with one of them signs the others on the volume out, under another profile too: the
     store keeps the latest sign-in alone. To stay signed in to two accounts, give each its own
     `--persistent-volume`.
+- `codex`: Codex signed in with ChatGPT, and OpenCode's two sign-ins marked "Codex … (legacy)",
+  which share one login and sign each other out on the volume. The placeholder resolves at
+  `chatgpt.com`.
+- `opencode`: OpenCode's "Sign in with ChatGPT". The placeholder resolves at `api.openai.com`. A
+  second account signs the first one out, though OpenCode lists both.
+  - Another application that signs in through OpenAI's "Sign in with ChatGPT" for open-source
+    clients shares this login: on one volume, it and OpenCode sign each other out. To use both,
+    give each its own `--persistent-volume`.
 
 What you do differently:
 
@@ -650,6 +658,9 @@ What you do differently:
   dropped.
   - Claude Code does not show the proxy's refusal. The log has it, as a `deny` line for
     `POST /v1/oauth/token`.
+  - Codex works on until its access token expires, within ten days of its last refresh. OpenCode
+    fails at the refused refresh, within an hour of its last one. Sign in again with
+    `codex login --device-auth` or `opencode auth login openai`.
 - For a Console account, choose "Sign in with your Console account". The proxy refuses the request
   of "Create an API key (legacy)", which would bring a real API key into the volume.
 - Run `claude setup-token` outside the sandbox: the proxy refuses its exchange.
@@ -657,6 +668,10 @@ What you do differently:
   bridge and its trusted-device enrollment, whose answers hold credentials that the proxy does not
   capture yet. It refuses Claude Code's request for an organization memory token for the same
   reason.
+- Codex's remote control fails at its enrollment, and its switch to another ChatGPT workspace is
+  refused, for that reason too. To use another workspace, sign in again and choose it.
+  - `no-broker` does not bring the remote control back: the `openai` preset grants no WebSocket at
+    `chatgpt.com`, where Codex connects after the enrollment.
 - `--egress-login=<login>=no-broker` turns brokering off for one login in one launch, such as to run
   Remote Control, or when a client release fails under brokering.
   - Without brokering, the login's sign-in and refresh pass with real tokens, which every session on
@@ -697,8 +712,11 @@ and its evidence):
   stores a sign-in's or a refresh's tokens before it forwards the response with placeholders.
 - It answers a checked response that it does not forward with a `502`, whose body says why, and the
   log with a `deny` line ("Audit what has been allowed or denied").
-- It refuses the login's credential-creating routes whatever credential they carry, and a write at
-  one of the login's hosts whose path is not in a rule path's canonical form ("The rule file").
+- It refuses the login's credential-creating routes whatever credential they carry. At
+  `api.openai.com`, it refuses them with the `opencode` login's placeholder alone, so a user's own
+  API key still gets a realtime or ChatKit key there.
+- It refuses a write at one of the login's hosts whose path is not in a rule path's canonical form
+  ("The rule file").
 - It marks the audit line: `login=<name>:<decision>` on a write to a token or revoke endpoint,
   `inject=login:<name>` where the access placeholder resolved, and a `token-echo` line where a
   response repeated a real token outside its field (SECURITY.md, "The audit line grammar").

@@ -47,6 +47,10 @@ case class RequestRefusal(grantType: String, field: String, advice: String)
   * body's member `claimsOf` holds. */
 case class FieldLocator(claimsOf: Option[String], path: Vector[String])
 
+/** A write that answers with a new credential. The proxy refuses it whatever credential it carries, or, where
+  * `placeholderOnly`, only in a request that carries the login's access placeholder. */
+case class LoginRoute(route: CatalogRoute, placeholderOnly: Boolean)
+
 /**
  * A login of the catalog.
  *
@@ -66,7 +70,7 @@ case class Login(
   passes: Vector[(String, String)],
   echo: Option[String],
   apiHosts: Vector[CredentialForm],
-  routes: Vector[CatalogRoute],
+  routes: Vector[LoginRoute],
   account: Vector[(AccountField, FieldLocator)],
 ):
   def token(kind: TokenKind): Option[LoginToken] = tokens.find(_.kind == kind)
@@ -80,7 +84,7 @@ case class Login(
     prefixes.exists((prefixHost, prefix) => prefixHost == host && RulePath.contains(prefix, path))
 
   def hosts: Vector[String] =
-    (endpoints.map(_.host) ++ prefixes.map(_(0)) ++ apiHosts.map(_.host) ++ routes.map(_.host)).distinct
+    (endpoints.map(_.host) ++ prefixes.map(_(0)) ++ apiHosts.map(_.host) ++ routes.map(_.route.host)).distinct
 
 case class LoginCatalog(logins: Vector[Login]):
   def login(name: String): Option[Login] = logins.find(_.name == name)
@@ -93,10 +97,15 @@ case class LoginCatalog(logins: Vector[Login]):
   /** Whether the proxy reads the response to a write at `path` of `host` whole. */
   def checks(host: String, path: String): Boolean = logins.exists(_.checks(host, path))
 
-  /** The login and its route that refuse a write of `method` at `path` of `host`. */
-  def refusedRoute(host: String, method: String, path: String): Option[(Login, CatalogRoute)] =
-    logins.flatMap(login => login.routes.map(login -> _)).find: (_, route) =>
-      route.host == host && route.method == method && LoginCatalog.routeMatches(route.path, path)
+  /** The login and its route that refuse a write of `method` at `path` of `host`, in a request that carries the
+    * access placeholders of the logins named `carried`. */
+  def refusedRoute(
+    host: String, method: String, path: String, carried: Vector[String],
+  ): Option[(Login, LoginRoute)] =
+    logins.flatMap(login => login.routes.map(login -> _)).find:
+      case (login, LoginRoute(route, placeholderOnly)) =>
+        route.host == host && route.method == method && LoginCatalog.routeMatches(route.path, path)
+          && (!placeholderOnly || carried.contains(login.name))
 
   /** The logins whose access placeholder resolves at `host`. */
   def loginsAt(host: String): Vector[Login] = logins.filter(_.apiHosts.exists(_.host == host))
@@ -128,15 +137,19 @@ object LoginCatalog:
     case Pass(grantType: String, field: String)
     case Echo(field: String)
     case Host(form: CredentialForm)
-    case Route(route: CatalogRoute)
+    case Route(route: LoginRoute)
     case Account(field: AccountField, locator: FieldLocator)
+
+  /** The last word of a `route` line that refuses the login's access placeholder alone. */
+  private val PlaceholderOnly = "placeholder"
 
   private val LineGrammar =
     "'endpoint <login> token|revoke <host> <path>', 'prefix <login> <host> <path>/', 'client <login> <client_id>', " +
       "'grant <login> <grant_type> sign-in|refresh', 'refuse <login> <grant_type> <field> <advice>...', " +
       "'token <login> access|refresh|id <field> opaque|jwt [<prefix>]', 'pass <login> <grant_type> <field>', " +
-      "'echo <login> <field>', 'host <login> <host>[:<header>|?<param>]', 'route <login> <host> <method> <path>' " +
-      "or 'account <login> <what> body <name>...|claim <field> <name>...'"
+      "'echo <login> <field>', 'host <login> <host>[:<header>|?<param>]', " +
+      s"'route <login> <host> <method> <path> [$PlaceholderOnly]' or " +
+      "'account <login> <what> body <name>...|claim <field> <name>...'"
 
   private def loginName(name: String): Boolean = name.matches("[a-z][a-z0-9-]*")
 
@@ -179,11 +192,13 @@ object LoginCatalog:
       val tokens = each { case CatalogLine.Token(token) => token }
       val passes = distinct(each { case CatalogLine.Pass(grantType, field) => (grantType, field) }, "a pass")
       val echoes = each { case CatalogLine.Echo(field) => field }
+      val routes = each { case CatalogLine.Route(route) => route }
       val account = each { case CatalogLine.Account(field, locator) => (field, locator) }
       distinct(grants.map(_(0)), "a grant type")
       distinct(tokens.map(_.kind.spelled), "a token")
       distinct(tokens.map(token => TokenBody.nameKey(token.field)), "a token's field")
       distinct(account.map(_(0).spelled), "an account field")
+      distinct(routes.map(_.route.spelled), "a route")
       endpoints.foreach: endpoint =>
         if !prefixes.exists((host, prefix) => host == endpoint.host && RulePath.contains(prefix, endpoint.path)) then
           refuse(s"has the endpoint ${endpoint.host} ${endpoint.path} under none of its prefixes")
@@ -214,7 +229,7 @@ object LoginCatalog:
         each { case CatalogLine.Refuse(refusal) => refusal },
         tokens, passes, echoes.headOption,
         distinct(each { case CatalogLine.Host(form) => form }, "a host"),
-        distinct(each { case CatalogLine.Route(route) => route }, "a route"),
+        routes,
         account,
       )
     val endpoints = logins.flatMap(login => login.endpoints.map(endpoint => (endpoint.host, endpoint.path) -> login))
@@ -266,8 +281,8 @@ object LoginCatalog:
           .fold(reason => refuse(s"names a host that --egress-cred refuses: $reason"), identity)
         if binding.prefix != RulePath.Root then refuse("names a path; a login's host is an exact host")
         CatalogLine.Host(CredentialForm(binding.host, binding.place))
-      case Vector("route", _, host, method, path) =>
-        CatalogLine.Route(CredentialCatalog.route(refuse, host, method, path))
+      case "route" +: _ +: host +: method +: path +: only if only.isEmpty || only == Vector(PlaceholderOnly) =>
+        CatalogLine.Route(LoginRoute(CredentialCatalog.route(refuse, host, method, path), only.nonEmpty))
       case "account" +: _ +: what +: "body" +: path if path.nonEmpty =>
         CatalogLine.Account(
           named(AccountField.values, _.spelled, what, "account field"), FieldLocator(None, path.map(member)),

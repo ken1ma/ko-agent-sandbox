@@ -25,7 +25,7 @@ object RelayFixtures:
   def testTls(): (TlsInspection, javax.net.ssl.SSLContext) =
     val hosts = Set(
       "docs.example", "proxy.corp.example", "chatgpt.com", "auth.openai.com", "api.anthropic.com",
-      "platform.claude.com",
+      "api.openai.com", "platform.claude.com",
     )
     val (ca, caKey) = X509HelperTest.testCa(java.time.Instant.now(), days = 825)
     val directory = java.nio.file.Files.createTempDirectory("test-leaf")

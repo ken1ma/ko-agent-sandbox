@@ -852,7 +852,7 @@ object AgentEgressProxy:
         val head = substituted.head
 
         authorizeInspectedRequest(host, head, hostScopes, allowed)
-        login.foreach(_.checkWrite(head))
+        login.foreach(_.checkWrite(head, substituted.injected))
         // A token or revoke request is read whole and decided here, so that a refused one reaches no origin.
         val checked =
           login.flatMap(_.checkedWrite(head.withoutHopHeaders, () => wholeRequestBody(clientTls, head)))

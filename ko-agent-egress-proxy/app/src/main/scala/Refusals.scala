@@ -163,6 +163,11 @@ object RefusalAdvice:
     "This request answers with a new credential, which would reach the sandbox outside the brokered login, so " +
       "the proxy refuses it whatever credential it carries. Tell the user which feature needs it."
 
+  val loginRouteUnderLogin =
+    "This request answers with a new credential, which would reach the sandbox outside the brokered login, so " +
+      "the proxy refuses it with that login's token. Tell the user which feature needs it: the proxy forwards it " +
+      "with an API key of the user's own."
+
   val loginResponse =
     "The proxy reads a login host's answer to a write whole, and forwards none that its login catalog does not " +
       "describe. The provider has acted on the request, so do not send it again: tell the user, with the line " +
