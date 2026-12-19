@@ -4,6 +4,10 @@ This document records what the suites measured of the backend that
 `../../../doc/bpf-lsm-cgroup.md` promises, on the podman machines of macOS and Windows, and how to
 measure it again.
 
+For a section "on WSL podman", run the suite and the launcher on Windows, with podman's WSL
+provider. No driver checks the provider: `podman machine info --format "{{.Host.VMType}}"` must
+print `wsl`. No section measures the Hyper-V provider, whose podman machine runs another kernel.
+
 Each suite lists its sources in a `sources.txt` under `../test/podman/`. When the code of one of
 those sources changes:
 
@@ -41,7 +45,7 @@ did.
 The one-hook and every-hook suites are retired. Their drivers are in the tree of commit 654586d
 (`bpf/probe/phase1/`, `bpf/probe/phase2/`). Neither runs again unless the rerun rule of
 "Environment evidence" reopens one of its rows; the one-hook driver ran once more on 2026-11-30
-for that reason ("One hook on WSL").
+for that reason ("One hook on WSL podman").
 
 - The one-hook suite asked whether a cgroup-attached LSM program loads and denies on each podman
   machine's kernel. The launcher's capability probe asks this at every launch
@@ -251,7 +255,7 @@ for that reason ("One hook on WSL").
     - `policy.bpf.c` holds the classifier. The walk, each level of it and of its snapshot, the
       rule match, the alias activation and the symlink judgment are each a global function,
       verified once per program. The reason: the verifier checks a loop's inlined body at every
-      iteration until its states converge, and 6.18 converges slowly ("Policy on WSL").
+      iteration until its states converge, and 6.18 converges slowly ("Policy on WSL podman").
     - `exercise.c` lays out the fixtures, runs the corpus of 259 cases in eighteen groups and
       compares each answer with the expected one, runs the race and the storm, and binds, serves
       and receives sockets and descriptors. `--self-test` runs the same corpus under the installed
@@ -272,8 +276,8 @@ for that reason ("One hook on WSL").
     - the policy program loads on both kernels, with its verifier figures recorded as the
       every-hook suite's are;
     - each program stays within 500,000 instructions, half the limit, on each kernel. The reason:
-      6.18 processes many times 7.2's instructions for one loop ("Policy on WSL", 28 times for the
-      walk), and a program near the limit fails to load at the next change of the walk;
+      6.18 processes many times 7.2's instructions for one loop ("Policy on WSL podman", 28 times
+      for the walk), and a program near the limit fails to load at the next change of the walk;
     - a listed loss passes nothing.
 - **Lifecycle** (`../test/podman/lifecycle/`). It measures, on rootless podman:
   - the ordering of "Lifecycle": first-process denial, restart, recreate, `podman exec`, stop and
@@ -301,8 +305,8 @@ for that reason ("One hook on WSL").
     a cgroup outside the invoking user's slice; and a third, a mount under the bind source, which it
     lists in the podman machine before the attach ("The policy");
   - the launch cost of steps 2 and 3 on both podman machines, the verifier's 0.5s and 0.9s for the
-    nine programs among it ("Policy on macOS", "Policy on WSL"), and a restart's cost with the
-    pinned programs ("Lifecycle", 5). The proof's skip rule and the preloaded set rest on those
+    nine programs among it ("Policy on macOS", "Policy on WSL podman"), and a restart's cost with
+    the pinned programs ("Lifecycle", 5). The proof's skip rule and the preloaded set rest on those
     figures ("Lifecycle", 3 and the preloaded set).
   - The rows that the reuse of pins, the reconcile's identities and the cleanup add, on both podman
     machines:
@@ -434,8 +438,8 @@ for that reason ("One hook on WSL").
       `bpf_map_memory_usage`), not the charge;
   - on WSL, the proof run by the launcher itself. Under systemd it runs in a scope under the attach
     slice. Under cgroupfs its process enters the leaf below the attach cgroup through a transient
-    scope of the user manager ("Lifecycle on WSL"). A scope that cannot be created, or a migration
-    that fails, ends the launch before any container;
+    scope of the user manager ("Lifecycle on WSL podman"). A scope that cannot be created, or a
+    migration that fails, ends the launch before any container;
   - the FIFO rules ("The policy"):
     - refused by type: `mknod` of a FIFO in `inode_mknod`, its open in `file_open`, a time change
       on one in `inode_setattr` and, under `unix-socket`, its descriptor in `file_receive`;
@@ -476,9 +480,9 @@ Windows, an EC2 Server instance, build 10.0.26100.32522, measured on 2026-11-29 
 | podman        | 6.2.1, rootless, cgroup v2, provider `wsl`, manager systemd, crun 1.31         |
 
 On the podman machine that podman 6.1 had created, podman reported the cgroupfs manager: 6.1.4 on
-2026-10-21, with WSL 3.0.3.0 and kernel 6.18.54.1, and 6.2.0 on 2026-11-23 ("Launcher on WSL").
-Podman 6.1.0 had reported systemd there on 2026-10-11. Under cgroupfs, podman refuses a slice as
-`--cgroup-parent` and places a container at `user@1000.service/app.slice/<id>` (measured
+2026-10-21, with WSL 3.0.3.0 and kernel 6.18.54.1, and 6.2.0 on 2026-11-23 ("Launcher on WSL
+podman"). Podman 6.1.0 had reported systemd there on 2026-10-11. Under cgroupfs, podman refuses a
+slice as `--cgroup-parent` and places a container at `user@1000.service/app.slice/<id>` (measured
 2026-10-21).
 
 WSL 3.0.1.0 ran kernel 6.18.40.1, whose published `CONFIG_LSM` lacks `bpf`. 3.0.3 was installed
@@ -508,7 +512,7 @@ dash-separated prefix of the launcher's slice name, as `ko.slice/ko-agent.slice/
 On the same podman machine and date, after `podman init` of a container created without
 `--cgroup-parent`, `/proc/<State.Pid>/cgroup` read `user.slice/libpod-<id>.scope/container` below
 `user@1000.service`. That read places crun's process after `init`; the create-hook row of "One
-hook on WSL" places a `createContainer` hook during it.
+hook on WSL podman" places a `createContainer` hook during it.
 
 On a podman machine that podman older than 6.2.0 created, the Windows placement needs
 `%UserProfile%\.wslconfig` holding `[wsl2]` and `isolateDistroCgroup=false`, after `wsl --shutdown`.
@@ -619,7 +623,7 @@ transcript holds the raw lines.
 |                          | `<slice>/libpod-<id>.scope/container`, the container's own cgroup    |
 |                          | below the attach slice, and its write of the marker got `EPERM`      |
 
-### One hook on WSL
+### One hook on WSL podman
 
 Measured on 2026-11-30 with `bpf/probe/phase1/phase1.ps1` of commit 654586d on the Windows podman
 machine of "Environment evidence", kernel 6.18.58.1, podman 6.2.1 under the systemd manager, crun
@@ -765,7 +769,7 @@ lines.
 |                          | first step, the `O_TRUNC` open of `/proc/<pid>/setgroups`, which      |
 |                          | `inode_setattr` refuses                                               |
 
-### Every hook on WSL
+### Every hook on WSL podman
 
 Measured on 2026-10-21 with `bpf/probe/phase2/phase2.ps1` of commit 654586d on the Windows podman
 machine that podman 6.1 had created ("Environment evidence"), WSL 3.0.3.0, kernel 6.18.54.1, podman
@@ -930,7 +934,7 @@ kernel 7.2.7-200.fc44, podman 6.1.4, crun 1.30, clang 19.1.7.
 |                          | and `mount_setattr` and `pivot_root` `EINVAL`                         |
 
 
-### Policy on WSL
+### Policy on WSL podman
 
 Measured on 2026-12-15 with `../test/podman/policy/Policy.scala` on the Windows podman machine of
 "Environment evidence", kernel 6.18.58.1, podman 6.2.1 under the systemd manager, crun 1.31, clang
@@ -1133,15 +1137,15 @@ Measured on 2026-11-09 with `../test/podman/lifecycle/Lifecycle.scala` on the po
 |                          | that did not return                                                   |
 
 
-### Lifecycle on WSL
+### Lifecycle on WSL podman
 
 Measured on 2026-12-15 with `../test/podman/lifecycle/Lifecycle.scala` on the Windows podman machine
 of "Environment evidence", kernel 6.18.58.1, podman 6.2.1 under the systemd manager, crun 1.31,
 clang 19.1.7.
 
 - The objects: `policy.bpf.o` of SHA-256
-  `fe2665ce88ea5a9fb499461143d9ce711dda02afa52ea3ce81029441972a45a0`, the object "Policy on WSL"
-  measures; beside it `other.bpf.o` of SHA-256
+  `fe2665ce88ea5a9fb499461143d9ce711dda02afa52ea3ce81029441972a45a0`, the object "Policy on WSL
+  podman" measures; beside it `other.bpf.o` of SHA-256
   `9315fd9029e94890a29d78fe1896d1513c066876d6ffcf64d7ca70b829abc1b6` and `other-data.bpf.o` of
   SHA-256 `ea71833cd3652f7df661dd7868fd2c2fa2cb8bfa53814df8b3d355f58917c6cd`.
 - All were built from sources of code digest
@@ -1287,16 +1291,16 @@ Measured on 2026-11-09 with `../test/podman/benchmark/Benchmark.scala` on the po
 |                          | a slice name's dashes                                                 |
 
 
-### Benchmark on WSL
+### Benchmark on WSL podman
 
 Measured on 2026-12-15 with `../test/podman/benchmark/Benchmark.scala` (`scala shebang`) on the
 Windows podman machine of "Environment evidence", kernel 6.18.58.1, podman 6.2.1 under the systemd
 manager, crun 1.31, clang 19.1.7.
 
 - The object: `policy.bpf.o` of SHA-256
-  `fe2665ce88ea5a9fb499461143d9ce711dda02afa52ea3ce81029441972a45a0`, the object "Policy on WSL"
-  and "Lifecycle on WSL" measure, built again byte for byte, from sources of code digest
-  `775d7e156a6a88aa66e93404f87f4f79ff21571e585090c41f3518e5880bd7a3`.
+  `fe2665ce88ea5a9fb499461143d9ce711dda02afa52ea3ce81029441972a45a0`, the object "Policy on WSL
+  podman" and "Lifecycle on WSL podman" measure, built again byte for byte, from sources of code
+  digest `775d7e156a6a88aa66e93404f87f4f79ff21571e585090c41f3518e5880bd7a3`.
 - The tree is sbt/sbt at `c770dbb7`, 4,609 tracked files at mean depth 7.0 among 8,200 entries, on
   the 9p share. The podman machine has four CPUs and 7.8 GB.
 - Every one of the 21 rows passes in one run. Its eleven workload runs took 38 minutes; the stacks
@@ -1441,15 +1445,15 @@ Measured on 2026-11-09 with `../test/podman/launcher/Launcher.scala` on the podm
 |                          | 225,280 after their removal                                           |
 
 
-### Launcher on WSL
+### Launcher on WSL podman
 
 Measured on 2026-12-18 with `../test/podman/launcher/Launcher.scala` (`scala shebang`) on the
 Windows podman machine of "Environment evidence", kernel 6.18.58.1, podman 6.2.1 under the systemd
 manager, crun 1.31, through the launcher's jar from `sbt dist` and its `--build`.
 
 - The installed `policy.bpf.o` has SHA-256
-  `fe2665ce88ea5a9fb499461143d9ce711dda02afa52ea3ce81029441972a45a0`, the object "Lifecycle on WSL"
-  builds, from sources of code digest
+  `fe2665ce88ea5a9fb499461143d9ce711dda02afa52ea3ce81029441972a45a0`, the object "Lifecycle on
+  WSL podman" builds, from sources of code digest
   `978a800f3a572473d4e33aa51f850a3b7afa19fdfb08c756cc9674c311eea01e`.
 - Every one of the 42 rows passes in one run of 30 launches.
 - The rows below name what differs from macOS; every other row passed as there.
@@ -1477,10 +1481,10 @@ manager, crun 1.31, through the launcher's jar from `sbt dist` and its `--build`
 | the proof's cgroup       | as on macOS, through a scope under the attach slice. On 2026-11-23,   |
 |                          | under cgroupfs, the first launch's own proof joined the leaf below    |
 |                          | the attach cgroup from a transient scope of the user manager, as      |
-|                          | "Lifecycle on WSL" measured of the suite's; a scope that cannot be    |
-|                          | made or a join that fails ends the launch script with status 4 before |
-|                          | its placement step, which `KoAgentBpfTest` runs with those failures   |
-|                          | stubbed                                                               |
+|                          | "Lifecycle on WSL podman" measured of the suite's; a scope that       |
+|                          | cannot be made or a join that fails ends the launch script with       |
+|                          | status 4 before its placement step, which `KoAgentBpfTest` runs with  |
+|                          | those failures stubbed                                                |
 | the linked worktree      | not measured: the share answers a socket bind `ENOTSUP`, so no socket |
 |                          | lies in the main worktree                                             |
 | the linked worktree's    | on 2026-12-19, from the `C:/...` pointer that `git worktree add`      |

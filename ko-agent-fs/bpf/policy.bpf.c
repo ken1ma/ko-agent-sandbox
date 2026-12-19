@@ -16,7 +16,7 @@
 // verifier checks such a loop by convergence instead of simulating every iteration. Every value a
 // loop carries between iterations lives in map memory ("Every hook on macOS", convergence). The
 // walk, the rule match and the symlink judgment are global functions, which the verifier checks
-// once per program ("Every hook on WSL", global function).
+// once per program ("Every hook on WSL podman", global function).
 //
 // Return convention (kernel/bpf/cgroup.c, bpf_prog_run_array_cg): 1 allows, 0 becomes -EPERM.
 #include "vmlinux.h"
@@ -427,7 +427,7 @@ static __always_inline void barrier_fetch_add(struct scratch *sc)
 // It is a global function, as the bodies of the walk's two loops are. The verifier checks a global
 // function once for all arguments. It checks a loop's inlined body at every iteration until the
 // states converge: for this body that took 919,220 of the 1,000,000 allowed instructions on 6.18
-// ("Policy on WSL"), and 33,135 on 7.2.5.
+// ("Policy on WSL podman"), and 33,135 on 7.2.5.
 __noinline int walk_level(__u64 slot, __u64 level)
 {
 	struct scratch *sc = get_scratch(slot);
@@ -1572,7 +1572,7 @@ static __always_inline int finish(enum hook hook, __u32 reason, const struct pos
 //
 // - The verifier checks a global function once per program, but an inlined or static one at each
 //   call. With the walk checked twice, the two-walk hooks exceed its budget on Linux 6.18
-//   (measured, "Every hook on WSL": 638,813 to 793,033 instructions for a single-walk hook there,
+//   (measured, "Every hook on WSL podman": 638,813 to 793,033 instructions for a single-walk hook there,
 //   against 14,458 to 43,504 on 7.2).
 // - The dentry arrives as a scalar; the walk's probe reads accept a scalar as they accept a
 //   pointer. The verifier passes a pointer to a global function only as a declared trusted
@@ -1987,7 +1987,7 @@ int BPF_PROG(inode_rename, struct inode *old_dir, struct dentry *old_dentry, str
 //
 // The recorded namespace alone is not enough on WSL. There the runtime passes the volume
 // mountpoint from a namespace that is neither the controller's nor pid 1's (those two are the same
-// there) ("Policy on WSL").
+// there) ("Policy on WSL podman").
 static __always_inline int ns_is_runtime(struct mnt_namespace *ns, struct task_struct *task,
 					 const struct policy_config *cfg)
 {
@@ -2005,7 +2005,7 @@ static __always_inline int ns_is_runtime(struct mnt_namespace *ns, struct task_s
 		return 1;
 	// An anonymous namespace is recognized by its flag on 7.2, and by its sequence on kernels that
 	// keep the sequence at 0 for it. 6.18 has neither, so there it is recognized by the one inode
-	// number all anonymous namespaces share (measured, "Policy on WSL": crun passes the volume as
+	// number all anonymous namespaces share (measured, "Policy on WSL podman": crun passes the volume as
 	// an `open_tree` clone whose root is the volume directory and whose number is 0xEFFFFFF7).
 	if (BPF_CORE_READ(ns, ns.inum) == MNT_NS_ANON_INO)
 		return 1;

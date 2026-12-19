@@ -50,9 +50,9 @@
 //
 // During each run, a sampler in the podman machine records /proc/stat, /proc/meminfo and the pressure files
 // each second. After each run under the policy, the program's counters are read and zeroed. Every
-// line is printed and appended to OUTDIR/transcript.log (default: out-macos/ or out-wsl/ beside this
+// line is printed and appended to OUTDIR/transcript.log (default: out-macos/ or out-wsl-podman/ beside this
 // script, ignored by git). The raw outputs go beside it, and results.txt holds the tables. Send OUTDIR
-// back: "Benchmark on macOS" and "Benchmark on WSL" are filled from the transcript and the tables.
+// back: "Benchmark on macOS" and "Benchmark on WSL podman" are filled from the transcript and the tables.
 //
 // Options:
 //

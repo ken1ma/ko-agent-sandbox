@@ -371,7 +371,7 @@ static int cmd_last_decision(const char *pin)
 // - arm64: `ldaddal` (LSE; 64-bit 0xf8e0xxxx, 32-bit 0xb8e0xxxx), or `dmb ish` (0xd5033bbf) on the
 //   LL/SC path;
 // - x86-64: `lock xadd` (f0 [4x] 0f c1, with any REX prefix; scanning for the `REX.W` form alone
-//   found only one of three on WSL, "Policy on WSL").
+//   found only one of three on WSL, "Policy on WSL podman").
 //
 // The xlated program is scanned for the atomic fetch-add instruction itself
 // (BPF_STX|BPF_DW|BPF_ATOMIC, imm BPF_ADD|BPF_FETCH).

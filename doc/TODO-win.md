@@ -24,3 +24,29 @@ arguments.
 - A settings file edited after the launch.
 - A `--settings` file or JSON on the launch's `claude` command, which the block does not parse, or
   on a `claude` started later from a shell.
+
+## Deferred — WSL containers (`wslc.exe`) in podman's place
+
+The user intends to move from podman's WSL provider to WSL containers, generally available since
+2026-09-29
+(https://blogs.windows.com/windowsdeveloper/2026/09/29/wsl-containers-now-generally-available/).
+
+- [ ] Evaluate the move once `wslc create` takes every option that a boundary rests on. At commit
+  99a6660 of microsoft/WSL (2026-12-18), `wslc network create` takes `--internal`, and `wslc create`
+  takes `--network`, `--cap-drop` and `--memory`, but none of these
+  (https://github.com/microsoft/WSL/blob/99a666031543363a9147557cf961933567b3cf65/src/windows/wslc/commands/ContainerCreateCommand.cpp):
+  - `--security-opt`, for the seccomp profile and `no-new-privileges`
+    (https://github.com/microsoft/WSL/issues/41503);
+  - `--read-only`, for the root filesystem;
+  - `--cgroup-parent`, which places a session below the cgroup that the BPF policy is attached to;
+  - `--pids-limit`.
+
+  Then measure:
+  - whether the launcher can run commands as root in the virtual machine that runs the containers,
+    as the backends' installation needs. `wslc session shell` and `wslc session run` are the
+    candidates;
+  - which kernel that machine runs, and whether the BPF policy loads there. A comment on issue 41503
+    reports WSL's own kernel, 6.18.58.1;
+  - how a Windows folder reaches a container. The same commit mounts it over virtiofs or 9p
+    (`src/windows/wslcsession/WSLCVirtualMachine.cpp`). On Windows, the policy suite has measured
+    only the 9p share of a WSL distribution.

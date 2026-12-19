@@ -19,7 +19,7 @@
 //   again before those rows and at the end.
 // - It refuses a jar whose bundled build context differs from the worktree's, or whose copy of a source that
 //   sources.txt lists differs in code (staleSource).
-// - It prints every line and appends it to OUTDIR/transcript.log (default: out-macos/ or out-wsl/
+// - It prints every line and appends it to OUTDIR/transcript.log (default: out-macos/ or out-wsl-podman/
 //   beside this script, ignored by git), with each launch's output beside it.
 //
 // The rows, in order:
@@ -912,7 +912,7 @@ object Launcher:
         // The kernel charges a set's memory to the loader's memory cgroup, even after the loader exits
         // (kernel/bpf/syscall.c, bpf_map_save_memcg). So every load runs in one cgroup kept for the
         // measurement. Root moves the loader there, since an ssh session's cgroup has no user-owned
-        // ancestor in common with the delegated subtree ("Lifecycle on WSL").
+        // ancestor in common with the delegated subtree ("Lifecycle on WSL podman").
         registry.memoryCgroup = true
         val cgroup = attachCgroup(vm, facts.manager, facts.uid, Prefix, "mem")
         val leaf = if facts.manager == "systemd" then s"${cgroup.path}/$Prefix-hold-mem.service" else cgroup.path

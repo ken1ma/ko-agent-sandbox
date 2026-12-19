@@ -892,7 +892,7 @@ static int present(const char *path);
 //   FIFO's EACCES on virtiofs ("Every hook on macOS", FIFO).
 // - An answer 9p gives after the hook has allowed is counted separately only for a case that expects
 //   the operation allowed: a FIFO's or a socket's EOPNOTSUPP, and an exchange's EINVAL ("Every hook on
-//   WSL", share). For a case that expects a refusal, that answer means the hook allowed, a mismatch.
+//   WSL podman", share). For a case that expects a refusal, that answer means the hook allowed, a mismatch.
 // - A POSIX-only case is skipped on 9p, and so is a refused case whose operand a skipped case would
 //   have made.
 // - The `ptr` group runs on TREE-ptr.

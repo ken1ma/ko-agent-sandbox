@@ -65,7 +65,7 @@ lifecycle and launcher suites ran. The every-hook, policy and benchmark suites r
     7.1.5, 6.18.57, 6.12.114, 6.6.160 and 6.1.191 as the stable releases carrying it.
   - Microsoft's 6.18.54.1, from before 6.18.57, lacks that check: it admits every sleepable LSM
     program by its hook alone, and runs it under the shim's `rcu_read_lock` (`trampoline.c`). WSL
-    3.0.3.0 runs that kernel ("One hook on WSL").
+    3.0.3.0 runs that kernel ("One hook on WSL podman").
   - The design needs no sleepable program, and the controller never sets `BPF_F_SLEEPABLE`.
     `fs/bpf_fs_kfuncs.c` tags `bpf_path_d_path` without `KF_SLEEPABLE`, and the policy below does
     not call it.
@@ -130,7 +130,7 @@ would hold them:
 
 - xattrs, row 15: `inode_setxattr` and `inode_removexattr`. Both podman machines' shares store
   `user.` xattrs: through a plain bind `setxattr` succeeds (`evidence.md`, "Every hook on macOS",
-  "Every hook on WSL").
+  "Every hook on WSL podman").
 - POSIX ACLs, row 16: `inode_set_acl` and `inode_remove_acl`.
   - `fs/xattr.c`, `do_setxattr` and `removexattr`, route the `system.posix_acl_*` names to
     `do_set_acl` and `vfs_remove_acl` before `vfs_setxattr`'s `security_inode_setxattr`, so the
@@ -178,7 +178,7 @@ What holds them instead:
     the kernel bounds at 4,096 instructions (`BPF_MAXINSNS`).
 - On the podman machines the shares close rows 17 and 18 instead. virtiofs and 9p answer
   `FS_IOC_SETFLAGS`, `FS_IOC_FSSETXATTR` and the row 18 commands with `ENOTTY` before any hook
-  ("Every hook on macOS", "Every hook on WSL", `share`). The 64-bit register's high bits are
+  ("Every hook on macOS", "Every hook on WSL podman", `share`). The 64-bit register's high bits are
   ignored, since the kernel reads `cmd` as `unsigned int`.
 - Native Linux ("Native Linux"), whose filesystems implement these commands, needs `file_ioctl`
   and `file_ioctl_compat` as hooks, or the `--workspace` value `../../../doc/TODO.md` plans for
@@ -312,13 +312,13 @@ Hooks the policy does not need, and the fact that excuses each:
         - an anonymous one, which `open_tree` with `OPEN_TREE_CLONE` makes (`fs/namespace.c`,
           `is_anon_ns`). It is known by its flag on 7.2, and on 6.18 by the one inode number,
           0xEFFFFFF7, that every anonymous namespace carries. Measured: `crun` 1.28 passes the
-          volume as such a clone whose root is the volume directory ("Policy on WSL").
+          volume as such a clone whose root is the volume directory ("Policy on WSL podman").
       - The session has neither of the last two under the profile, and the runtime passes the
         container's mount sources into it as it starts. Measured: a directory descriptor of the
         volume's mountpoint, refused as a directory, ended `crun`'s start ("Policy on macOS"). On
         WSL the same descriptor came from a namespace that was neither the controller's nor
         pid 1's, which are one there, so the runtime's namespaces cannot be known by number
-        ("Policy on WSL").
+        ("Policy on WSL podman").
       - That exception stays the runtime's. Only a process holding one of those namespaces can
         send a descriptor of it, and those are the runtime's own processes. They pass the
         descriptors to the container's init before it execs the first process, and leave none
@@ -469,7 +469,7 @@ The program classifies by object and position, never by a path string:
       (`fs/fuse/inode.c`, `fuse_squash_ino`, the identity on a 64-bit kernel; `fs/fuse/dir.c`,
       `fuse_fillattr`).
     - The one-hook suite found the two readings of one object equal on both kernels ("One hook on
-      macOS", "One hook on WSL", identity).
+      macOS", "One hook on WSL podman", identity).
 - No socket inode comes to be on a superblock of the root's type, beneath a recorded root, or
   beneath the persistent volume's root. The volume's root is recorded as `(superblock, inode)` like
   a workspace root, since the volume shares its superblock with `~` ("Environment evidence").
@@ -582,7 +582,7 @@ The program classifies by object and position, never by a path string:
     (uppercase, a tilde and a digit within the 8.3 lengths) is denied whatever the component is.
     This covers a `.git` the host creates mid-session. The cost: a session cannot write through a
     name of that form, which no project is known to use. On a real NTFS volume a write through
-    `VSCODE~1` is refused ("Policy on WSL", short name).
+    `VSCODE~1` is refused ("Policy on WSL podman", short name).
   - What neither rule covers is a residual, recorded here beside
     `../../policy/doc/git-metadata.md`'s for host-made hard links to protected inodes: a hard link
     the host makes to the `.git` pointer file of a nested repository that is not a submodule, or to
@@ -626,7 +626,7 @@ The program classifies by object and position, never by a path string:
       host-side mount as one tree or as a nested superblock, both for one present at launch and for
       one the host makes after attach. The macOS server presents an attached disk image as a
       superblock of its own, and the WSL share presents a second mount point as a symlink. A write
-      beneath either is denied ("Every hook on macOS", "Every hook on WSL", host-side mount).
+      beneath either is denied ("Every hook on macOS", "Every hook on WSL podman", host-side mount).
     - So the launch is refused for a mount the podman machine shows, and the mutations beneath a
       nested superblock are denied. Only virtiofs auto-mounts a directory its server flags with
       `FUSE_ATTR_SUBMOUNT` (`fs/fuse/virtio_fs.c`, `auto_submounts`), as a new superblock of the
@@ -676,7 +676,7 @@ The program classifies by object and position, never by a path string:
   - Task-local storage would allocate the 28 KB of state inside the hook.
   - The macOS kernel runs `full (lazy)` preemption, a mode a boot parameter can change since the
     kernel is `PREEMPT_DYNAMIC` (`dynamic_preempt_schedule` in its kallsyms). The WSL kernel runs
-    `none` ("Policy on macOS", "Policy on WSL", preemption).
+    `none` ("Policy on macOS", "Policy on WSL podman", preemption).
 - An error in the walk, a name too long for the bound, or a missing map entry denies.
 
 
@@ -702,7 +702,7 @@ a new cgroup and only a privileged caller can attach: one `sudo -n` per launch, 
 machine or on the host.
 
 The verifier checks a sandbox's nine programs within 0.5s on the macOS podman machine and 1.3s on
-the WSL one ("Lifecycle on macOS", "Lifecycle on WSL"). A launch waits for that only when no
+the WSL one ("Lifecycle on macOS", "Lifecycle on WSL podman"). A launch waits for that only when no
 preloaded set is ready at its attach:
 
 - The controller keeps one preloaded set per podman machine: loaded and pinned with empty maps, and
@@ -726,7 +726,8 @@ preloaded set is ready at its attach:
     changes under a running program, and the read-back's showing that a cgroup's programs read
     that cgroup's records.
   - The preloaded set costs one idle program set per podman machine, 1.5 MiB of kernel memory
-    ("Launcher on macOS", "Launcher on WSL", the kernel's memory), and a background preparation.
+    ("Launcher on macOS", "Launcher on WSL podman", the kernel's memory), and a background
+    preparation.
 
 The pins outlive the controller, and a pin in `bpffs` does not survive a podman machine restart. For
 each session:
@@ -737,14 +738,14 @@ each session:
    - Under the cgroupfs manager, which podman reports on a WSL podman machine that podman older than
      6.2.0 created ("Environment evidence"), it is a directory the launcher makes under the user's
      delegated subtree. Podman takes it as an absolute `--cgroup-parent`, and it stays until removed
-     ("One hook on WSL").
+     ("One hook on WSL podman").
    - A link whose cgroup is removed is detached without an error (`cgroup.c`,
      `bpf_cgroup_link_release`, "auto-detached by dying cgroup"). So what removes the slice decides
      whether the hold unit is needed:
      - systemd left the empty slice and the link in place for the 60s the one-hook suite watched,
        after the hold unit and a container below had stopped;
      - after a stop of the slice unit had returned, the slice was gone at the first check and the
-       link detached ("One hook on macOS", "One hook on WSL");
+       link detached ("One hook on macOS", "One hook on WSL podman");
      - whether systemd ever removes the empty slice by itself is unmeasured beyond those 60s. So
        the hold unit stays until a longer watch says otherwise, and teardown stops the slice unit.
    - Rejected: the container's own cgroup, a scope under systemd and a directory under cgroupfs,
@@ -752,7 +753,7 @@ each session:
      (https://docs.podman.io/en/latest/markdown/podman-init.1.html), and `podman start`.
      - It works: on both podman machines the cgroup exists after `podman init` and holds only the
        runtime's process, and a policy attached there refuses the started command ("One hook on
-       macOS", "One hook on WSL").
+       macOS", "One hook on WSL podman").
      - It fails "What the backend must hold": the `createContainer` hooks run in the container's
        namespaces during create, before any attach there is possible (OCI runtime spec,
        `config.md`, "CreateContainer Hooks").
@@ -760,8 +761,8 @@ each session:
      mounts and nothing about cgroups (the same section, and
      https://github.com/opencontainers/runtime-spec/issues/1039). crun, 1.30 on macOS and 1.28 and
      1.31 on WSL, runs the hook inside the container's own cgroup below the attach cgroup, where
-     the policy refused its write ("One hook on macOS", "One hook on WSL"). A crun that ran a hook
-     outside would reopen this step.
+     the policy refused its write ("One hook on macOS", "One hook on WSL podman"). A crun that ran a
+     hook outside would reopen this step.
 2. Take the preloaded set, or load the sandbox's programs and maps when none is ready. Fill the
    records and freeze their maps ("The policy"). Attach every program by link, pin the links and
    the programs where the session cannot reach them, and read them back.
@@ -828,8 +829,8 @@ each session:
      `--build`, after a change of the rules or of the settings that choose the hooks, and after a
      failed proof (`KoAgentBpf.launchScript`).
      - Why: the fixture costs 389 to 464ms on WSL in the lifecycle suite's fixture and 344 to
-       417ms in the launcher suite's ("Lifecycle on WSL", "Launcher on WSL"). The user,
-       2026-10-26: 0.4s on Windows matters.
+       417ms in the launcher suite's ("Lifecycle on WSL podman", "Launcher on WSL podman"). The
+       user, 2026-10-26: 0.4s on Windows matters.
      - The marker `proved`, beside the fixture's tree, holds the passed proof's installed tags and
        install id, rules, records, hook settings and boot id. `--build` writes a new install id.
      - The launch script removes the marker before the attach, skips the fixture while every value
@@ -876,8 +877,8 @@ each session:
        guarantee. The window is left open, since a check before `start` would leave one of its
        own.
    - The check does not cover the `createContainer` hooks, which run during `init`, before it.
-     Their placement stays with the hook rows of "One hook on macOS" and "One hook on WSL", and the
-     rerun rule of "Environment evidence".
+     Their placement stays with the hook rows of "One hook on macOS" and "One hook on WSL podman",
+     and the rerun rule of "Environment evidence".
 5. A restart or recreate repeats steps 1–4. Step 2 attaches the pinned programs to the new cgroup
    by link and loads nothing, when step 3's read-back of the pinned programs finds the installed
    object's tag and the records the guard produces for this launch.
@@ -985,7 +986,7 @@ The macOS and WSL columns hold the answer under the attached programs:
 
 - `yes`: the hooks listed are called, and a program there refuses the operation;
 - `none`: the share answers before any hook;
-- `note`: see the row with this row's number in "Every hook on macOS" or "Every hook on WSL".
+- `note`: see the row with this row's number in "Every hook on macOS" or "Every hook on WSL podman".
 
 | #  | syscalls                  | FUSE              | hooks 7.2.5 calls            | macOS | WSL  |
 | -- | ------------------------- | ----------------- | ---------------------------- | ----- | ---- |
@@ -1095,7 +1096,7 @@ The rows, where the table does not say it all:
     implements no xattrs, cannot be one. Measured in the every-hook suite: on virtiofs the mount is
     read-only, since the work directory cannot be created there; on drvfs, whose `cache=0x5` selects
     9p's dentry operations without `d_revalidate` (`fs/9p/vfs_super.c`), it is writable with the
-    warning for `RENAME_WHITEOUT` ("Every hook on macOS", "Every hook on WSL").
+    warning for `RENAME_WHITEOUT` ("Every hook on macOS", "Every hook on WSL podman").
 - Row 21: a bind mount in a mount namespace of the session's own, which "Mounts" refuses where it
   refuses row 20's, or `open_by_handle_at`. The hooks judge dentries ("The policy"). Without
   `CAP_DAC_READ_SEARCH` in the initial user namespace, `open_by_handle_at` decodes directories only

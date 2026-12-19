@@ -254,7 +254,8 @@ Gained:
 
   - The `sbt` row's direct-bind and bpf figures keep the build output in the workspace, as the
     fuse figure does. The 43s of "an sbt build, by where its output goes" had it outside.
-  - "Benchmark on macOS" and "Benchmark on WSL" measure the policy's own cost over the direct bind:
+  - "Benchmark on macOS" and "Benchmark on WSL podman" measure the policy's own cost over the direct
+    bind:
     - on macOS `entry-cost.py`'s `cp -r` runs 1.09 times the bind's and `rm -rf` 1.07 times, above
       it in each round, and the other three rows 0.98 to 1.01 times. On WSL the five rows run 0.98
       to 1.05 times, and no row is above the bind in every round;
@@ -323,7 +324,7 @@ Gained:
       - the x86 JIT emits a `lock`-prefixed `xadd` (`arch/x86/net/bpf_jit_comp.c`,
         `emit_atomic_rmw`);
       - both verifiers accept it, and the JIT dumps show those instructions ("One hook on macOS",
-        "One hook on WSL").
+        "One hook on WSL podman").
   - A host rename moves a dentry in the podman machine too. When the session next looks up the new
     name, the lookup returns the inode the old dentry holds (`fs/dcache.c`, `d_splice_alias` to
     `__d_unalias`, which FUSE, virtiofs, overlayfs, ext4, xfs and 9p reach; 9p without metadata
@@ -367,7 +368,7 @@ Lost, stated as what becomes possible that the FUSE backend does not allow:
   installed software, only Codex's app-server daemon binds one there ("Environment evidence").
   `unix-socket` allows them at the cost of a ninth hook ("The hooks", `file_receive`).
   - On the Windows podman machine the option reaches only the volume: the 9p share answers a socket
-    bind with `ENOTSUP` after the hook admits it ("Every hook on WSL", share).
+    bind with `ENOTSUP` after the hook admits it ("Every hook on WSL podman", share).
     - A `live,bpf,unix-socket` session measured this again on 2026-10-27.
     - In that session a bind beneath the volume, the refusals under `.git` and `.ko-agent-sandbox`,
       and a share descriptor passed inside the session behaved as on macOS.

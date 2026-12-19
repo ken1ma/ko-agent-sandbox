@@ -44,8 +44,8 @@ object PodmanTestHelper:
     * of the podman machine's. */
   enum Platform(val label: String):
     case Mac     extends Platform("macOS")
-    case Windows extends Platform("WSL")
-    def outDir: String = s"out-${label.toLowerCase}"
+    case Windows extends Platform("WSL podman")
+    def outDir: String = s"out-${label.toLowerCase.replace(' ', '-')}"
 
   object Platform:
     def detect: Either[String, Platform] =
@@ -463,7 +463,7 @@ object PodmanTestHelper:
     *     for its children cannot hold a process of its own.
     *   - The join needs write access to the common ancestor's cgroup.procs. An ssh session's cgroup has no
     *     user-owned ancestor in common with the delegated subtree, so a transient scope of the user
-    *     manager runs first and prints the cgroup it joins from ("Lifecycle on WSL"). */
+    *     manager runs first and prints the cgroup it joins from ("Lifecycle on WSL podman"). */
   def runProof(vm: Vm, manager: String, cgroup: Cgroup, fixture: String, proofVm: String, rulesVm: String,
       flags: Seq[String] = Seq.empty): Output =
     val run = (Seq(fixture, "run", quoted(proofVm), quoted(rulesVm)) ++ flags).mkString(" ")

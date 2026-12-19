@@ -117,7 +117,7 @@ object SeccompProfile:
     *     rules (`src/db.c`, `_db_rule_add`), and a rule holds one comparison per argument
     *     (`db_col_rule_add`). The 19 commands would need 255 allow rules.
     *   - The podman machines' shares answer those commands with `ENOTTY` themselves
-    *     (ko-agent-fs/bpf/doc/evidence.md, "Every hook on macOS" and "Every hook on WSL", `share`).
+    *     (ko-agent-fs/bpf/doc/evidence.md, "Every hook on macOS" and "Every hook on WSL podman", `share`).
     *   - The rules stay unbuilt for the first version by the user's decision (doc/TODO.md, "Attribute
     *     routes as `--workspace` values, spending the free hook slots", has what reopens it). */
   val AddedRules: Vector[Json] = Vector(

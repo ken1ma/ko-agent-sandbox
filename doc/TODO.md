@@ -326,6 +326,7 @@ its item (`../ko-agent-fs/bpf/doc/evidence.md` has the procedure).
 - [ ] Rerun the lifecycle suite on macOS, and rewrite "Lifecycle on macOS" from the rerun.
 - [ ] Rerun the benchmark suite on macOS, and rewrite "Benchmark on macOS" from the rerun.
 - [ ] Rerun the launcher suite on macOS, and rewrite "Launcher on macOS" from the rerun.
+- [ ] Rerun the launcher suite on Windows, and rewrite "Launcher on WSL podman" from the rerun.
 
 ## The BPF backend's later versions
 

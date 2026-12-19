@@ -27,9 +27,9 @@
 // - It extracts /out into the podman machine under ~/.local/share/ko-agent-sandbox/bpftest-policy.
 // - It runs the suite's rows through `podman machine ssh` and the podman machine's sudo, and prints each as
 //   PASS, FAIL or INFO.
-// - It prints every line and appends it to OUTDIR/transcript.log (default: out-macos/ or out-wsl/
+// - It prints every line and appends it to OUTDIR/transcript.log (default: out-macos/ or out-wsl-podman/
 //   beside this script, ignored by git). The files the rows produce go beside it. Send OUTDIR back:
-//   "Policy on macOS" and "Policy on WSL" are filled from the transcript.
+//   "Policy on macOS" and "Policy on WSL podman" are filled from the transcript.
 //
 // The rows, in order:
 //

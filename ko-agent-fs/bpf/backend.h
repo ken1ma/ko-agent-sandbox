@@ -598,7 +598,7 @@ static inline void expect_policy(struct policy *policy, const char *records, con
 	}
 	policy->cfg.rule_count = no_root ? 0 : policy->rec.header.rule_count;
 	policy->cfg.flags = flags;
-	// The runtime's mount namespace is the controller's own ("Policy on WSL"): podman and the
+	// The runtime's mount namespace is the controller's own ("Policy on WSL podman"): podman and the
 	// runtime run in the same place where the launcher runs the controller and the read-back.
 	policy->cfg.runtime_mnt_ns = mnt_ns_inum("self");
 	ident_of("/", &policy->cfg.host_root);

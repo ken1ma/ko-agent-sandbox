@@ -833,7 +833,7 @@ What an auditor trusts, and how each link is checked:
   - A FIFO on the share is refused by type: its creation, its opening, a change of its times, and
     under `unix-socket` its receipt (`doc/limitations.md`, "No FIFO in the workspace").
 
-What is measured: the sections "One hook on macOS" to "Launcher on WSL" of
+What is measured: the sections "One hook on macOS" to "Launcher on WSL podman" of
 `ko-agent-fs/bpf/doc/evidence.md`, including the launcher's own rows. Each section of the policy,
 lifecycle, benchmark and launcher suites binds its figures to the digest of its sources' code.
 `bpf` is the default of both modes (`doc/bpf-lsm-cgroup.md`, "Launches").

@@ -36,7 +36,7 @@ object SourceDigestCheck:
   /** A measurement section: its suite, its platform and the sources digest it names, if any. */
   case class Section(suite: String, platform: String, sourcesDigest: Option[String])
 
-  private val heading = raw"^### (.+) on (macOS|WSL)$$".r
+  private val heading = raw"^### (.+) on (macOS|WSL podman)$$".r
   private val namedDigest = raw"sources\s+of\s+code\s+digest\s+`([0-9a-f]{64})`".r
 
   /** The measurement sections of the evidence document. Each runs to the next heading of its level or
