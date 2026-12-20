@@ -596,7 +596,7 @@ over an inspected connection (`agent-measurement.md`).
 
 Inspection reads no conversation for intent ("No DLP/entropy/LLM firewall"). Inspection alone
 refuses no foreign key: refusing that key needs the session's own key, which a preset credential
-selected at launch supplies ("Refusing another credential at a credential-locked host").
+or a declared login supplies ("Refusing another credential at a credential-locked host").
 
 The costs, accepted:
 
@@ -630,8 +630,8 @@ Not done:
   agent with a documented header list.
 - Any log field from a body, beyond a brokered login's marks, which hold a login's name from the
   catalog, a fixed word or a count, never text from a body, and the report of the volume's logins,
-  which holds each login's email address and names (SECURITY.md, "The audit line grammar";
-  "Brokered agent logins").
+  which holds each login's email address, account ID and names (SECURITY.md, "The audit line
+  grammar"; "Brokered agent logins").
 - A relay change for a client that fails the measurement, beyond the `upgrade=websocket` grant.
 - Any `upgrade=` value but `websocket`. Cleartext HTTP/2 (`h2c`) would turn the one request into a
   stream of requests that the proxy does not read.
@@ -983,14 +983,12 @@ The selection:
 
 Left open:
 
-- A session that signs in interactively gets no refusal: `claude` under `/login`, Codex under a
-  ChatGPT login, `copilot login` and agy. The proxy knows no placeholder of the session's own. A
-  brokered login's placeholder is the volume's, which any sign-in on the volume can point at another
-  account ("Brokered agent logins").
+- A session that signs in interactively gets no refusal unless the launch declares the login's
+  account ("Brokered agent logins"): a brokered login's placeholder is the volume's, which any
+  sign-in on the volume can point at another account. `copilot login` and agy cannot be declared:
+  the proxy does not broker them.
   - A ChatGPT Plus or Pro user has no static token to select instead: only Business and
     Enterprise workspaces issue Codex access tokens.
-  - `plan-login-brokering.md` gives the refusal the session's own token in a launch that declares
-    the login's account (its "Delivery order", step 4).
 - A request that makes the provider connect to a server the request names carries the session's own
   credential, so the refusal does not stop it (`TODO.md`, "Server tools that connect where a
   request says").
@@ -1131,7 +1129,8 @@ a `method=` or an `upgrade=websocket` grant, whichever file gave it. A host whos
 are the sign-in requests that the catalog lists, by method and path, is not credential-locked,
 such as `github.com` with its device-sign-in `POST`s. Any other write grant at a sign-in path,
 or a write grant at a tree that holds one, such as `/login/`, locks it
-(`Catalog.credentialLocked`).
+(`Catalog.credentialLocked`). The same rule locks the API hosts of a login whose account the launch
+declares ("Brokered agent logins").
 
 - The rule decides by what the rules grant, not by what the service stores, and rests on two
   assumptions that the proxy does not check:
@@ -1163,15 +1162,15 @@ or a write grant at a tree that holds one, such as `/login/`, locks it
     (https://developers.openai.com/api/reference/resources/files/methods/content).
 - At `chatgpt.com` and the `githubcopilot.com` hosts, no such storage is known. Refusing there is
   a precaution. It costs every other credential sent there in that session: a workspace's own key,
-  unless the launch binds it with `--egress-cred`, and another client's own sign-in, such as
-  OpenCode's at `chatgpt.com`.
+  unless the launch binds it with `--egress-cred`, and a client's own sign-in whose account the
+  launch does not declare, such as Codex's at `chatgpt.com`.
 
 The rule, which `CredentialLock` applies to the request head as sent, before the substitution:
 
 - The proxy forwards a request to a credential-locked host when the request carries no credential
-  in any declared form, or exactly one, which is the placeholder of an entry selected at that host
-  or of a binding to that host, in a place that the entry or binding substitutes. The proxy counts
-  each occurrence of a repeated header or parameter.
+  in any declared form, or exactly one, which is the placeholder of an entry selected at that host,
+  of a binding to that host or of a declared login, in a place where the proxy substitutes it. The
+  proxy counts each occurrence of a repeated header or parameter.
   - A selected binding's place counts as a declared form at every path of its host, so a binding in
     a header that the catalog does not declare can write there, and a foreign value in that header
     is refused. The binding's placeholder passes only under its prefix, where it is substituted.
@@ -1199,7 +1198,7 @@ The rule, which `CredentialLock` applies to the request head as sent, before the
     "Brokered credentials"), and a public clone none at all, so both pass at a `github.com` that a
     workspace's write grant locked.
 - A write without a credential in a declared form is forwarded only at a method and path that the
-  entry lists, or at one of the host's sign-in requests.
+  entry or the declared login lists, or at one of the host's sign-in requests.
   - A sign-in request carries no credential header, so it uploads nothing under a foreign key. A
     token that the attacker's approval of a device sign-in yields is foreign at every
     credential-locked host. So `copilot login` still signs in at a `github.com` that a workspace's
@@ -1213,9 +1212,10 @@ The rule, which `CredentialLock` applies to the request head as sent, before the
   - A client release that adds a write without a credential meets a `deny` line until its
     measurement adds the route. `agent-measurement.md` compares each release's writes without
     `cred=` at a credential-locked host with the entry's routes.
-- The proxy refuses every other request at every path, with one of three fixed reasons and a `deny`
-  audit line. A refused WebSocket handshake at Codex's Responses path keeps its 426 where no line
-  grants the upgrade.
+- The proxy refuses every other request at every path, with one of four fixed reasons and a `deny`
+  audit line. One reason is for the placeholder of a login that the launch does not declare, whose
+  refusal names the option that declares it. A refused WebSocket handshake at Codex's Responses path
+  keeps its 426 where no line grants the upgrade.
 - The catalog declares every form that the service accepts at a host, not only the one that the
   client sends: a request without the client's header is not thereby unauthenticated.
   - `CredentialLockTest` sends a foreign key in each declared form at each entry's host, alone and
@@ -1295,8 +1295,8 @@ Why the reasons for leaving the logins out no longer hold:
 - "Any log field from a body": a field of a request's audit line that the proxy derives from a
   token body holds a login's name from the catalog, a fixed word or a count, never text from a body.
   A refusal's reason has the same bound. The report of the volume's logins is the exception, a line
-  of its own: it names each login's email address and its organization's and workspace's names,
-  which the banner shows, escaped (SECURITY.md, "The audit line grammar").
+  of its own: it names each login's email address, its account ID and its organization's and
+  workspace's names, which the banner shows, escaped (SECURITY.md, "The audit line grammar").
 - "A refusal is a `403` whatever its type": a response that the proxy withholds answered a request
   that the provider has already acted on ("Proxy-Status on the proxy's own responses").
 
@@ -1327,6 +1327,43 @@ could otherwise bring real tokens into the volume.
   client signed in under brokering must sign in again. Not chosen: a `403` from the proxy for such a
   placeholder, which would need a store read for each request at the login's hosts, waiting up to a
   refresh's 50 seconds.
+
+Declaring a login's account:
+
+- `--egress-login=<login>=email=<email>` or `=account-id=<id>` names the account that the launch
+  trusts. The refusal of other credentials needs a value that the user chose at launch, and a
+  login's placeholder is no such value: any process can sign in to its own account, whose token then
+  stands behind it. `plan-login-brokering.md`, "Declaring the account", holds each rule.
+- The lock's accepted set is the launch's alone: the placeholder of each declared login, beside
+  those of its entries and bindings. Which account the login has can change at any sign-in on the
+  volume, so the proxy compares the account in a step of its own, with the token's read of the store
+  (`LoginBrokering.Request.checkAccount`).
+  - That step applies at a login's API host that is not credential-locked too, so the session never
+    runs on another account there.
+  - It comes after the authorization, so that a WebSocket handshake that no line grants keeps the
+    426 that sends Codex to HTTP.
+- A refresh and a revoke pass whatever account is declared. Refusing them would protect nothing:
+  both reach a token or revoke endpoint alone, a refresh cannot change the login's account, and the
+  refusal at the API hosts applies either way.
+- A refusal names both accounts in its body and neither in its audit line, which holds no text from
+  a body ("Any log field from a body", above).
+- Two labels, not one that takes either name: with one, a mistyped address would be taken for an ID.
+- The proxy compares the address exactly. No evidence shows that each provider ignores its letter
+  case, and a declaration in another case is refused with both spellings.
+- The proxy refuses to start on a declaration that it could not enforce, without the store or
+  without inspection.
+- Not chosen: the banner's option with the store's address filled in. A user who copied it on a
+  volume where an attacker's account signed in would declare that account.
+- Not required: every user would need each client's exact account before its first start.
+
+What the declaration rests on, per label:
+
+- `email=` rests on the provider's verifying an address and keeping it on one account. The login
+  catalog cites the evidence per login, and `plan-login-brokering.md`, "Open questions", has what it
+  leaves open: an address that an organization's single sign-on names at Claude, and one that an
+  administrator changed at OpenAI.
+- `account-id=` rests on the provider's giving an ID to one user alone. OpenCode's entry does not
+  take it: no measurement shows that two of its sign-ins name one `sub`.
 
 The launcher reaches the store only through a proxy container. A proxy logs a report of the
 volume's logins, under the store's lock, at its start and after each sign-in or revoke that changes

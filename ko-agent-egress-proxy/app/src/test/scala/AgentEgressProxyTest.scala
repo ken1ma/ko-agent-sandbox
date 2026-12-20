@@ -3881,6 +3881,26 @@ class AgentEgressProxyTest extends munit.FunSuite:
             Vector("login:opencode"),
           ),
       ),
+      RefusalRow(
+        "LoginBrokering.checkAccount", "api.anthropic.com",
+        "The volume's claude login is \"user-1\", and this launch declares \"user-2\". Sign in to the declared " +
+          "account, or ask the user to relaunch with --egress-login=claude=account-id=<id>.",
+        () =>
+          val directory = java.nio.file.Files.createTempDirectory("store")
+          val store = LoginStore(directory)
+          val login = StoredLogin(
+            Placeholder(TokenShape.Opaque, "PH"), "real", Placeholder(TokenShape.Opaque, "REFRESHPH"), "realrefresh",
+            None, StoredAccount(user = Some("user-1")),
+          )
+          store.update(logins => (logins + ("claude" -> login), ()))
+          val logins = LoginBrokering(
+            LoginFixtures.Catalog, store, java.security.SecureRandom(),
+            accounts = Map("claude" -> DeclaredAccount(AccountLabel.Id, "user-2")),
+          )
+          logins.Request("api.anthropic.com").checkAccount(
+            head("GET /v1/models HTTP/1.1\r\nHost: api.anthropic.com\r\nAuthorization: Bearer PH\r\n\r\n"),
+          ),
+      ),
     )
 
   /** The lock at api.githubcopilot.com of a launch that selects COPILOT_GITHUB_TOKEN@github, with the placeholder

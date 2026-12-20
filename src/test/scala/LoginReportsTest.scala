@@ -70,7 +70,9 @@ class LoginReportsTest extends munit.FunSuite:
     val saved = LoginReport(
       at,
       Map(
-        "claude" -> ReportedLogin(Some("a@example.com"), Some("Kenji\u2019s \u7d44\u7e54\u001b[31m"), None),
+        "claude" ->
+          ReportedLogin(Some("a@example.com"), Some("Kenji\u2019s \u7d44\u7e54\u001b[31m"), None, Some("user-1")),
+        "opencode" -> ReportedLogin(id = Some("user-2")),
         "gone" -> ReportedLogin(),
       ),
     )
@@ -79,13 +81,27 @@ class LoginReportsTest extends munit.FunSuite:
       brokered,
       Vector(
         "logins in the persistent volume's store, as last reported; a client's active account can differ:",
-        "  claude: a@example.com (organization Kenji\u2019s \u7d44\u7e54\\x1b[31m); no other credential is " +
-          "refused at api.anthropic.com",
+        "  claude: a@example.com (account ID user-1, organization Kenji\u2019s \u7d44\u7e54\\x1b[31m); no other " +
+          "credential is refused at api.anthropic.com; --egress-login=claude=email=<email> declares your account",
+        // The ID shows only where account-id= takes it.
+        "  opencode: no verified email address; no other credential is refused at api.openai.com; " +
+          "--egress-login=opencode=email=<email> declares your account",
       ),
     )
     val locked = LoginReports.bannerLines(Some(saved), LoginSelection(Vector.empty), Set("api.anthropic.com"))
-    assert(locked(1).endsWith("; the proxy refuses this login's requests at api.anthropic.com, which a preset " +
-      "credential locks"), locked)
+    assert(locked(1).contains("; the proxy refuses this login's requests at api.anthropic.com, which is " +
+      "credential-locked; --egress-login=claude=email=<email> "), locked)
+    def declaring(setting: String) =
+      val selection = LoginSelection.parse(s"claude=$setting", LoginCatalog.Image).toOption.get
+      LoginReports.bannerLines(Some(saved), selection, Set("api.anthropic.com"))(1)
+    Vector("email=a@example.com", "account-id=user-1").foreach: setting =>
+      assert(declaring(setting).endsWith("; the account that this launch declares"), declaring(setting))
+    Vector("email=b@example.com", "account-id=user-2").foreach: setting =>
+      assert(
+        declaring(setting).endsWith(s"; not the account that this launch declares, $setting: the proxy refuses the " +
+          "login's requests until a sign-in to that account"),
+        declaring(setting),
+      )
     val off = LoginSelection.parse("claude=no-broker", LoginCatalog.Image).toOption.get
     assert(LoginReports.bannerLines(Some(saved), off, Set.empty)(1).endsWith("; not brokered in this launch"))
     // An empty store does not say that no client is signed in.

@@ -58,6 +58,9 @@ case class LoginRoute(route: CatalogRoute, placeholderOnly: Boolean)
  *   login's token endpoints.
  * - `passes` name, by grant type, the ID token's field that reaches the client as sent.
  * - `routes` are the writes that answer with a new credential, where a `*` segment stands for any one segment.
+ * - `declarable` are the labels by which a launch can declare the login's account (LoginSelection).
+ * - `writesWithoutCredential` are the writes at its API hosts that the login's client sends without a credential,
+ *   which a host that a declaration locks forwards (CredentialLock).
  */
 case class Login(
   name: String,
@@ -72,6 +75,8 @@ case class Login(
   apiHosts: Vector[CredentialForm],
   routes: Vector[LoginRoute],
   account: Vector[(AccountField, FieldLocator)],
+  declarable: Vector[AccountLabel],
+  writesWithoutCredential: Vector[CatalogRoute],
 ):
   def token(kind: TokenKind): Option[LoginToken] = tokens.find(_.kind == kind)
 
@@ -139,6 +144,8 @@ object LoginCatalog:
     case Host(form: CredentialForm)
     case Route(route: LoginRoute)
     case Account(field: AccountField, locator: FieldLocator)
+    case Declare(label: AccountLabel)
+    case WriteWithoutCredential(route: CatalogRoute)
 
   /** The last word of a `route` line that refuses the login's access placeholder alone. */
   private val PlaceholderOnly = "placeholder"
@@ -148,8 +155,9 @@ object LoginCatalog:
       "'grant <login> <grant_type> sign-in|refresh', 'refuse <login> <grant_type> <field> <advice>...', " +
       "'token <login> access|refresh|id <field> opaque|jwt [<prefix>]', 'pass <login> <grant_type> <field>', " +
       "'echo <login> <field>', 'host <login> <host>[:<header>|?<param>]', " +
-      s"'route <login> <host> <method> <path> [$PlaceholderOnly]' or " +
-      "'account <login> <what> body <name>...|claim <field> <name>...'"
+      s"'route <login> <host> <method> <path> [$PlaceholderOnly]', " +
+      "'account <login> <what> body <name>...|claim <field> <name>...', 'declare <login> email|account-id' or " +
+      "'write-without-credential <login> <host> <method> <path>'"
 
   private def loginName(name: String): Boolean = name.matches("[a-z][a-z0-9-]*")
 
@@ -167,6 +175,9 @@ object LoginCatalog:
    *   `echo` line a revoke endpoint.
    * - A `pass` line names a declared grant and the ID token's field: an access or refresh token never passes.
    * - A `claim` locator names a declared token that is a JWT.
+   * - A `declare` line names an account field that the login locates, and needs an API host: a declaration changes
+   *   what the proxy accepts there.
+   * - A `write-without-credential` line names an API host of the login: a line elsewhere would change nothing.
    */
   def parse(file: String, text: String): LoginCatalog =
     def refuseLine(tokens: Vector[String])(problem: String): Nothing =
@@ -222,15 +233,28 @@ object LoginCatalog:
             refuse(s"reads ${field.spelled} from the claims of $claimsOf, which is no JWT token of it")
       if account.exists(_(0) == AccountField.EmailVerified) && !account.exists(_(0) == AccountField.Email) then
         refuse("declares email-verified and no email")
+      val hosts = distinct(each { case CatalogLine.Host(form) => form }, "a host")
+      val declarable = each { case CatalogLine.Declare(label) => label }
+      distinct(declarable.map(_.spelled), "a declaration")
+      declarable.foreach: label =>
+        if !account.exists(_(0) == label.field) then
+          refuse(s"declares by ${label.spelled} and has no account line for ${label.field.spelled}")
+        if hosts.isEmpty then refuse(s"declares by ${label.spelled} and has no host line")
+      val writes = each { case CatalogLine.WriteWithoutCredential(route) => route }
+      distinct(writes.map(_.spelled), "a write without a credential")
+      writes.find(route => !hosts.exists(_.host == route.host)).foreach: route =>
+        refuse(s"names a write without a credential at ${route.host}, which no host line of it names")
       Login(
         name, endpoints, prefixes,
         distinct(each { case CatalogLine.Client(id) => id }, "a client ID"),
         grants,
         each { case CatalogLine.Refuse(refusal) => refusal },
         tokens, passes, echoes.headOption,
-        distinct(each { case CatalogLine.Host(form) => form }, "a host"),
+        hosts,
         routes,
         account,
+        declarable,
+        writes,
       )
     val endpoints = logins.flatMap(login => login.endpoints.map(endpoint => (endpoint.host, endpoint.path) -> login))
     endpoints.groupMap(_(0))(_(1).name).collectFirst { case (endpoint, names) if names.size > 1 => (endpoint, names) }
@@ -292,7 +316,26 @@ object LoginCatalog:
           named(AccountField.values, _.spelled, what, "account field"),
           FieldLocator(Some(member(field)), path.map(member)),
         )
+      case Vector("declare", _, label) =>
+        CatalogLine.Declare(named(AccountLabel.values, _.spelled, label, "account label"))
+      case Vector("write-without-credential", _, host, method, path) =>
+        CatalogLine.WriteWithoutCredential(CredentialCatalog.route(refuse, host, method, path))
       case _ => refuse(s"is not $LineGrammar")
+
+  /** Refuses a catalog whose declarable login names an API host where `credentials` does not count the login's place:
+    * the refusal at a credential-locked host counts the places of that catalog's `accepts` lines alone, so a
+    * declaration would pass a foreign key there. */
+  def requireCountedPlaces(file: String, catalog: LoginCatalog, credentials: Catalog): LoginCatalog =
+    for
+      login <- catalog.logins if login.declarable.nonEmpty
+      form <- login.apiHosts
+    do
+      if !credentials.formsAt(form.host).exists(CredentialCatalog.samePlace(_, form.place)) then
+        throw IllegalArgumentException(
+          s"$file: the login ${login.name} can be declared and names ${form.spelled}, which no accepts line of " +
+            s"${CredentialCatalog.File} names",
+        )
+    catalog
 
   /** Refuses a catalog that names a host outside the presets and defaults/host: a login never names a host that the
     * defaults leave out. The image's catalog passes this check; a test's catalog names hosts of its own. */
@@ -306,7 +349,10 @@ object LoginCatalog:
     catalog
 
   /** The image's catalog. */
-  val Image: LoginCatalog = requireDefaultHosts(File, parse(File, RulesetHelper.defaultText(File)))
+  val Image: LoginCatalog =
+    requireCountedPlaces(
+      File, requireDefaultHosts(File, parse(File, RulesetHelper.defaultText(File))), CredentialCatalog.Image,
+    )
 
   val DigestLineHead = "login catalog: "
 

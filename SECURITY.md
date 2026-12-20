@@ -436,8 +436,9 @@ defense.
 
 - A model host allows writes wherever its API offers them, inspected or not. `api.anthropic.com`
   receives the conversation by design.
-- Unless the launch selects a preset credential for the host, the proxy does not refuse a
-  credential that is not the session's, so the account written to need not be the user's.
+- Unless the launch selects a preset credential for the host or declares the account of a login that
+  uses it, the proxy does not refuse a credential that is not the session's, so the account written
+  to need not be the user's.
   - An injected instruction can supply the attacker's own API key. Any process in the session can
     then send workspace files under that key, to whatever the provider's API stores for the key's
     owner to retrieve later.
@@ -461,12 +462,21 @@ defense.
     - At an entry's host where the rules grant reads alone, the proxy forwards a foreign key. That
       rests on an assumption that the proxy does not check: a read stores nothing that the key's
       owner retrieves later.
-    - A session that signs in interactively, such as `claude` under `/login`, selects no
-      credential, and the proxy refuses nothing for it.
-  - A brokered login does not change this. A process can also sign in to its own account, which
-    replaces the volume's login: the agent then works under that account, and what it uploads
-    goes there. The agent's account display, such as `/status`, and a later launch's banner name
-    the account; nothing refuses it.
+  - `--egress-login=<login>=email=<email>` or `=account-id=<id>` declares the account of a
+    brokered login. At the login's API hosts where the rules grant writes, the proxy then refuses
+    any credential but the login's and those that the launch selected, as above, and it refuses a
+    sign-in to another account (`doc/egress-proxy.md`, "Brokered logins"). The limits above on the
+    counted forms and on reads apply.
+    - `email=` is as strong as the provider's check of an address. An attacker who could sign in
+      under the declared address would pass; `account-id=` names the provider's own ID instead
+      (`doc/design.md`, "Brokered agent logins").
+    - The declaration holds for its launch alone. Another launch on the volume can sign in to
+      another account, and this launch then refuses the login until a sign-in to the declared one.
+    - A WebSocket that opened before such a sign-in runs on under the account that it opened with.
+  - A brokered login whose account the launch does not declare does not change this. A process can
+    also sign in to its own account, which replaces the volume's login: the agent then works under
+    that account, and what it uploads goes there. The agent's account display, such as `/status`,
+    and a later launch's banner name the account; nothing refuses it.
 - At inspected hosts, the proxy constrains methods, paths and HTTP framing, but does not validate
   application payloads.
   - An allowed `GET` carries its URL. A path grant narrows the recipient, but the path suffix and
@@ -1201,9 +1211,10 @@ Startup lines precede these events and use a separate format. They record, in or
 1. the ready line, with the listening port.
 
 The `logins reported:` line is the one log line with text from a body: each login's email address,
-and its organization's and workspace's names, from the token response of its sign-in. JSON's escapes
-keep a name from adding a line or a control character. An address or a name that holds a token of
-the sign-in, or of the login that it replaces, is left out of the store and so of the line.
+the user's ID at the provider, and its organization's and workspace's names, from the token response
+of its sign-in. JSON's escapes keep a name from adding a line or a control character. An address or
+a name that holds a token of the sign-in, or of the login that it replaces, is left out of the store
+and so of the line; a sign-in whose ID holds one is refused.
 
 - A proxy also logs the line after a sign-in or a revoke changes it. The container that
   `--reset-login` runs prints it to the launcher, which saves it and shows the user the other lines.

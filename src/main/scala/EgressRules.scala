@@ -593,8 +593,10 @@ object EgressRules:
     checkLoginCatalog(resolved.text, overridden).fold(fail(_), identity)
     val tunnels = tunnelHostsOf(resolved.text).toSet
     EgressCredentials.effectiveLines(bindings, inspected, tunnels).foreach(println)
-    EgressCredentials.effectivePresetLines(entries, inspected, tunnels, CredentialCatalog.lockedHostsOf(resolved.text))
-      .foreach(println)
+    val locked = CredentialCatalog.lockedHostsOf(resolved.text)
+    EgressCredentials.effectivePresetLines(entries, inspected, tunnels, locked).foreach(println)
+    logins.declared(LoginCatalog.Image).foreach: (login, declared) =>
+      println(LaunchMessages.declaredLoginLine(login, declared, locked, color = false))
     resolved.err.linesIterator.filter(_.startsWith("warning:")).foreach(line => System.err.println(emphasized(line)))
 
     System.err.println(pathLine("egress log dir", logStateRoot(os).resolve(workspaceId), os))

@@ -14,7 +14,7 @@ package agentsandbox.launcher
 import java.security.SecureRandom
 
 import agentsandbox.egress.{
-  BrokeredCredential, CredentialBinding, CredentialCatalog, CredentialGrammar, PresetCredential, RulesetHelper,
+  BrokeredCredential, CredentialBinding, CredentialCatalog, CredentialGrammar, Login, PresetCredential, RulesetHelper,
   VolumeLayout,
 }
 
@@ -299,15 +299,23 @@ object EgressCredentials:
         else "not allowed here: refused unless a run-on-host program's rules allow it"
       s"brokered credential: ${binding.name} -> ${binding.target} (${binding.place.shown}); $where"
 
-  /** The selected entries' hosts among `locked`, the dry run's credential-locked hosts, in the order that the entries
-    * name them. */
-  def lockedHostsOf(credentials: Seq[BrokeredCredential], locked: Set[String]): Vector[String] =
-    credentials.toVector.flatMap(_.entry).distinct.flatMap(_.hosts).distinct.filter(locked)
+  /** The session's credential-locked hosts: the hosts of the selected entries and the API hosts of the `declared`
+    * logins, among `locked`, the dry run's credential-locked hosts (CredentialCatalog.lockedHostsOf). */
+  def lockedHostsOf(
+    credentials: Seq[BrokeredCredential],
+    locked: Set[String],
+    declared: Seq[Login] = Vector.empty,
+  ): Vector[String] =
+    (credentials.toVector.flatMap(_.entry).distinct.flatMap(_.hosts) ++ declared.flatMap(_.apiHosts.map(_.host)))
+      .distinct.filter(locked)
 
   /** What a preset credential's line adds for the entry's hosts among `locked`, the dry run's credential-locked hosts
     * (CredentialCatalog.lockedHostsOf). */
-  private def lockedClause(entry: PresetCredential, locked: Set[String]): String =
-    val hosts = entry.hosts.filter(locked)
+  private def lockedClause(entry: PresetCredential, locked: Set[String]): String = lockedClause(entry.hosts, locked)
+
+  /** The same clause for a declared login's API hosts (LaunchMessages.declaredLoginLine). */
+  def lockedClause(named: Vector[String], locked: Set[String]): String =
+    val hosts = named.filter(locked)
     if hosts.isEmpty then "" else s"; credential-locked at ${hosts.mkString(", ")}"
 
   /** `--egress-effective`'s line per selected entry: where its value would go under this ruleset, and its

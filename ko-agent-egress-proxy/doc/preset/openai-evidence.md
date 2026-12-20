@@ -307,6 +307,22 @@ openai/codex at `def35dc` (`rust-v0.179.0`), under `codex-rs/`.
 - Codex's workload identity sends a `jwt-bearer` grant to `auth.openai.com` `/oauth/token` with
   `assertion` and `federation_rule_id`, and no `client_id` (`workload-identity/src/exchange.rs`).
 
+## Read in the codex source on 2026-12-20: "account" names a workspace
+
+openai/codex at `80ff018`, under `codex-rs/`.
+
+- An "account" there is what a ChatGPT user sees as a workspace, and the person is a "user":
+  - `chatgpt_account_id` is the "Organization/workspace identifier", and `chatgpt_user_id` the
+    "ChatGPT user identifier" (`login/src/token_data.rs`);
+  - the check that restricts a sign-in to a workspace compares `chatgpt_account_id`, under the
+    comment "workspace is the external identifier for account id" (`login/src/auth/manager.rs`).
+- A sign-in saves the `chatgpt_account_id` claim as `account_id` in `auth.json`
+  (`login/src/server.rs`). So `--egress-login=codex=account-id=<id>`, which takes the user's `sub`,
+  does not take that value.
+- Open: why the word is "account". It may mean the customer account that holds the plan, as a
+  company's account with a supplier does, of which one person can have several, such as a personal
+  one and an employer's.
+
 ## Measured with codex 0.179.0 on 2026-12-19: brokered sign-ins
 
 On a new volume in the production image, with the `codex` login brokered: `codex login
@@ -435,6 +451,47 @@ compared.
   one person across the two clients.
 - Codex's tokens also hold `chatgpt_user_id` and `chatgpt_account_id`. OpenCode's hold neither; they
   hold `per_user_salt` under `https://api.openai.com/auth`.
+
+## Measured with codex 0.179.0 and opencode 2.6.5 on 2026-12-20: declared sign-ins
+
+In the production image on macOS, on one new volume, each login declared by `email=`.
+
+- Codex: `codex login --device-auth`, `codex exec`, a refresh, `codex exec` and `codex logout`. Both
+  turns completed. The audit lines ended in `login=codex:sign-in`, `login=codex:refresh` and
+  `login=codex:revoke`.
+  - The refresh was forced by setting `exp` to `1` in the claims of the stored access token, whose
+    signature stayed the placeholder's. Setting the access token to `invalid`, as in the
+    runs above, does not serve under a declaration: `chatgpt.com` is credential-locked, so the proxy
+    refuses that value itself.
+  - The `deny` lines at `chatgpt.com` were one refused WebSocket upgrade at
+    `/backend-api/codex/responses` per `codex exec`, which fell back to HTTPS.
+- OpenCode: `opencode auth login openai`, `opencode run`, a refresh forced by setting the
+  credential's `expires` to `1`, `opencode run` and `opencode auth logout openai`. Both turns
+  completed. The audit lines ended in `login=opencode:sign-in`, `login=opencode:refresh` and
+  `login=opencode:revoke`, and the log had no `deny` line at `api.openai.com`.
+- So neither client sent a write without a credential to its login's API host. No `token-echo` line
+  appeared.
+
+## Measured with opencode 2.6.5 on 2026-12-20: Claude's providers
+
+In this repository's session, with Claude Code 2.1.353 signed in to a Claude plan through its
+brokered login.
+
+- `opencode auth login claude-agent` connected "Claude Agent" without a question. The credential
+  row that it stored holds only `{"type":"external","methodID":"claude-login"}`.
+- `opencode models --standalone` then listed 12 `claude-agent/` models, and
+  `opencode run --standalone -m claude-agent/haiku` completed a turn. OpenCode's documentation says
+  that it runs the `claude` on the `PATH` (https://opencode.ai/docs/claude-agent/).
+- With `ANTHROPIC_API_KEY` set to an invalid key, the same `claude-agent/haiku` run failed with
+  "Invalid API key", without a question, though Claude Code was signed in to the plan. Without the
+  variable, it completed. So "Claude Agent" prefers the key to the plan. OpenCode passes its own
+  environment to `claude` (anomalyco/opencode `v2.6.5`,
+  `packages/core/src/plugin/provider/claude-agent/claude/query-options.ts`, `base`).
+- With `ANTHROPIC_API_KEY` set to any value, `opencode models` listed 17 `anthropic/` models, with
+  `--standalone` and with a background service started under the variable, and none without it. No
+  turn of the `anthropic` provider is measured.
+  - "A saved account takes precedence over an environment connection for the same integration"
+    (https://opencode.ai/docs/cli/providers).
 
 ## Read in OpenAI's API specification on 2026-12-19: answers with a credential
 

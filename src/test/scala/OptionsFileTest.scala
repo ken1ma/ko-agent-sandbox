@@ -346,13 +346,27 @@ class OptionsFileTest extends munit.FunSuite:
         "opencode",
     )
     assertEquals(
-      refused("--egress-login=claude=account=me@example.com"),
-      "error: --egress-login=claude=account=me@example.com; 'account=me@example.com' is no setting of a login; " +
-        "the form is <login>=no-broker",
+      refused("--egress-login=claude=me@example.com"),
+      "error: --egress-login=claude=me@example.com; 'me@example.com' is no setting of a login; " +
+        "the form is <login>=email=<email>|account-id=<id>|no-broker",
     )
     assertEquals(
+      refused("--egress-login=opencode=account-id=user-1"),
+      "error: --egress-login=opencode=account-id=user-1; the opencode login takes no account-id=; declare it as " +
+        "email=<email>",
+    )
+    // A declaration and no-broker replace each other per login, whichever source gives which.
+    val file = "--egress-login=claude=email=me@example.com\n--egress-login=codex=no-broker"
+    assertEquals(
+      inForce(file, "--egress-login=claude=no-broker", "--egress-login=codex=account-id=user-1")
+        .loginSettings.map((name, setting) => s"$name=${setting.spelled}").toSet,
+      Set("claude=no-broker", "codex=account-id=user-1"),
+    )
+    assertEquals(inForce(file).loginSelection.spelled, "claude=email=me@example.com codex=no-broker")
+    assertEquals(
       refused("--egress-login", "claude=no-broker"),
-      "error: --egress-login takes its value after an =; spell it --egress-login=<login>=no-broker",
+      "error: --egress-login takes its value after an =; spell it " +
+        "--egress-login=<login>=email=<email>|account-id=<id>|no-broker",
     )
     assertEquals(
       refused("--reset-login"),

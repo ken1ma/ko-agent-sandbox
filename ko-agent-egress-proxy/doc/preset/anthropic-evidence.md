@@ -461,6 +461,21 @@ a turn, twice, with the proxy replacing tokens in the second run:
 - No request renewed `worker_jwt`; each run lasted less than a minute. No request went to
   `/api/auth/trusted_devices`.
 
+## Measured with claude 2.1.353 on 2026-12-20: a declared subscription sign-in
+
+In the production image on macOS, on a new volume, under `--egress-login=claude=email=<email>`: a
+sign-in with a Claude subscription account and a turn; then, in a second launch,
+`claudeAiOauth.expiresAt` set to `0`, `claude -p "say ok"`, the TUI and `/logout`.
+
+- Both turns completed, and `expiresAt` moved forward.
+- The audit lines at `platform.claude.com` were `login=claude:sign-in`, then `login=claude:refresh`
+  and `login=claude:revoke`.
+- Neither log had a `deny` line at `api.anthropic.com`, which the declaration locks, so Claude Code
+  sent no write without a credential there that the catalog lacks. No `token-echo` line appeared.
+- The second launch's banner named the account as the declared one.
+- The TUI's header said "Claude Ultra" in the first launch, and "API Usage Billing" in the second,
+  after the refresh. Open: why, and whether it does so without a declaration.
+
 ## Measured on 2026-12-19: the documentation server at `platform.claude.com/docs/mcp`
 
 Claude Code 2.1.349 added the built-in plugin "Claude Platform", which connects to the server on

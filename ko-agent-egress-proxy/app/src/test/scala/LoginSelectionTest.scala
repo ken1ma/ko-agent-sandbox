@@ -14,9 +14,12 @@ class LoginSelectionTest extends munit.FunSuite:
   test("a value that names no login, another setting or one login twice is refused, with the forms"):
     def refused(text: String) = LoginSelection.parse(text, Catalog).swap.toOption.get
     assertEquals(refused("pi=no-broker"), "'pi' names no login of the catalog; the logins are claude, codex, opencode")
-    assertEquals(refused("codex=account=me@example.com"), "'account=me@example.com' is no setting of a login; " +
-      "the form is <login>=no-broker")
-    assertEquals(refused("codex"), "'codex' is not <login>=no-broker")
+    val forms = "<login>=email=<email>|account-id=<id>|no-broker"
+    Vector(
+      "broker", "email", "email:me@x.example", "Email=me@x.example", "account=me@x.example", "no-broker=x", "",
+    ).foreach: setting =>
+      assertEquals(refused(s"codex=$setting"), s"'$setting' is no setting of a login; the form is $forms")
+    assertEquals(refused("codex"), s"'codex' is not $forms")
     assertEquals(
       refused("codex=no-broker codex=no-broker"),
       "the login codex is named twice; give one setting per login",
@@ -26,7 +29,45 @@ class LoginSelectionTest extends munit.FunSuite:
       Left("'claude' names no login: the proxy image's catalog names none"),
     )
     val thrown = intercept[IllegalArgumentException](LoginSelection.configured(Catalog, _ => Some("codex"))).getMessage
-    assertEquals(thrown, "EGRESS_LOGIN is 'codex'; 'codex' is not <login>=no-broker")
+    assertEquals(thrown, s"EGRESS_LOGIN is 'codex'; 'codex' is not $forms")
+
+  test("a declaration names one account by its address or its ID, exactly, and brokers the login"):
+    val text = "claude=account-id=user=1 codex=email=me@example.com opencode=no-broker"
+    val selection = LoginSelection.parse(text, Catalog).toOption.get
+    assertEquals(selection.spelled, text)
+    assertEquals(selection.brokered(Catalog).logins.map(_.name), Vector("claude", "codex"))
+    assertEquals(
+      selection.declared(Catalog).map((login, declared) => login.name -> declared),
+      Vector(
+        "claude" -> DeclaredAccount(AccountLabel.Id, "user=1"),
+        "codex" -> DeclaredAccount(AccountLabel.Email, "me@example.com"),
+      ),
+    )
+    val address = DeclaredAccount(AccountLabel.Email, "me@example.com")
+    assert(address.matches(StoredAccount(user = Some("u"), email = Some("me@example.com"))))
+    assert(!address.matches(StoredAccount(user = Some("u"), email = Some("Me@example.com"))))
+    // An address that the provider does not hold verified is not recorded, and matches no declaration.
+    assert(!address.matches(StoredAccount(user = Some("me@example.com"))))
+    val id = DeclaredAccount(AccountLabel.Id, "u")
+    assert(id.matches(StoredAccount(user = Some("u"))))
+    assert(!id.matches(StoredAccount(email = Some("u"))))
+    // The banner's option holds a word where the user's own account goes.
+    assertEquals(LoginSelection.declaringOption(Codex), Some("--egress-login=codex=email=<email>"))
+
+  test("a declaration without an account, with another kind of name or by a label that the login lacks is refused"):
+    def refused(text: String) = LoginSelection.parseValue(text, Catalog).swap.toOption.get
+    assertEquals(refused("codex=email="), "the value of email= is empty")
+    assertEquals(refused("codex=email=user-1"), "'user-1' is no email address; an account ID goes after account-id=")
+    assertEquals(refused("opencode=email=user-1"), "'user-1' is no email address")
+    assert(refused("codex=email=me @x.example").startsWith("the value of email= "))
+    assertEquals(
+      refused("opencode=account-id=user-1"),
+      "the opencode login takes no account-id=; declare it as email=<email>",
+    )
+    assertEquals(
+      LoginSelection.parse("codex=email=me@example.com codex=no-broker", Catalog),
+      Left("the login codex is named twice; give one setting per login"),
+    )
 
   test("a tunnel at a brokered login's host is refused with each option that would let it stand"):
     assertEquals(LoginSelection.tunnelProblem(Catalog, Set("example.com")), None)

@@ -17,9 +17,12 @@ class CredentialLockTest extends munit.FunSuite:
   private def bound(spelled: String, placeholder: String): BrokeredCredential =
     BrokeredCredential(CredentialGrammar.parseBinding(spelled).fold(fail(_), identity), placeholder, "bound-value")
 
-  private def locksUnder(credentials: Vector[BrokeredCredential], presets: String, ruleText: String = "") =
+  private def locksUnder(
+    credentials: Vector[BrokeredCredential], presets: String, ruleText: String = "",
+    declared: Vector[Login] = Vector.empty,
+  ) =
     val resolved = RulesetHelper.resolveRuleset(None, Some(presets), Some(ruleText))
-    CredentialLock.locks(CredentialCatalog.Image, resolved.scopesOf, credentials)
+    CredentialLock.locks(CredentialCatalog.Image, resolved.scopesOf, credentials, declared)
 
   private def request(method: String, host: String, target: String, headers: (String, String)*): HttpRequestHead =
     HttpRequestHead(method, target, ("Host" -> host) +: headers.toVector)
@@ -89,6 +92,67 @@ class CredentialLockTest extends munit.FunSuite:
         assertEquals(reason(locks, host, upload(host, Vector(foreign))), Some(CredentialLock.ForeignCredential), shown)
         for parts <- Vector(Vector(placeholder, foreign), Vector(foreign, placeholder)) do
           assertEquals(reason(locks, host, upload(host, parts)), Some(CredentialLock.MoreThanOne), shown)
+
+  /** `login`'s access placeholder at its one API host, spelled `sent`. */
+  private def placeholderOf(login: Login, declared: Boolean, sent: String): LoginPlaceholder =
+    LoginPlaceholder(
+      login, declared,
+      Substitute(s"login:${login.name}", login.apiHosts.head.place, token => Option.when(token == sent)("real")),
+    )
+
+  test("a declared login locks each of its API hosts, which accepts its placeholder alone"):
+    import LoginFixtures.*
+    Vector((Claude, "anthropic"), (Codex, "openai"), (OpenCode, "openai")).foreach: (login, preset) =>
+      val locks = locksUnder(Vector.empty, preset, declared = Vector(login))
+      val host = login.apiHosts.head.host
+      assertEquals(locks.keySet, login.apiHosts.map(_.host).toSet)
+      val placeholders = Vector(placeholderOf(login, declared = true, "LOGINPH"))
+      def reasonOf(headers: (String, String)*) =
+        try
+          locks(host).check(request("POST", host, "/upload", headers*), placeholders)
+          None
+        catch case refused: Refusal => Some(refused.message)
+      assertEquals(reasonOf("Authorization" -> "Bearer LOGINPH"), None, host)
+      assertEquals(reasonOf(), Some(CredentialLock.WriteWithoutCredential), host)
+      CredentialCatalog.Image.formsAt(host).foreach:
+        case CredentialPlace.Header(name) =>
+          val foreign = name -> (if name == "Authorization" then "Bearer foreign" else "foreign")
+          assertEquals(reasonOf(foreign), Some(CredentialLock.ForeignCredential), s"$host $name")
+          assertEquals(reasonOf(foreign, "Authorization" -> "Bearer LOGINPH"), Some(CredentialLock.MoreThanOne))
+        case parameter => fail(s"$host counts $parameter, which this test does not send")
+    // The client's measured write without a credential, and the sign-in requests, pass there.
+    val claude = locksUnder(Vector.empty, "anthropic", declared = Vector(Claude))
+    Vector("/api/event_logging/v2/batch", "/v1/oauth/token", "/v1/oauth/token/revoke").foreach: path =>
+      assertEquals(reason(claude, Api, request("POST", Api, path)), None, path)
+
+  test("a declared login's host that grants no write has no lock, and neither has a login that nothing declares"):
+    import LoginFixtures.*
+    val readOnly = "deny defaults\nallow https://api.anthropic.com/ read"
+    assertEquals(locksUnder(Vector.empty, "anthropic", readOnly, Vector(Claude)), Map.empty[String, CredentialLock])
+    assertEquals(locksUnder(Vector.empty, "anthropic"), Map.empty[String, CredentialLock])
+
+  test("a preset entry and a declared login share a lock; an undeclared login's placeholder is refused by name"):
+    import LoginFixtures.*
+    def outcome(locks: Map[String, CredentialLock], declared: Boolean, header: (String, String)) =
+      try
+        locks(Api).check(
+          request("POST", Api, "/v1/messages", header), Vector(placeholderOf(Claude, declared, "LOGINPH")),
+        )
+        None
+      catch case refused: Refusal => Some(refused.message -> refused.advice)
+    val login = "Authorization" -> "Bearer LOGINPH"
+    val shared = locksUnder(anthropicKey, "anthropic", declared = Vector(Claude))
+    assertEquals(outcome(shared, declared = true, login), None)
+    assertEquals(outcome(shared, declared = true, "x-api-key" -> "KEYPH"), None)
+    val foreign = outcome(shared, declared = true, "x-api-key" -> "sk-foreign")
+    assertEquals(foreign.map(_(0)), Some(CredentialLock.ForeignCredential))
+    val undeclared = outcome(anthropicLocks, declared = false, login).get
+    assertEquals(undeclared(0), CredentialLock.UndeclaredLogin)
+    assert(undeclared(1).contains("--egress-login=claude=email=<email>"), undeclared(1))
+    // The placeholder counts only in the place where the login sends it.
+    assertEquals(
+      outcome(shared, declared = true, "x-api-key" -> "LOGINPH").map(_(0)), Some(CredentialLock.ForeignCredential),
+    )
 
   test("a second occurrence of the placeholder's own header is refused in either order, as are two placeholders"):
     val cases = Vector(

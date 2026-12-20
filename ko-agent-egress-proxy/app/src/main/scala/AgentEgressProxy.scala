@@ -376,11 +376,13 @@ object AgentEgressProxy:
               sys.exit(2)
         // The launcher's dry run refuses a tunnel at a brokered login's host too (printRuleset), so a launch never
         // gets that refusal here.
+        val selection = LoginSelection.configured(LoginCatalog.Image, variable => Option(System.getenv(variable)))
         val logins = LoginBrokering.configured(
-          LoginSelection.configured(LoginCatalog.Image, variable => Option(System.getenv(variable)))
-            .brokered(LoginCatalog.Image),
+          selection.brokered(LoginCatalog.Image),
           inspection.isDefined,
           resolved.tunnelHosts,
+          accounts = selection.accounts,
+          inspectedHosts = resolved.inspected,
         )
         (
           Run(resolved, inspection, transport, () => logFailure, credentials, logins = logins),
@@ -573,7 +575,9 @@ object AgentEgressProxy:
   ):
     /** The refusal at each credential-locked host of this run (CredentialLock.locks). */
     lazy val locks: Map[String, CredentialLock] =
-      CredentialLock.locks(CredentialCatalog.Image, resolved.scopesOf, credentials)
+      CredentialLock.locks(
+        CredentialCatalog.Image, resolved.scopesOf, credentials, logins.fold(Vector.empty)(_.declared),
+      )
 
     /**
      * Refuses for the rest of the run once a line failed to be written to the log: a log that resumed would lack
@@ -843,15 +847,18 @@ object AgentEgressProxy:
           catch case ex: IOException => throw BadRequest(s"unreadable request head: ${ex.getMessage}")
         val asSent = HttpRequestHead.parse(raw)
         val login = logins.map(_.Request(host))
-        val loginSubstitutes = login.fold(Vector.empty)(_.substitutes)
+        val placeholders = login.fold(Vector.empty)(_.placeholders)
         method = asSent.method
-        target = asSent.printedTarget(credentials, loginSubstitutes)
-        lock.foreach(_.check(asSent))
-        // A brokered login's access placeholder becomes the real token in the place that the login declares.
-        val substituted = asSent.withCredentials(host, credentials, loginSubstitutes)
+        target = asSent.printedTarget(credentials, placeholders.map(_.substitute))
+        lock.foreach(_.check(asSent, placeholders))
+        // A brokered login's access placeholder becomes the real token in the place that the login names.
+        val substituted = asSent.withCredentials(host, credentials, login.fold(Vector.empty)(_.substitutes))
         val head = substituted.head
 
         authorizeInspectedRequest(host, head, hostScopes, allowed)
+        // After the authorization, so that a WebSocket handshake that no line grants keeps its 426, which sends Codex
+        // to HTTP, whose refusal then names the accounts.
+        login.foreach(_.checkAccount(asSent))
         login.foreach(_.checkWrite(head, substituted.injected))
         // A token or revoke request is read whole and decided here, so that a refused one reaches no origin.
         val checked =
@@ -931,7 +938,7 @@ object AgentEgressProxy:
         case ex: ResponseRefused =>
           System.err.println(auditLine("deny", host, method, target, why(ex.getMessage)))
           respondInsideTls(
-            clientTls, method, 502, "Bad Gateway", ex.proxyError, ex.getMessage, Some(RefusalAdvice.loginResponse),
+            clientTls, method, 502, "Bad Gateway", ex.proxyError, ex.getMessage, Some(ex.advice),
           )
 
         // As handle() answers an internal failure: the class alone, since the message names the store's path.

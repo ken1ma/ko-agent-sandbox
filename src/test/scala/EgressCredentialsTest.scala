@@ -318,6 +318,40 @@ class EgressCredentialsTest extends munit.FunSuite:
     assert(paragraph.contains("At `github.com`, which is\ncredential-locked, the proxy refuses"), paragraph)
     assert(paragraph.contains("`--egress-cred=<name>@<host>`, adding `:<header>`"), paragraph)
     assert(!brokeredParagraph(bindings, Vector(github)).contains("credential-locked"))
+    // A declared login locks its API hosts, with or without a selected entry.
+    val claude = agentsandbox.egress.LoginCatalog.Image.login("claude").get
+    val dryRunLocked = Set("github.com", "api.anthropic.com")
+    assertEquals(
+      EgressCredentials.lockedHostsOf(credentials, dryRunLocked, Vector(claude)),
+      Vector("github.com", "api.anthropic.com"),
+    )
+    assertEquals(EgressCredentials.lockedHostsOf(Vector.empty, Set("github.com"), Vector(claude)), Vector.empty)
+    val declaredAlone = brokeredParagraph(Vector.empty, Vector.empty, Vector("api.anthropic.com"), Vector(claude))
+    val opening = "\nAt `api.anthropic.com`, which is\ncredential-locked, the proxy refuses"
+    assert(declaredAlone.startsWith(opening), declaredAlone)
+    val sent = "send the token of the `claude` sign-in at `api.anthropic.com`, one per request"
+    assert(declaredAlone.contains(sent), declaredAlone)
+    assert(!declaredAlone.contains("placeholder"), declaredAlone)
+    // Each login is named with its own host.
+    val codex = agentsandbox.egress.LoginCatalog.Image.login("codex").get
+    val hosts = locked ++ Vector("api.anthropic.com", "chatgpt.com")
+    val several = brokeredParagraph(bindings, Vector(github), hosts, Vector(claude, codex))
+    assert(
+      several.contains(
+        "send one of these placeholders or the token of the `claude` sign-in at `api.anthropic.com` or " +
+          "the token of the `codex` sign-in at `chatgpt.com`, one per request",
+      ),
+      several,
+    )
+    val account = agentsandbox.egress.DeclaredAccount(agentsandbox.egress.AccountLabel.Email, "me@example.com")
+    assertEquals(
+      LaunchMessages.declaredLoginLine(claude, account, dryRunLocked, " (from F)", color = false),
+      "declared login: claude=email=me@example.com; credential-locked at api.anthropic.com (from F)",
+    )
+    assertEquals(
+      LaunchMessages.declaredLoginLine(claude, account, Set.empty, color = false),
+      "declared login: claude=email=me@example.com",
+    )
     assert(brokeredParagraph(Vector.empty, Vector(github)).contains("`GH_TOKEN` (`GH_TOKEN@github`: "))
     // A run-on-host proxy is given the targets that its program allows, and the pipe carries the entry once.
     val forProgram = EgressCredentials.bindingsFor(credentials, Set("github.com"))

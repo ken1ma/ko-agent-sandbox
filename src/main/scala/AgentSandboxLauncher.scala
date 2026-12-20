@@ -2858,6 +2858,9 @@ object AgentSandboxLauncher:
         // the image's own text, then this section (ko-sandbox-entrypoint).
         // - The section begins with one empty line, which separates it from the image's text.
         val sessionDocFile = runFiles.resolve("agents-session.md")
+        val lockedHosts = CredentialCatalog.lockedHostsOf(rulesetText)
+        val declaredLogins = parsed.loginSelection.declared(LoginCatalog.Image).map(_(0))
+          .filter(_.apiHosts.exists(form => lockedHosts(form.host)))
         writeReadable(
           sessionDocFile,
           appendedSection(
@@ -2865,7 +2868,8 @@ object AgentSandboxLauncher:
             settings.credentials.filter(_.entry.isEmpty).map(_.binding),
             presets = settings.credentials.flatMap(_.entry).distinct,
             locked =
-              EgressCredentials.lockedHostsOf(settings.credentials, CredentialCatalog.lockedHostsOf(rulesetText)),
+              EgressCredentials.lockedHostsOf(settings.credentials, lockedHosts, declaredLogins),
+            declared = declaredLogins,
             backend = workspaceSettings.backend,
             unixSocket = workspaceSettings.unixSocket,
             windowsShare = os == Os.Windows,
@@ -3063,10 +3067,14 @@ object AgentSandboxLauncher:
       val source = options.from(ClaudePlugins.OptionName, os)
       val sourceOf = (plugin: ClaudePlugins.Plugin) => if fromFile(plugin.directory) then source else ""
       System.err.println(ClaudePlugins.bannerLine(workspace.claudePlugins, sourceOf))
-    val unbrokeredFromFile = options.fileValues(LoginSelection.OptionName).map(_.takeWhile(_ != '=')).toSet
+    val loginsFromFile = options.fileValues(LoginSelection.OptionName).map(_.takeWhile(_ != '=')).toSet
+    val loginSource = (login: String) =>
+      if loginsFromFile(login) then options.from(LoginSelection.OptionName, os) else ""
     LoginCatalog.Image.logins.map(_.name).filterNot(parsed.loginSelection.brokers).foreach: login =>
-      val source = if unbrokeredFromFile(login) then options.from(LoginSelection.OptionName, os) else ""
-      System.err.println(unbrokeredLoginLine(login, source))
+      System.err.println(unbrokeredLoginLine(login, loginSource(login)))
+    parsed.loginSelection.declared(LoginCatalog.Image).foreach: (login, declared) =>
+      val locked = CredentialCatalog.lockedHostsOf(rulesetText)
+      System.err.println(declaredLoginLine(login, declared, locked, loginSource(login.name)))
     loginLines(parsed, workspace, credentials, rulesetText, os).foreach(System.err.println)
     if credentials.nonEmpty then
       val fromFile = options.fileValues("--egress-cred").toSet
@@ -3103,7 +3111,9 @@ object AgentSandboxLauncher:
       val volume = workspace.persistentVolume
       // A report from before the volume's creation belongs to an earlier volume of its name (LoginReports.current).
       val createdAt = LoginReports.volumeCreatedAt(podman, volume)
-      val locked = EgressCredentials.lockedHostsOf(credentials, CredentialCatalog.lockedHostsOf(rulesetText)).toSet
+      val declared = parsed.loginSelection.declared(LoginCatalog.Image).map(_(0))
+      val locked =
+        EgressCredentials.lockedHostsOf(credentials, CredentialCatalog.lockedHostsOf(rulesetText), declared).toSet
       LoginReports.bannerAfterReading(parsed.loginSelection, locked):
         val saved = LoginReports.current(LoginReports.saved(stateRoot(os), volume), createdAt)
         val fromRuns = LoginReports.current(

@@ -408,7 +408,7 @@ class ProxyContainerTest extends munit.FunSuite:
       // The launch saves its proxy's start report only once podman has named the volume's creation.
       val live = launch(workspace, workspace.resolve("session-2.log"))
       session = Some(live)
-      assertEquals(saved(), Some(Map("claude" -> ReportedLogin(email = Some("a@example.com")))), live.output)
+      assertEquals(saved(), Some(Map("claude" -> ReportedLogin(Some("a@example.com"), id = Some("user")))), live.output)
 
       val (dropped, droppedOutput) = resetLogin(workspace, "all")
       assert(dropped, droppedOutput)

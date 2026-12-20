@@ -3,7 +3,7 @@
 
 package agentsandbox.launcher
 
-import agentsandbox.egress.{CredentialBinding, PresetCredential, RulesetHelper}
+import agentsandbox.egress.{CredentialBinding, DeclaredAccount, Login, PresetCredential, RulesetHelper}
 
 import HostCommands.*
 
@@ -106,6 +106,18 @@ object LaunchMessages:
       s"$source; a sign-in leaves real tokens in the persistent volume, where every session on it can read them, " +
       "and a client that signed in under brokering must sign in again"
 
+  /** The line for a login whose account this launch declares, printed whether or not a report names the login.
+    * `locked` are the dry run's credential-locked hosts. */
+  def declaredLoginLine(
+    login: Login,
+    declared: DeclaredAccount,
+    locked: Set[String],
+    source: String = "",
+    color: Boolean = colorStderr,
+  ): String =
+    s"declared login: ${chosen(s"${login.name}=${declared.spelled}", color, source.nonEmpty)}" +
+      EgressCredentials.lockedClause(login.apiHosts.map(_.host).distinct, locked) + source
+
   def clipboardLine(mode: String, source: String = "", color: Boolean = colorStderr): String =
     weakened(s"clipboard: $mode", color) + s"$source; the agent can read an image you copy" +
       (if mode == "bidirectional" then " and set your clipboard" else "")
@@ -159,8 +171,10 @@ object LaunchMessages:
     brokered: Vector[CredentialBinding] = Vector.empty,
     // The selected preset credentials, which the paragraph names by entry with their targets.
     presets: Vector[PresetCredential] = Vector.empty,
-    // The selected preset credentials' credential-locked hosts (EgressCredentials.lockedHostsOf).
+    // The session's credential-locked hosts (EgressCredentials.lockedHostsOf).
     locked: Vector[String] = Vector.empty,
+    // The logins whose account the launch declares and that a host of `locked` accepts.
+    declared: Vector[Login] = Vector.empty,
     // Which backend holds a live session's protections (CommandLine.WorkspaceBackends). The text that the agent reads
     // names the backend, and the BPF backend changes two facts in that text.
     backend: String,
@@ -326,35 +340,44 @@ object LaunchMessages:
        |may carry no `%` or dot segment under any rule.
        |
        |$refused
-       |${brokeredParagraph(brokered, presets, locked)}""".stripMargin
+       |${brokeredParagraph(brokered, presets, locked, declared)}""".stripMargin
 
-  /** The agent's paragraph for a launch with bindings or preset credentials. The paragraph names each preset
-    * credential by its entry, so the agent tells it from a binding, and says that a 401 from another host or place
-    * means the placeholder was sent, not that the token is wrong. At `locked`, the selected preset credentials'
+  /** The agent's paragraph for a launch with bindings, preset credentials or a declared login. The paragraph names
+    * each preset credential by its entry, so the agent tells it from a binding, and says that a 401 from another host
+    * or place means the placeholder was sent, not that the token is wrong. At `locked`, the session's
     * credential-locked hosts, the paragraph says that the proxy refuses another key, so the agent asks for a binding
     * rather than trying the key. */
   def brokeredParagraph(
     brokered: Vector[CredentialBinding],
     presets: Vector[PresetCredential] = Vector.empty,
     locked: Vector[String] = Vector.empty,
+    declared: Vector[Login] = Vector.empty,
   ): String =
-    if brokered.isEmpty && presets.isEmpty then ""
+    if brokered.isEmpty && presets.isEmpty && locked.isEmpty then ""
     else
       val bindings = brokered.map(binding => s"`${binding.name}` (${binding.target}, ${binding.place.shown})") ++
         presets.map: entry =>
           val targets = entry.targets.map(target => s"${target.target}, ${target.place.shown}").mkString("; ")
           s"`${entry.name}` (`${entry.spelled}`: $targets)"
+      val accepted = Option.when(bindings.nonEmpty)("one of these placeholders").toVector
+        ++ declared.map: login =>
+          val hosts = login.apiHosts.map(_.host).distinct.filter(locked.contains)
+          s"the token of the `${login.name}` sign-in at ${hosts.map(host => s"`$host`").mkString(" and ")}"
       val lockedSentence =
         if locked.isEmpty then ""
         else
           s"""
              |At ${locked.map(host => s"`$host`").mkString(", ")}, which ${if locked.size == 1 then "is" else "are"}
              |credential-locked, the proxy refuses a request that carries any other credential, and most writes
-             |that carry none: send one of these placeholders per request there, and for another key ask the user
+             |that carry none: send ${accepted.mkString(" or ")}, one per request, and for another key ask the user
              |to relaunch with `--egress-cred=<name>@<host>`, adding `:<header>` for a key in another header than
              |`Authorization`.""".stripMargin
-      s"""
-         |${bindings.mkString(", ")} ${if bindings.size == 1 then "holds a placeholder" else "hold placeholders"}
-         |the proxy replaces with the real value only in the bound header or parameter on the bound host;
-         |a 401 from any other host or place means the placeholder was sent, not that the token is wrong.$lockedSentence
-         |""".stripMargin
+      val bindingSentence =
+        if bindings.isEmpty then ""
+        else
+          s"""
+             |${bindings.mkString(", ")} ${if bindings.size == 1 then "holds a placeholder" else "hold placeholders"}
+             |the proxy replaces with the real value only in the bound header or parameter on the bound host;
+             |a 401 from any other host or place means the placeholder was sent, not that the token is wrong."""
+            .stripMargin
+      s"$bindingSentence$lockedSentence\n"

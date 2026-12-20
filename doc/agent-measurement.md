@@ -165,10 +165,11 @@ Read from the log:
     error, and an origin failure as an `origin:` line.
 - whether the client sends a `Content-Length` or a chunked body. The framing decides whether a
   request's size is on its `allow` line or on a `chunked-end` line.
-- every write without `cred=` at a host that a catalog entry of the agent's preset names,
-  compared with the entry's `write-without-credential` routes and the host's `sign-in` requests
-  (`ko-agent-egress-proxy/app/src/main/resources/defaults/credential`). A credential-locked host
-  refuses a write that carries no credential elsewhere.
+- every write without `cred=` at a host that a catalog entry of the agent's preset or its brokered
+  login names, compared with the entry's and the login's `write-without-credential` routes
+  (`defaults/credential` and `defaults/login`, under
+  `ko-agent-egress-proxy/app/src/main/resources/`) and the host's `sign-in` requests. A
+  credential-locked host refuses a write that carries no credential elsewhere.
   - A new route is a lead for the source reading that the catalog requires, not evidence that the
     request carries no credential: `cred=` counts only the headers that the audit knows
     (`design.md`, "Refusing another credential at a credential-locked host").

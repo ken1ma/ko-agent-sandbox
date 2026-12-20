@@ -15,7 +15,7 @@ import java.time.Instant
 
 import scala.jdk.CollectionConverters.*
 
-import agentsandbox.egress.{LoginCatalog, LoginReport, LoginSelection, ReportedLogin}
+import agentsandbox.egress.{AccountLabel, Login, LoginCatalog, LoginReport, LoginSelection, ReportedLogin}
 import agentsandbox.egress.LogHelper.sha256Hex
 
 object LoginReports:
@@ -115,11 +115,15 @@ object LoginReports:
   /** The session proxy's log in a run's log directory (EgressRules.proxyLogsOf). */
   private val SessionProxyLog = "proxy.log"
 
-  /** What the banner shows of one login: the address and the names. */
-  private def described(login: ReportedLogin): String =
-    val names = Vector(login.organizationName.map(name => s"organization $name"),
-      login.workspaceName.map(name => s"workspace $name")).flatten
-    val address = login.email.getOrElse("no verified address")
+  /** What the banner shows of one login: the email address, the ID where a launch can declare the login by it, and the
+    * names. */
+  private def described(entry: Login, login: ReportedLogin): String =
+    val names = Vector(
+      login.id.filter(_ => entry.declarable.contains(AccountLabel.Id)).map(id => s"account ID $id"),
+      login.organizationName.map(name => s"organization $name"),
+      login.workspaceName.map(name => s"workspace $name"),
+    ).flatten
+    val address = login.email.getOrElse("no verified email address")
     if names.isEmpty then address else s"$address (${names.mkString(", ")})"
 
   /**
@@ -127,8 +131,12 @@ object LoginReports:
    *
    * - The names come from a body that an attacker's sign-in chooses, so a control or format character prints spelled
    *   out (HostCommands.shown).
-   * - A brokered login's line names the hosts where no other credential is refused, or, at a host that a selected
-   *   preset credential locks, says that the proxy refuses the login's requests there (CredentialLock).
+   * - `locked` are the session's credential-locked hosts (EgressCredentials.lockedHostsOf).
+   * - The line of a login that the launch declares says whether its account is the declared one.
+   * - Another brokered login's line names the hosts where no other credential is refused, or says that the proxy
+   *   refuses the login's requests at a locked host (CredentialLock), and names the option that declares the login.
+   *   The option has a placeholder in the account's place: a user who copied the line's own address could declare the
+   *   account of an attacker's sign-in.
    * - A report tells what the store holds. A client can also hold real tokens of its own, from before brokering or
    *   from a launch without it, so the heading names the store.
    */
@@ -147,17 +155,25 @@ object LoginReports:
         else "logins in the persistent volume's store, as last reported; a client's active account can differ:"
       heading +: logins.map: (entry, login) =>
         val (refusing, open) = entry.apiHosts.map(_.host).distinct.partition(locked)
-        val setting =
-          if !selection.brokers(entry.name) then Vector("not brokered in this launch")
-          else
+        val setting = selection.accounts.get(entry.name) match
+          case _ if !selection.brokers(entry.name) => Vector("not brokered in this launch")
+          case Some(declared) if declared.matches(login.email, login.id) =>
+            Vector("the account that this launch declares")
+          case Some(declared) =>
+            Vector(
+              s"not the account that this launch declares, ${declared.spelled}: the proxy refuses the login's " +
+                "requests until a sign-in to that account",
+            )
+          case None =>
             Vector(
               Option.when(open.nonEmpty)(s"no other credential is refused at ${open.mkString(", ")}"),
               Option.when(refusing.nonEmpty)(
-                s"the proxy refuses this login's requests at ${refusing.mkString(", ")}, which a preset " +
-                  "credential locks",
+                s"the proxy refuses this login's requests at ${refusing.mkString(", ")}, which " +
+                  s"${if refusing.size == 1 then "is" else "are"} credential-locked",
               ),
+              LoginSelection.declaringOption(entry).map(option => s"$option declares your account"),
             ).flatten
-        s"  ${entry.name}: ${(HostCommands.shown(described(login)) +: setting).mkString("; ")}"
+        s"  ${entry.name}: ${(HostCommands.shown(described(entry, login)) +: setting).mkString("; ")}"
 
   /** The banner's lines with the report that `read` gives. A report that cannot be read or saved costs the lines, and
     * a note says so. */

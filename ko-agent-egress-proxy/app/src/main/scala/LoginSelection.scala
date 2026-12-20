@@ -4,8 +4,46 @@
 
 package agentsandbox.egress
 
-enum LoginSetting(val spelled: String):
-  case NoBroker extends LoginSetting("no-broker")
+/** What a declaration names the account by: the option's word before the second `=`. Each login of the catalog lists
+  * the labels that it takes, on `declare` lines. `placeholder` stands for the value in a message. */
+enum AccountLabel(val spelled: String, val field: AccountField, val placeholder: String):
+  case Email extends AccountLabel("email", AccountField.Email, "<email>")
+  case Id extends AccountLabel("account-id", AccountField.User, "<id>")
+
+  /** What an account lacks when this label cannot name it. */
+  def missing: String = this match
+    case Email => "a verified email address"
+    case Id    => "an account ID"
+
+  /** The label with its placeholder, `email=<email>`. */
+  def form: String = s"$spelled=$placeholder"
+
+  /** The one of an account's two names that this label compares. */
+  def of(email: Option[String], user: Option[String]): Option[String] = this match
+    case Email => email
+    case Id    => user
+
+/** The account that a launch trusts for a login. */
+case class DeclaredAccount(label: AccountLabel, value: String):
+  def spelled: String = s"${label.spelled}=$value"
+
+  /** Whether an account is the declared one. The comparison is exact: no evidence shows that each provider ignores an
+    * address's letter case, and a declaration in another case costs one relaunch, whose refusal names both spellings.
+    * An account without the name, such as one whose address the provider did not verify, is another account. */
+  def matches(email: Option[String], user: Option[String]): Boolean = label.of(email, user).contains(value)
+
+  def matches(account: StoredAccount): Boolean = matches(account.email, account.user)
+
+enum LoginSetting:
+  case NoBroker
+  case Account(declared: DeclaredAccount)
+
+  def spelled: String = this match
+    case NoBroker          => LoginSetting.NoBrokerSpelled
+    case Account(declared) => declared.spelled
+
+object LoginSetting:
+  val NoBrokerSpelled = "no-broker"
 
 /** The launch's setting per login. A login without one is brokered. */
 case class LoginSelection(settings: Vector[(String, LoginSetting)]):
@@ -13,6 +51,14 @@ case class LoginSelection(settings: Vector[(String, LoginSetting)]):
 
   /** The catalog of the logins that the launch brokers. */
   def brokered(catalog: LoginCatalog): LoginCatalog = LoginCatalog(catalog.logins.filter(login => brokers(login.name)))
+
+  /** The account that the launch declares, by login. */
+  def accounts: Map[String, DeclaredAccount] =
+    settings.collect { case (name, LoginSetting.Account(declared)) => name -> declared }.toMap
+
+  /** The logins of `catalog` whose account the launch declares, in the catalog's order. */
+  def declared(catalog: LoginCatalog): Vector[(Login, DeclaredAccount)] =
+    catalog.logins.flatMap(login => accounts.get(login.name).map(login -> _))
 
   /** EGRESS_LOGIN's value: each setting as the option spells it after its `=`, separated by spaces. */
   def spelled: String = settings.map((name, setting) => s"$name=${setting.spelled}").mkString(" ")
@@ -23,7 +69,13 @@ object LoginSelection:
 
   val OptionName = "--egress-login"
 
-  val Forms: String = LoginSetting.values.map(setting => s"<login>=${setting.spelled}").mkString(" or ")
+  val Forms: String =
+    (AccountLabel.values.toVector.map(_.form) :+ LoginSetting.NoBrokerSpelled).mkString("<login>=", "|", "")
+
+  /** The option that declares `login`'s account, with a placeholder in the account's place: the account comes from
+    * the user, never from what a sign-in named. */
+  def declaringOption(login: Login): Option[String] =
+    login.declarable.headOption.map(label => s"$OptionName=${login.name}=${label.form}")
 
   /** One value as the option spells it after its `=`, or what is wrong with it. */
   def parseValue(spelled: String, catalog: LoginCatalog): Either[String, (String, LoginSetting)] =
@@ -34,10 +86,31 @@ object LoginSelection:
           if logins.isEmpty then s"'$name' names no login: the proxy image's catalog names none"
           else s"'$name' names no login of the catalog; the logins are ${logins.mkString(", ")}",
         )
+      case Array(name, LoginSetting.NoBrokerSpelled) => Right(name -> LoginSetting.NoBroker)
       case Array(name, setting) =>
-        LoginSetting.values.find(_.spelled == setting).map(name -> _)
-          .toRight(s"'$setting' is no setting of a login; the form is $Forms")
+        val (word, value) = setting.span(_ != '=')
+        AccountLabel.values.find(label => label.spelled == word && value.nonEmpty) match
+          case Some(label) =>
+            declaredAccount(catalog.login(name).get, label, value.drop(1))
+              .map(declared => name -> LoginSetting.Account(declared))
+          case None => Left(s"'$setting' is no setting of a login; the form is $Forms")
       case _ => Left(s"'$spelled' is not $Forms")
+
+  /** The declaration of `login`'s account, or what is wrong with it. The value is visible ASCII, so EGRESS_LOGIN's
+    * spaces separate the settings. */
+  private def declaredAccount(login: Login, label: AccountLabel, value: String): Either[String, DeclaredAccount] =
+    if !login.declarable.contains(label) then
+      val forms = login.declarable.map(_.form)
+      val step = if forms.isEmpty then "its account cannot be declared" else s"declare it as ${forms.mkString(" or ")}"
+      Left(s"the ${login.name} login takes no ${label.spelled}=; $step")
+    else
+      CredentialGrammar.valueProblem(s"the value of ${label.spelled}=", value) match
+        case Some(problem) => Left(problem)
+        case None if label == AccountLabel.Email && !value.contains('@') =>
+          val id = AccountLabel.Id
+          val step = if login.declarable.contains(id) then s"; an account ID goes after ${id.spelled}=" else ""
+          Left(s"'$value' is no email address$step")
+        case None => Right(DeclaredAccount(label, value))
 
   /** The settings, or the login that they name twice. */
   def combined(settings: Vector[(String, LoginSetting)]): Either[String, LoginSelection] =

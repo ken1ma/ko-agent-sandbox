@@ -597,18 +597,20 @@ lists. A `git-fetch` grant is no write grant.
 - Under the defaults, the credential-locked hosts are `api.anthropic.com`, `api.openai.com`,
   `chatgpt.com`, `auth.openai.com` and the four `githubcopilot.com` hosts.
 - A workspace rule that grants a write at `api.github.com` or `github.com` locks that host too.
+- A launch that declares a login's account locks the login's API hosts by the same rule, with or
+  without an entry selected there ("Brokered logins").
 - A run-on-host proxy substitutes at the entry's hosts that its program's rules allow, and locks
   none: those rules grant `read` alone.
 
 At a credential-locked host, the proxy forwards a request that carries exactly one credential,
-which is the placeholder of an entry selected at that host or of an `--egress-cred` binding to
-that host, in a place where the proxy substitutes it. It forwards a request without a credential
-when the request is one of these:
+which is the placeholder of an entry selected at that host, of an `--egress-cred` binding to that
+host or of a login whose account the launch declares, in a place where the proxy substitutes it. It
+forwards a request without a credential when the request is one of these:
 
 - a `GET` or `HEAD` that opens no WebSocket, or a Git fetch where the rules grant `git-fetch`;
 - a sign-in request that the catalog lists, such as Copilot's device sign-in at `github.com`;
-- a write that the entry's client sends without a credential, such as Claude Code's
-  `POST /api/event_logging/v2/batch`.
+- a write that the entry's or the declared login's client sends without a credential, such as
+  Claude Code's `POST /api/event_logging/v2/batch`.
 
 The proxy refuses every other request, with a `deny` audit line and a response that says what to
 send instead. A credential is any value in a header or parameter that the catalog's `accepts` lines
@@ -618,11 +620,14 @@ the placeholder is refused.
 - To send another key to a credential-locked host, such as a test suite's own, bind it with
   `--egress-cred=<name>@<host>`, adding `:<header>` or `?<param>` where the client sends it there,
   such as `:x-api-key` at `api.anthropic.com` ("Where the value goes"). The host accepts the
-  binding's placeholder, one credential per request. Or select no entry there.
+  binding's placeholder, one credential per request. Or launch without the entry and without the
+  declared login that lock the host.
 - `gh` with its own token stops working at an `api.github.com` that a workspace's write grant
   locks: select `GH_TOKEN@github` or bind the token.
-- Another client's own sign-in at a credential-locked host is refused, such as OpenCode's ChatGPT
-  sign-in at `chatgpt.com` under `CODEX_API_KEY@openai`.
+- A login whose account the launch does not declare is refused at a credential-locked host, such as
+  Codex's at `chatgpt.com` under `CODEX_API_KEY@openai`. Its sign-in completes and replaces the
+  volume's login, and the client's requests to that host are then refused. To use both there,
+  declare the login's account.
 - A client release that sends a new write without a credential meets a refusal until the catalog
   lists the route (`agent-measurement.md`, "Measurement").
 
@@ -661,6 +666,8 @@ What you do differently:
   - Codex works on until its access token expires, within ten days of its last refresh. OpenCode
     fails at the refused refresh, within an hour of its last one. Sign in again with
     `codex login --device-auth` or `opencode auth login openai`.
+  - Where the login's API host is credential-locked, as when the launch declares the account, the
+    proxy refuses the real token of a login from before brokering at once.
 - For a Console account, choose "Sign in with your Console account". The proxy refuses the request
   of "Create an API key (legacy)", which would bring a real API key into the volume.
 - Run `claude setup-token` outside the sandbox: the proxy refuses its exchange.
@@ -672,6 +679,7 @@ What you do differently:
   refused, for that reason too. To use another workspace, sign in again and choose it.
   - `no-broker` does not bring the remote control back: the `openai` preset grants no WebSocket at
     `chatgpt.com`, where Codex connects after the enrollment.
+- Declare your account with `--egress-login=<login>=email=<email>` ("Declaring your account").
 - `--egress-login=<login>=no-broker` turns brokering off for one login in one launch, such as to run
   Remote Control, or when a client release fails under brokering.
   - Without brokering, the login's sign-in and refresh pass with real tokens, which every session on
@@ -689,6 +697,40 @@ What you do differently:
   - From a linked worktree whose launches share the main worktree's volume, run the action in the
     main worktree: in the linked one, it acts on that worktree's own volume.
 
+Declaring your account:
+
+- Put `--egress-login=<login>=email=<email>` in the [options file](../README.md#options-file), one
+  line per login, with the address that you sign in with. It then holds in every workspace and on
+  every volume. The option never comes from a repository file.
+  - For another account in one launch, give that launch's command line its own
+    `--egress-login=<login>=email=<email>`, which replaces the file's. Add `--persistent-volume` to
+    keep the two accounts signed in, each on its own volume.
+- In a launch with the declaration, the proxy refuses:
+  - a sign-in to any other account, and under `email=` one whose address the provider did not
+    verify. The client gets a `502` that names both accounts, and the store keeps the login it had;
+  - the volume's login while it is another account's, such as after a sign-in in another launch on
+    the volume. The client gets a `403` that names both accounts, until you sign in to the declared
+    one;
+  - every other credential at the login's API hosts that are credential-locked ("Preset
+    credentials"), from the session's first request: a key that a process brings, a real token that
+    a client holds from before brokering, and the placeholder of a login that a later sign-in
+    replaced. Sign in again, or bind a key of your own with `--egress-cred`.
+- The email address is compared exactly, letter case included. A mistyped one costs one relaunch:
+  the refusal's body names the declared address and the sign-in's. The log's `deny` line names
+  neither.
+- `--egress-login=<login>=account-id=<id>` declares the account by your user ID at the provider
+  instead. Use it where your email address could pass to another person, or where an organization's
+  identity provider vouches for it (`design.md`, "Brokered agent logins").
+  - Take the ID from the banner's line of the login, after a sign-in of your own. Check the email
+    address beside it: on a volume where an attacker's account signed in, the line names that
+    account.
+  - Do not take the `account_id` of Codex's `~/.codex/auth.json`: it is the ChatGPT workspace's ID,
+    and the proxy would refuse your sign-in.
+  - In a shell, quote the ID where it holds a character that the shell reads, such as `|`.
+  - `opencode` takes no ID.
+- The declared email address or ID is in the proxy container's environment, which `podman inspect`
+  shows, and a refusal shows it to the session.
+
 What the launch checks and shows:
 
 - The launch refuses a ruleset that makes a host of a brokered login a tunnel, and names the tunnel
@@ -696,9 +738,13 @@ What the launch checks and shows:
   `--egress-effective` prints the same refusal.
 - The launch refuses a proxy image whose login catalog differs from the launcher's: rebuild it with
   `--build`, or drop `--proxy-image`.
-- The banner names each login in the volume's store with its address and names, as a proxy last
-  reported them, and says where no other credential is refused. A client's active account can
-  differ from the store's, such as after a sign-in in a launch without brokering.
+- The banner prints one `declared login:` line per declaration, with the login's credential-locked
+  hosts. `--egress-effective` prints the same line. The agent instructions name those hosts.
+- The banner names each login in the volume's store with its email address, its account ID and its
+  names, as a proxy last reported them. For a declared login, it says whether the account is the
+  declared one. For another, it says where no other credential is refused, and names the option that
+  declares it. A client's active account can differ from the store's, such as after a sign-in in a
+  launch without brokering.
 - The banner names each login that the launch does not broker, as it names the other options that
   weaken a boundary.
 

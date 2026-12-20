@@ -471,10 +471,9 @@ the proxy refuses to start on it (`design.md`, "Brokered agent logins", with wha
   - each such sign-in makes the other kind of launch sign in again where both use the same
     credential record. A volume of its own (`--persistent-volume`) keeps a launch without
     brokering apart.
-- The option and its carrier, `EGRESS_LOGIN`, are in `design.md`, "Brokered agent logins". Step 4's
-  `account=` uses the same variable, so its address shows in `podman inspect` and in the proxy's
-  environment: personal data, though no secret. A variable that names only the logins without
-  brokering is not chosen, since `account=` would need a second one.
+- The option and its carrier, `EGRESS_LOGIN`, are in `design.md`, "Brokered agent logins". A
+  declaration uses the same variable, so its address or ID shows in `podman inspect` and in the
+  proxy's environment: personal data, though no secret.
 - Turning brokering off or on for a login takes a sign-in: without brokering, the placeholders in
   the client's credentials resolve nothing, and with brokering the proxy refuses the client's
   refresh of its real tokens ("The login's account").
@@ -599,11 +598,11 @@ An undeclared launch does neither ("What an undeclared launch leaves open").
   refresh's response included (`anthropic-evidence.md`, `openai-evidence.md`).
   - The store records the address only where the sign-in satisfies the entry's verification
     rule, such as Codex's `email_verified`. A login without a recorded address matches no
-    declaration, whichever launch took its sign-in, so no declared launch runs on an address that
-    the provider did not verify.
-  - A declaration compares the address ("Declaring the account"), a refresh the user, the
-    organization, the workspace and the scopes ("The rewrite"), and the banner shows the address
-    and the names.
+    `email=`, whichever launch took its sign-in, so no launch that declares an address runs on
+    one that the provider did not verify.
+  - A declaration compares the address or the user ("Declaring the account"), a refresh the user,
+    the organization, the workspace and the scopes ("The rewrite"), and the banner shows the
+    address, the user's ID and the names.
   - The store keeps the provider's stable user identifier beside the address, since OpenID Connect
     lets a provider move an address to another subject (Core, section 5.7).
   - A sign-in whose token has other scopes replaces the login as any sign-in does. The placeholder
@@ -637,23 +636,39 @@ An undeclared launch does neither ("What an undeclared launch leaves open").
 
 ## Declaring the account
 
-`--egress-login=<login>=account=<identity>`, such as
-`--egress-login=codex=account=me@example.com`, names the account that the launch trusts for a
-login. The setting follows the login after `=`, as a value follows its key in
-`--env=<name>=<value>` and `--cache-overlay=<kind>=<directory>`; `--egress-cred` keeps `:` for a
-header. The label leaves room for another identifier and for more fields, such as an organization
-(Open questions). The refusal covers a login only in a launch that
-declares it ("Selection and the refusal"). The option is not required: a required declaration would
-ask every user for each client's exact identity before the client first starts.
+`--egress-login=<login>=email=<email>`, such as
+`--egress-login=codex=email=me@example.com`, or `--egress-login=<login>=account-id=<id>` names the
+account that the launch trusts for a login, one of the two per login. The setting follows the login
+after `=`, as a value follows its key in `--env=<name>=<value>` and
+`--cache-overlay=<kind>=<directory>`; `--egress-cred` keeps `:` for a header. The refusal covers a
+login only in a launch that declares it ("Selection and the refusal"). The option is not required:
+a required declaration would ask every user for each client's exact identity before the client first
+starts.
 
-- `<login>` names a catalog login, `claude`, `codex` or `opencode`, and `<identity>` the user's
-  email address at its provider. Each entry declares the response field or claim that carries the
-  address, and cites the provider's evidence that it verifies the address and keeps it on one
-  account. The launch refuses a declaration for a login whose entry lacks either.
+- `<login>` names a catalog login, `claude`, `codex` or `opencode`. `<email>` is the user's address
+  at its provider, and `<id>` the user's ID there, the entry's `account <login> user` field:
+  Claude's `account.uuid` and Codex's `sub`.
+  - Codex itself uses the word for another value: the `account_id` of its `auth.json` names the
+    workspace (`openai-evidence.md`, "Read in the codex source on 2026-12-20").
+    The user chose to keep `account-id=` over `user-id=`, and `egress-proxy.md` ("Brokered logins")
+    warns about Codex's value.
+- Each entry names the labels that it takes, on its `declare` lines, and cites the provider's
+  evidence that the name stays with one account, and for an address that the provider verifies it.
+  The launch refuses a label that the entry lacks. What the evidence leaves open is under "Open
+  questions".
+  - OpenCode's entry takes no `account-id=` until two of its sign-ins are shown to name one `sub`.
+  - The ID serves a user whose address can pass to another person, and a login whose response names
+    no verified address, as a login of step 6 may. The user must look the ID up, such as in the
+    banner, and a user who looks it up on a volume where an attacker's account signed in declares
+    that account. So the README recommends the address.
+  - Separate labels let the launch refuse an `email=` value without `@`, where one label would
+    take a mistyped address for an ID.
+- Both compare exactly, letter case included (`design.md`, "Brokered agent logins").
   - Codex's ID token has the claims `email`, `email_verified` and `sub` (`openai-evidence.md`),
     and the store records the address only when `email_verified` is true ("The login's account").
   - Claude Code 2.1.330 reads `account.email_address` from its token response ("The login's
-    account"), and each measured response holds it. None says whether the address is verified.
+    account"), and each measured response holds it. None says whether the address is verified: that
+    rests on how Claude signs an address in (Open questions).
 - The option comes from the command line or the options file, never from a repository file, as
   `--egress-preset-cred` does: a workspace's declaration would name the attacker's account.
   - In the options file, one declaration reaches every volume at its next launch, in every
@@ -672,15 +687,17 @@ ask every user for each client's exact identity before the client first starts.
   - it refuses other credentials at each declared login's API hosts from the session's first
     request ("Selection and the refusal");
   - it accepts the login's access placeholder only while the store's login names the declared
-    address. Another launch on the volume can sign in to another account meanwhile; the refusal
-    then names both addresses, so this session never runs on an account that it did not declare;
-  - it refuses a sign-in response that names another address, or none, stores nothing from it, and
-    names both addresses. So a mistyped declaration costs one relaunch. An attacker cannot sign in
+    account. Another launch on the volume can sign in to another account meanwhile; the refusal
+    then names both accounts, so this session never runs on an account that it did not declare;
+  - it refuses a sign-in response that names another account, or none, stores nothing from it, and
+    names both accounts. So a mistyped declaration costs one relaunch. An attacker cannot sign in
     as the declared address while the provider verifies it and keeps it on one account;
-  - a sign-in to the declared address replaces the login, as any sign-in does;
-  - a session without a sign-in leaves the store unchanged.
-- A launch that declares another address than the store's login names starts. Its refusal names
-  both addresses, and a sign-in to the declared address in that launch replaces the login.
+  - a sign-in to the declared account replaces the login, as any sign-in does;
+  - a session without a sign-in leaves the store unchanged;
+  - a refresh and a revoke pass whatever account the store's login has (`design.md`, "Brokered agent
+    logins").
+- A launch that declares another account than the store's login names starts. Its refusal names
+  both accounts, and a sign-in to the declared account in that launch replaces the login.
 - A launch that declares a login brokers it, so it refuses to start on a tunnel to one of that
   login's hosts, through which a foreign credential would pass the refusal ("The rewrite").
 - After `--reset-login` drops the login while the launch runs, the login's placeholder resolves
@@ -691,7 +708,7 @@ ask every user for each client's exact identity before the client first starts.
 
 A launch that declares no account for a login still hides the tokens of each brokered sign-in,
 though not the real tokens that a `no-broker` sign-in left in another credential record ("The
-rewrite"). It leaves these risks, which SECURITY.md records (Delivery order, step 5):
+rewrite"). It leaves these risks, which SECURITY.md records ("Not defended"):
 
 - A foreign key passes at the login's hosts, as today, unless the launch selects a preset
   credential there ("Selection and the refusal").
@@ -699,14 +716,14 @@ rewrite"). It leaves these risks, which SECURITY.md records (Delivery order, ste
   works under that account, and what it uploads goes there.
   - The user learns of it from the client's account display, such as `/status`, or from a later
     launch's banner, which names the login's address as last reported ("The store").
-  - A launch that declares the user's address refuses that login's placeholder and names both
-    addresses.
+  - A launch that declares the user's account refuses that login's placeholder and names both
+    accounts.
 
 A declaration closes both for its login, in its launch. For each login on the volume that the
 launch does not declare, the banner names the login's address and the `--egress-login` option that
-declares it, and says that the launch refuses no other credential at that login's hosts; at a host
-where the launch selected a preset credential, it says instead that the proxy refuses the signed-in
-client's requests there.
+declares it, with a placeholder in the address's place, and says that the launch refuses no other
+credential at that login's hosts; at a host that is credential-locked for a preset credential, it
+says instead that the proxy refuses the signed-in client's requests there.
 
 ## The store
 
@@ -833,7 +850,7 @@ its own volume's store, and its administrator signs in inside the gateway's sand
   placeholders of the launch's preset entries and `--egress-cred` bindings there
   (`design.md`, "Refusing another credential at a credential-locked host"), and the access
   placeholder
-  of each login that the launch declares, while the store's login names the declared address. It
+  of each login that the launch declares, while the store's login names the declared account. It
   applies once the set holds a preset entry, or once the launch declares a login with an API host
   there; until then the host keeps today's behavior ("What an undeclared launch leaves open").
   - Every value in the set is one that the user selected or declared at launch, so a foreign key
@@ -930,36 +947,26 @@ its own volume's store, and its administrator signs in inside the gateway's sand
 - Whether `/v1/code/local/memory/local/enroll`, which the claude 2.1.353 binary names, answers with
   a credential (`anthropic-evidence.md`, "Read in the claude 2.1.337 binary"). The catalog does not
   refuse it. No source read so far shows its answer; a recording proxy at the enrollment would.
-- Whether a declaration takes the email address, the provider's account ID or either ("Declaring the
-  account"). An ID needs no evidence that the provider verifies an address, and no rule for an
-  address's letter case, but the user must look it up, such as in the banner. A user who looks it
-  up on a volume where an attacker's account signed in declares that account.
-  - Proposed, for the user to decide: either, as `account=<email>` and `account-id=<id>`, one per
-    login. The README recommends the address. Separate labels let the launch refuse an `account=`
-    value without `@`, where one label would take a mistyped address for an ID.
-  - The ID is the catalog's `account <login> user` field, which the store keeps. The proxy's report
-    and the banner do not carry it, so `account-id=` adds it to both, beside the address, by which
-    the user recognizes the account.
-  - The ID serves a user whose address can pass to another person, and a login whose response names
-    no verified address, as a login of step 6 may.
-  - OpenCode's entry refuses `account-id=` until two of its sign-ins are shown to name one `sub`.
+- What an account ID tells apart ("Declaring the account").
+  - Whether two of OpenCode's sign-ins, each with its own client ID, name the same `sub`. Until that
+    is shown, its entry takes no `account-id=`.
   - OpenAI has no ID that both clients' tokens hold. One person's `sub` differed between Codex and
     OpenCode, and OpenCode's tokens hold no `chatgpt_user_id`, while the address was the same
     (`openai-evidence.md`, "account IDs"). `auth.openai.com`'s discovery document lists
     `"subject_types_supported": ["public"]` all the same, which OpenID Connect defines as one `sub`
-    for every client (Core, section 8). Open: whether two of OpenCode's sign-ins, each with its own
-    client ID, name the same `sub`.
-  - Open: whether one person's ID is the same in two workspaces, of ChatGPT or of one Anthropic
+    for every client (Core, section 8).
+  - Whether one person's ID is the same in two workspaces, of ChatGPT or of one Anthropic
     organization. The measured sign-ins used one Console workspace, and did not compare ChatGPT's.
-    Step 4 does not wait for it: with one ID, `account-id=` accepts both workspaces, as `account=`
-    does; with two, it refuses the sign-in to the other workspace, and the refusal names both IDs.
+    With one ID, `account-id=` accepts both workspaces, as `email=` does; with two, it refuses the
+    sign-in to the other workspace, and the refusal names both IDs.
   - In Codex's tokens, `chatgpt_account_id` names the "Organization/workspace", and
     `chatgpt_user_id` the "ChatGPT user" (`codex-rs/login/src/token_data.rs`). OpenAI's guide
     for open-source clients says "Email and `sub` are not workspace identifiers; retain the issued
     client ID with the verified identity"
-    (https://developers.openai.com/siwc/token-sharing-open-source/sign-in.md).
-  - Claude's ID would be `account.uuid`. One email address can hold a Claude account and a
-    Console account, and "These two accounts will operate independently"
+    (https://developers.openai.com/siwc/token-sharing-open-source/sign-in.md). So neither label
+    declares a workspace.
+  - One email address can hold a Claude account and a Console account, and "These two accounts will
+    operate independently"
     (https://support.claude.com/en/articles/8987223-can-i-have-a-claude-account-and-a-console-account).
     One person's `account.uuid` was nevertheless the same in both sign-ins and in `ant`'s, and so
     was the address, while the organizations differed (`anthropic-evidence.md`, "account IDs and
@@ -986,13 +993,8 @@ its own volume's store, and its administrator signs in inside the gateway's sand
     section). Which requests built outside that client carry the token beyond
     `api.anthropic.com` is open; no measured mode sent a request to `claude.ai`
     (`anthropic-evidence.md`).
-- Whether each provider treats an email address's letter case as significant, which decides
-  whether a declaration's comparison ignores it ("Declaring the account"). Claude's check of an
-  address against an identity provider's directory says "Letter case doesn't matter"
-  (https://support.claude.com/en/articles/18246779-set-up-multiple-identity-providers-and-split-domains),
-  which covers that check only.
 - The rest of the providers' evidence that each verifies an account's address and keeps it on that
-  account, which a declaration needs ("Declaring the account"). The help centers settle part:
+  account, on which `email=` rests ("Declaring the account"). The help centers settle part:
   - Claude: "It's not possible to change the email address associated with your Claude account at
     this time"
     (https://support.claude.com/en/articles/8452276-how-do-i-change-the-email-address-associated-with-my-account).
@@ -1004,13 +1006,16 @@ its own volume's store, and its administrator signs in inside the gateway's sand
     - An organization can set up single sign-on for both, for accounts in a domain that it verified:
       "Domain verification proves that you own your company's domain"
       (https://support.claude.com/en/articles/13132885-set-up-single-sign-on-sso). Open: whether
-      Claude refuses an address outside the verified domains that the identity provider names.
+      Claude refuses an address outside the verified domains that the identity provider names. The
+      page does not say. If it does not refuse one, an attacker's organization could sign in under
+      the declared address, and `account-id=` is what refuses that sign-in.
   - OpenAI: a user who changes the address must reach the current and the new inbox, the new
     address "must not already belong to another OpenAI account", and the previous one "stays
     reserved for your account"
     (https://help.openai.com/en/articles/4936827-how-to-change-your-email-address). The same page
     has a Business, Enterprise or Edu workspace's administrator change a member's address in Admin
-    Console. Open: whether that change reserves the previous address too.
+    Console. Open: whether that change reserves the previous address too. The page says that the
+    previous one stays reserved "When you change your email yourself".
 
 ## Delivery order
 
@@ -1027,15 +1032,16 @@ its own volume's store, and its administrator signs in inside the gateway's sand
      the fields and token claims in each request and response, each request's `client_id`, and no
      token or identifier's value. The evidence files hold the results.
    - A login whose email address no response holds, or whose provider's evidence does not show the
-     address verified and kept on one account, cannot be declared ("Declaring the account").
+     address verified and kept on one account, cannot be declared by `email=`. One whose sign-ins
+     are not shown to name one user ID cannot be declared by `account-id=` ("Declaring the
+     account").
    - Record the result in the preset's evidence file.
    - The account IDs of each sign-in kind, and Remote Control's tokens in both of its modes, were
      measured on 2026-12-20. The recording proxy logged each body field's and credential header's
      shape with a hash salted per session, and printed few values, such as scopes and lifetimes. Its
      `allow` lines, as every proxy's, held the request paths with their environment, session and
      organization IDs, so treat such a log as private. These remain (Open questions):
-     - one person's ID across two workspaces, which needs an account with two, and which step 4 does
-       not wait for;
+     - one person's ID across two workspaces, which needs an account with two;
      - before Remote Control is brokered, the session token's renewal: one run of each mode that
        outlasts that token, which expires 13 hours after it is issued. The environment token lasts
        30 days, and its renewal near expiry stays unmeasured;
@@ -1066,16 +1072,14 @@ its own volume's store, and its administrator signs in inside the gateway's sand
    README says so, and that `--egress-login=claude=no-broker` runs it. The user chose to broker
    Remote Control: a commit of its own follows step 1's measurement of it. Docker Sandboxes
    documents such brokering (Prior art, Open questions).
-4. Let the refusal at a credential-locked host (`CredentialLock`) use the access placeholder of
-   each login that the launch declares, and add `--egress-login`'s `account=` value.
+4. The declaration and its refusal exist (`design.md`, "Brokered agent logins"). A declared
+   sign-in, turn, refresh and sign-out of each client is measured (`anthropic-evidence.md`, "a
+   declared subscription sign-in"; `openai-evidence.md`, "declared sign-ins"), but not Claude Code's
+   Console sign-in or `ant`'s under a declaration.
 5. Rewrite the documents that record what this plan reverses, and delete each plan fact once they
    record it. Each rewrite lands in the commit that makes it true, so that the documents describe
-   the current design; step 3 rewrote what the logins of Claude Code, Codex and OpenCode made true.
-   These remain:
-   - SECURITY.md: what a declaration closes; and the README and the launcher help:
-     `--egress-login`'s `account=`, recommended in the options file; with step 4;
-   - `design.md`, "Credential brokering at the egress proxy": "Copilot CLI's `copilot login`" under
-     "Left out", with step 6.
+   the current design. One remains: `design.md`, "Credential brokering at the egress proxy",
+   "Copilot CLI's `copilot login`" under "Left out", with step 6.
 6. Broker the other agents' logins, each after a measurement as in step 1, in this order. A forge
    token rates above a model token (`design.md`, "Credential brokering at the egress proxy"):
    - Copilot CLI's `copilot login`, whose OAuth token has the `repo` scope and is kept in
@@ -1203,7 +1207,7 @@ its own volume's store, and its administrator signs in inside the gateway's sand
 - A `POST` to `/v1/realtime/client_secrets` at `api.openai.com` is refused under the `opencode`
   placeholder and passes under another credential, and so is each other route of the entry.
 - A sign-in or a dropped login in one proxy applies to the next request in another running proxy.
-- Under `--egress-login=codex=account=EMAIL`, a foreign key at `chatgpt.com` is refused before any
+- Under `--egress-login=codex=email=EMAIL`, a foreign key at `chatgpt.com` is refused before any
   sign-in, and a session without a sign-in leaves the store unchanged. A sign-in to the declared
   address replaces the login, and its placeholder passes. A sign-in to another address, one whose
   response names no address, or one whose `email_verified` is false, is refused, names both
@@ -1211,6 +1215,16 @@ its own volume's store, and its administrator signs in inside the gateway's sand
   a launch that declares no login, the same sign-ins replace the login. After such a sign-in whose
   `email_verified` is false, the store records no address, and a launch that declares that address
   refuses the login's placeholder.
+- `account-id=` behaves as `email=` does, by the user's ID.
+  `--egress-login=opencode=account-id=ID` is refused, and so is an `email=` value without `@`. A
+  declared address in another letter case than the sign-in's is refused, and the refusal names both
+  spellings.
+- Under a declaration, the refusal's reason on the audit line names no account, and its body names
+  both. A refresh of another account's login passes. Codex's WebSocket handshake under another
+  account's placeholder is answered 426.
+- The proxy refuses to start on a declaration without the store, and without inspection where the
+  ruleset inspects one of the login's hosts, even if it allows only its token host. A launch under
+  `deny-all` with a declaration starts.
 - A later launch without the option resolves the login's placeholder and refuses no foreign key
   at its hosts. A launch that declares another address than the store's login names starts,
   refuses the placeholder and names both addresses; a sign-in to its declared address then
@@ -1224,14 +1238,14 @@ its own volume's store, and its administrator signs in inside the gateway's sand
   launch replaces the login as in any other.
 - A launch that declares a login and binds a credential-locked host with `--egress-cred` starts,
   and the binding's placeholder passes there as the login's does; a foreign token is refused.
-- No workspace file declares a login. A declaration for a login whose entry names no email field,
-  or cites no evidence that the provider verifies the address, is refused. So is one for a login
-  whose provider verifies the address but whose entry cites no evidence that it keeps the address
-  on one account.
+- No workspace file declares a login. A declaration by a label that the login's entry does not
+  declare is refused, and names the labels that it does.
 - A command-line `--egress-login` replaces the options file's entry for its login, whether it
   declares an account or gives `no-broker`, and its empty value drops the file's entries. A launch
-  that names one login twice is refused, and so is a value other than `no-broker` or `account=`,
-  with a refusal that lists both forms.
+  that names one login twice is refused, and so is a value other than `no-broker`, `email=` or
+  `account-id=`, with a refusal that lists the forms.
+- The banner prints a `declared login:` line per declaration, and says of the store's login whether
+  its account is the declared one. `--egress-effective` prints the same `declared login:` line.
 - For a login that the launch does not declare, the banner names the login's address and
   `--egress-login`, and says that the launch refuses no other credential at the login's hosts;
   with a preset credential selected at the login's host, it says that the login's placeholder is

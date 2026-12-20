@@ -51,7 +51,8 @@ case class Refusal(
  * - A host command's proxy sends these bodies too (doc/run-on-host-internals.md, "The command's egress proxy"). So a
  *   step that is the user's says "outside the sandbox": a refused host command already runs on the host.
  * - A body holds fixed text plus what the request itself named, so a body never carries workspace data or a
- *   credential.
+ *   credential. A declared login's refusals also name two accounts, the launch's and the login's
+ *   (loginOtherAccount, loginOtherSignIn), which no audit line has.
  * - This object is the whole table, with one member per refusal. The audit line keeps the short reason alone.
  */
 object RefusalAdvice:
@@ -136,12 +137,42 @@ object RefusalAdvice:
 
   val credentialForeign =
     "This host is credential-locked: send one credential, from the variable that the sandbox sets for the launch's " +
-      "--egress-preset-cred or --egress-cred, and no other. For another key, ask the user to relaunch with " +
+      "--egress-preset-cred or --egress-cred, or the token of a sign-in to the account that --egress-login declares. " +
+      "For another key, ask the user to relaunch with " +
       "--egress-cred=<name>@<host>, adding :<header> for a key in another header than Authorization."
 
   val credentialMissing =
     "This host is credential-locked: a write here carries the credential from the variable that the sandbox sets " +
-      "for the launch's --egress-preset-cred. Send it."
+      "for the launch's --egress-preset-cred, or the token of a sign-in to the account that --egress-login declares. " +
+      "Send it."
+
+  /** The step names the option with a placeholder in the account's place (LoginSelection.declaringOption). */
+  def loginUndeclared(login: Login): String =
+    "This host is credential-locked, and accepts a login only where the launch declares its account. Ask the user " +
+      "to relaunch" + LoginSelection.declaringOption(login).fold("")(option => s" with $option") +
+      ", or without the option that locks the host."
+
+  /** How many characters of an account's name a refusal shows, since a sign-in's response chooses the name: the
+    * longest email address, whose path of at most 256 octets includes two angle brackets (RFC 5321, section
+    * 4.5.3.1.3). So two addresses that differ read differently. */
+  private val ShownAccountChars = 254
+
+  /** An account's name in a refusal: a JSON string, so it stays in the body's one line. */
+  private def shownAccount(name: String): String =
+    TokenBody.jsonString(if name.length <= ShownAccountChars then name else name.take(ShownAccountChars) + "...")
+
+  private def shownAccount(declared: DeclaredAccount, account: StoredAccount): String =
+    declared.label.of(account.email, account.user).fold(s"an account without ${declared.label.missing}")(shownAccount)
+
+  def loginOtherAccount(login: String, declared: DeclaredAccount, held: StoredAccount): String =
+    s"The volume's $login login is ${shownAccount(declared, held)}, and this launch declares " +
+      s"${shownAccount(declared.value)}. Sign in to the declared account, or ask the user to relaunch with " +
+      s"${LoginSelection.OptionName}=$login=${declared.label.form}."
+
+  def loginOtherSignIn(login: String, declared: DeclaredAccount, signedIn: StoredAccount): String =
+    s"The $login sign-in is to ${shownAccount(declared, signedIn)}, and this launch declares " +
+      s"${shownAccount(declared.value)}. The proxy stored nothing. Sign in to the declared account, or ask the user " +
+      s"to relaunch with ${LoginSelection.OptionName}=$login=${declared.label.form}."
 
   val loginBody =
     "A request to this endpoint is one JSON object or one form that names each field once, in any letter case. " +
@@ -225,10 +256,14 @@ case class BadTls(message: String) extends RuntimeException(message)
 /**
  * A response to a checked write that the proxy read whole and does not forward (doc/plan-login-brokering.md, "The
  * rewrite"). The client receives a `502` in its place: a `403` reads as a rejected credential, and the provider has
- * already acted on the request. `proxyError` is the RFC 9209 type, which has none for a response refused by policy.
+ * already acted on the request. `proxyError` is the RFC 9209 type, which has none for a response refused by policy,
+ * and `advice` is the body's next step.
  */
-case class ResponseRefused(message: String, proxyError: String = "http_protocol_error")
-    extends RuntimeException(message)
+case class ResponseRefused(
+  message: String,
+  proxyError: String = "http_protocol_error",
+  advice: String = RefusalAdvice.loginResponse,
+) extends RuntimeException(message)
 
 /** A read or a write of the persistent volume's store that failed while a request waited on it. The message names
   * the store's path, so it goes to the log alone. */

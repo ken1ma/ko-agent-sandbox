@@ -234,12 +234,12 @@ class LoginExchangeTest extends munit.FunSuite:
   private def forwarded(decision: ResponseDecision): (String, Int) =
     decision.outcome match
       case ResponseOutcome.Forward(body, echoes) => (text(body), echoes)
-      case ResponseOutcome.Refuse(reason)        => fail(s"refused: $reason")
+      case ResponseOutcome.Refuse(reason, _)     => fail(s"refused: $reason")
 
   private def refused(decision: ResponseDecision): String =
     decision.outcome match
-      case ResponseOutcome.Refuse(reason) => reason
-      case ResponseOutcome.Forward(body, _) => fail(s"forwarded: ${text(body)}")
+      case ResponseOutcome.Refuse(reason, _) => reason
+      case ResponseOutcome.Forward(body, _)  => fail(s"forwarded: ${text(body)}")
 
   private def claudeSignIn(before: Option[StoredLogin]) = Exchange.SignIn(Claude, "authorization_code", before)
   private val ClaudeSignIn = claudeSignIn(None)
@@ -271,6 +271,45 @@ class LoginExchangeTest extends munit.FunSuite:
     )
     // A sign-in replaces a login of another account, sign-in kind or scopes.
     assertEquals(respond(claudeSignIn(Some(CodexLogin)), answer).store, decision.store)
+
+  test("a sign-in to another account than the declared one stores nothing, and only the advice names the accounts"):
+    val answer = claudeAnswer(NewAccess, NewRefresh)
+    def signIn(label: AccountLabel, value: String, body: String = answer) =
+      val declared = DeclaredAccount(label, value)
+      respond(Exchange.SignIn(Claude, "authorization_code", Some(ClaudeLogin), Some(declared)), body)
+    Vector(AccountLabel.Email -> "a@example.com", AccountLabel.Id -> "user-1").foreach: (label, value) =>
+      val (decision, undeclared) = (signIn(label, value), respond(claudeSignIn(Some(ClaudeLogin)), answer))
+      assertEquals((decision.store, forwarded(decision)), (undeclared.store, forwarded(undeclared)))
+    val withoutAddress = answer.replace(""","email_address":"a@example.com"""", "")
+    Vector(
+      signIn(AccountLabel.Email, "b@example.com") -> Vector("\"a@example.com\"", "\"b@example.com\""),
+      signIn(AccountLabel.Email, "A@example.com") -> Vector("\"a@example.com\"", "\"A@example.com\""),
+      signIn(AccountLabel.Id, "user-2") -> Vector("\"user-1\"", "\"user-2\""),
+      signIn(AccountLabel.Email, "a@example.com", withoutAddress) ->
+        Vector("an account without a verified email address", "\"a@example.com\""),
+    ).foreach: (decision, named) =>
+      assertEquals(decision.store, None)
+      decision.outcome match
+        case ResponseOutcome.Refuse(reason, advice) =>
+          assertEquals(reason, "token response: a sign-in to another account than the launch declares")
+          named.foreach(name => assert(advice.contains(name), advice))
+        case forward => fail(s"forwarded: $forward")
+    // Two long addresses that differ only near their end both show whole.
+    val (one, other) = (s"me@${"sub." * 60}example", s"me@${"sub." * 60}example2")
+    signIn(AccountLabel.Email, other, answer.replace("a@example.com", one)).outcome match
+      case ResponseOutcome.Refuse(_, advice) => assert(advice.contains(s"\"$one\"") && advice.contains(other), advice)
+      case forward                           => fail(s"forwarded: $forward")
+    // The response chooses the account's name, so the advice shows a bounded part of it, on one line.
+    val long = claudeAnswer(NewAccess, NewRefresh).replace("a@example.com", s"${"x" * 500}\\n@example.com")
+    signIn(AccountLabel.Email, "b@example.com", long).outcome match
+      case ResponseOutcome.Refuse(_, advice) => assert(advice.length < 600 && !advice.contains('\n'), advice)
+      case forward                           => fail(s"forwarded: $forward")
+
+  test("a sign-in whose ID for the user holds a token stores nothing: the proxy logs the ID"):
+    val answer = claudeAnswer(NewAccess, NewRefresh).replace("user-1", s"user-$NewAccess")
+    val decision = respond(ClaudeSignIn, answer)
+    assertEquals(decision.store, None)
+    assertEquals(refused(decision), "token response: a token in the user's ID")
 
   test("a JWT's placeholder keeps the token's header and claims under the login's signature"):
     val access = jwt("""{"exp":2,"https://api.openai.com/auth":{"chatgpt_account_id":"other"}}""")

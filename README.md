@@ -153,19 +153,24 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
 1. The egress proxy brokers the sign-in: the persistent volume holds placeholders, and the real
    tokens stay in its store ([doc/egress-proxy.md](doc/egress-proxy.md#brokered-logins)).
     1. When Claude Code reports `Failed to authenticate`, run `/login`: a sign-in from before
-       brokering ends at its next refresh.
+       brokering ends at its next refresh, or at once in a launch that declares the account (below).
     1. For a Console account, choose "Sign in with your Console account". "Create an API key
        (legacy)" fails with "Unable to create API key", because the proxy refuses the request that
        creates the key.
     1. Remote Control fails at its start, because the proxy refuses its registration. Launch with
        `--egress-login=claude=no-broker` to run it, which keeps real tokens in the volume.
     1. Run `claude setup-token` outside the sandbox: the proxy refuses its exchange.
+    1. Put your account in the [options file](#options-file), as
+       `--egress-login=claude=email=<your email>`: the proxy then refuses a sign-in to any other
+       account, and at `api.anthropic.com` every key that you did not select. Without the
+       declaration, a process in the session can send your files to an attacker's account
+       ([SECURITY.md](SECURITY.md#not-defended)).
 1. Ctrl-V pastes a copied image only under `--clipboard=paste` or `--clipboard=bidirectional`.
 1. `/voice` needs the `--audio=mic` launcher option.
 1. Under `--egress-preset-cred=ANTHROPIC_API_KEY@anthropic`, Claude Code asks once per agent-state
    volume whether to use the key, with "No (recommended)" preselected: choose Yes. A declined key
    stays declined on that volume until `/config`'s "Use custom API key" toggle turns it on
-   (anthropics/claude-code #74858).
+   (anthropics/claude-code #74858). `claude -p` uses the key without asking.
 1. The image keeps Claude Code's conversation in the terminal's scrollback, where you can select
    and copy it. For the fullscreen renderer, launch with `--env=CLAUDE_CODE_NO_FLICKER=1`: the
    image's managed setting overrides `/tui fullscreen`.
@@ -194,9 +199,10 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
 
 1. Sign-in: on the ChatGPT website, "Settings" → "Security and login" → "Enable device code
    authorization for Codex", then choose "Sign in with Device Code" in the login UI.
-1. The egress proxy brokers the sign-in, as it does [Claude Code's](#claude).
-    1. A sign-in from before brokering stops working when its access token expires, within ten days:
-       run `codex login --device-auth` again.
+1. The egress proxy brokers the sign-in, as it does [Claude Code's](#claude); declare its account
+   with `--egress-login=codex=email=<your email>`.
+    1. A sign-in from before brokering stops working when its access token expires, within ten days,
+       or at once in a launch that declares the account: run `codex login --device-auth` again.
     1. Codex's remote control does not work: the proxy refuses its enrollment, and the WebSocket
        that it opens afterwards.
 1. The image keeps Codex's conversation in the terminal's scrollback, where you can select and copy
@@ -254,13 +260,24 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
 
 1. Launch with `--egress-preset=<names>` naming the presets of the providers you will connect.
 1. Run `/connect`, then `/models` to pick a model from the connected provider.
-    1. Anthropic takes an API key.
+    1. For a Claude plan, sign in with [`claude`](#claude) on the same persistent volume first, then
+       choose "Claude Agent": OpenCode runs the image's Claude Code under that sign-in, so
+       `--egress-login=claude=…` declares the account for OpenCode too.
+    1. Anthropic's API takes an API key. Where the launch declares the `claude` login, the proxy
+       refuses a key typed into `/connect` at `api.anthropic.com`: launch with
+       `--egress-preset-cred=ANTHROPIC_API_KEY@anthropic` instead, and choose an `anthropic/` model.
+       OpenCode prefers a key that `/connect` saved, so remove one with
+       `opencode auth logout anthropic`.
+    1. To stay on your Claude plan, launch without `ANTHROPIC_API_KEY`: where it is set, "Claude
+       Agent" uses that key without asking, and the API bills it.
     1. Google takes an API key, and needs the line
        `allow https://generativelanguage.googleapis.com/ tunnel` in
        `.ko-agent-sandbox/egress/rule`: the defaults have no line for the Gemini API.
     1. For a ChatGPT plan, choose "Sign in with ChatGPT", and paste back the `127.0.0.1` address
        where the browser ends. The egress proxy brokers this sign-in, as it does
-       [Claude Code's](#claude). A second account signs the first one out.
+       [Claude Code's](#claude); declare its account with
+       `--egress-login=opencode=email=<your email>`. The `opencode` login is this sign-in alone,
+       not OpenCode's other providers. A second account signs the first one out.
     1. The methods marked "Codex … (legacy)" share Codex's login: on one persistent volume, legacy
        OpenCode and Codex sign each other out. To use both, choose "Sign in with ChatGPT", or give
        each its own volume with `--persistent-volume=<name>`.
@@ -497,12 +514,20 @@ restore permission prompts and set the Claude Code status line.
                          The session's rules must inspect every host of the entry.
                          Repeatable, each name once; an unknown entry's refusal lists the
                          catalog's entries. See doc/egress-proxy.md "Preset credentials"
-      --egress-login=<login>=no-broker
-                         stop the egress proxy from brokering an agent's own login in this
-                         launch. By default, for each login of the proxy image's catalog,
-                         the persistent volume's store keeps the real tokens and the agent
-                         keeps placeholders. Without brokering, a sign-in writes real tokens
-                         that every session on the volume can read, an agent signed in under
+      --egress-login=<login>=email=<email>|account-id=<id>|no-broker
+                         how the egress proxy treats an agent's own login in this launch. By
+                         default, for each login of the proxy image's catalog, the persistent
+                         volume's store keeps the real tokens and the agent keeps
+                         placeholders.
+                         email= and account-id= each declare the one account that the launch
+                         trusts. The proxy then refuses a sign-in to any other account. At
+                         the login's API hosts where the session's rules grant writes, it also
+                         refuses every credential but that account's and the ones that the
+                         launch selects. <email> is the address that you sign in with, letter
+                         case included; <id> is the account ID that the banner shows, which
+                         opencode does not take.
+                         no-broker stops the brokering: a sign-in writes real tokens that
+                         every session on the volume can read, an agent signed in under
                          brokering must sign in again, and Claude Code's Remote Control runs.
                          Refused when the session's rules make one of a brokered login's hosts
                          a tunnel. Repeatable, each login once; the logins are claude, codex
@@ -652,6 +677,7 @@ Put the options you give every launch in the options file, one per line, spelled
 command line:
 
     --egress-preset=anthropic,openai
+    --egress-login=claude=email=me@example.com
     --memory=8g
     --clipboard=paste
     --env=GH_TOKEN          # forwards the host's value, read at each launch

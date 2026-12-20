@@ -23,8 +23,12 @@ class LoginBrokeringTest extends munit.FunSuite:
     directory => Using.resource(Files.walk(directory))(_.iterator.asScala.toVector).reverse.foreach(Files.delete),
   )
 
-  private def brokering(directory: Path, refreshMillis: Int = LoginBrokering.RefreshExchangeMillis) =
-    LoginBrokering(Catalog, LoginStore(directory), SecureRandom(), refreshMillis, report = _ => ())
+  private def brokering(
+    directory: Path,
+    refreshMillis: Int = LoginBrokering.RefreshExchangeMillis,
+    accounts: Map[String, DeclaredAccount] = Map.empty,
+  ) =
+    LoginBrokering(Catalog, LoginStore(directory), SecureRandom(), refreshMillis, report = _ => (), accounts = accounts)
 
   private val Writes = Map("/" -> Set("read", "POST", "PUT", "PATCH", "DELETE"))
 
@@ -45,11 +49,12 @@ class LoginBrokeringTest extends munit.FunSuite:
     request: String,
     sending: (java.net.Socket, String) => Unit = writeFlushed,
     credentials: Vector[BrokeredCredential] = Vector.empty,
+    scopes: Map[String, Set[String]] = Writes,
   )(answer: Seen => String): Outcome =
     val client = AtomicReference("")
     val seen = AtomicReference(Option.empty[Seen])
     val log = inspectedExchange(
-      host, credentials, Writes,
+      host, credentials, scopes,
       send = tls =>
         sending(tls, request)
         client.set(String(tls.getInputStream.readAllBytes(), ISO_8859_1)),
@@ -60,6 +65,7 @@ class LoginBrokeringTest extends munit.FunSuite:
         seen.set(Some(received))
         tls.getOutputStream.write(answer(received).getBytes(ISO_8859_1))
         tls.getOutputStream.flush(),
+      lock = CredentialLock.locks(CredentialCatalog.Image, _ => scopes, credentials, logins.declared).get(host),
       logins = Some(logins),
     )
     Outcome(client.get, seen.get, log)
@@ -433,7 +439,8 @@ class LoginBrokeringTest extends munit.FunSuite:
       logins.reportLogins()
       assertEquals(reported(), Vector(s"logins reported: $at {}"))
       val (_, refresh) = signedIn(logins)
-      val signedInLine = s"""logins reported: $at {"claude": {"email": "a@example.com", "organization-name": "Org"}}"""
+      val signedInLine = s"""logins reported: $at {"claude": {"email": "a@example.com", "account-id": "user-1", """ +
+        """"organization-name": "Org"}}"""
       assertEquals(reported(), Vector(signedInLine))
       assertEquals(LoginReport.parse(signedInLine).map(_.logins("claude").organizationName), Some(Some("Org")))
       exchange(logins, "api.anthropic.com", post("api.anthropic.com", "/v1/oauth/token", refreshBody(refresh))): _ =>
@@ -445,6 +452,97 @@ class LoginBrokeringTest extends munit.FunSuite:
       )(_ => ok("{}"))
       assertEquals(revoked.status, "HTTP/1.1 200 OK", revoked.client)
       assertEquals(reported(), Vector(s"logins reported: $at {}"))
+
+  store.test("a declaring launch accepts the login's placeholder only while the store names the declared account"):
+    directory =>
+      val other = DeclaredAccount(AccountLabel.Email, "b@example.com")
+      val declaring = brokering(directory, accounts = Map("claude" -> other))
+      val undeclared = brokering(directory)
+      def message(logins: LoginBrokering, token: String, scopes: Map[String, Set[String]] = Writes) =
+        val request = post("api.anthropic.com", "/v1/messages", "{}", s"Authorization: Bearer $token\r\n")
+        exchange(logins, "api.anthropic.com", request, scopes = scopes)(_ => ok("{}"))
+      // A foreign key is refused before any sign-in, and an undeclared launch on the volume passes it.
+      val foreign = message(declaring, "sk-ant-foreign")
+      assertEquals((foreign.status, foreign.seen), ("HTTP/1.1 403 Forbidden", None))
+      assert(foreign.log.head.endsWith(CredentialLock.ForeignCredential), foreign.log.head)
+      assertEquals(message(undeclared, "sk-ant-foreign").status, "HTTP/1.1 200 OK")
+      assertEquals(declaring.logins(), Map.empty[String, StoredLogin])
+      // A sign-in to another account is withheld, stores nothing, and names both accounts to the client alone.
+      val signIn = post("platform.claude.com", "/v1/oauth/token", SignInBody)
+      val withheld = exchange(declaring, "platform.claude.com", signIn): _ =>
+        ok(claudeAnswer("sk-ant-oat01-REALACCESS1", "sk-ant-ort01-REALREFRESH1"))
+      assertEquals(withheld.status, "HTTP/1.1 502 Bad Gateway")
+      Vector("a@example.com", "b@example.com").foreach(name => assert(withheld.body.contains(name), withheld.body))
+      assert(!withheld.client.contains("REAL"), withheld.client)
+      assert(withheld.log.last.endsWith("a sign-in to another account than the launch declares"), withheld.log.toString)
+      assert(!withheld.log.mkString.contains("example.com"), withheld.log.toString)
+      assertEquals(declaring.logins(), Map.empty[String, StoredLogin])
+      // Another launch signs in to that account: this launch refuses the placeholder, and the other resolves it.
+      val (access, refresh) = signedIn(undeclared)
+      val refused = message(declaring, access)
+      assertEquals((refused.status, refused.seen), ("HTTP/1.1 403 Forbidden", None))
+      Vector("a@example.com", "b@example.com").foreach(name => assert(refused.body.contains(name), refused.body))
+      assertEquals(
+        refused.log,
+        Vector("deny api.anthropic.com POST /v1/messages the claude login's account is not the one that the launch " +
+          "declares"),
+      )
+      assert(message(undeclared, access).seen.get.head.contains("Bearer sk-ant-oat01-REALACCESS1"))
+      // The refresh still passes: it reaches the token endpoint alone, and cannot change the login's account.
+      val refreshed = exchange(
+        declaring, "platform.claude.com", post("platform.claude.com", "/v1/oauth/token", refreshBody(refresh)),
+      )(_ => ok(claudeAnswer("sk-ant-oat01-REALACCESS3", "sk-ant-ort01-REALREFRESH3")))
+      assertEquals(refreshed.status, "HTTP/1.1 200 OK", refreshed.client)
+      // A host whose rules grant no write has no lock, and refuses the other account's placeholder all the same.
+      val reading = Map("/" -> Set("read"))
+      val get = s"GET /v1/models HTTP/1.1\r\nHost: api.anthropic.com\r\nAuthorization: Bearer $access\r\n\r\n"
+      val read = exchange(declaring, "api.anthropic.com", get, scopes = reading)(_ => ok("{}"))
+      assertEquals((read.status, read.seen), ("HTTP/1.1 403 Forbidden", None))
+      assert(read.body.contains("b@example.com"), read.body)
+      // A sign-in to the declared account replaces the login, for this launch's next request too.
+      val declaredAnswer =
+        claudeAnswer("sk-ant-oat01-REALACCESS2", "sk-ant-ort01-REALREFRESH2").replace("a@example.com", "b@example.com")
+      val taken = exchange(declaring, "platform.claude.com", signIn)(_ => ok(declaredAnswer))
+      assertEquals(taken.status, "HTTP/1.1 200 OK", taken.client)
+      val passed = message(declaring, field(taken.body, "access_token"))
+      assert(passed.seen.get.head.contains("Bearer sk-ant-oat01-REALACCESS2"), passed.client)
+      assert(passed.log.head.contains(" inject=login:claude "), passed.log.head)
+      // The placeholder of the replaced login is foreign there, and so is every placeholder of a dropped one.
+      assert(message(declaring, access).log.head.endsWith(CredentialLock.ForeignCredential))
+      LoginStore(directory).update(_ => (Map.empty, ()))
+      val dropped = message(declaring, field(taken.body, "access_token"))
+      assert(dropped.log.head.endsWith(CredentialLock.ForeignCredential), dropped.log.head)
+
+  store.test("an undeclared login's placeholder is refused where a preset credential locks the host"):
+    directory =>
+      val logins = brokering(directory)
+      val (access, _) = signedIn(logins)
+      val entry = CredentialCatalog.entry("ANTHROPIC_API_KEY@anthropic").get
+      val key = entry.targets.map(BrokeredCredential(_, "KEYPH", "sk-real", Some(entry)))
+      def message(declared: Map[String, DeclaredAccount]) =
+        val request = post("api.anthropic.com", "/v1/messages", "{}", s"Authorization: Bearer $access\r\n")
+        val declaring = brokering(directory, accounts = declared)
+        exchange(declaring, "api.anthropic.com", request, credentials = key)(_ => ok("{}"))
+      val refused = message(Map.empty)
+      assertEquals((refused.status, refused.seen), ("HTTP/1.1 403 Forbidden", None))
+      assert(refused.log.head.endsWith(CredentialLock.UndeclaredLogin), refused.log.head)
+      assert(refused.body.contains("--egress-login=claude=email=<email>"), refused.body)
+      assertEquals(message(Map("claude" -> DeclaredAccount(AccountLabel.Id, "user-1"))).status, "HTTP/1.1 200 OK")
+
+  store.test("Codex's WebSocket handshake under another account gets the 426 that sends Codex to HTTP"):
+    directory =>
+      LoginStore(directory).update(held => (held + ("codex" -> CodexLogin), ()))
+      val logins =
+        brokering(directory, accounts = Map("codex" -> DeclaredAccount(AccountLabel.Email, "b@example.com")))
+      val placeholder = s"${encoded("{}")}.${encoded("""{"sub":"user-1"}""")}.ACCESSSIG"
+      def status(request: String) = exchange(logins, "chatgpt.com", request)(_ => ok("{}")).status
+      val handshake = "GET /backend-api/codex/responses HTTP/1.1\r\nHost: chatgpt.com\r\nConnection: Upgrade\r\n" +
+        s"Upgrade: websocket\r\nSec-WebSocket-Key: k\r\nAuthorization: Bearer $placeholder\r\n\r\n"
+      assertEquals(status(handshake), "HTTP/1.1 426 Upgrade Required")
+      assertEquals(
+        status(post("chatgpt.com", "/backend-api/codex/responses", "{}", s"Authorization: Bearer $placeholder\r\n")),
+        "HTTP/1.1 403 Forbidden",
+      )
 
   test("a report escapes every character outside printable ASCII, and reads back as reported"):
     val report = LoginReport(
@@ -486,6 +584,26 @@ class LoginBrokeringTest extends munit.FunSuite:
         assertEquals(configured(Catalog, Map.empty, inspecting, tunnels), None)
       val logins = configured(Catalog, named).get
       assertEquals(logins.logins(), Map.empty[String, StoredLogin])
+      // A declaration that the proxy could not enforce refuses its start. One whose host the ruleset does not allow
+      // has nothing to enforce there.
+      def declaring(variables: Map[String, String], inspecting: Boolean, inspectedHosts: Set[String]) =
+        LoginBrokering.configured(
+          Catalog, inspecting, Set.empty, variables.get,
+          Map("claude" -> DeclaredAccount(AccountLabel.Id, "user-1")), inspectedHosts,
+        )
+      val hosts = Set("api.anthropic.com")
+      assertEquals(declaring(named, inspecting = true, hosts).map(_.declared), Some(Vector(Claude)))
+      assertEquals(declaring(named, inspecting = false, Set.empty), None)
+      // Without inspection, a sign-in at the token host would pass unread, also where the API host is not allowed.
+      Vector(
+        (Map.empty[String, String], true, hosts) -> s"a store in ${VolumeLayout.StoreVariable}",
+        (named, false, hosts) -> "TLS inspection",
+        (named, false, Set("platform.claude.com")) -> "TLS inspection",
+      ).foreach:
+        case ((variables, inspecting, inspectedHosts), missing) =>
+          val thrown =
+            intercept[IllegalArgumentException](declaring(variables, inspecting, inspectedHosts)).getMessage
+          assertEquals(thrown, s"EGRESS_LOGIN declares the claude login's account, which needs $missing")
       Files.writeString(directory.resolve(LoginStore.File), "not the proxy's")
       val refused = intercept[IllegalArgumentException](configured(Catalog, named)).getMessage
       assert(refused.startsWith(s"cannot read the logins in $directory: "), refused)

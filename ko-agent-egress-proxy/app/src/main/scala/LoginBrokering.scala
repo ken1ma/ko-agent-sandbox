@@ -11,6 +11,7 @@ import java.io.IOException
 import java.security.SecureRandom
 import scala.util.control.NonFatal
 
+import CredentialRewrite.withSubstitutes
 import HTTPHelper.HttpRequestHead
 
 /** The whole response to a checked write. */
@@ -42,7 +43,7 @@ final class CheckedWrite(decide: OriginExchange => ResponseOutcome):
       case ResponseOutcome.Forward(body, echoes) =>
         replaced = echoes
         body
-      case ResponseOutcome.Refuse(reason) => throw ResponseRefused(reason)
+      case ResponseOutcome.Refuse(reason, advice) => throw ResponseRefused(reason, advice = advice)
 
 /**
  * The logins that a run brokers, with its volume's store.
@@ -52,6 +53,8 @@ final class CheckedWrite(decide: OriginExchange => ResponseOutcome):
  * - `refreshMillis` bounds a refresh's exchange, which runs under the store's exclusive lock.
  * - `report` logs a LoginReport's line: at the proxy's start (reportLogins), and after each write that changes the
  *   report, under the lock that the write holds.
+ * - `accounts` are the accounts that the launch declares, by login. They hold for this run alone: the store records no
+ *   declaration.
  */
 final class LoginBrokering(
   val catalog: LoginCatalog,
@@ -60,7 +63,11 @@ final class LoginBrokering(
   refreshMillis: Int = LoginBrokering.RefreshExchangeMillis,
   report: String => Unit = System.err.println,
   now: () => java.time.Instant = () => java.time.Instant.now(),
+  accounts: Map[String, DeclaredAccount] = Map.empty,
 ):
+  /** The logins whose account the launch declares. */
+  val declared: Vector[Login] = catalog.logins.filter(login => accounts.contains(login.name))
+
   /** The hosts that a brokered login names, where a write's path has one spelling (checkWrite). */
   val hosts: Set[String] = catalog.logins.flatMap(_.hosts).toSet
 
@@ -92,14 +99,50 @@ final class LoginBrokering(
   final class Request(host: String):
     private lazy val stored: Map[String, StoredLogin] = logins()
 
-    /** Each brokered login's access placeholder at `host`, in the places that the login declares. */
-    val substitutes: Vector[Substitute] =
+    /** Each brokered login's access placeholder at `host`, in the places that the login names, whatever account the
+      * store's login has. */
+    val placeholders: Vector[LoginPlaceholder] =
       catalog.loginsAt(host).flatMap: login =>
         login.apiHosts.filter(_.host == host).map: form =>
-          Substitute(
-            s"${LoginBrokering.InjectPrefix}${login.name}", form.place,
-            sent => stored.get(login.name).flatMap(_.resolveAccess(sent)),
+          LoginPlaceholder(
+            login, accounts.contains(login.name),
+            Substitute(
+              s"${LoginBrokering.InjectPrefix}${login.name}", form.place,
+              sent => stored.get(login.name).flatMap(_.resolveAccess(sent)),
+            ),
           )
+
+    /** The account that the launch declares for `login` and the store's login for it, where they differ. */
+    private def otherAccount(login: Login): Option[(DeclaredAccount, StoredAccount)] =
+      for
+        declared <- accounts.get(login.name)
+        held <- stored.get(login.name) if !declared.matches(held.account)
+      yield (declared, held.account)
+
+    /** The substitutes at `host`: a login whose account the launch declares otherwise resolves to nothing. The
+      * account and the token come from one read of the store. */
+    val substitutes: Vector[Substitute] =
+      placeholders.map: placeholder =>
+        placeholder.substitute.copy(
+          valueFor = sent => placeholder.substitute.valueFor(sent).filter(_ => otherAccount(placeholder.login).isEmpty),
+        )
+
+    /**
+     * Refuses a request, as the sandbox sent it, that carries the access placeholder of a login whose account is not
+     * the one that the launch declares: another launch on the volume can sign in to another account meanwhile.
+     *
+     * - The refusal's reason goes to the log, so it names no account. The advice names both.
+     * - It applies at every API host, credential-locked or not.
+     */
+    def checkAccount(asSent: HttpRequestHead): Unit =
+      placeholders.filter(_.declared).foreach: placeholder =>
+        if asSent.withSubstitutes(Vector(placeholder.substitute)).injected.nonEmpty then
+          val login = placeholder.login
+          otherAccount(login).foreach: (declared, held) =>
+            throw Refusal(
+              s"the ${login.name} login's account is not the one that the launch declares",
+              RefusalAdvice.loginOtherAccount(login.name, declared, held),
+            )
 
     /**
      * Refuses a write that the catalog's selection by path could not judge, and a write that answers with a new
@@ -184,7 +227,8 @@ final class LoginBrokering(
       bytes: Array[Byte],
     ): ResponseOutcome =
       val answered = exchange.run(Some(bytes), mark(login, "sign-in"))
-      val decided = decision(Exchange.SignIn(login, grantType, stored.get(login.name)), answered)
+      val decided =
+        decision(Exchange.SignIn(login, grantType, stored.get(login.name), accounts.get(login.name)), answered)
       decided.store.foreach(entry => storing(store.update(logins => (logins + entry, ()), reportChange)))
       decided.outcome
 
@@ -271,21 +315,34 @@ object LoginBrokering:
    * - a host of a brokered login among `tunnels` (LoginSelection.tunnelProblem), also for a proxy that inspects
    *   nothing: it would pass the login's real tokens through the tunnel;
    * - a store that the proxy cannot read: the proxy could resolve no placeholder. The refusal names the store and
-   *   leaves it for recovery.
+   *   leaves it for recovery;
+   * - `accounts`, the launch's declarations, in a proxy that could not enforce them: one without a store, or one that
+   *   inspects nothing while the ruleset inspects a host of a declared login, as an image that runs without a
+   *   certificate does. At a token host alone, a sign-in would then pass unread. A launch whose ruleset allows no such
+   *   host starts, as under `deny-all`.
    */
   def configured(
     catalog: LoginCatalog,
     inspecting: Boolean,
     tunnels: Set[String],
     read: String => Option[String] = variable => Option(System.getenv(variable)),
+    accounts: Map[String, DeclaredAccount] = Map.empty,
+    inspectedHosts: Set[String] = Set.empty,
   ): Option[LoginBrokering] =
     val named = read(VolumeLayout.StoreVariable).filter(_.nonEmpty)
+    catalog.logins.find(login => accounts.contains(login.name)
+      && (named.isEmpty || !inspecting && login.hosts.exists(inspectedHosts))).foreach: login =>
+        val missing = if named.isEmpty then s"a store in ${VolumeLayout.StoreVariable}" else "TLS inspection"
+        throw IllegalArgumentException(
+          s"${LoginSelection.Variable} declares the ${login.name} login's account, which needs $missing",
+        )
     named.flatMap(_ => LoginSelection.tunnelProblem(catalog, tunnels))
       .foreach(problem => throw IllegalArgumentException(LoginSelection.tunnelRefusal(problem)))
     named.filter(_ => catalog.logins.nonEmpty && inspecting).map: store =>
       def refuse(problem: String) = throw IllegalArgumentException(s"cannot read the logins in $store: $problem")
       try
-        val brokering = LoginBrokering(catalog, LoginStore(java.nio.file.Path.of(store)), SecureRandom())
+        val brokering =
+          LoginBrokering(catalog, LoginStore(java.nio.file.Path.of(store)), SecureRandom(), accounts = accounts)
         brokering.logins()
         brokering
       catch

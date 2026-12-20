@@ -35,7 +35,10 @@ enum RequestDecision:
  * the response must not repeat them either.
  */
 enum Exchange:
-  case SignIn(login: Login, grantType: String, before: Option[StoredLogin])
+  /** `declared` is the account that the launch declares for the login. */
+  case SignIn(
+    login: Login, grantType: String, before: Option[StoredLogin], declared: Option[DeclaredAccount] = None,
+  )
   case Refresh(login: Login, grantType: String, before: StoredLogin, earlier: Vector[StoredLogin] = Vector.empty)
   case Revoke(login: Login, carried: String, retired: StoredLogin, earlier: Vector[StoredLogin] = Vector.empty)
 
@@ -48,8 +51,8 @@ enum ResponseOutcome:
     * replaced by its placeholder. The count is for the audit line, so that a measurement can declare the field. */
   case Forward(body: Array[Byte], echoes: Int)
 
-  /** Not forwarded: the client gets the proxy's refusal in its place. */
-  case Refuse(reason: String)
+  /** Not forwarded: the client gets the proxy's refusal in its place, with the next step. */
+  case Refuse(reason: String, advice: String = RefusalAdvice.loginResponse)
 
 /** `store` is the login that the proxy writes to the store, before it forwards or refuses the response. */
 case class ResponseDecision(store: Option[(String, StoredLogin)], outcome: ResponseOutcome)
@@ -216,7 +219,8 @@ object LoginExchange:
    * - A field named like a token (TokenBody.tokenLike) that the catalog does not declare for the path is refused, at
    *   any depth, a declared field beside it included.
    * - A sign-in's response replaces the volume's login, behind new placeholders. A sign-in that is refused stores
-   *   nothing: the client would not hold the new login's placeholders.
+   *   nothing: the client would not hold the new login's placeholders. So is one to another account than the launch
+   *   declares, or to one that the response does not name.
    * - A refresh's tokens are stored before the checks that decide only whether to forward: the provider has replaced
    *   the refresh token by then. A refresh stores nothing unless it names the user, the organization and the
    *   workspace that the sign-in named, and scopes within the sign-in's. An answer that leaves one of them out is
@@ -231,7 +235,8 @@ object LoginExchange:
     body: Array[Byte],
     fresh: FreshSecrets,
   ): ResponseDecision =
-    def refuse(reason: String) = ResponseDecision(None, ResponseOutcome.Refuse(s"token response: $reason"))
+    def refuse(reason: String, advice: String = RefusalAdvice.loginResponse) =
+      ResponseDecision(None, ResponseOutcome.Refuse(s"token response: $reason", advice))
     if body.isEmpty then ResponseDecision(None, ResponseOutcome.Forward(body, 0))
     else
       read(contentTypes, body) match
@@ -247,20 +252,28 @@ object LoginExchange:
               exchange match
                 case signIn: Exchange.SignIn if successful   => signedIn(signIn, parsed, fresh)
                 case refresh: Exchange.Refresh if successful => refreshed(refresh, parsed)
-                case Exchange.SignIn(login, _, before)  => other(parsed, login.tokens.map(_.field), before.toVector)
+                case Exchange.SignIn(login, _, before, _) =>
+                  other(parsed, login.tokens.map(_.field), before.toVector)
                 case Exchange.Refresh(login, _, before, earlier) =>
                   other(parsed, login.tokens.map(_.field), before +: earlier)
                 case revoke: Exchange.Revoke            => revoked(revoke, parsed)
                 case Exchange.Other(declared, known)    => other(parsed, declared, known)
-            catch case unreadable: Unreadable => refuse(unreadable.reason)
+            catch
+              case unreadable: Unreadable => refuse(unreadable.reason)
+              case other: OtherAccount    => refuse(other.reason, other.advice)
 
   /** A response that stores nothing and is not forwarded. */
   private final class Unreadable(val reason: String) extends RuntimeException(reason, null, false, false)
 
+  /** A sign-in's response for another account than the launch declares. `reason` goes to the log, so it names no
+    * account; `advice` names both. */
+  private final class OtherAccount(val advice: String) extends RuntimeException(null, null, false, false):
+    val reason = "a sign-in to another account than the launch declares"
+
   /** The token fields that the catalog declares for the response of `exchange`. */
   private def declaredFor(exchange: Exchange): Vector[String] =
     exchange match
-      case Exchange.SignIn(login, _, _)  => login.tokens.map(_.field)
+      case Exchange.SignIn(login, _, _, _) => login.tokens.map(_.field)
       case Exchange.Refresh(login, _, _, _) => login.tokens.map(_.field)
       case Exchange.Revoke(login, _, _, _)  => login.echo.toVector
       case Exchange.Other(declared, _)   => declared
@@ -323,10 +336,12 @@ object LoginExchange:
     )
 
   /** The account without each address or name that holds a token of `reals`: the proxy logs these fields
-    * (LoginReport), and the launcher saves and shows them. */
+    * (LoginReport), and the launcher saves and shows them. The log has the user's ID too, which each refresh compares,
+    * so an ID that holds a token is refused, not left out. */
   private def withoutTokens(account: StoredAccount, reals: Vector[String]): StoredAccount =
-    def clean(field: Option[String]) =
-      field.filterNot(text => reals.exists(real => real.nonEmpty && text.contains(real)))
+    def holdsToken(text: String) = reals.exists(real => real.nonEmpty && text.contains(real))
+    def clean(field: Option[String]) = field.filterNot(holdsToken)
+    if account.user.exists(holdsToken) then throw Unreadable("a token in the user's ID")
     account.copy(
       email = clean(account.email),
       organizationName = clean(account.organizationName),
@@ -400,6 +415,8 @@ object LoginExchange:
     val known = pairs(issued) ++ id.map((idSent, standing) => idSent.value -> standing)
       ++ exchange.before.toVector.flatMap(pairs)
     val stored = issued.copy(account = withoutTokens(issued.account, known.map(_(0))))
+    exchange.declared.filterNot(_.matches(stored.account)).foreach: declared =>
+      throw OtherAccount(RefusalAdvice.loginOtherSignIn(login.name, declared, stored.account))
     // A sign-in that the proxy does not forward stores nothing, whatever refuses it.
     forwarded(parsed, byField, known) match
       case refuse: ResponseOutcome.Refuse => ResponseDecision(None, refuse)
