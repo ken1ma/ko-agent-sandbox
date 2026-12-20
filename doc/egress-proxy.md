@@ -335,6 +335,8 @@ directory:
         mic.log                    the relay's log; only with --audio=mic
         ko-agent-bpf.log           the BPF backend's launch steps and their times; only under bpf
         launch.log                 how long each part of the launch took, up to the handover
+        quit.log                   how long each part of the cleanup took; only where the launcher
+                                   itself cleans up, as on Windows
         <proxy log>-<session>.log  a host program proxy's audit log
 
 - With no arguments, `--egress-log` prints each run's proxy audit logs, oldest run first and

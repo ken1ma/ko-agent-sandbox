@@ -80,6 +80,8 @@ object VolumeLayout:
    * - `home` and `store` must be directories, not symlinks: podman resolves a `subpath` symlink inside the volume, so
    *   a `store` linked to `home` would show the sandbox the store.
    *
+   * - A launch skips this run where PersistentVolume.settledScript finds that it would change and refuse nothing. A
+   *   step or refusal added here needs its check there.
    * - Paths stay as the directory listing gives them, so a name in bytes outside the filesystem encoding moves too.
    *
    * An IOException is a failure of the run, not a refusal. An entry that a session planted under layout `0.0` in

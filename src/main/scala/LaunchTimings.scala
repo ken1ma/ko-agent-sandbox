@@ -3,7 +3,10 @@
 //   part it was.
 // - The log ends with the handover's wall-clock time. Inside the session, the start times of the container's first
 //   processes (/proc/1/stat and /proc/2/stat, in clock ticks since the kernel's boot) continue the timeline.
-// - A refused launch exits before the handover and writes no log.
+// - A refused launch exits before the handover and writes no launch.log.
+// - The run's `quit.log` gives the same for the cleanup, where the launcher itself removes what the run created
+//   (SandboxLifecycle.removeRunResources). After a session, the cleanup begins once `podman start` has returned, so
+//   the log leaves out what podman did between the agent's exit and that return.
 // - Steps run in the background beside the main thread's (inBackground, ResourceSteps), so each line says when its part
 //   began, and the lines come in the order the parts ended.
 
@@ -29,11 +32,20 @@ final class LaunchTimings:
 
   /** The parts as they ended, then the whole launch, the start prompt's wait included, and the handover's time. */
   def text(handover: Instant): String =
-    val whole = s"the launch until the handover: ${millis(startNanos, System.nanoTime())}ms"
-    val parts = synchronized(lines.result())
-    (parts ++ Vector(whole, s"handed over to podman start at $handover")).mkString("", "\n", "\n")
+    logText(parts ++ Vector(whole("the launch until the handover"), s"handed over to podman start at $handover"))
+
+  /** The cleanup's beginning, its parts as they ended, then the whole cleanup. */
+  def quitText(began: Instant): String =
+    logText((s"the cleanup began at $began" +: parts) :+ whole("the cleanup"))
+
+  private def parts: Vector[String] = synchronized(lines.result())
+  private def whole(what: String): String = s"$what: ${millis(startNanos, System.nanoTime())}ms"
+  private def logText(all: Vector[String]): String = all.mkString("", "\n", "\n")
+
+  def write(file: Path, handover: Instant): Unit = writeLog(file, text(handover))
+  def writeQuit(file: Path, began: Instant): Unit = writeLog(file, quitText(began))
 
   /** A failed write loses only the log. */
-  def write(file: Path, handover: Instant): Unit =
-    try FileHelper.writePrivate(file, text(handover))
+  private def writeLog(file: Path, text: String): Unit =
+    try FileHelper.writePrivate(file, text)
     catch case _: java.io.IOException => ()

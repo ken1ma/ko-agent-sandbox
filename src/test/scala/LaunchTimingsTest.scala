@@ -1,4 +1,5 @@
-// Tests the run's launch.log: the parts as they ended, the whole launch, and the handover's time.
+// Tests the run's launch.log and quit.log: the parts as they ended, the whole launch or cleanup, and the wall-clock
+// time of the handover or of the cleanup's beginning.
 
 package agentsandbox.launcher
 
@@ -16,6 +17,15 @@ class LaunchTimingsTest extends munit.FunSuite:
     assert(lines(1).matches("created the container: \\d+ms, from \\d+ms"), lines)
     assert(lines(2).matches("the launch until the handover: \\d+ms"), lines)
     assertEquals(lines(3), "handed over to podman start at 2026-11-17T04:46:03.512Z")
+
+  test("the cleanup's log gives when it began, its parts, then the whole cleanup"):
+    val timings = LaunchTimings()
+    timings.timed("removed the egress proxy")(())
+    val lines = timings.quitText(Instant.parse("2026-12-20T04:46:03.512Z")).linesIterator.toVector
+    assertEquals(lines.size, 3, lines)
+    assertEquals(lines(0), "the cleanup began at 2026-12-20T04:46:03.512Z")
+    assert(lines(1).matches("removed the egress proxy: \\d+ms, from \\d+ms"), lines)
+    assert(lines(2).matches("the cleanup: \\d+ms"), lines)
 
   test("a part that throws is still timed"):
     val timings = LaunchTimings()

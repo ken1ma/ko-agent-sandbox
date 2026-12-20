@@ -400,7 +400,14 @@ object SandboxLifecycle:
     catch case _: IOException => false
 
   /**
-   * The resident path's twin of the reaper's final lines, with the same retry (the reaper has the reason).
+   * The resident path's twin of the reaper's final lines, with the same retry (the reaper has the reason). The user
+   * waits for this path, so its steps overlap where the reaper's run in sequence:
+   * - the two containers go beside each other;
+   * - each network goes once both containers are gone, since podman refuses to remove a network in use;
+   * - `teardown`, the backend's last-session script, runs once the sandbox is gone, since the script keeps the state
+   *   of a session whose container exists.
+   * A step that throws costs only itself.
+   *
    * - The sandbox's own removal serves a launch that ends between the container's create and its start, through a
    *   refusal or a Ctrl-C. There --rm never fires, and the container would hold its network.
    * - After a run, the sandbox container is already gone, and the rm is a no-op.
@@ -409,17 +416,27 @@ object SandboxLifecycle:
    *   removal without it leaves behind once --rm has not fired. Named volumes, the persistent one among them, stay.
    */
   def removeRunResources(
-    podman: String, sandboxContainer: String, proxyContainer: String, networks: Seq[String],
+    podman: String, sandboxContainer: String, proxyContainer: String, networks: Seq[String], teardown: () => Unit,
+    timings: LaunchTimings,
   ): Unit =
-    run(podman, "rm", "--force", "--volumes", sandboxContainer)
-    run(podman, "rm", "--force", "--time", "2", proxyContainer)
-    networks.foreach: network =>
-      @tailrec
-      def attempt(remaining: Int): Unit =
-        if runOk(podman, "network", "exists", network)
-          && !run(podman, "network", "rm", network).ok
-          && remaining > 0
-        then
-          Thread.sleep(1000)
-          attempt(remaining - 1)
-      attempt(10)
+    // Not inBackground: this runs in a shutdown hook, where the JVM refuses the hook that inBackground registers.
+    def beside(what: String)(body: => Unit): () => Unit =
+      val worker = Thread: () =>
+        try timings.timed(what)(body)
+        catch case NonFatal(_) => ()
+      worker.start()
+      () => worker.join()
+    @tailrec
+    def removeNetwork(network: String, retries: Int): Unit =
+      if !run(podman, "network", "rm", network).ok && retries > 0 && runOk(podman, "network", "exists", network) then
+        Thread.sleep(1000)
+        removeNetwork(network, retries - 1)
+    val awaitSandbox = beside("removed the sandbox container"):
+      run(podman, "rm", "--force", "--volumes", sandboxContainer)
+    val awaitProxy = beside("removed the egress proxy"):
+      run(podman, "rm", "--force", "--time", "2", proxyContainer)
+    awaitSandbox()
+    val awaitTeardown = beside("ran the backend's teardown")(teardown())
+    awaitProxy()
+    val awaitNetworks = networks.map(network => beside(s"removed the network $network")(removeNetwork(network, 10)))
+    (awaitTeardown +: awaitNetworks).foreach(await => await())

@@ -111,14 +111,14 @@ subdirectory, a plaintext file at rest. Keeping them off disk takes a secret tha
 
 ## The layout container
 
-Each launch runs a short-lived container to settle the persistent volume's layout, so that the
-serving proxy mounts only `store` (`design.md`, "The persistent volume's store").
+A launch that does not find the persistent volume settled runs a short-lived container to settle its
+layout, so that the serving proxy mounts only `store` (`design.md`, "The persistent volume's
+store").
 
-- [ ] Skip that container on a settled volume. A new volume and a `0.0` volume need it; the launch
-  must still refuse a layout version that it does not know, which today only that container reads.
-- [ ] Run `sbt testWithPodman` on native Linux, which mounts the volume's `home` and `store` by
-  `subpath` and runs the layout container at every launch. macOS and Windows pass (`design.md`,
-  "The persistent volume's store", "Measured").
+- [ ] Run `sbt testWithPodman` on native Linux and macOS with the check that skips the layout
+  container on a settled volume (`PersistentVolume.settledScript`), which passes on Windows. Native
+  Linux also needs the run for the mounts of the volume's `home` and `store` by `subpath`, which
+  pass on macOS and Windows (`design.md`, "The persistent volume's store", "Measured").
 - [ ] In spring 2027, remove the move of a `0.0` volume's root entries into `home`
   (`VolumeLayout.moveIntoStaging` and the staging directory). The layout container then lays out
   an unversioned volume as a new one, and its refusal of extra root entries names the old entries;

@@ -86,36 +86,75 @@ class SandboxLifecycleTest extends munit.FunSuite:
       "arming registered no shutdown hook",
     )
 
-  test("the resident cleanup removes the sandbox first, and tolerates one already gone"):
-    // The sandbox may be created and never started, after a refusal or a Ctrl-C before the handover.
-    // Then only a forced rm frees the sandbox's network. After an ordinary run, --rm has already taken
-    // the sandbox, and a failing rm must not stop the rest. The fake podman logs each call and fails
-    // the rm of the absent sandbox, as the real podman does.
+  /** Runs removeRunResources against a fake podman, and gives the events in order: each podman call as it starts, the
+    * same call after `done` as it ends, and `teardown`. `body` is shell text that each call runs between the two, with
+    * the call in `$call` and the events file in `$log`, and whose `exit` is podman's. */
+  private def cleanupEvents(body: String, teardown: () => Unit = () => ()): Vector[String] =
     assume(java.nio.file.Files.isExecutable(java.nio.file.Paths.get("/bin/sh")), "needs /bin/sh")
     val dir = java.nio.file.Files.createTempDirectory("cleanup")
-    val log = dir.resolve("log")
-    val podman = dir.resolve("podman")
-    java.nio.file.Files.writeString(
-      podman,
-      s"""#!/bin/sh
-         |echo "$$*" >> "$log"
-         |case "$$*" in
-         |  "rm --force --volumes gone-sandbox") exit 125 ;;
-         |  "network exists "*) exit 0 ;;
-         |esac
-         |""".stripMargin
+    try
+      val log = dir.resolve("log")
+      val podman = dir.resolve("podman")
+      java.nio.file.Files.writeString(
+        podman,
+        s"""#!/bin/sh
+           |call="$$*"
+           |log='$log'
+           |echo "$$call" >> "$$log"
+           |trap 'echo "done $$call" >> "$$log"' EXIT
+           |$body
+           |""".stripMargin,
+      )
+      podman.toFile.setExecutable(true)
+      removeRunResources(
+        podman.toString, "gone-sandbox", "proxy-container", Seq("net-sandbox", "net-egress"),
+        () =>
+          java.nio.file.Files.writeString(log, "teardown\n", java.nio.file.StandardOpenOption.APPEND)
+          teardown()
+        ,
+        LaunchTimings(),
+      )
+      java.nio.file.Files.readAllLines(log).toArray(Array.empty[String]).toVector
+    finally FileHelper.deleteRecursively(dir)
+
+  private val RemoveSandbox = "rm --force --volumes gone-sandbox"
+  private val RemoveProxy = "rm --force --time 2 proxy-container"
+
+  test("the resident cleanup removes both containers at once, then the networks, and tolerates a sandbox gone"):
+    // The sandbox may be created and never started, after a refusal or a Ctrl-C before the handover.
+    // Then only a forced rm frees the sandbox's network. After an ordinary run, --rm has already taken
+    // the sandbox, and a failing rm must not stop the rest. The fake podman fails the rm of the absent
+    // sandbox, as the real podman does, once the proxy's rm has started.
+    val events = cleanupEvents(
+      s"""case "$$call" in
+         |  "$RemoveSandbox")
+         |    i=0
+         |    until grep -qx '$RemoveProxy' "$$log"; do
+         |      i=$$((i + 1)); [ "$$i" -gt 50 ] && { echo "not overlapped" >> "$$log"; break; }
+         |      sleep 0.1
+         |    done
+         |    exit 125 ;;
+         |  "$RemoveProxy") sleep 0.5 ;;
+         |esac""".stripMargin,
     )
-    podman.toFile.setExecutable(true)
-    removeRunResources(podman.toString, "gone-sandbox", "proxy-container", Seq("net-sandbox", "net-egress"))
-    assertEquals(
-      java.nio.file.Files.readAllLines(log).toArray.toVector,
-      Vector(
-        "rm --force --volumes gone-sandbox",
-        "rm --force --time 2 proxy-container",
-        "network exists net-sandbox", "network rm net-sandbox",
-        "network exists net-egress", "network rm net-egress",
-      ),
+    val calls = Vector(RemoveSandbox, RemoveProxy, "network rm net-sandbox", "network rm net-egress")
+    assertEquals(events.sorted, (calls ++ calls.map(call => s"done $call") :+ "teardown").sorted)
+    for network <- calls.drop(2); container <- calls.take(2) do
+      assert(events.indexOf(network) > events.indexOf(s"done $container"), s"$network before $container ended: $events")
+    assert(events.indexOf("teardown") > events.indexOf(s"done $RemoveSandbox"), events)
+
+  test("a network that podman still holds is tried again, and a failed teardown costs only itself"):
+    val events = cleanupEvents(
+      """case "$call" in
+        |  "network rm net-sandbox") [ "$(grep -cx "$call" "$log")" -gt 1 ] || exit 2 ;;
+        |  "network rm net-egress") exit 1 ;;
+        |  "network exists net-egress") exit 1 ;;
+        |esac""".stripMargin,
+      () => throw IllegalStateException("no podman machine"),
     )
+    assertEquals(events.count(_ == "network rm net-sandbox"), 2, events)
+    assertEquals(events.count(_ == "network exists net-sandbox"), 1, events)
+    assertEquals(events.count(_ == "network rm net-egress"), 1, "a network that is gone was tried again")
 
   test("the reaper receives its names and podman path as data, after $0"):
     val command = reaperCommand(

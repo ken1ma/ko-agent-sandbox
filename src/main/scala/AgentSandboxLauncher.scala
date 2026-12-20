@@ -10,7 +10,8 @@
 //   ImageBuilds.scala           --build, --update and --self-test: build commands, context, lock
 //   ContainerfileSources.scala  the remote images the bundled Containerfiles name, for the refresh
 //   SandboxLifecycle.scala      the handover to podman, and both paths that remove a run's proxy
-//   LaunchTimings.scala         the run's launch.log: how long each part of the launch took
+//   LaunchTimings.scala         the run's launch.log and quit.log: how long each part of the launch and of the
+//                               cleanup took
 //   EgressRules.scala           the workspace's egress rules, their resolution, the audit log, and the
 //                               --egress-* actions
 //   LauncherState.scala         the state root, and the resets with the name patterns they sweep
@@ -1788,13 +1789,17 @@ object AgentSandboxLauncher:
     // answer at the step that uses it, so the lines and refusals come in step order.
     val koAgentFsSourceId = Option.when(workspaceSettings.fuseMounted)(bundledKoAgentFsSourceId())
     val reads = BesideInfo.Restartable[LaunchReads](
-      () => startLaunchReads(settings, workspaceSettings, mountPath, koAgentFsSourceId, timings, os),
+      () =>
+        startLaunchReads(
+          settings, workspaceSettings, mountPath, workspace.persistentVolume, koAgentFsSourceId, timings, os,
+        ),
       _.settle(),
     )
     val memoryOwner = if os == Os.Linux then "host" else "podman machine"
     val machineMemory = timings.timed(s"checked podman and the $memoryOwner's memory"):
       requirePodman(os, requireLimits = true, beside = reads)
-    val LaunchReads(awaitImage, awaitProxyImage, startedBpfChecks, startedKoAgentFsChecks) = reads.started
+    val LaunchReads(awaitImage, awaitProxyImage, awaitSettledCheck, startedBpfChecks, startedKoAgentFsChecks) =
+      reads.started
     // Before the layout container, which would move the volume's entries for a mount that this podman refuses.
     PersistentVolume.podmanRefusal(podmanVersionNumber).foreach(fail(_))
     // The reconcile's shell connects once the podman machine runs, and the reconcile starts about 0.7s later.
@@ -1816,11 +1821,13 @@ object AgentSandboxLauncher:
     // The persistent volume's layout settles beside the rules and the run's files, and the proxy's create waits for it
     // (prepareRunFiles), since podman refuses a `subpath` mount of a missing subdirectory (PersistentVolume.settle).
     val settlingVolume = inBackground("persistent volume layout"):
-      timings.timed("settled the persistent volume's layout"):
-        PersistentVolume.settle(
-          podman, images.proxyImageId,
-          PersistentVolume.Context(workspace.persistentVolume, settings.image, settings.proxyImageOverridden),
-        )
+      if awaitSettledCheck.exists(await => PersistentVolume.settled(await())) then Right(())
+      else
+        timings.timed("settled the persistent volume's layout"):
+          PersistentVolume.settle(
+            podman, images.proxyImageId,
+            PersistentVolume.Context(workspace.persistentVolume, settings.image, settings.proxyImageOverridden),
+          )
     val awaitVolume = () =>
       timings.timed("waited for the persistent volume's layout")(settlingVolume()).fold(fail(_), identity)
     val rules = timings.timed("resolved the egress and file rules"):
@@ -1940,16 +1947,23 @@ object AgentSandboxLauncher:
       // Podman takes about a second on cleanup, whether a launch was refused, interrupted, or ended normally through
       // the resident path. The notice reports progress, so the pause does not look like a hang.
       System.err.println((if heldLineClosed then "" else "\n") + "removing the sandbox")
-      resourceSteps.settle()
-      removeRunResources(podman, sandboxContainer, proxyContainer, Seq(sandboxNetwork, egressNetwork))
+      val began = Instant.now()
+      val quitTimings = LaunchTimings()
+      // Best effort, as on the reaper's path. This run's session marker goes now rather than with the reap that finds
+      // the run's container gone, and the mount follows if no other session holds the mount. The shell connects while
+      // the containers are removed.
+      val teardownShell = fuseReap.map(script => (script, MachineShell.start(podman, os)))
+      quitTimings.timed("waited for the launch's steps")(resourceSteps.settle())
+      removeRunResources(
+        podman, sandboxContainer, proxyContainer, Seq(sandboxNetwork, egressNetwork),
+        () => teardownShell.foreach((script, shell) => shell.run(script)), quitTimings,
+      )
       // This run's mount-source copies. The reaper deliberately does not remove them, so the reaper's argument list
       // stays fixed. A run that the reaper cleans up leaves its copies to the next launch's liveness sweep, or to a
       // reset.
-      try deleteRecursively(runFiles)
+      try quitTimings.timed("deleted the run's files")(deleteRecursively(runFiles))
       catch case _: Exception => ()
-      // Best effort, as on the reaper's path. This run's session marker goes now rather than with the reap that finds
-      // the run's container gone, and the mount follows if no other session holds the mount.
-      fuseReap.foreach(script => runOk(koAgentFsScriptCommand(podman, os, script)*))
+      quitTimings.writeQuit(runLogs.resolve("quit.log"), began)
 
     // The launch arms the cleanup before the first resource that this run owns: the run's networks, then its files
     // under the workspace lock below.
@@ -2565,17 +2579,20 @@ object AgentSandboxLauncher:
   private final case class LaunchReads(
     image: () => Run,
     proxyImage: () => Run,
+    settledCheck: Option[() => Run],
     bpfChecks: Option[() => Run],
     fuseChecks: Option[(String, () => Run)],
   ):
     /** Waits for every read and drops its answer, a failure included. */
     def settle(): Unit =
-      (Vector(image, proxyImage) ++ bpfChecks ++ fuseChecks.map(_._2)).foreach: await =>
+      (Vector(image, proxyImage) ++ settledCheck ++ bpfChecks ++ fuseChecks.map(_._2)).foreach: await =>
         try await()
         catch case _: Exception => ()
 
   /**
    * Starts a launch's LaunchReads, each timed on its own.
+   * - The check that finds the persistent volume settled (PersistentVolume.settledScript). A launch with
+   *   `--proxy-image` runs the layout container instead, whose answer also refuses an image from before the layout.
    * - The BPF backend's capability probe (KoAgentBpf.checksScript): the launch reads the probe's answer before anything
    *   of the run exists.
    * - The FUSE backend's read-only checks: prepareKoAgentFs reads the checks' answer once the run's cleanup is armed.
@@ -2584,6 +2601,7 @@ object AgentSandboxLauncher:
     settings: LaunchSettings,
     workspaceSettings: CommandLine.WorkspaceSettings,
     mountPath: String,
+    persistentVolume: String,
     koAgentFsSourceId: Option[String],
     timings: LaunchTimings,
     os: Os,
@@ -2597,6 +2615,11 @@ object AgentSandboxLauncher:
     LaunchReads(
       timedRead("inspected the sandbox image", "sandbox image inspect")(inspectSandboxImage(settings.image, podman)),
       timedRead("inspected the proxy image", "proxy image inspect")(inspectProxyImage(settings.proxyImage, podman)),
+      Option.when(!settings.proxyImageOverridden)(
+        timedRead("checked whether the persistent volume is settled", "persistent volume check"):
+          val script = PersistentVolume.settledScript(koAgentFsScriptPodman(podman, os), persistentVolume)
+          run(koAgentFsScriptCommand(podman, os, script)*),
+      ),
       Option.when(workspaceSettings.bpf)(timedRead("ran the BPF backend's probe", "ko-agent-bpf checks")(
         run(koAgentFsScriptCommand(podman, os, KoAgentBpf.checksScript(mountPath))*),
       )),
@@ -3665,12 +3688,17 @@ object AgentSandboxLauncher:
         stepFailure("could not create the sandbox container", created.err) +
           KoAgentBpf.createFailureNote(os, created.err).filter(_ => bpf.isDefined).fold("")(note => s"\n$note"),
       )
+    // Step 4's placement check (ko-agent-fs/bpf/doc/architecture.md, "Lifecycle", step 4). `podman init` makes the
+    // container now, so the podman machine's watcher reads the container's cgroup while the launch goes on, from the
+    // proxy's check below. The start waits for the verdict.
+    val initializing = launched.map(_ => startInit(podman, sandboxContainer, timings))
     // The proxy reported ready before the prompt, and the launch has not asked since. A proxy that stopped meanwhile
     // leaves the sandbox without egress, and `podman volume rm --force` stops it with the volume: another launch can
     // then create and settle a volume of that name, which this sandbox has just mounted. From the create on, the
     // sandbox holds the volume, so a running proxy here mounts the volume that the sandbox mounts.
     // An inspect that fails for a proxy that podman does not report gone says nothing of whether it runs.
-    val proxyState = run(podman, "container", "inspect", "--format", "{{.State.Running}}", proxyContainer)
+    val proxyState = timings.timed("checked that the egress proxy runs"):
+      run(podman, "container", "inspect", "--format", "{{.State.Running}}", proxyContainer)
     if !proxyState.ok && run(podman, "container", "exists", proxyContainer).exit != 1 then
       fail(stepFailure("could not ask podman whether the egress proxy runs", proxyState.err))
     if proxyState.text.trim != "true" then
@@ -3683,10 +3711,6 @@ object AgentSandboxLauncher:
       if done.preloaded then
         KoAgentBpf.appendLog(backendLogFile, "a program set for the next launch is being verified behind this one")
       KoAgentBpf.appendLog(backendLogFile, KoAgentBpf.machineStepsLogLine(done))
-    // Step 4's placement check (ko-agent-fs/bpf/doc/architecture.md, "Lifecycle", step 4). `podman init` makes the
-    // container now, so the podman machine's watcher reads the container's cgroup while the launch goes on. The start
-    // below waits for the verdict.
-    val initializing = launched.map(_ => startInit(podman, sandboxContainer, timings))
 
     // The status file lies in this run's own directory, where the reaper's microphone job reports its probe.
     val micJob = mic.filter(_ => os != Os.Windows).map: recorders =>

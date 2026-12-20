@@ -1281,8 +1281,9 @@ proxy (`TODO.md`, "Deferred — the egress proxy as a gateway, and as a publishe
   above is `0.1`. The file lets a later layout change find each volume's version.
   - A launcher refuses a volume whose layout version it does not know, and says to update the
     launcher.
-- Each launch creates the persistent volume before its proxy's create, with `podman volume create
-  --ignore`, so that concurrent first launches share one volume (`PersistentVolume.settle`).
+- A launch that does not find the volume settled (below) creates it before its proxy's create, with
+  `podman volume create --ignore`, so that concurrent first launches share one volume
+  (`PersistentVolume.settle`).
   - `--ignore` covers only podman's first lookup: a create that loses the race still fails with
     "already exists" (podman 6.1.4, `libpod/runtime_volume_common.go`, `newVolume`). The launch
     goes on with the volume on that error; any other failure ends the launch.
@@ -1306,7 +1307,7 @@ proxy (`TODO.md`, "Deferred — the egress proxy as a gateway, and as a publishe
     - A 4.4.0 server already applies a named volume's subpath, which `podman kube play` gained in
       that release, by joining the path. A 5.3.0 server resolves it through `safeMountSubPath`
       (`libpod/container_internal_common.go`).
-- Each launch settles the layout in a short-lived container of the proxy image, which mounts the
+- A launch settles the layout in a short-lived container of the proxy image, which mounts the
   volume whole and holds an exclusive lock on `ko-agent-sandbox-volume.lock` at the root. The
   serving proxy mounts only `store`, with `subpath`, so it never sees `home` (`TODO.md`, "The
   layout container"; `VolumeLayout.settle`).
@@ -1321,7 +1322,7 @@ proxy (`TODO.md`, "Deferred — the egress proxy as a gateway, and as a publishe
   - A container that finds the staging directory without the file moves the remaining root
     entries; with the file, it creates `store` and renames the staging directory where either is
     missing. Only the move precedes the file, so a stop at any step completes at the next launch.
-  - At every launch the container leaves the volume's root unwritable, mode `0555`, as its last
+  - At every run the container leaves the volume's root unwritable, mode `0555`, as its last
     step (below).
   - Before it moves any entry, the container refuses when a root entry's name is already in the
     staging directory, names both paths and says to rename one. Its own move renames each entry
@@ -1330,13 +1331,28 @@ proxy (`TODO.md`, "Deferred — the egress proxy as a gateway, and as a publishe
     `store` included, so no file that a session wrote becomes the store. A legacy `home` ends at
     `home/home`, where the sandbox sees it as `~/persistent-volume/home`.
   - The launcher starts the serving proxy and creates the sandbox's container only after the
-    layout container exits, since podman refuses a `subpath` mount of a missing subdirectory
-    ("Measured", below).
+    layout container exits or the script finds the volume settled, since podman refuses a `subpath`
+    mount of a missing subdirectory ("Measured", below).
   - The layout container trusts a version file or staging directory that it finds. A session
     under layout `0.0` could plant the file with a `store` that the proxy then reads, such as an
     attacker's login. The user accepts that risk, since nothing wrote the file before this layout.
     A planted staging directory without a collision loses its own name, and its entries land in
     `home`, which the session sees anyway.
+- A launch skips the layout container on a settled volume, which a read-only script finds beside
+  `podman info`, in the podman machine or on the Linux host (`PersistentVolume.settledScript`).
+  - Why: with the container at every launch, the start prompt on Windows waited 1,558 ms for the
+    layout step, which took 3,701 ms (`launch.log`, 2026-12-20).
+  - The script requires what the container would leave as it is and accept: the version file's exact
+    text, the root's mode `0555` and exact entries, the lock a file, and `home` and `store`
+    directories, not symlinks. It lists the volume's containers before and after, as the launch
+    does around the layout container (below).
+  - If a check fails or the script cannot read an answer, the launcher runs the layout container.
+    The container repairs the layout or reports why it cannot proceed. So an unknown layout version
+    is still refused.
+  - A launch with `--proxy-image` always runs the container, which refuses an image from before the
+    layout.
+  - The script ends a few seconds before the container would. An entry that someone adds by hand on
+    the host between the script and the proxy's start is found at the next launch.
 - Every container that the launcher creates on the volume carries the layout version as a label.
   The launch refuses while a container without that label uses the volume, and names it: such a
   container, from a launcher before the layout, mounts the volume's root and would see the store.
@@ -1360,8 +1376,8 @@ proxy (`TODO.md`, "Deferred — the egress proxy as a gateway, and as a publishe
     and names each such entry. Where `home` holds an entry of that name, the refusal names that
     path too, and says that `home`'s is the state from before the migration and the root's holds
     only what was written since: the user removes the root's, or moves over what they want from
-    it. It checks at every launch, so no proxy starts on the volume, and the store holds no
-    login, while such an entry remains.
+    it. Every launch makes that check, in the container or in the script, so no proxy starts on
+    the volume, and the store holds no login, while such an entry remains.
   - Podman 6.2.1 left the root's mode when the container of a launcher from before the layout
     mounted the volume's root, on macOS, Windows and native Linux ("Measured", below). Where
     such a session still starts, the user accepts that it reads the store.
@@ -1421,12 +1437,16 @@ Measured:
   6.2.1, 2026-12-15: a launch under `--workspace=live,bpf` mounted the volume's `_data/home` at
   `~/persistent-volume`, by the session's `/proc/self/mountinfo`, and `sbt testWithPodman`
   passed, including `SessionBoundaryTest`.
-  On the settled volume, the launch's `launch.log` recorded 452 ms for the layout step, which
-  runs beside the rules and the run's files, and 54 ms that the proxy's create waited for it.
+  With the layout container run on the settled volume, the launch's `launch.log` recorded 452 ms
+  for the layout step, which runs beside the rules and the run's files, and 54 ms that the
+  proxy's create waited for it.
 - Windows, podman 6.2.1 on WSL2, 2026-12-18: a launch under `--workspace=live,bpf` mounted the
-  volume's `_data/home` at `~/persistent-volume`, and `sbt testWithPodman` passed, 68 tests. On
-  the settled volume, the launch's `launch.log` recorded 3,189 ms for the layout step and 215 ms
-  that the proxy's create waited for it.
+  volume's `_data/home` at `~/persistent-volume`, and `sbt testWithPodman` passed, 68 suites.
+  With the layout container run on the settled volume, the launch's `launch.log` recorded 3,189 ms
+  for the layout step and 215 ms that the proxy's create waited for it.
+- Windows, podman 6.2.1 on WSL2, 2026-12-20: `sbt testWithPodman` passed with the script that skips
+  the layout container. `ProxyContainerTest` launches twice on one volume: the first launch runs
+  the container, and the second skips it.
 
 ### No gVisor or microVM isolation layer
 

@@ -12,6 +12,7 @@ package agentsandbox.launcher
 import java.io.IOException
 import java.net.{ServerSocket, Socket}
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicReference
 import scala.jdk.CollectionConverters.*
@@ -23,7 +24,7 @@ import agentsandbox.egress.{
 
 import HostCommands.*
 import Podman.*
-import WithPodman.*
+import WithPodman.{*, given}
 
 class ProxyContainerTest extends munit.FunSuite:
 
@@ -337,6 +338,11 @@ class ProxyContainerTest extends munit.FunSuite:
       session.foreach(stop)
       discard(workspace)
 
+  /** A log that the launcher wrote in the session's run directory. */
+  private def runLog(session: Session, name: String): String =
+    val runs = EgressRules.runLogDirs(LauncherState.logStateRoot(currentOs).resolve(session.id))
+    Files.readString(runs.find(_.getFileName.toString.endsWith(s"-${session.suffix}")).get.resolve(name))
+
   test("the sandbox sees the volume's home at ~/persistent-volume, and the proxy's store sits beside it unseen"):
     requireTestWithPodman()
 
@@ -367,7 +373,25 @@ class ProxyContainerTest extends munit.FunSuite:
       )
       // podman refuses to remove the volume while the launch's containers use it.
       assert(!runOk(podman, "volume", "rm", volume), "podman removed the volume of a running session")
+      val layoutStep = "settled the persistent volume's layout: "
+      assert(runLog(live, "launch.log").contains(layoutStep), "no layout container moved the volume")
       stop(live)
+      session = None
+      // Elsewhere the reaper removes what the run created, and writes no log.
+      if currentOs == Os.Windows then
+        assert(runLog(live, "quit.log").linesIterator.exists(_.startsWith("the cleanup: ")), "the cleanup's log")
+
+      // The settled volume skips the layout container, and the session sees the same home. The first run's containers
+      // go first: the reaper can remove one between the check's listing and its inspect, which runs the layout
+      // container.
+      for container <- Vector(live.container, live.proxy) do
+        eventually(assertEquals(run(podman, "container", "exists", container).exit, 1, s"$container is still there"))
+      val again = launch(workspace, workspace.resolve("session-2.log"))
+      session = Some(again)
+      val timings = runLog(again, "launch.log")
+      assert(!timings.contains(layoutStep), timings)
+      assertEquals(execSh(again, "cat ~/persistent-volume/home/marker").text.trim, "kept")
+      stop(again)
       session = None
     finally
       session.foreach(stop)

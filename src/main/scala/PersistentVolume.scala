@@ -1,10 +1,11 @@
 // The persistent volume's layout as a launch settles it (doc/design.md, "The persistent volume's store"):
-// the podman that the layout needs, the volume's create, the check of the containers that use the volume, the layout
-// container's run, and the mounts of `home` and `store`. VolumeLayout.scala, in the proxy's sources, holds the layout
-// itself and the layout container's steps.
+// the podman that the layout needs, the check that finds the volume settled, the volume's create, the check of the
+// containers that use the volume, the layout container's run, and the mounts of `home` and `store`. VolumeLayout.scala,
+// in the proxy's sources, holds the layout itself and the layout container's steps.
 
 package agentsandbox.launcher
 
+import agentsandbox.egress.LogHelper.sha256Hex
 import agentsandbox.egress.{AgentEgressProxy, VolumeLayout}
 
 import HostCommands.*
@@ -68,6 +69,62 @@ object PersistentVolume:
     s"error: ${names.mkString(", ")} uses the persistent volume $volume and comes from a launcher from before the " +
       "volume's layout, which mounts the volume's root, where the egress proxy's store lies; end that session, or " +
       s"remove the container with `podman rm --force <name>`, then launch again"
+
+  private val SettledLine = "persistent volume: settled"
+
+  /**
+   * Prints SettledLine when the layout container would change nothing on the volume and refuse nothing, and nothing
+   * otherwise. The launch then skips `settle`, whose podman calls and container take seconds on Windows. Every
+   * difference and every failed read leaves the volume to `settle`, which repairs or refuses it.
+   *
+   * - The checks are those of VolumeLayout.settle on a volume with the version file, plus the root's mode, which that
+   *   run sets. PersistentVolumeTest runs both on the same directories.
+   * - The containers are listed before the checks and after them, as in `settle`: another launch can settle the volume
+   *   while a launcher from before the layout starts a session that mounts its root.
+   * - The entries are listed before the mode and after it. A layout container creates each missing entry before it
+   *   makes the root unwritable, so a root that held them all and then had the mode is one whose repair has ended. Only
+   *   a session that began while the root was writable adds an entry, so the listing after the mode shows it.
+   * - `podman volume inspect` takes a unique part of a name too, so the script compares the name that it answers.
+   * - Each answer is read by an assignment of its own, whose status is the command's: `ls` prints the entries that it
+   *   read before an error.
+   *
+   * @param podman the podman that the script calls (KoAgentFs.koAgentFsScriptPodman)
+   */
+  def settledScript(podman: String, volume: String): String =
+    import VolumeLayout.{Home, LockFile, RootEntries, Store, Version, VersionFile, VersionText}
+    val versionBytes = VersionText.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+    withScriptPath(
+      s"""set -u
+         |${assigningCommand("podman", podman)}
+         |${assigningCommand("volume", volume)}
+         |${assigningCommand("entries", RootEntries.toVector.sorted.mkString("\n"))}
+         |labeled() {
+         |  names="$$("$$podman" ps --all --filter "volume=$$volume" --format '{{.Names}}')" || return 1
+         |  for name in $$names; do
+         |    label="$$("$$podman" container inspect --format '$LabelFormat' "$$name")" || return 1
+         |    [ "$$label" = '$Version' ] || return 1
+         |  done
+         |}
+         |directory() { [ -d "$$1" ] && [ ! -L "$$1" ]; }
+         |file() { [ -f "$$1" ] && [ ! -L "$$1" ]; }
+         |labeled || exit 0
+         |inspected="$$("$$podman" volume inspect --format '{{.Name}} {{.Mountpoint}}' "$$volume")" || exit 0
+         |root="$${inspected#"$$volume "}"
+         |[ "$$inspected" = "$$volume $$root" ] || exit 0
+         |exact() { listed="$$(LC_ALL=C ls -A "$$root")" && [ "$$listed" = "$$entries" ]; }
+         |exact || exit 0
+         |mode="$$(stat -c %a "$$root")" && [ "$$mode" = 555 ] || exit 0
+         |exact || exit 0
+         |directory "$$root/$Home" && directory "$$root/$Store" && file "$$root/$LockFile" || exit 0
+         |file "$$root/$VersionFile" || exit 0
+         |size="$$(stat -c %s "$$root/$VersionFile")" && [ "$$size" = ${versionBytes.length} ] || exit 0
+         |sum="$$(sha256sum < "$$root/$VersionFile")" && [ "$$sum" = '${sha256Hex(VersionText)}  -' ] || exit 0
+         |labeled || exit 0
+         |echo '$SettledLine'""".stripMargin,
+    )
+
+  /** Whether settledScript found the volume settled. */
+  def settled(answer: Run): Boolean = answer.ok && answer.text.linesIterator.contains(SettledLine)
 
   /**
    * How long the layout container may run before conmon kills it. The steps rename entries without copying them, so a
