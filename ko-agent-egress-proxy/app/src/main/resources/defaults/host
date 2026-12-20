@@ -4,8 +4,9 @@
 # SECURITY.md, "Reading without being able to write", has what each grant opens and what the inspection costs and
 # buys.
 #
-# Before adding a host, answer all five:
+# Before adding a host, answer each question:
 # - why does an arbitrary workspace need it by default;
+# - which paths does that need cover? Grant those alone: the host can add an API or a write endpoint later;
 # - what sandbox data could be sent to it;
 # - does it expose an unauthenticated write endpoint;
 # - which grants do its operations call for;
@@ -30,14 +31,41 @@ allow https://pkg-containers.githubusercontent.com/ read  # ghcr.io's blob CDN
 # agent docs
 allow https://code.claude.com/        read  # claude
 allow https://claude.com/             read  # claude: product docs, such as connectors
+# platform.claude.com also serves the Claude API under /v1/, where even a GET can act: the worker poll claims a
+# Managed Agents work item for whoever's key it carries. So the lines name the documentation's paths.
+# The index, /docs/llms.txt, names /docs and /llms-full.txt too.
+allow https://platform.claude.com/docs          read  # Anthropic API, ant, Managed Agents
+allow https://platform.claude.com/docs/         read
+allow https://platform.claude.com/llms-full.txt read
+allow https://platform.claude.com/cookbook/     read
 allow https://www.anthropic.com/      read  # articles such as research/how-we-contain-claude
 allow https://support.claude.com/     read  # claude: account, plan and login help articles
-allow https://developers.openai.com/  read  # codex
+
+allow https://developers.openai.com/  read  # codex, OpenAI API, Agents API
 allow https://help.openai.com/        read  # codex: account, plan and login help articles
 allow https://learn.chatgpt.com/      read  # codex: 2026-09: developers.openai.com/codex redirects here
+
 allow https://antigravity.google/     read  # agy
 allow https://www.antigravity.google/ read  # agy: 2026-08: agy docs alias
 allow https://support.google.com/     read  # Google Account help
+# the Gemini API docs' former addresses, which redirect to aistudio.google.com
+allow https://ai.google.dev/gemini-api/ read
+allow https://ai.google.dev/api         read
+allow https://ai.google.dev/api/        read
+# aistudio.google.com also serves the AI Studio application, so the lines name the documentation's paths.
+# ai.google.dev redirects to /docs and /api-reference, which the trees /docs/ and /api-reference/ do not contain.
+allow https://aistudio.google.com/docs           read  # Gemini API, gemini-api CLI, managed agents
+allow https://aistudio.google.com/docs/          read
+allow https://aistudio.google.com/api-reference  read
+allow https://aistudio.google.com/api-reference/ read
+allow https://aistudio.google.com/learn/         read
+# the index, and the paths outside the trees that it links to
+allow https://aistudio.google.com/llms.txt         read
+allow https://aistudio.google.com/llms-full.txt    read
+allow https://aistudio.google.com/docs.md          read
+allow https://aistudio.google.com/api-reference.md read
+allow https://aistudio.google.com/learn.md         read
+
 allow https://kiro.dev/               read  # kiro-cli
 allow https://docs.github.com/        read  # copilot
 

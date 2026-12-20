@@ -149,6 +149,24 @@ measurement showing whether Claude Code or Codex sends what it refuses:
   - Claude Code's WebSearch runs on the provider's servers, so the check leaves the search tool
     alone.
 
+## Default hosts granted whole
+
+A grant covers what a session needs, not what looks harmless today (`design.md`, "Design principles
+to preserve"). 159 lines of the proxy's `defaults/host` grant a whole host.
+
+- [ ] For each of those lines, name the paths that the line's purpose needs. Propose narrower lines
+  where the host also serves something else, such as an application, an account page or an API.
+  - Take the paths from the documentation's own index and links, and from the requests that the
+    image's programs send. Include a redirect's target, whose bare path (`/docs`) a tree (`/docs/`)
+    does not contain.
+  - What a host answers today can show that a whole-host grant is too wide, never that it is safe.
+  - Start with "agent docs": `opencode.ai` also serves a model API and a sign-in, as its comment
+    says.
+  - A host whose paths are its content, such as a package registry or a forge, stays whole with
+    that reason beside its line.
+  - Add each narrowed host to `AgentEgressProxyTest`, "the catalog allows the documentation alone of
+    a host that also serves an application or an API".
+
 ## Comparable sandboxes, read for ideas to take
 
 Each pass reads a project's current release for what this launcher lacks or does worse. The pass
@@ -199,6 +217,68 @@ read and the ideas still undecided.
   - one harness (step 3);
   - `--protocol=ahp` (step 4), whose acceptance stages the same paragraph names.
   - ACP is deferred; the plan keeps ACP's reviewed design and the conditions that reopen it.
+
+## The sandbox as a self-hosted environment for the providers' hosted agents
+
+Anthropic's Managed Agents, OpenAI's Agents API and the Gemini API's managed agents run the agent
+loop on the provider's servers, and send the tool calls to a worker that the user runs. Each
+provider leaves the worker's isolation and egress limits to the user, and this launcher already
+supplies both to an agent.
+
+- OpenAI runs the Codex harness, and Google the harness of the Antigravity IDE. Anthropic's overview
+  of Managed Agents does not say whether its harness is Claude Code's.
+- All three bill the model's tokens at API rates. Anthropic adds a charge per session-hour.
+
+| Provider | Worker | Key | Header of the key |
+|---|---|---|---|
+| Anthropic | `ant beta:worker poll` | `ANTHROPIC_ENVIRONMENT_KEY` | `Authorization` |
+| OpenAI | `codex exec-server --remote` | `CODEX_API_KEY` | `Authorization` |
+| Google | `gemini-api environments connect` | `GEMINI_ENVIRONMENT_KEY` | `X-Goog-Environment-Key` |
+
+- The presets grant `api.anthropic.com` and `api.openai.com`. No default or preset has a line for
+  the hosts that carry OpenAI's and Google's tool calls over a WebSocket:
+  `codex-cloud-environments.chatgpt.com` and `generativelanguage.googleapis.com`.
+- On 2026-12-20, `ant` 2.22.0, `codex` 0.179.0 and `gemini-api` 0.8.0 each sent a placeholder of 22
+  letters and digits in that header of their first request to a local server. So `--egress-cred` can
+  keep the key out of the sandbox, as far as that request shows.
+- The image has `codex`. It lacks `ant` (50 MB unpacked) and `gemini-api` (20 MB).
+- `openai` (https://github.com/openai/openai-cli) adds nothing here: 1.66.0 has no worker and no
+  command for the Agents API, and unpacks to 94 MB.
+
+Sources:
+
+- https://platform.claude.com/docs/en/managed-agents/self-hosted-sandboxes-reference
+- https://platform.claude.com/docs/en/about-claude/pricing, "Claude Managed Agents pricing"
+- https://developers.openai.com/api/docs/guides/agents-api/environments/self-hosted.md
+- https://developers.openai.com/api/docs/guides/agents-api/overview.md
+- https://github.com/google-gemini/gemini-api-cli/tree/main/docs/self-hosted
+- https://aistudio.google.com/docs/agents and https://aistudio.google.com/docs/antigravity-agent
+
+- [ ] Run each worker in a session of today's launcher, with its key bound by `--egress-cred`, and
+  complete one hosted session that edits a workspace file. Start with Codex, which the image has.
+  Record:
+  - whether the image's stable Codex connects, since OpenAI's page installs `@openai/codex@alpha`;
+  - every host and path, and whether each WebSocket goes through `HTTPS_PROXY`;
+  - whether a later request carries the key in a place that the binding does not name.
+- [ ] Decide how much a worker's sandbox shares. Whoever can start a session in the provider's
+  environment runs commands in that sandbox.
+  - The agent-state volume holds the agents' sign-ins, which a worker does not need.
+    `--persistent-volume` can give the worker a volume of its own.
+  - Hosted sessions that share the workspace can overwrite each other's changes, as concurrent
+    launches can (`../README.md`, "Sessions"). Each session may need a worktree of its own.
+  - Every process in the sandbox can use the key through its placeholder, and Anthropic's key
+    reaches every session of its environment.
+  - With one sandbox per session, a poller on the host keeps the key and launches a sandbox with
+    that session's secret alone (`ant beta:worker poll --on-work`, `gemini-api environments poll
+    --provision-cmd`). An OpenAI executor already serves one session, and holds the key.
+- [ ] Then add what the chosen shape needs:
+  - `ant` and `gemini-api` in the image;
+  - the two missing hosts, in a preset or as documented rule lines;
+  - a writable `/mnt/memory` for Anthropic's memory stores, whose paths the API sets: the
+    sandbox's root is read-only;
+  - the workspace root as each worker's working directory, since the sandbox has no `/workspace`;
+  - `--nesting=user-namespace` for OpenAI's `review: "auto_review"`, under which Codex creates a
+    sandbox of its own.
 
 ## The host microphone for voice dictation
 

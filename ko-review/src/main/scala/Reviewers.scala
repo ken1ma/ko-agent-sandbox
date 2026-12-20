@@ -12,6 +12,8 @@ sealed trait Reviewer:
   /** The event that names the thread, as error messages call it. */
   def threadEvent: String
   def hosts: Seq[String]
+  /** The hosts without which no turn can run: one of them must be in the session's ruleset. */
+  def modelHosts: Seq[String] = hosts
   /** Lowercase words of the reviewer's failure when it no longer has the thread. */
   def lostThread: String
   def logInAdvice: String
@@ -104,6 +106,8 @@ object Claude extends Reviewer:
   val threadEvent = "system init"
   // The hosts carry model traffic, and the OAuth token refresh that a claude.ai login makes.
   val hosts = Seq("api.anthropic.com", "platform.claude.com")
+  // The proxy's defaults allow platform.claude.com's documentation without the anthropic preset.
+  override val modelHosts = Seq("api.anthropic.com")
   val lostThread = "no conversation found with session id"
   val logInAdvice = "run `claude` in this workspace's sandbox, log in with /login, and retry"
   val tools = "Bash,Read,Grep,Glob,WebFetch,WebSearch"

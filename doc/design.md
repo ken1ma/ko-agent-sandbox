@@ -1891,6 +1891,11 @@ one loosened for speed is not.
 ```
 
 ```text
+Grant what a session needs, not what looks harmless today: a server can change after the review.
+Neither speed nor the number of rule lines justifies a wider grant.
+```
+
+```text
 Security configuration must fail closed.
 Unknown, malformed, or ambiguously interpreted configuration must not silently weaken the
 effective boundary.

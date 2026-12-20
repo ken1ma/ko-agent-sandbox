@@ -346,6 +346,10 @@ abstract class ReviewCycleTests extends HelperFixture:
     environment = Map.empty
     ruleset = s"egress profile: deny-unless-selected\nallow https://$otherHost/ tunnel\n"
     startFailsWith("REVIEWER_EGRESS_DENIED")
+    // The proxy's defaults allow the documentation without the reviewer's preset.
+    ruleset = s"egress profile: deny-unless-allowed\nallow https://$otherHost/ tunnel\n" +
+      "allow https://platform.claude.com/cookbook/ read\nallow https://platform.claude.com/docs/ read\n"
+    startFailsWith("REVIEWER_EGRESS_DENIED")
     assertEquals(helper("list").arr("reviews"), Vector.empty) // refused before a review exists
     ruleset = ""
     plan(step("result" -> Approved))

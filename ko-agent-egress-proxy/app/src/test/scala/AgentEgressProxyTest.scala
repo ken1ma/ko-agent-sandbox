@@ -404,7 +404,12 @@ class AgentEgressProxyTest extends munit.FunSuite:
     assertEquals(catalog.inspectedScopes("github.com"), Map("/" -> Set("read", "git-fetch")))
     val anthropic = rulesetOf(preset = "anthropic")
     val anthropicOnly = rulesetOf(profile = "deny-unless-selected", preset = "anthropic")
-    assertEquals(anthropic.hosts, catalog.hosts ++ anthropicOnly.hosts)
+    // The catalog reads only this host's documentation, and the preset adds its own scopes beside the catalog's.
+    val shared = "platform.claude.com"
+    val documentation = Set("/docs", "/docs/", "/llms-full.txt", "/cookbook/").map(_ -> Set("read")).toMap
+    assertEquals(catalog.inspectedScopes(shared), documentation)
+    val sharedScopes = Map(shared -> Treatment.Inspected(documentation ++ PlatformClaudeScopes))
+    assertEquals(anthropic.hosts, catalog.hosts ++ anthropicOnly.hosts ++ sharedScopes)
     assertEquals(rulesetLines(anthropic).head, "egress profile: deny-unless-allowed; egress presets: anthropic")
     assert(!anthropic.hosts.contains("api.openai.com"))
     assert(!anthropic.hosts.contains("api.githubcopilot.com"))
@@ -413,7 +418,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     val two = rulesetOf(preset = "aws,anthropic")
     assertEquals(
       two.hosts,
-      catalog.hosts ++ rulesetOf(profile = "deny-unless-selected", preset = "aws,anthropic").hosts,
+      catalog.hosts ++ rulesetOf(profile = "deny-unless-selected", preset = "aws,anthropic").hosts ++ sharedScopes,
     )
     assertEquals(rulesetLines(two).head, "egress profile: deny-unless-allowed; egress presets: aws,anthropic")
     assertNotEquals(two.ruleset, rulesetOf(preset = "anthropic,aws").ruleset)
@@ -426,7 +431,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     assertEquals(added.provenance.widening.map(_.text), Vector("allow preset openai"))
     assertEquals(
       rulesetOf(preset = "anthropic", rule = "deny preset anthropic").hosts,
-      catalog.hosts,
+      catalog.hosts -- anthropicOnly.hosts.keySet,
     )
     // The variable's forms: an empty name, a name twice, an unknown name.
     Vector("anthropic,", ",aws", "aws,aws", "meta").foreach: value =>
@@ -617,6 +622,27 @@ class AgentEgressProxyTest extends munit.FunSuite:
     // The same two lines the other way round deny the owner too, since the deny is the last word.
     val denied = rulesetOf(rule = "allow https://github.com/my-org/ read\ndeny https://github.com/")
     assert(!denied.hosts.contains("github.com"))
+
+  test("the catalog allows the documentation alone of a host that also serves an application or an API"):
+    val catalog = rulesetOf()
+    def get(host: String, path: String): Unit =
+      authorizeInspectedRequest(host, head(s"GET $path HTTP/1.1\r\nHost: $host\r\n\r\n"), catalog.inspectedScopes(host))
+    Vector(
+      "platform.claude.com" -> Vector("/docs", "/docs/en/home", "/docs/llms.txt", "/llms-full.txt", "/cookbook/"),
+      "ai.google.dev" -> Vector("/gemini-api/docs", "/api", "/api/generate-content"),
+      "aistudio.google.com" ->
+        Vector(
+          "/docs", "/docs.md", "/docs/agents.md", "/api-reference", "/api-reference.md", "/api-reference/files",
+          "/learn.md", "/learn/x", "/llms.txt", "/llms-full.txt",
+        ),
+    ).foreach((host, paths) => paths.foreach(get(host, _)))
+    Vector(
+      "platform.claude.com" -> Vector("/", "/v1/files", "/v1/environments/env_x/work/poll", "/api/bootstrap"),
+      "ai.google.dev" -> Vector("/", "/gemma/docs", "/apis"),
+      "aistudio.google.com" -> Vector("/", "/v1/models", "/prompts/new_chat", "/_/MakerSuite/jserror", "/docsx"),
+    ).foreach: (host, paths) =>
+      paths.foreach: path =>
+        assertEquals(intercept[Refusal](get(host, path)).getMessage, "path under no line", s"$host$path")
 
   test("deny takes by host, by subtree, by grant and by preset, each what it names and no more"):
     def every(rule: String): ResolvedEgress = rulesetOf(preset = Every, rule = rule)

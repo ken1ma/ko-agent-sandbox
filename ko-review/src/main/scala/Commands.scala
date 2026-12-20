@@ -617,12 +617,12 @@ final class Commands(ctx: CommandContext):
       throw reviewer.error("REVIEWER_AUTH_FAILED", s"${reviewer.name} is not logged in: ${reviewer.logInAdvice}",
         "loginStatus" -> status.asJson)
     // Outside the sandbox there is no ruleset. Inside it, the ruleset that the launcher exports must allow one of the
-    // reviewer's hosts.
+    // reviewer's model hosts.
     ctx.env.get("KO_AGENT_SANDBOX_EGRESS_RULESET").filter(_.nonEmpty).foreach: ruleset =>
-      if !reviewer.hosts.exists(host => ruleset.contains(s"allow https://$host/")) then
+      if !reviewer.modelHosts.exists(host => ruleset.contains(s"allow https://$host/")) then
         throw reviewer.error(
           "REVIEWER_EGRESS_DENIED",
-          s"the egress ruleset allows none of ${reviewer.hosts.mkString(", ")}: relaunch the session with " +
+          s"the egress ruleset allows none of ${reviewer.modelHosts.mkString(", ")}: relaunch the session with " +
             "--egress-preset naming both agents' presets, such as --egress-preset=anthropic,openai, and retry",
           "profile" -> ruleset.linesIterator.nextOption().asJson,
         )

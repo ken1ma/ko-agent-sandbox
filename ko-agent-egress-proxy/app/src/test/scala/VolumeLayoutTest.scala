@@ -231,7 +231,9 @@ class VolumeLayoutTest extends munit.FunSuite:
     val classpath = Vector(StoreLockProcess.getClass, VolumeLayout.getClass, classOf[scala.Product], Predef.getClass)
       .map(loaded => Path.of(loaded.getProtectionDomain.getCodeSource.getLocation.toURI).toString).distinct
     val main = StoreLockProcess.getClass.getName.stripSuffix("$")
-    val command = Vector(javaCommand, "-cp", classpath.mkString(java.io.File.pathSeparator), main)
+    // -XX:-UsePerfData: without the flag, each JVM locks an hsperfdata file of its own, and another JVM's startup can
+    // hold that lock for a moment. The JVM then prints a warning to the stdout that `printed` reads.
+    val command = Vector(javaCommand, "-XX:-UsePerfData", "-cp", classpath.mkString(java.io.File.pathSeparator), main)
     ProcessBuilder((command ++ arguments)*).redirectError(ProcessBuilder.Redirect.INHERIT).start()
 
   private def printed(process: Process): String =
