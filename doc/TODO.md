@@ -72,16 +72,6 @@ FUSE backend's, the launcher's side included.
     every host whose lines carry `cred=`. A line with `cred=` and no `inject=` sent the placeholder
     where the entry does not substitute;
   - record the result in `ko-agent-egress-proxy/doc/preset/openai-evidence.md`.
-- [ ] Measure `ant auth logout`'s two revoke requests at `api.anthropic.com`. The catalog lists
-  their `sign-in` line on the evidence of `ant`'s source, and no retained log shows the requests'
-  `cred=` field:
-  - launch with `--egress-preset=anthropic bash`, and run `ant auth login --no-browser` and
-    `ant auth logout`;
-  - expect two `allow api.anthropic.com POST /v1/oauth/token/revoke` lines without `cred=` in the
-    launch's `proxy.log`. A line with `cred=` shows a credential header, and the catalog's line
-    is then removed;
-  - record the result in `ko-agent-egress-proxy/doc/preset/anthropic-evidence.md`, and cite it
-    in `defaults/credential`.
 - AWS is in neither: `design.md`, "Credential brokering at the egress proxy", explains why, and
   what a session forwards instead.
 

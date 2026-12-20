@@ -486,9 +486,6 @@ such as Claude Code's Console refresh and `ant`'s sign-in at `api.anthropic.com`
 "Refusing another credential at a credential-locked host"). An unmeasured one is refused there until
 a measurement adds it.
 
-- `ant`'s revoke at `api.anthropic.com` is listed too, as the one exception: on `ant`'s source,
-  until a measurement shows its audit line without `cred=` (`design.md`, the same section).
-
 ## One placeholder per token kind
 
 Each volume's store holds, per login, one placeholder per token kind (access, refresh and, for
@@ -509,6 +506,7 @@ every placeholder ("The login's account").
   placeholders that the store already maps to them. "The store" says what a proxy that dies before
   that write costs.
 - The store holds one entry set per login, so it needs no expiry or cap; it ends with its volume.
+  Remote Control's tokens need both (Open questions).
 - The placeholder is random per volume, not a constant like Docker's, for the reason that
   `egress-proxy.md` ("Where the value goes") gives for per-launch randomness: a string written
   before the volume existed equals it only by chance.
@@ -872,27 +870,53 @@ its own volume's store, and its administrator signs in inside the gateway's sand
     Docker Sandboxes keeps both on the host (Prior art).
   - The registration's response carries the environment token as `environment_secret` (2.1.326's
     binary).
-  - Open: whether `POST /v1/environments/<id>/bridge/reconnect`, which 2.1.330 sent under the OAuth
-    token (`anthropic-evidence.md`, "Remote Control"), is the re-registration that renews the
-    environment token. The catalog does not refuse it; step 1's measurement of Remote Control
-    settles it. A brokered launch refuses the registration, so a reconnect there needs an
-    environment's ID from an earlier launch without brokering, whose session held real tokens.
+  - `POST /v1/environments/<id>/bridge/reconnect` answers no credential, so the catalog does not
+    refuse it. A second registration, which sends the environment's ID, renews the environment token
+    (`anthropic-evidence.md`, "account IDs and Remote Control").
   - The work item's decoded `secret` carries the session token, which a new dispatch replaces;
     a re-registration renews the environment token (`anthropic-evidence.md`, "Read in the claude
-    2.1.330 binary"). So the store keeps the latest token of each environment and session, not
-    one per login.
+    2.1.330 binary"). So the store keeps each issued token behind a placeholder of its own until
+    the token expires, not one per login.
+    - A session's worker went on sending its earlier token after a new dispatch brought another,
+      and the provider accepted both (the same file, "account IDs and Remote Control").
+    - Resolving a session's every placeholder to its latest token, as Codex's access placeholders
+      do, is not chosen. The worker also sends `x-ccr-ticket-session`, which the client keeps only
+      beside the `Authorization` value that it came with (the same section), so an earlier
+      placeholder would send the earlier token's ticket beside the later token. No measurement
+      covers that pair.
     - The store keeps these tokens inside the login whose access token created them, so a sign-in
       that replaces the login, a revoke and `--reset-login` retire them with it. A registration
       or poll answer that arrives after its login was retired stores nothing.
+    - A volume's dispatches add tokens without a limit, and a proxy refuses to start on a store
+      longer than it reads, 1 MiB (`LoginStore.MaxBytes`). So each write drops the expired tokens,
+      and the proxy refuses an answer whose token would take the store past that limit.
   - The session token is a JWT whose claims the client decodes without checking the signature
     (the same section). So its placeholder keeps the real claims, as Codex's do ("One placeholder
     per token kind").
   - A process in the sandbox reads every field of an answer, those that the client ignores
     included. So brokering applies the check for undeclared token fields ("The rewrite") to the
-    decoded `secret` as well.
+    decoded `secret` as well, and replaces the session token in `auth[].token` too, where the
+    measured `secret` repeats it.
+  - Claude Code accepted placeholders for both tokens under `claude remote-control`, and for
+    `worker_jwt` under `/remote-control`, which registers no environment and gets that token from
+    the session bridge (the same measurement). So brokering covers both ways, and the store keeps
+    `worker_jwt` as it keeps a session token.
+  - Open: how often each token is renewed, and whether a renewal comes only in the answers that the
+    proxy captures: the registration's, the poll's and the session bridge's. A token renewed in
+    another answer would reach the sandbox real. No measured run lasted until a renewal.
+    - A run longer than 13 hours shows the session token's renewal. The environment token lasts 30
+      days, so such a run shows neither its scheduled renewal nor its expiry. The evidence for it is
+      the binary's "re-registered in place; secret renewed" and the measured second registration.
+    - So the proxy also checks every answer under `/v1/environments/`, nested objects included, and
+      refuses one that holds an undeclared token field, or `environment_secret` anywhere but in the
+      registration's answer. The first check matches names that end in `token` ("The rewrite"), so
+      it alone misses `environment_secret`. Neither sees a token under another name.
+  - Open: whether `x-ccr-ticket-session`, which the server issues and the sandbox reads, authorizes
+    anything without the session token (the same measurement).
   - A poll answer that carried a work item was "≈75 KB" under Claude Code 2.1.301 on macOS
-    (anthropics/claude-code #100377). So the proxy reads that `GET`'s response whole with a bound
-    of its own, set from step 1's measurement, above the token responses' 64 KiB.
+    (anthropics/claude-code #100377), and the largest measured one was 15,008 bytes. So the proxy
+    reads that `GET`'s response whole with a bound of its own, above the reported size and the token
+    responses' 64 KiB.
   - The proxy passes the fields that configure a dispatched session, `claude_code_args`,
     `mcp_config` and `auto_mode_environment`, unchanged. The client applies only a model, an
     effort, forbidden tools, text appended to the system prompt, descriptive entries for auto
@@ -906,16 +930,30 @@ its own volume's store, and its administrator signs in inside the gateway's sand
 - Whether `/v1/code/local/memory/local/enroll`, which the claude 2.1.353 binary names, answers with
   a credential (`anthropic-evidence.md`, "Read in the claude 2.1.337 binary"). The catalog does not
   refuse it. No source read so far shows its answer; a recording proxy at the enrollment would.
-- Whether `POST /v1/privacy-consents/check` at `api.anthropic.com`, which claude 2.1.353 sent with
-  the login, answers with a credential (`anthropic-evidence.md`, "a brokered subscription
-  sign-in"). The catalog does not refuse it, and the report no longer lists it as new, since the
-  evidence names its path.
-- Whether `account=` takes the email address or the provider's account ID ("Declaring the
+- Whether a declaration takes the email address, the provider's account ID or either ("Declaring the
   account"). An ID needs no evidence that the provider verifies an address, and no rule for an
-  address's letter case, but the user must look it up, such as in the banner.
-  - OpenAI's ID would be `sub`: `auth.openai.com`'s discovery document lists
-    `"subject_types_supported": ["public"]`, and OpenID Connect gives a public `sub` to every
-    client alike (Core, section 8). `chatgpt_account_id` names the "Organization/workspace", and
+  address's letter case, but the user must look it up, such as in the banner. A user who looks it
+  up on a volume where an attacker's account signed in declares that account.
+  - Proposed, for the user to decide: either, as `account=<email>` and `account-id=<id>`, one per
+    login. The README recommends the address. Separate labels let the launch refuse an `account=`
+    value without `@`, where one label would take a mistyped address for an ID.
+  - The ID is the catalog's `account <login> user` field, which the store keeps. The proxy's report
+    and the banner do not carry it, so `account-id=` adds it to both, beside the address, by which
+    the user recognizes the account.
+  - The ID serves a user whose address can pass to another person, and a login whose response names
+    no verified address, as a login of step 6 may.
+  - OpenCode's entry refuses `account-id=` until two of its sign-ins are shown to name one `sub`.
+  - OpenAI has no ID that both clients' tokens hold. One person's `sub` differed between Codex and
+    OpenCode, and OpenCode's tokens hold no `chatgpt_user_id`, while the address was the same
+    (`openai-evidence.md`, "account IDs"). `auth.openai.com`'s discovery document lists
+    `"subject_types_supported": ["public"]` all the same, which OpenID Connect defines as one `sub`
+    for every client (Core, section 8). Open: whether two of OpenCode's sign-ins, each with its own
+    client ID, name the same `sub`.
+  - Open: whether one person's ID is the same in two workspaces, of ChatGPT or of one Anthropic
+    organization. The measured sign-ins used one Console workspace, and did not compare ChatGPT's.
+    Step 4 does not wait for it: with one ID, `account-id=` accepts both workspaces, as `account=`
+    does; with two, it refuses the sign-in to the other workspace, and the refusal names both IDs.
+  - In Codex's tokens, `chatgpt_account_id` names the "Organization/workspace", and
     `chatgpt_user_id` the "ChatGPT user" (`codex-rs/login/src/token_data.rs`). OpenAI's guide
     for open-source clients says "Email and `sub` are not workspace identifiers; retain the issued
     client ID with the verified identity"
@@ -923,7 +961,9 @@ its own volume's store, and its administrator signs in inside the gateway's sand
   - Claude's ID would be `account.uuid`. One email address can hold a Claude account and a
     Console account, and "These two accounts will operate independently"
     (https://support.claude.com/en/articles/8987223-can-i-have-a-claude-account-and-a-console-account).
-    Whether they share `account.uuid` is open, and step 1 measures it.
+    One person's `account.uuid` was nevertheless the same in both sign-ins and in `ant`'s, and so
+    was the address, while the organizations differed (`anthropic-evidence.md`, "account IDs and
+    Remote Control"). So neither the address nor this ID tells the two accounts apart.
 - What accepts the ID token of OpenCode's "Sign in with ChatGPT", which the sandbox sees real ("One
   placeholder per token kind").
   - A sign-in accepts it as `id_token_hint`: "The hint may be expired; it identifies the account,
@@ -947,13 +987,24 @@ its own volume's store, and its administrator signs in inside the gateway's sand
     `api.anthropic.com` is open; no measured mode sent a request to `claude.ai`
     (`anthropic-evidence.md`).
 - Whether each provider treats an email address's letter case as significant, which decides
-  whether a declaration's comparison ignores it ("Declaring the account").
+  whether a declaration's comparison ignores it ("Declaring the account"). Claude's check of an
+  address against an identity provider's directory says "Letter case doesn't matter"
+  (https://support.claude.com/en/articles/18246779-set-up-multiple-identity-providers-and-split-domains),
+  which covers that check only.
 - The rest of the providers' evidence that each verifies an account's address and keeps it on that
   account, which a declaration needs ("Declaring the account"). The help centers settle part:
   - Claude: "It's not possible to change the email address associated with your Claude account at
     this time"
     (https://support.claude.com/en/articles/8452276-how-do-i-change-the-email-address-associated-with-my-account).
-    Open: a source that Claude's sign-in verifies the address.
+    A sign-in with an address sends "an email with the subject line 'Secure link to log in to
+    Claude.ai' and a login link", and the other ways are Google and Apple
+    (https://support.claude.com/en/articles/13189465-log-in-to-your-claude-account). The Console
+    sends such a link too
+    (https://support.claude.com/en/articles/13371040-logging-in-to-your-console-account).
+    - An organization can set up single sign-on for both, for accounts in a domain that it verified:
+      "Domain verification proves that you own your company's domain"
+      (https://support.claude.com/en/articles/13132885-set-up-single-sign-on-sso). Open: whether
+      Claude refuses an address outside the verified domains that the identity provider names.
   - OpenAI: a user who changes the address must reach the current and the new inbox, the new
     address "must not already belong to another OpenAI account", and the previous one "stays
     reserved for your account"
@@ -978,16 +1029,18 @@ its own volume's store, and its administrator signs in inside the gateway's sand
    - A login whose email address no response holds, or whose provider's evidence does not show the
      address verified and kept on one account, cannot be declared ("Declaring the account").
    - Record the result in the preset's evidence file.
-   - Before step 4, and for Remote Control before its brokering, measure with a recording proxy
-     that logs each value's shape and a hash salted per session, never the value:
-     - each account ID field of each sign-in kind, and whether one person's ID is the same across
-       Claude Code's subscription and Console sign-ins and `ant`, across Codex and OpenCode, and
-       across organizations or workspaces ("Declaring the account", Open questions);
-     - Claude Code's Remote Control: the fields of the registration, the `/work/poll`, the session
-       bridge and the trusted-device enrollment answers, those inside the decoded `secret` beyond
-       what the 2.1.330 binary reads, the size of the largest poll answer, which token each later
-       request sends, how often each token is renewed, and whether Claude Code accepts a
-       placeholder for each (Open questions).
+   - The account IDs of each sign-in kind, and Remote Control's tokens in both of its modes, were
+     measured on 2026-12-20. The recording proxy logged each body field's and credential header's
+     shape with a hash salted per session, and printed few values, such as scopes and lifetimes. Its
+     `allow` lines, as every proxy's, held the request paths with their environment, session and
+     organization IDs, so treat such a log as private. These remain (Open questions):
+     - one person's ID across two workspaces, which needs an account with two, and which step 4 does
+       not wait for;
+     - before Remote Control is brokered, the session token's renewal: one run of each mode that
+       outlasts that token, which expires 13 hours after it is issued. The environment token lasts
+       30 days, and its renewal near expiry stays unmeasured;
+     - the trusted-device enrollment's answer, which needs an account that requires trusted devices.
+       Until then the entry refuses the enrollment.
 2. The store and its lock exist, and their measurements are recorded (`design.md`, "The persistent
    volume's store").
 3. Add the catalog, the store and the rewrite, without the refusal. Narrow the `anthropic` and

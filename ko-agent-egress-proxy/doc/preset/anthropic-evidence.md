@@ -265,7 +265,7 @@ an environment or a session identifier.
 
 ```measurement-report
 path api.anthropic.com /v1/messages /v1/messages/count_tokens /v1/mcp_servers /v1/ultrareview/quota
-path api.anthropic.com /v1/oauth/token
+path api.anthropic.com /v1/oauth/token /v1/oauth/token/revoke
 path api.anthropic.com /api/oauth/profile /api/oauth/claude_cli/roles /api/oauth/account/settings
 path api.anthropic.com /api/oauth/organizations/<org>/skills/list-skills
 path api.anthropic.com /api/oauth/organizations/<org>/skills/<name>/download
@@ -289,7 +289,9 @@ path api.anthropic.com /v1/environments/<id>/bridge/reconnect /v1/environments/b
 path api.anthropic.com /v1/environments/<id>/work/poll /v1/environments/<id>/work/<id>/ack
 path api.anthropic.com /v1/environments/<id>/work/<id>/heartbeat
 path api.anthropic.com /v1/environments/<id>/work/<id>/stop
-path api.anthropic.com /v1/code/sessions/<id> /v1/code/sessions/<id>/worker
+path api.anthropic.com /v1/code/sessions /v1/code/sessions/<id> /v1/code/sessions/<id>/worker
+path api.anthropic.com /v1/code/sessions/<id>/bridge /v1/code/sessions/<id>/archive
+path api.anthropic.com /v1/code/sessions/<id>/client/presence
 path api.anthropic.com /v1/code/sessions/<id>/worker/register
 path api.anthropic.com /v1/code/sessions/<id>/worker/heartbeat
 path api.anthropic.com /v1/code/sessions/<id>/worker/events
@@ -365,7 +367,8 @@ a third launch, `claude -p "say ok"`, `/login`, a turn and `/logout`. The Consol
   times in three seconds, then printed "Failed to authenticate. API Error: 401 OAuth access token is
   invalid.", without the refusal's text. `/login` then signed in.
 - Of the writes at `api.anthropic.com` that carried the login, one has a path that no record lists:
-  `POST /v1/privacy-consents/check`, with 65 bytes. Open: whether its response holds a credential.
+  `POST /v1/privacy-consents/check`, with 65 bytes. Its answer holds no credential ("account IDs
+  and Remote Control", below).
 - `GET /v1/code/local/memory/local/status` was the one request with the login under
   `/v1/code/local/memory/`, whose other routes are below ("Read in the claude 2.1.337 binary").
 - Each start of the TUI sent `POST /docs/mcp` to `platform.claude.com`, and the proxy refused it:
@@ -383,6 +386,80 @@ with your Console account (recommended)"; a turn; `expires_at` set to `0` in the
 - The audit lines were `login=claude:sign-in` at `platform.claude.com`, `login=claude:refresh` at
   `api.anthropic.com` from `claude-cli/2.1.353`, and `login=claude:revoke` at `platform.claude.com`.
 - The first turn ended in "Credit balance too low", and the turn after the refresh completed.
+
+## Measured with claude 2.1.353 and ant 2.22.0 on 2026-12-20: account IDs and Remote Control
+
+On a new volume, under `--egress-login=claude=no-broker`: `/login` with a Claude subscription
+account; `claude remote-control` with a turn sent from claude.ai, twice; `/logout`; `/login` with
+"Sign in with your Console account (recommended)" and `/logout`; then `ant auth login --no-browser`
+and `ant auth logout`. One person signed in each time. A proxy built for the measurement recorded
+the shape and a hash, salted per run, of each body field and credential header.
+
+- The three sign-ins' responses named the same `account.uuid` and the same `account.email_address`.
+  The subscription's `organization.uuid` differed from that of the Console and `ant`, which named
+  the same organization and the same `workspace.id`. So one `account.uuid` spans two organizations.
+- `ant auth logout` sent two `POST /v1/oauth/token/revoke` to `api.anthropic.com`. Neither audit
+  line carries `cred=`, and the requests' headers were `Host`, `User-Agent`, `Content-Length`,
+  `Content-Type` and `Accept-Encoding`.
+- `POST /v1/privacy-consents/check` answered with consent states, dates and a record version, and
+  no credential.
+
+Below, the environment token is `environment_secret` and the session token `session_ingress_token`.
+Each request that the measurement of 2.1.330 lists for `claude remote-control` carried the
+credential listed there ("Remote Control", above). `/v1/code/sessions` and
+`/v1/code/sessions/watch`, which it does not list, carried the access token.
+
+- `POST /v1/environments/bridge` answered `environment_id`, `organization_uuid`,
+  `environment_secret` and `environment_secret_expires_in`, which was 2,592,000 seconds. The
+  environment token has the access token's form, `sk-ant-oat01-` and 108 characters.
+  - The second `claude remote-control` sent the first one's `environment_id` in that request, and
+    the answer held a new `environment_secret`.
+  - That run then sent `POST /v1/environments/<id>/bridge/reconnect` twice. The first, with a
+    `session_id` that starts with `session_`, was answered 400. The second, with one that starts
+    with `cse_`, was answered an `environment_id` alone, so it renews no token.
+- A `GET /v1/environments/<id>/work/poll` answer with a work item held a `secret`, which decodes as
+  base64 JSON. The answers were 13,204 bytes, and 15,008 for a session with one claude.ai connector.
+  - The `secret` holds the session token twice, as `session_ingress_token` and as `auth[].token`.
+    Besides the fields that the 2.1.330 binary reads, it held `auth`, `sources`,
+    `use_code_sessions` and `environment_variables`, and no other token.
+  - The session token is `sk-ant-si-` and a JWT, whose `exp` is 46,800 seconds after its `iat`. Its
+    claims name the account's email address and UUID, the organization, the workspace and the
+    session.
+  - Each work item brought a new session token. One session got two work items within two seconds:
+    its worker went on sending the first token for about a second after the second was
+    acknowledged, then sent the second.
+- The answers to `ack`, `heartbeat`, `stop`, `offline` and the worker's requests held no token, and
+  `ack`'s and `stop`'s `secret` was null. Neither token was renewed otherwise in the two runs, each
+  of about two minutes.
+- In the second run the proxy replaced `environment_secret` and `session_ingress_token` in the
+  answers with placeholders, and restored the real tokens in the requests. The session token's
+  placeholder kept its prefix, header and claims, and had a random signature.
+  - Remote Control connected, and `/v1/messages` requests and worker events followed the turn sent
+    from claude.ai. Each request with either token carried a placeholder, and each was answered 200.
+    `auth[].token` stayed real, and no request sent it.
+- Most of the worker's requests also sent `x-ccr-ticket-session`, of 82 or 524 characters.
+  `@anthropic-ai/claude-agent-sdk` 0.3.353 takes it from the server's response headers, and sends it
+  back only beside the `Authorization` value that it came with (`bridge.mjs`). Open: whether it
+  authorizes anything without the session token.
+- No request went to `/v1/code/sessions/<id>/bridge` or `/api/auth/trusted_devices`.
+
+In another launch on the volume, `/remote-control` ran in the TUI after a subscription sign-in, with
+a turn, twice, with the proxy replacing tokens in the second run:
+
+- It registered no environment and polled for no work. `POST /v1/code/sessions` created the session,
+  and `POST /v1/code/sessions/<id>/bridge` answered `worker_jwt`, `api_base_url`, `expires_in`
+  (46800) and `worker_epoch`. The answer was 917 bytes.
+  - `worker_jwt` has the session token's form. Its claims name the account's UUID, the organization,
+    the workspace and the session, and no email address.
+- The requests under `/v1/code/sessions/<id>/worker` sent `worker_jwt`. The two requests above, and
+  those to `/v1/code/sessions/<id>/client/presence` and `/archive`, sent the access token.
+- In the second run the proxy replaced `worker_jwt`, as it had replaced the session token.
+  `/remote-control` became active, the turn completed, and each request under `/worker` carried the
+  placeholder.
+- In both runs, quitting the TUI archived the session, and two later writes under `/worker` were
+  answered 409.
+- No request renewed `worker_jwt`; each run lasted less than a minute. No request went to
+  `/api/auth/trusted_devices`.
 
 ## Measured on 2026-12-19: the documentation server at `platform.claude.com/docs/mcp`
 

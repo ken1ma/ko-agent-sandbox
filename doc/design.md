@@ -1207,10 +1207,6 @@ The rule, which `CredentialLock` applies to the request head as sent, before the
   - A route qualifies when its audit line has no `cred=` and the client's source or documentation
     shows the request carrying no cookie, query parameter or header that the service accepts as a
     credential: `cred=` counts only the headers that `RequestAudit` knows.
-    - One route is listed without its audit line, by the user's decision: `ant auth logout`'s
-      revoke at `api.anthropic.com` `/v1/oauth/token/revoke`. `ant`'s source sets only
-      `Content-Type` on it (`anthropic-evidence.md`), and no retained log holds the request's
-      line. `TODO.md` has the measurement ("Credential brokering").
   - A write elsewhere that seems to carry no credential may carry a key in a form that the catalog
     does not declare. Refusing it keeps an incomplete list of forms from reopening the attack at
     the routes that store data.

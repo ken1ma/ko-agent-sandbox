@@ -405,7 +405,7 @@ field names, as for Codex above.
 
 ## Measured with opencode 2.6.4 on 2026-12-19: a brokered "Sign in with ChatGPT"
 
-On the same volume and image, with the `opencode` login brokered: `opencode auth login openai`,
+In the production image, with the `opencode` login brokered: `opencode auth login openai`,
 `opencode run`, a refresh forced by setting the credential's `expires` to `1`, `opencode run`, one
 request of a script, and `opencode auth logout openai`.
 
@@ -422,6 +422,19 @@ request of a script, and `opencode auth logout openai`.
 - On the rebuilt image, "Codex browser (legacy)" signed in beside "Sign in with ChatGPT", and the
   store then held both logins. Its lines ended in `login=codex:sign-in` and `login=codex:refresh`.
   Both turns completed at `chatgpt.com` under `inject=login:codex`, one after a forced refresh.
+
+## Measured with codex 0.179.0 and opencode 2.6.4 on 2026-12-20: account IDs
+
+One person signed in with `codex login --device-auth`, then with `opencode auth login openai`, both
+brokered, on a new volume. A proxy built for the measurement recorded the shape and a hash, salted
+per run, of each body field and credential header. Which ChatGPT workspace each sign-in used was not
+compared.
+
+- The two ID tokens named the same `email`, with `email_verified`.
+- Their `sub` differed: 30 characters in Codex's, and 54 in OpenCode's. So `sub` does not identify
+  one person across the two clients.
+- Codex's tokens also hold `chatgpt_user_id` and `chatgpt_account_id`. OpenCode's hold neither; they
+  hold `per_user_salt` under `https://api.openai.com/auth`.
 
 ## Read in OpenAI's API specification on 2026-12-19: answers with a credential
 
