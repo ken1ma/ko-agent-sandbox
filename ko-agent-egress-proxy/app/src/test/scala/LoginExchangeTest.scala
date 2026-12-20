@@ -592,3 +592,98 @@ class LoginExchangeTest extends munit.FunSuite:
     val other = Exchange.Other(Vector.empty, Vector.empty)
     assertEquals(forwarded(respond(other, poll)), (poll, 0))
     assert(refused(respond(other, """{"access_token":"x"}""")).contains(Undeclared))
+
+  // ---------------------------------------------------------------------------
+  // Issued tokens
+  // ---------------------------------------------------------------------------
+
+  private val Registration = Catalog.issueAt("api.anthropic.com", "POST", "/v1/environments/bridge").get(1)
+  private val Poll = Catalog.issueAt("api.anthropic.com", "GET", "/v1/environments/e/work/poll").get(1)
+  private val Bridge = Catalog.issueAt("api.anthropic.com", "POST", "/v1/code/sessions/s/bridge").get(1)
+
+  private def session(signature: String) = s"sk-ant-si-${jwt("""{"session_id":"cse_1","exp":5000}""", signature)}"
+
+  private def issue(line: TokenIssue, body: String, status: Int = 200, held: StoredLogin = ClaudeLogin) =
+    LoginExchange.issued(Claude, line, status, Json, body.getBytes(UTF_8), held, Vector(held), "FRESH", now = 1000)
+
+  private def issuedText(decision: IssueDecision): String =
+    decision.outcome match
+      case ResponseOutcome.Forward(body, _) => text(body)
+      case refused                          => fail(s"not forwarded: $refused")
+
+  private def withheld(decision: IssueDecision): String =
+    assertEquals(decision.issued, None)
+    decision.outcome match
+      case ResponseOutcome.Refuse(reason, _) => reason
+      case _                                 => fail("forwarded")
+
+  private def workItem(secret: String) =
+    val encoded = java.util.Base64.getEncoder.encodeToString(secret.getBytes(UTF_8))
+    s"""{"id":"cse_1","type":"work","secret":"$encoded"}"""
+
+  private def secretOf(item: String): String =
+    val encoded = """"secret":"([^"]*)"""".r.findFirstMatchIn(item).get.group(1)
+    text(java.util.Base64.getUrlDecoder.decode(encoded))
+
+  test("a registration's and a session bridge's token become placeholders of their own, with their ends"):
+    def registration(token: String) =
+      s"""{"environment_id":"env_1","environment_secret":"$token","environment_secret_expires_in":2592000}"""
+    val registered = issue(Registration, registration("sk-ant-oat01-REALENV"))
+    assertEquals(issuedText(registered), registration("sk-ant-oat01-FRESH"))
+    val stored = IssuedToken(Placeholder(TokenShape.Opaque, "sk-ant-oat01-FRESH"), "sk-ant-oat01-REALENV", 2593000L)
+    assertEquals(registered.issued, Some(stored))
+    // The same token again keeps its placeholder, and a registration without the token's end is withheld.
+    val again = issue(Registration, registration("sk-ant-oat01-REALENV"), held = ClaudeLogin.copy(
+      issued = Vector(stored.copy(placeholder = Placeholder(TokenShape.Opaque, "sk-ant-oat01-EARLIER"))),
+    ))
+    assertEquals((again.issued, issuedText(again)), (None, registration("sk-ant-oat01-EARLIER")))
+    assert(withheld(issue(Registration, """{"environment_secret":"t"}""")).contains("without its end"))
+
+    val bridged = issue(Bridge, s"""{"worker_jwt":"${session("REAL")}","expires_in":46800,"worker_epoch":"1"}""")
+    assertEquals(
+      issuedText(bridged), s"""{"worker_jwt":"${session("FRESH")}","expires_in":46800,"worker_epoch":"1"}""",
+    )
+    assertEquals(bridged.issued.map(_.ends), Some(5000L))
+    assert(withheld(issue(Bridge, """{"worker_jwt":"opaque"}""")).contains("is not a JWT"))
+
+  test("a work item's session token becomes a placeholder in its secret, wherever the secret repeats it"):
+    def secret(token: String) =
+      s"""{"version":1,"session_ingress_token":"$token","auth":[{"type":"session_ingress","token":"$token"}],""" +
+        s""""environment_variables":{"NOTE":"has $token in it"},"sources":[]}"""
+    val polled = issue(Poll, workItem(secret(session("REAL"))))
+    assertEquals(secretOf(issuedText(polled)), secret(session("FRESH")))
+    assertEquals(polled.issued.map(_.token), Some(session("REAL")))
+    assertEquals(polled.outcome match
+      case ResponseOutcome.Forward(_, echoes) => echoes
+      case _                                  => -1, 1)
+
+  test("a poll without work passes, and an answer with a token that the catalog does not name there is withheld"):
+    Vector("null", " null\n", "", "{}", """{"id":"cse_1","secret":null}""", """{"secret":""}""").foreach: body =>
+      val idle = issue(Poll, body)
+      assertEquals((idle.issued, issuedText(idle)), (None, body))
+    val own = session("REAL")
+    Vector(
+      workItem(s"""{"session_ingress_token":"$own","auth":[{"token":"ghs_other"}]}"""),
+      workItem(s"""{"session_ingress_token":"$own","environment_secret":"s"}"""),
+      workItem("""{"version":1}"""),
+      workItem(s"""{"session_ingress_token":"$own"}""").replace("\"id\"", "\"worker_jwt\":\"x\",\"id\""),
+      s"""{"session_ingress_token":"$own"}""",
+    ).foreach(body => assert(withheld(issue(Poll, body)).contains("does not declare"), body))
+    assert(withheld(issue(Poll, """{"secret":"%"}""")).contains("not base64"))
+    assert(withheld(issue(Poll, workItem("[]"))).contains("no JSON object"))
+    assert(withheld(issue(Poll, """{"secret":7}""")).contains("is not a string"))
+    // An error's answer issues nothing, whatever it holds.
+    assert(withheld(issue(Bridge, s"""{"worker_jwt":"$own"}""", status = 409)).contains("does not declare"))
+    assertEquals(issuedText(issue(Poll, """{"error":"gone"}""", status = 404)), """{"error":"gone"}""")
+
+  test("a checked answer passes without a token, and shows the login's issued tokens as their placeholders"):
+    val held = IssuedToken(Placeholder(TokenShape.Jwt, "SIG"), session("REAL"), 5000)
+    val login = ClaudeLogin.copy(issued = Vector(held))
+    def checked(body: String) = LoginExchange.checkedAnswer(Claude, Json, body.getBytes(UTF_8), Vector(login))
+    def passed(body: String) = checked(body) match
+      case ResponseOutcome.Forward(bytes, _) => text(bytes)
+      case refused                           => fail(s"not forwarded: $refused")
+    assertEquals(passed("""{"state":"active","secret":null}"""), """{"state":"active","secret":null}""")
+    assertEquals(passed(s"""{"message":"${session("REAL")} ended"}"""), s"""{"message":"${session("SIG")} ended"}""")
+    Vector("""{"a":{"refreshed_token":"t"}}""", """{"environment_secret":"t"}""", """{"work":[{"secret":"t"}]}""")
+      .foreach(body => assert(checked(body).isInstanceOf[ResponseOutcome.Refuse], body))

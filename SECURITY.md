@@ -1071,8 +1071,9 @@ timestamp, including startup lines; the examples below omit it.
     prints as the binding's name. So does a bound parameter's value: `?sig=AZURE_SAS_SIG`. A
     percent-escaped spelling of a placeholder prints as sent.
   - A request denied after the substitution sent no credential, and its line has no `inject`.
-  - `login:<name>` names a brokered login whose access placeholder the proxy resolved
-    (`doc/plan-login-brokering.md`, "The rewrite"). A binding's name holds no `:`.
+  - `login:<name>` names a brokered login of which the proxy resolved a placeholder, the access
+    token's or a later issued one's (`doc/design.md`, "Brokered agent logins"). A binding's name
+    holds no `:`.
 - **`<fields>`** follow on an inspected `allow` line, in this order, each except `id=` only when
   the request supplies it (`RequestAudit` in the proxy):
   - `content-length=<bytes>` from a declared `Content-Length`, or `chunked`. The relay forwards
@@ -1115,7 +1116,7 @@ timestamp, including startup lines; the examples below omit it.
 - **`websocket-end`** ends a granted WebSocket's stream after its handshake's `allow` line.
   `send=<bytes>` and `recv=<bytes>` count what the relay wrote to the origin and to the client
   after the `101`. The stream's content is unlogged, as a body is.
-- **`token-echo`** follows a response to a write under a brokered login's checked prefix in which
+- **`token-echo`** follows a response that the proxy checks for a brokered login's tokens, in which
   the proxy replaced real tokens of the volume's login outside their declared fields.
   `replaced=<count>` counts them. A measurement that sees the line declares the field in the
   login catalog.
@@ -1494,6 +1495,14 @@ What a brokered login leaves open (`doc/egress-proxy.md`, "Brokered logins"):
   checks. A process that reads it there can send it out: it names the account, with its email
   address. Open: whether `auth.openai.com` exchanges it for another credential
   (`doc/plan-login-brokering.md`, "Open questions"). A refresh's ID token is a placeholder.
+- Claude Code's Remote Control lets whoever holds the account's claude.ai sign-in send prompts to
+  the session, and the service that dispatches a session sets its model, its effort and text of its
+  system prompt. Brokering changes neither.
+- The sandbox reads `x-ccr-ticket-session`, a value that the server issues to a Remote Control
+  worker beside its session token. Open: whether it authorizes anything without that token.
+- The proxy reads a Remote Control worker's answers for a new token only at its registration and its
+  heartbeat. The other answers can hold the conversation, and pass as they arrive: a token that a
+  release brings there would reach the sandbox.
 - A sign-in in a launch without brokering writes real tokens into the client's credential record,
   where they stay until the client replaces that record.
 
@@ -1560,9 +1569,10 @@ keyword would close one of these spellings on one origin, and none of the others
 The login catalog selects by path what it refuses and what it checks, outside the rule file: the
 writes that answer with a new credential, and the token responses that the proxy rewrites. At a host
 that a brokered login names, the proxy therefore refuses a write whose path is not in a rule path's
-canonical form, so each such path has one spelling there. A spelling that the origin routes within
-that form, such as another letter case at an origin that folds it, still passes, and each login's
-measurement probes for one (`doc/plan-login-brokering.md`, "The rewrite").
+canonical form, so each such path has one spelling there. Where the catalog checks reads too, at
+`api.anthropic.com`, it refuses such a read that carries the login's placeholder. A spelling that
+the origin routes within that form, such as another letter case at an origin that folds it, still
+passes, and each login's measurement probes for one (`doc/plan-login-brokering.md`, "The rewrite").
 
 A path on an `allow` line, written after a host-wide `deny`, restricts access relative to a
 whole-host grant. The path does not prove tenant isolation for every possible origin. The proxy

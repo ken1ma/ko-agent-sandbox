@@ -210,19 +210,13 @@ A closed catalog entry in the proxy image names, per agent login:
     `exchange_workspace_token`). `/backend-api` is the path of Codex's production ChatGPT base URL
     (`codex-rs/agent-identity/src/lib.rs`). The entry refuses it: another workspace is another
     account, which a sign-in brings in.
-  - Claude Code's Remote Control registers with `POST` `api.anthropic.com`
-    `/v1/environments/bridge` under the access token, and reads `environment_secret` from the
-    response, the credential of its later polls (2.1.326's binary, `anthropic-evidence.md`). The
-    entry refuses it until the proxy captures that secret (Open questions), so Remote Control fails
-    at its start.
-  - Two more writes at `api.anthropic.com` answer the access token with a credential of their own
-    (`anthropic-evidence.md`, "Read in the claude 2.1.330 binary"), and the entry refuses both
-    until the proxy captures what they return: `POST /v1/code/sessions/<id>/bridge`, whose answer
-    holds a session's `worker_jwt`, and `POST /api/auth/trusted_devices`, the trusted-device
-    enrollment, whose answer holds the `device_token` that Remote Control then sends as
-    `X-Trusted-Device-Token`. An organization that requires trusted devices for Remote Control
-    (https://code.claude.com/docs/en/remote-control, "Trusted devices") gets it only under
-    `no-broker` meanwhile.
+  - Claude Code's trusted-device enrollment, `POST /api/auth/trusted_devices`, answers the access
+    token with the `device_token` that Remote Control then sends as `X-Trusted-Device-Token`
+    (`anthropic-evidence.md`, "Read in the claude 2.1.330 binary"). The entry refuses it until the
+    proxy captures what it returns. An account that requires trusted devices, by its
+    organization's setting or its user's own, gets Remote Control only under `no-broker` meanwhile
+    (https://code.claude.com/docs/en/remote-control, "Trusted Devices"). The proxy captures Remote
+    Control's other tokens (`design.md`, "Brokered agent logins").
   - Claude Code asks for an organization memory token with `POST`
     `/v1/code/local/memory/credential` at `api.anthropic.com`, and the answer's `access_token` is a
     bearer of its own (`anthropic-evidence.md`, "Read in the claude 2.1.337 binary"). The entry
@@ -279,7 +273,8 @@ The proxy:
     or a body that the connection's close ends; a longer one is refused before any byte reaches
     the client. The largest measured response to a checked write was 4,080 bytes
     (`openai-evidence.md`);
-  - a read's response passes as it arrives, under a checked prefix too. `platform.claude.com` also
+  - a read's response passes as it arrives, under a checked prefix too, except where the entry names
+    a read that issues a token (`design.md`, "Brokered agent logins"). `platform.claude.com` also
     serves Anthropic's documentation, whose pages no bound for a token response admits. Measured
     on 2026-11-24 with `Accept-Encoding: identity`: `/docs/en/build-with-claude/files` is
     1,064,757 bytes, and `/llms.txt` 108,297;
@@ -449,7 +444,6 @@ the proxy refuses to start on it (`design.md`, "Brokered agent logins", with wha
   of the login's credential-creating routes. The login's placeholders resolve nothing in that
   launch, and fail closed (`design.md`, "Brokered agent logins").
   - It is also the way back from a token response that the catalog does not yet read.
-  - Claude Code's Remote Control, whose registration a brokered launch refuses, works there.
   - A tunnel at one of the login's hosts then stands, unless another login that the launch
     brokers names the host. `codex` and `opencode` share `auth.openai.com`, so a tunnel there
     needs both off.
@@ -505,7 +499,7 @@ every placeholder ("The login's account").
   placeholders that the store already maps to them. "The store" says what a proxy that dies before
   that write costs.
 - The store holds one entry set per login, so it needs no expiry or cap; it ends with its volume.
-  Remote Control's tokens need both (Open questions).
+  Remote Control's tokens need both (`design.md`, "Brokered agent logins").
 - The placeholder is random per volume, not a constant like Docker's, for the reason that
   `egress-proxy.md` ("Where the value goes") gives for per-launch randomness: a string written
   before the volume existed equals it only by chance.
@@ -872,78 +866,13 @@ its own volume's store, and its administrator signs in inside the gateway's sand
 
 ## Open questions
 
-- How the proxy brokers Claude Code's Remote Control, which the refusal at `api.anthropic.com`
-  otherwise stops. It needs a `/login` sign-in (https://code.claude.com/docs/en/remote-control),
-  and "uses multiple short-lived credentials, each scoped to a single purpose and expiring
-  independently" (the same page). Under one, 2.1.330 sent two credentials besides the OAuth token,
-  which the refusal refuses as foreign (`anthropic-evidence.md`):
-  - an environment token, at `/v1/environments/<id>/work/poll`,
-    `/v1/environments/<id>/work/<id>/stop` and `/v1/environments/bridge/<id>/offline`;
-  - a session token, at `/v1/environments/<id>/work/<id>/ack` and `/heartbeat`, under
-    `/v1/code/sessions/<id>/worker`, and at `/v2/ccr-sessions/<id>/mcp`.
-  - Forwarding every token at those paths would admit one that an attacker's account obtained,
-    and a session's events are data that the account reads back. Capturing the tokens from the
-    responses that issue them on this volume, as sign-in tokens are captured, tells them apart.
-    Docker Sandboxes keeps both on the host (Prior art).
-  - The registration's response carries the environment token as `environment_secret` (2.1.326's
-    binary).
-  - `POST /v1/environments/<id>/bridge/reconnect` answers no credential, so the catalog does not
-    refuse it. A second registration, which sends the environment's ID, renews the environment token
-    (`anthropic-evidence.md`, "account IDs and Remote Control").
-  - The work item's decoded `secret` carries the session token, which a new dispatch replaces;
-    a re-registration renews the environment token (`anthropic-evidence.md`, "Read in the claude
-    2.1.330 binary"). So the store keeps each issued token behind a placeholder of its own until
-    the token expires, not one per login.
-    - A session's worker went on sending its earlier token after a new dispatch brought another,
-      and the provider accepted both (the same file, "account IDs and Remote Control").
-    - Resolving a session's every placeholder to its latest token, as Codex's access placeholders
-      do, is not chosen. The worker also sends `x-ccr-ticket-session`, which the client keeps only
-      beside the `Authorization` value that it came with (the same section), so an earlier
-      placeholder would send the earlier token's ticket beside the later token. No measurement
-      covers that pair.
-    - The store keeps these tokens inside the login whose access token created them, so a sign-in
-      that replaces the login, a revoke and `--reset-login` retire them with it. A registration
-      or poll answer that arrives after its login was retired stores nothing.
-    - A volume's dispatches add tokens without a limit, and a proxy refuses to start on a store
-      longer than it reads, 1 MiB (`LoginStore.MaxBytes`). So each write drops the expired tokens,
-      and the proxy refuses an answer whose token would take the store past that limit.
-  - The session token is a JWT whose claims the client decodes without checking the signature
-    (the same section). So its placeholder keeps the real claims, as Codex's do ("One placeholder
-    per token kind").
-  - A process in the sandbox reads every field of an answer, those that the client ignores
-    included. So brokering applies the check for undeclared token fields ("The rewrite") to the
-    decoded `secret` as well, and replaces the session token in `auth[].token` too, where the
-    measured `secret` repeats it.
-  - Claude Code accepted placeholders for both tokens under `claude remote-control`, and for
-    `worker_jwt` under `/remote-control`, which registers no environment and gets that token from
-    the session bridge (the same measurement). So brokering covers both ways, and the store keeps
-    `worker_jwt` as it keeps a session token.
-  - Open: how often each token is renewed, and whether a renewal comes only in the answers that the
-    proxy captures: the registration's, the poll's and the session bridge's. A token renewed in
-    another answer would reach the sandbox real. No measured run lasted until a renewal.
-    - A run longer than 13 hours shows the session token's renewal. The environment token lasts 30
-      days, so such a run shows neither its scheduled renewal nor its expiry. The evidence for it is
-      the binary's "re-registered in place; secret renewed" and the measured second registration.
-    - So the proxy also checks every answer under `/v1/environments/`, nested objects included, and
-      refuses one that holds an undeclared token field, or `environment_secret` anywhere but in the
-      registration's answer. The first check matches names that end in `token` ("The rewrite"), so
-      it alone misses `environment_secret`. Neither sees a token under another name.
-  - Open: whether `x-ccr-ticket-session`, which the server issues and the sandbox reads, authorizes
-    anything without the session token (the same measurement).
-  - A poll answer that carried a work item was "≈75 KB" under Claude Code 2.1.301 on macOS
-    (anthropics/claude-code #100377), and the largest measured one was 15,008 bytes. So the proxy
-    reads that `GET`'s response whole with a bound of its own, above the reported size and the token
-    responses' 64 KiB.
-  - The proxy passes the fields that configure a dispatched session, `claude_code_args`,
-    `mcp_config` and `auto_mode_environment`, unchanged. The client applies only a model, an
-    effort, forbidden tools, text appended to the system prompt, descriptive entries for auto
-    mode and one server of Anthropic's own, whose tools run without asking where that server's
-    `permission_policy` says so (the same section). None of them opens a host or a command to the
-    sandbox, and the appended text instructs the model as the prompts that the remote side sends
-    to the session already do.
-    - Docker Sandboxes withholds remote MCP configuration and environment variables (Prior art).
-    - A release that applies more of these fields reopens this, so each release's reading of the
-      binary compares them with that section.
+- What Claude Code's Remote Control leaves open (`design.md`, "Brokered agent logins"):
+  - What the server sends when a session token is old. Each measured renewal came in an answer that
+    the proxy captures (`anthropic-evidence.md`, "Remote Control's renewals"), but that run
+    shortened the lifetimes that Claude Code reads. A run that outlasts the token's 13 hours under
+    brokering shows it (Verification).
+  - Whether `x-ccr-ticket-session`, which the server issues and the sandbox reads, authorizes
+    anything without the session token.
 - Whether `/v1/code/local/memory/local/enroll`, which the claude 2.1.353 binary names, answers with
   a credential (`anthropic-evidence.md`, "Read in the claude 2.1.337 binary"). The catalog does not
   refuse it. No source read so far shows its answer; a recording proxy at the enrollment would.
@@ -1042,11 +971,9 @@ its own volume's store, and its administrator signs in inside the gateway's sand
      `allow` lines, as every proxy's, held the request paths with their environment, session and
      organization IDs, so treat such a log as private. These remain (Open questions):
      - one person's ID across two workspaces, which needs an account with two;
-     - before Remote Control is brokered, the session token's renewal: one run of each mode that
-       outlasts that token, which expires 13 hours after it is issued. The environment token lasts
-       30 days, and its renewal near expiry stays unmeasured;
      - the trusted-device enrollment's answer, which needs an account that requires trusted devices.
-       Until then the entry refuses the enrollment.
+       The user of a Pro, Max or Ultra plan can turn that requirement on. Until it is measured, the
+       entry refuses the enrollment.
 2. The store and its lock exist, and their measurements are recorded (`design.md`, "The persistent
    volume's store").
 3. Add the catalog, the store and the rewrite, without the refusal. Narrow the `anthropic` and
@@ -1068,10 +995,8 @@ its own volume's store, and its administrator signs in inside the gateway's sand
    4. Codex's and OpenCode's entries, with their sign-ins in the production image, and the routes
       that a login's placeholder alone is refused at.
 
-   Remote Control ships unsupported from the third commit, which refuses its registration. The
-   README says so, and that `--egress-login=claude=no-broker` runs it. The user chose to broker
-   Remote Control: a commit of its own follows step 1's measurement of it. Docker Sandboxes
-   documents such brokering (Prior art, Open questions).
+   Claude Code's Remote Control is brokered (`design.md`, "Brokered agent logins"), as the user
+   chose. Its run past a session token's end remains (Verification).
 4. The declaration and its refusal exist (`design.md`, "Brokered agent logins"). A declared
    sign-in, turn, refresh and sign-out of each client is measured (`anthropic-evidence.md`, "a
    declared subscription sign-in"; `openai-evidence.md`, "declared sign-ins"), but not Claude Code's
@@ -1150,9 +1075,18 @@ its own volume's store, and its administrator signs in inside the gateway's sand
   unchanged. When another sandbox signs in between the two, that new login's placeholders keep
   resolving. A revoke carrying a real token from before brokering is forwarded unchanged, and
   neither case changes the store.
-- Remote Control's registration, the session bridge and the trusted-device enrollment are refused
-  before they are forwarded, and no environment secret, `worker_jwt` or `device_token` reaches the
+- The trusted-device enrollment is refused before it is forwarded, and no `device_token` reaches the
   volume.
+- A run of each of Remote Control's modes that lasts longer than the session token's 13 hours
+  completes a turn before and after the renewal, under a declaration. No real token of Remote
+  Control reaches the sandbox.
+- Remote Control's registration and session bridge without the login's placeholder are refused
+  before they are forwarded, and a poll for work under another key passes as sent. Each of the
+  three is refused with the placeholder beside another credential, in either order. A read at
+  `api.anthropic.com` with the placeholder and a path outside the canonical form is refused.
+- A sign-in, a revoke or `--reset-login` while a registration or a poll waits at the provider leaves
+  no token of it in the store, and the answer reaches the client as a `502`, a poll's without work
+  included.
 - An `ant auth login` replaces the volume's Claude Code login, as a Console sign-in does; Claude
   Code then uses that profile, and a refresh by either client changes only that login's store
   entries.

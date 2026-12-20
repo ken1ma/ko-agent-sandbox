@@ -199,9 +199,17 @@ object RefusalAdvice:
       "the proxy refuses it with that login's token. Tell the user which feature needs it: the proxy forwards it " +
       "with an API key of the user's own."
 
+  val loginIssue =
+    "The proxy keeps the token that answers this request with the volume's brokered login, so the request needs that " +
+      "login's current placeholder, and no other credential. Sign in with the client, then start the feature again."
+
+  def loginIssuedFull(login: String): String =
+    "The volume's store has no room for another token. Sign in again with the client, which drops the tokens issued " +
+      s"under the $login login, or ask the user to run ${AgentEgressProxy.ResetLoginFlag}=$login on the host."
+
   val loginResponse =
-    "The proxy reads a login host's answer to a write whole, and forwards none that its login catalog does not " +
-      "describe. The provider has acted on the request, so do not send it again: tell the user, with the line " +
+    "The proxy reads an answer that can bring a login's token whole, and forwards none that its login catalog does " +
+      "not describe. The provider has acted on the request, so do not send it again: tell the user, with the line " +
       "above. A sign-in starts over."
 
   val originForm = "Send the path, not the absolute URL."
@@ -254,7 +262,7 @@ object RefusalAdvice:
 case class BadTls(message: String) extends RuntimeException(message)
 
 /**
- * A response to a checked write that the proxy read whole and does not forward (doc/plan-login-brokering.md, "The
+ * A response to a checked request that the proxy read whole and does not forward (doc/plan-login-brokering.md, "The
  * rewrite"). The client receives a `502` in its place: a `403` reads as a rejected credential, and the provider has
  * already acted on the request. `proxyError` is the RFC 9209 type, which has none for a response refused by policy,
  * and `advice` is the body's next step.

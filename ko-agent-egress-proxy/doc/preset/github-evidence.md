@@ -98,6 +98,33 @@ access, bound as `COPILOT_GITHUB_TOKEN@api.github.com`, which binds `Authorizati
 - The refusals and the `CONNECT` errors are those of the 2026-11-14 measurement, with one more
   `CONNECT` error at `api.githubcopilot.com`.
 
+## Measured with copilot 1.0.129 on 2026-12-20: the sign-in's bodies
+
+On a new volume, on an individual plan: `/login` in the TUI and a turn; then `/login` again and a
+turn, with a proxy built for the measurement replacing `access_token` in the sign-in's answer with a
+placeholder. The proxy recorded the shape and a hash, salted per run, of each body field and
+credential header.
+
+- `/login` sends two requests to `github.com`, both form-encoded, with the client ID
+  `Ov23ctDVkRmgkPke0Mmm` in the body and no `Authorization`. The answers are JSON:
+  - `POST /login/device/code` sends `client_id` and `scope`, and is answered `device_code`,
+    `user_code`, `verification_uri`, `expires_in` and `interval`;
+  - `POST /login/oauth/access_token` sends `client_id`, `device_code` and `grant_type`
+    `urn:ietf:params:oauth:grant-type:device_code`. Until the user approves, the answer is a `200`
+    with `error` `authorization_pending`. Then it is `access_token`, `token_type` and `scope`.
+- `access_token` is `gho_` and 36 characters. The answer names no account, states no lifetime and
+  holds no refresh token.
+- `GET /copilot_internal/user` at `api.github.com` names the account, as `login` and a numeric `id`.
+- Copilot accepted a placeholder of the token's format, `gho_` and 36 random characters: the sign-in
+  and the turn completed. After the sign-in, each credential that it sent was the placeholder, in
+  `Authorization`, as `Bearer` or `bearer`, at `api.github.com` and
+  `api.individual.githubcopilot.com`.
+  - The release check at `api.github.com`, sent before that sign-in, carried the earlier token under
+    the scheme `token`.
+- No request went to `/copilot_internal/v2/token`.
+- Copilot stored the token in `~/.copilot/config.json`, under two keys of `authTokens`:
+  `https://github.com:<login>` and `https://github.com:<login>:github`.
+
 ### The lines that MeasurementReport accepts for Copilot CLI
 
 `MeasurementReport` reads this block (`doc/agent-measurement.md`, "The measurement suite").

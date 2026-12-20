@@ -3862,23 +3862,33 @@ class AgentEgressProxyTest extends munit.FunSuite:
           ),
       ),
       RefusalRow(
-        "LoginBrokering.checkWrite", "api.anthropic.com", loginRoute,
+        "LoginBrokering.checkRoute", "api.anthropic.com", loginRoute,
         () =>
           val store = java.nio.file.Files.createTempDirectory("store")
           val logins = LoginBrokering(LoginFixtures.Catalog, LoginStore(store), java.security.SecureRandom())
-          logins.Request("api.anthropic.com").checkWrite(
+          logins.Request("api.anthropic.com").checkRoute(
             head("POST /api/oauth/claude_cli/create_api_key HTTP/1.1\r\nHost: api.anthropic.com\r\n\r\n"),
             Vector.empty,
           ),
       ),
       RefusalRow(
-        "LoginBrokering.checkWrite", "api.openai.com", loginRouteUnderLogin,
+        "LoginBrokering.checkRoute", "api.openai.com", loginRouteUnderLogin,
         () =>
           val store = java.nio.file.Files.createTempDirectory("store")
           val logins = LoginBrokering(LoginFixtures.Catalog, LoginStore(store), java.security.SecureRandom())
-          logins.Request("api.openai.com").checkWrite(
+          logins.Request("api.openai.com").checkRoute(
             head("POST /v1/realtime/client_secrets HTTP/1.1\r\nHost: api.openai.com\r\n\r\n"),
             Vector("login:opencode"),
+          ),
+      ),
+      RefusalRow(
+        "LoginBrokering.checkRoute issue", "api.anthropic.com", loginIssue,
+        () =>
+          val store = java.nio.file.Files.createTempDirectory("store")
+          val logins = LoginBrokering(LoginFixtures.Catalog, LoginStore(store), java.security.SecureRandom())
+          logins.Request("api.anthropic.com").checkRoute(
+            head("POST /v1/environments/bridge HTTP/1.1\r\nHost: api.anthropic.com\r\n\r\n"),
+            Vector.empty,
           ),
       ),
       RefusalRow(

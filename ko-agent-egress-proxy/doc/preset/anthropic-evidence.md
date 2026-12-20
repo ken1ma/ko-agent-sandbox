@@ -280,6 +280,7 @@ path api.anthropic.com /api/claude_code_penguin_mode
 path api.anthropic.com /api/frame/contract/latest
 path api.anthropic.com /api/claude_code/policy_limits /api/claude_code/settings
 path api.anthropic.com /api/claude_code/organizations/metrics_enabled /api/claude_code/metrics
+path api.anthropic.com /api/claude_code/notification/preferences
 path api.anthropic.com /api/eval/sdk-<key> /api/event_logging/v2/batch /api/artifacts/mcp
 path api.anthropic.com /api/hello /api/web/domain_info /api/directory/plugins
 path api.anthropic.com /api/directory/server-urls
@@ -474,7 +475,53 @@ sign-in with a Claude subscription account and a turn; then, in a second launch,
   sent no write without a credential there that the catalog lacks. No `token-echo` line appeared.
 - The second launch's banner named the account as the declared one.
 - The TUI's header said "Claude Ultra" in the first launch, and "API Usage Billing" in the second,
-  after the refresh. Open: why, and whether it does so without a declaration.
+  after the refresh. Open: why. Without a declaration, a TUI that started after eight refreshes
+  said "Claude Ultra" ("Remote Control's renewals", below).
+
+## Measured with claude 2.1.353 on 2026-12-20: Remote Control's renewals
+
+On a new volume, under `--egress-login=claude=no-broker`: a subscription sign-in; `/remote-control`
+in the TUI for 63 minutes, with three turns; `claude remote-control` for 58 minutes, with two
+sessions and turns sent from claude.ai after 3, 13 and 58 minutes; a new TUI; `/logout`. A proxy
+built for the measurement replaced `environment_secret`, `session_ingress_token` and `worker_jwt`
+in each answer with a new placeholder. It also shortened the lifetimes that the answers stated: the
+access token's to 20 minutes, the environment token's to an hour, and the other two's to 10
+minutes. The real tokens kept their own lifetimes, so the run does not show how the server answers
+a token near its end.
+
+- Each renewed token came in the answer that had brought the first one:
+  - `POST /v1/code/sessions/<id>/bridge` answered a new `worker_jwt` each of 125 times;
+  - each of 22 `POST /v1/environments/<id>/bridge/reconnect` answered an `environment_id` alone, and
+    the next work item of `GET /v1/environments/<id>/work/poll` brought the session a new
+    `session_ingress_token`;
+  - a second `POST /v1/environments/bridge`, 42.5 minutes after the first and with its
+    `environment_id`, answered a new `environment_secret`.
+- Each of these 151 tokens was sent back as its placeholder, and no request carried a real one. The
+  answers were 200, except two 409 to a worker's writes after the TUI archived its session.
+- Claude Code refreshed the access token about every 15 minutes, eight times. An environment token
+  and a session token issued before a refresh were accepted after it.
+- `claude remote-control` renewed each session's token every 5 minutes. `/remote-control` renewed
+  `worker_jwt` every 30 seconds, the shortest wait that the 2.1.337 binary allows ("when Remote
+  Control renews its tokens", below).
+- Each `x-ccr-ticket-session` value was sent with one token only.
+- The answers to a worker's `register` and `heartbeat`, and to `ack`, `heartbeat`, `stop` and
+  `offline`, held no token.
+- `GET /v1/code/sessions` answered a `resume_token`. The 2.1.337 binary sends it as `Last-Event-ID`
+  to `/v1/code/sessions/watch`, beside the access token: a position in that stream.
+- No request went to `/api/auth/trusted_devices`.
+
+## Measured with claude 2.1.353 on 2026-12-20: a brokered Remote Control
+
+In the production image on macOS, in a directory whose Git remote is on GitHub, under a brokered
+subscription sign-in that the launches did not declare: `/remote-control` in the TUI with a turn
+sent from claude.ai, and in another launch `claude remote-control` for half a minute, with two
+sessions.
+
+- The registration, the polls, the session bridge, and each session's `ack`, `register`, `heartbeat`
+  and `stop` had `inject=login:claude`: each carried a placeholder that the proxy resolved.
+- The proxy withheld no answer and printed no `token-echo` line. So neither work item held a field
+  named like a token with another token than the session's, though the directory's Git remote is on
+  GitHub.
 
 ## Measured on 2026-12-19: the documentation server at `platform.claude.com/docs/mcp`
 
@@ -545,6 +592,26 @@ could not be read, so a later release is compared by those strings or by a measu
   token "Comes from `decodeWorkSecret(work.secret).session_ingress_token`", that the "JWT is 4h;
   backend mints a new one every dispatch", and that `POST /v1/code/sessions/{id}/bridge` answers
   `worker_jwt`, `api_base_url`, `expires_in` and `worker_epoch`.
+
+## Read in the claude 2.1.337 binary on 2026-12-20: when Remote Control renews its tokens
+
+Claude Code schedules each renewal from the lifetime that an answer states. The 2.1.353 binary
+holds the same log messages and field names, and no code that could be read.
+
+- `claude remote-control` renews a running session's token 5 minutes before the `exp` claim, which
+  it decodes without checking the signature. It sends
+  `POST /v1/environments/<id>/bridge/reconnect`, reads no token from the answer, and takes the new
+  token from the session's next work item. Where none brings one, it asks again every 30 minutes.
+- `/remote-control` sends `POST /v1/code/sessions/<id>/bridge` again before the answer's
+  `expires_in` ends, and at the earliest 30 seconds after the answer. It then reconnects with the
+  new `worker_jwt`. A remote setting, `token_refresh_buffer_ms`, says how long before: 5 minutes by
+  default, and between 30 seconds and 30 minutes.
+- `claude remote-control` registers again before `environment_secret_expires_in` ends: a tenth of
+  the lifetime before, at least 15 minutes and at most a day, and up to a quarter of that earlier.
+  It schedules no renewal for a lifetime under an hour. Two feature flags, on by default, can stop
+  it.
+- A worker's heartbeat answer can hold `refreshed_auth`. Claude Code reads only `expires_in_seconds`
+  and `delivered_sha256` from it, and no session of Remote Control acts on it.
 
 ## Read in the claude 2.1.337 binary on 2026-12-19: the memory routes
 

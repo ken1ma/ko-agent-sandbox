@@ -85,20 +85,16 @@ class LoginCatalogTest extends munit.FunSuite:
     assertEquals(Catalog.endpointAt("auth.openai.com", "/api/accounts/deviceauth/token"), None)
     assertEquals(Catalog.endpointAt("auth.openai.com", "/oauth/token/"), None)
     assertEquals(Catalog.endpointAt("chatgpt.com", "/oauth/token"), None)
-    assert(Catalog.checks("auth.openai.com", "/api/accounts/deviceauth/token"))
-    assert(Catalog.checks("api.anthropic.com", "/v1/oauth/anything/below"))
-    assert(!Catalog.checks("api.anthropic.com", "/v1/messages"))
-    assert(!Catalog.checks("api.anthropic.com", "/v1/oauth"))
-    assert(!Catalog.checks("chatgpt.com", "/oauth/token"))
+    assert(Catalog.checksWrite("auth.openai.com", "/api/accounts/deviceauth/token"))
+    assert(Catalog.checksWrite("api.anthropic.com", "/v1/oauth/anything/below"))
+    assert(!Catalog.checksWrite("api.anthropic.com", "/v1/messages"))
+    assert(!Catalog.checksWrite("api.anthropic.com", "/v1/oauth"))
+    assert(!Catalog.checksWrite("chatgpt.com", "/oauth/token"))
     def refused(host: String, method: String, path: String, carried: String*) =
       Catalog.refusedRoute(host, method, path, carried.toVector).map(_(0).name)
     Vector(
-      "/api/oauth/claude_cli/create_api_key", "/v1/environments/bridge", "/v1/code/sessions/abc/bridge",
-      "/api/auth/trusted_devices", "/v1/code/local/memory/credential",
+      "/api/oauth/claude_cli/create_api_key", "/api/auth/trusted_devices", "/v1/code/local/memory/credential",
     ).foreach(path => assertEquals(refused("api.anthropic.com", "POST", path), Some("claude"), path))
-    assertEquals(refused("api.anthropic.com", "POST", "/v1/code/sessions//bridge"), None)
-    assertEquals(refused("api.anthropic.com", "POST", "/v1/code/sessions/a/b/bridge"), None)
-    assertEquals(refused("api.anthropic.com", "POST", "/v1/code/sessions/abc/bridge/more"), None)
     assertEquals(refused("api.anthropic.com", "PUT", "/api/oauth/claude_cli/create_api_key"), None)
     Vector("accounts/switch-workspace-token", "wham/remote/control/server/enroll", "wham/remote/control/server/refresh")
       .foreach(path => assertEquals(refused("chatgpt.com", "POST", s"/backend-api/$path"), Some("codex"), path))
@@ -114,6 +110,29 @@ class LoginCatalogTest extends munit.FunSuite:
     assertEquals(Catalog.loginsAt("chatgpt.com").map(_.name), Vector("codex"))
     assertEquals(Catalog.loginsAt("api.openai.com").map(_.name), Vector("opencode"))
     assertEquals(Catalog.loginsAt("auth.openai.com"), Vector.empty)
+
+  test("an issued token and a checked answer are selected by method and path"):
+    def issued(method: String, path: String) =
+      Catalog.issueAt("api.anthropic.com", method, path).map((login, issue) => (login.name, issue.field))
+    assertEquals(issued("POST", "/v1/environments/bridge"), Some("claude" -> "environment_secret"))
+    assertEquals(issued("GET", "/v1/environments/env_1/work/poll"), Some("claude" -> "session_ingress_token"))
+    assertEquals(issued("POST", "/v1/code/sessions/cse_1/bridge"), Some("claude" -> "worker_jwt"))
+    Vector(
+      "GET" -> "/v1/environments/bridge", "POST" -> "/v1/environments/env_1/work/poll",
+      "GET" -> "/v1/environments//work/poll", "POST" -> "/v1/code/sessions//bridge",
+      "POST" -> "/v1/code/sessions/a/b/bridge", "POST" -> "/v1/code/sessions/a/bridge/more",
+    ).foreach((method, path) => assertEquals(issued(method, path), None, s"$method $path"))
+    assertEquals(Catalog.issueAt("chatgpt.com", "POST", "/v1/environments/bridge"), None)
+    assertEquals(Claude.issuedNames, Set("environment_secret", "session_ingress_token", "secret", "worker_jwt"))
+    Vector(
+      "/v1/environments/env_1/work/w/ack", "/v1/environments/bridge/env_1/offline",
+      "/v1/code/sessions/cse_1/worker/register", "/v1/code/sessions/cse_1/worker/heartbeat",
+    ).foreach(path => assert(Claude.checksAnswer("api.anthropic.com", path), path))
+    // A worker's other answers can hold the conversation.
+    Vector(
+      "/v1/environments", "/v1/code/sessions/cse_1/worker", "/v1/code/sessions/cse_1/worker/events", "/v1/messages",
+    ).foreach(path => assert(!Claude.checksAnswer("api.anthropic.com", path), path))
+    assert(Claude.selectsReads("api.anthropic.com") && !Codex.selectsReads("chatgpt.com"))
 
   test("a malformed catalog is refused, naming the file and the line or the login"):
     val token = "endpoint a token a.example /t\nprefix a a.example /\n"
@@ -141,6 +160,15 @@ class LoginCatalogTest extends munit.FunSuite:
       "host a 10.0.0.1" -> "names a host that --egress-cred refuses",
       "route a h.example GET /x" -> "names the method 'GET'",
       "route a h.example POST /x other" -> "is not 'endpoint <login>",
+      "issue a h.example HEAD /x f jwt" -> "names the method 'HEAD'",
+      "issue a h.example GET /x f other" -> "is not 'endpoint <login>",
+      "issue a h.example GET /x f opaque sk/" -> "names a prefix outside letters, digits and -._~",
+      "issue a h.example GET /x f jwt e g" -> "is not 'endpoint <login>",
+      "issue a h.example GET /x f jwt" -> "names an issued token or a checked path at h.example, which no host line",
+      "check a h.example /x" -> "names an issued token or a checked path at h.example, which no host line",
+      "check a h.example /" -> "names the root",
+      "host a h.example\nroute a h.example POST /x\nissue a h.example POST /x f jwt" ->
+        "names a route twice: h.example POST /x",
       "account a other body x" -> "names the account field 'other'",
       "account a user body" -> "is not 'endpoint <login>",
       "account a user header x" -> "is not 'endpoint <login>",

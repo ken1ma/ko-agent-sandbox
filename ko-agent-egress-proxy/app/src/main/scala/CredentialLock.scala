@@ -6,8 +6,8 @@ package agentsandbox.egress
 
 import HTTPHelper.HttpRequestHead
 
-/** The access placeholder of a brokered login in one place of a host, whatever account the store's login has:
-  * `declared` says whether the launch declares that login's account. */
+/** The placeholders of a brokered login in one place of a host, its access token's and its issued tokens', whatever
+  * account the store's login has: `declared` says whether the launch declares that login's account. */
 case class LoginPlaceholder(login: Login, declared: Boolean, substitute: Substitute)
 
 /**
@@ -16,8 +16,8 @@ case class LoginPlaceholder(login: Login, declared: Boolean, substitute: Substit
  * - `forms` are the places where the proxy counts credentials: the catalog's forms at the host, and the place of each
  *   `--egress-cred` binding to the host, at every path of the host.
  * - `credentials` are the ones whose placeholder the host accepts: each selected entry's targets and each binding at
- *   the host. A placeholder counts only where its credential would be substituted. The host also accepts the access
- *   placeholder of each login that the launch declares, which `check` gets with the request: the store holds it.
+ *   the host. A placeholder counts only where its credential would be substituted. The host also accepts the
+ *   placeholders of each login that the launch declares, which `check` gets with the request: the store holds it.
  * - `routesWithoutCredential` are the writes, by method and path, that pass without a credential: the host's sign-in
  *   requests, and the writes there that the selected entries and the declared logins list.
  * - `scopes` are the host's resolved scopes, which say where a Git fetch's `POST` is a read and where a refused
@@ -39,7 +39,7 @@ case class CredentialLock(
    *   authorizes nothing (HttpRequestHead.forwards).
    * - A refused WebSocket handshake at the path where authorizeInspectedRequest answers an ungranted upgrade with
    *   426 gets the same answer, so the client falls back to HTTP at once (RulesetHelper.answersUpgradeRequired).
-   * - `logins` are the access placeholders of the run's logins at the host. A declared login's passes whatever account
+   * - `logins` are the placeholders of the run's logins at the host. A declared login's passes whatever account
    *   the store's login has, so that what the lock accepts is the launch's alone;
    *   LoginBrokering.Request.checkAccount then compares the account. An undeclared login's is refused with the
    *   option that declares it.
@@ -47,16 +47,7 @@ case class CredentialLock(
   def check(head: HttpRequestHead, logins: Vector[LoginPlaceholder] = Vector.empty): Unit =
     def refuse(reason: String, advice: String): Nothing =
       throw Refusal(reason, advice, upgradeRequired = answersUpgradeRequired(head))
-    val headers = head.headers.filter: (name, _) =>
-      head.forwards(name) && forms.exists:
-        case CredentialPlace.Header(form) => form.equalsIgnoreCase(name)
-        case _                            => false
-    val parameters =
-      if !head.target.contains('?') then Vector.empty
-      else
-        head.query.split("&", -1).toVector.filter: piece =>
-          val name = CredentialRewrite.percentDecoded(piece.takeWhile(_ != '='))
-          forms.contains(CredentialPlace.Parameter(name))
+    val (headers, parameters) = CredentialLock.credentialsIn(head, forms)
     (headers.size + parameters.size) match
       case 0 =>
         if !isRead(head) && !routesWithoutCredential((head.method, head.path)) then
@@ -99,6 +90,23 @@ object CredentialLock:
   val UndeclaredLogin = "credential-locked: a login whose account the launch does not declare"
   val MoreThanOne = "credential-locked: more than one credential"
   val WriteWithoutCredential = "credential-locked: a write without a credential"
+
+  /** The headers of `head` in one of `forms`, and its query's pieces in one, each occurrence of a repeated one. A
+    * header that this hop removes is left out, as the origin never receives it. */
+  def credentialsIn(
+    head: HttpRequestHead, forms: Vector[CredentialPlace],
+  ): (Vector[(String, String)], Vector[String]) =
+    val headers = head.headers.filter: (name, _) =>
+      head.forwards(name) && forms.exists:
+        case CredentialPlace.Header(form) => form.equalsIgnoreCase(name)
+        case _                            => false
+    val parameters =
+      if !head.target.contains('?') then Vector.empty
+      else
+        head.query.split("&", -1).toVector.filter: piece =>
+          val name = CredentialRewrite.percentDecoded(piece.takeWhile(_ != '='))
+          forms.contains(CredentialPlace.Parameter(name))
+    (headers, parameters)
 
   /** The locks of this proxy's credential-locked hosts, keyed by host: each host of a selected entry, and each API
     * host of a login of `declared`, that `scopesOf` makes credential-locked (Catalog.credentialLocked). Without

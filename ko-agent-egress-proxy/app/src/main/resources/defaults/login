@@ -31,8 +31,21 @@
 #   An API host where the access placeholder resolves, in the place that --egress-cred's grammar names.
 # route <login> <host> <method> <path> [placeholder]
 #   A write that answers with a new credential, which the proxy refuses whatever credential it carries. A `*` stands
-#   for one path segment. With `placeholder`, the proxy refuses it only in a request that carries the login's access
-#   placeholder: for a host where the user's own keys use the route too.
+#   for one path segment. With `placeholder`, the proxy refuses it only in a request that carries a placeholder of
+#   the login: for a host where the user's own keys use the route too.
+# issue <login> <host> GET|<method> <path> <field> opaque [<prefix>]
+# issue <login> <host> GET|<method> <path> <field> jwt [<encoded>]
+#   A request that the login's client sends with the login's placeholder, and whose answer brings a further token of
+#   the login in <field>. The store keeps that token, and the sandbox gets a placeholder of its own for it, which
+#   resolves where the access placeholder does. A `*` stands for one path segment.
+#   - The answer states an opaque token's lifetime, in seconds, in `<field>_expires_in`. A JWT's `exp` claim states its
+#     end. <prefix> starts an opaque token's placeholder.
+#   - <encoded> is the answer's field whose string is a JSON object in base64, which then holds <field>.
+#   - Without the login's placeholder, the proxy refuses a write and forwards a read as sent.
+# check <login> <host> <path>
+#   The proxy reads the answer to a request with the login's placeholder whole, whatever its method, and refuses one
+#   that holds a token field or an issue line's <field> or <encoded>. A `*` stands for one path segment, and a path
+#   that ends in `/` names everything below it.
 # account <login> <what> body <name>...
 # account <login> <what> claim <field> <name>...
 #   Where a token response names the account: at the body's members <name>..., or at those claims of the JWT in
@@ -61,9 +74,13 @@
 #   at api.anthropic.com;
 # - the client IDs, the grants, the token fields and the account fields, from "the sign-ins' bodies";
 # - `setup-token`'s refusal by `expires_in`, from "`claude setup-token` and its token";
-# - the routes: create_api_key from the 2.1.326 binary (doc/plan-login-brokering.md, "The rewrite"), and Remote
-#   Control's registration, session bridge and trusted-device enrollment from "Remote Control" and "Read in the
-#   claude 2.1.330 binary", and the organization memory's token from "Read in the claude 2.1.337 binary";
+# - the routes: create_api_key from the 2.1.326 binary (doc/plan-login-brokering.md, "The rewrite"), the trusted-device
+#   enrollment from "Read in the claude 2.1.330 binary", and the organization memory's token from "Read in the claude
+#   2.1.337 binary";
+# - the issued tokens and the checked answers, which are Remote Control's, from "account IDs and Remote Control" and
+#   "Remote Control's renewals". Only a request with the login's placeholder counts, because a self-hosted
+#   environment's worker polls the same path with a key of the user's own
+#   (https://platform.claude.com/docs/en/api/beta/environments/work/poll);
 # - the write without a credential, which Claude Code sends before a sign-in and after a sign-out, from "a sign-in and
 #   a forced refresh" and "the Console sign-in without a key".
 # The declarations: Claude signs an address in by a link that it mails there, and does not change an account's address
@@ -85,10 +102,14 @@ token claude access access_token opaque sk-ant-oat01-
 token claude refresh refresh_token opaque
 host claude api.anthropic.com
 route claude api.anthropic.com POST /api/oauth/claude_cli/create_api_key
-route claude api.anthropic.com POST /v1/environments/bridge
-route claude api.anthropic.com POST /v1/code/sessions/*/bridge
 route claude api.anthropic.com POST /api/auth/trusted_devices
 route claude api.anthropic.com POST /v1/code/local/memory/credential
+issue claude api.anthropic.com POST /v1/environments/bridge environment_secret opaque sk-ant-oat01-
+issue claude api.anthropic.com GET /v1/environments/*/work/poll session_ingress_token jwt secret
+issue claude api.anthropic.com POST /v1/code/sessions/*/bridge worker_jwt jwt
+check claude api.anthropic.com /v1/environments/
+check claude api.anthropic.com /v1/code/sessions/*/worker/register
+check claude api.anthropic.com /v1/code/sessions/*/worker/heartbeat
 account claude user body account uuid
 account claude organization body organization uuid
 account claude workspace body workspace id

@@ -68,9 +68,46 @@ class LoginStoreTest extends munit.FunSuite:
     assert(text.forall(char => char == '\n' || char >= 0x20 && char < 0x7f), text)
     assertEquals(LoginStore.parse("logins", LoginStore.text(Map.empty)), Map.empty[String, StoredLogin])
 
+  private val Issued = IssuedToken(Placeholder(TokenShape.Jwt, "ISSUEDSIG"), "sk-ant-si-header.claims.real", 2_000_000L)
+
+  private def holding(login: StoredLogin, issued: IssuedToken*) = login.copy(issued = issued.toVector)
+
+  test("an issued token resolves beside the access token, and revokes and refreshes nothing"):
+    val login = holding(Opaque, Issued)
+    assertEquals(login.resolve("sk-ant-oat01-ACCESSPH"), Some("sk-ant-oat01-real"))
+    assertEquals(login.resolve("sk-ant-si-header.claims.ISSUEDSIG"), Some("sk-ant-si-header.claims.real"))
+    assertEquals(login.resolveAccess("sk-ant-si-header.claims.ISSUEDSIG"), None)
+    assertEquals(login.resolveRefresh("sk-ant-si-header.claims.ISSUEDSIG"), None)
+    assert(!login.toString.contains("real") && !Issued.toString.contains("real"))
+    val another = IssuedToken(Placeholder(TokenShape.Opaque, "ANOTHER"), "another", 9_000_000L)
+    val logins = Map("claude" -> holding(Opaque, Issued, another), "codex" -> Jwt)
+    assertEquals(LoginStore.parse("logins", LoginStore.text(logins)), logins)
+
+  store.test("every write drops the issued tokens that ended a day before, whichever login it changes"): directory =>
+    val another = IssuedToken(Placeholder(TokenShape.Opaque, "ANOTHER"), "another", 9_000_000L)
+    def at(seconds: Long) = LoginStore(directory, () => java.time.Instant.ofEpochSecond(seconds))
+    val ended = Issued.ends + LoginStore.EndedKeptSeconds
+    def issued() = at(0).logins()("claude").issued
+    at(0).update(_ => (Map("claude" -> holding(Opaque, Issued, another)), ()))
+    at(ended - 1).update(logins => (logins + ("codex" -> Jwt), ()))
+    assertEquals(issued(), Vector(Issued, another))
+    // A change that changes no login writes nothing, whatever ended.
+    at(ended).update(logins => (logins, ()))
+    assertEquals(issued(), Vector(Issued, another))
+    at(ended).update(logins => (logins - "codex", ()))
+    assertEquals(issued(), Vector(another))
+    // A refresh changes its login's other tokens alone.
+    at(another.ends + LoginStore.EndedKeptSeconds).update: logins =>
+      (logins + ("claude" -> logins("claude").copy(accessToken = "renewed")), ())
+    assertEquals(at(0).logins(), Map("claude" -> Opaque.copy(accessToken = "renewed")))
+
   test("a file that the proxy did not write is refused, naming the file and no token"):
     val text = LoginStore.text(Map("claude" -> Opaque))
+    val issued = LoginStore.text(Map("claude" -> holding(Opaque, Issued)))
     Vector(
+      issued.replace(", \"ends\": 2000000", "") -> "the login claude has an issued token without its end",
+      issued.replace("\"token\": \"sk-ant-si-header.claims.real\", ", "") -> "an issued token without its value",
+      text.replace("\"account\": ", "\"issued\": 7, \"account\": ") -> "the login claude's issued tokens are no list",
       "" -> "no JSON object",
       "[]" -> "no JSON object",
       text.replace("\"opaque\"", "\"other\"") -> "a shape that is neither opaque nor jwt",

@@ -851,7 +851,7 @@ object AgentEgressProxy:
         method = asSent.method
         target = asSent.printedTarget(credentials, placeholders.map(_.substitute))
         lock.foreach(_.check(asSent, placeholders))
-        // A brokered login's access placeholder becomes the real token in the place that the login names.
+        // A brokered login's placeholder becomes the real token in the place that the login names.
         val substituted = asSent.withCredentials(host, credentials, login.fold(Vector.empty)(_.substitutes))
         val head = substituted.head
 
@@ -859,10 +859,10 @@ object AgentEgressProxy:
         // After the authorization, so that a WebSocket handshake that no line grants keeps its 426, which sends Codex
         // to HTTP, whose refusal then names the accounts.
         login.foreach(_.checkAccount(asSent))
-        login.foreach(_.checkWrite(head, substituted.injected))
+        login.foreach(_.checkRoute(head, substituted.injected))
         // A token or revoke request is read whole and decided here, so that a refused one reaches no origin.
-        val checked =
-          login.flatMap(_.checkedWrite(head.withoutHopHeaders, () => wholeRequestBody(clientTls, head)))
+        val checked = login.flatMap:
+          _.checkedRequest(head.withoutHopHeaders, substituted.injected, () => wholeRequestBody(clientTls, head))
 
         val originTls = inspection.connect(origin.socket, host)
 
@@ -871,7 +871,7 @@ object AgentEgressProxy:
           val printedMethod = method
           val printedTarget = target
 
-          /** Prints the request's `allow` line, with the `login=` field of a checked write's decision. The line
+          /** Prints the request's `allow` line, with the `login=` field of a checked request's decision. The line
             * comes after the origin leg connects, so a request that never reaches the origin takes no id. */
           def allow(mark: Option[String]): Long =
             val fields = audit.allowFields(asSent, head.bodyFraming)
@@ -886,8 +886,8 @@ object AgentEgressProxy:
             requireAuditLog()
             fields.id
 
-          // A checked write's line waits for its decision under the store's lock, which is the one that the
-          // request goes out under, or does not (relayInspected).
+          // A checked request's line waits for its exchange (relayInspected): a refresh or a revoke is decided again
+          // under the store's lock, and goes out under that decision's mark or not at all.
           if checked.isEmpty then allow(None)
           val switched = relayInspected(
             clientTls, originTls, origin.transport, head,
@@ -969,7 +969,7 @@ object AgentEgressProxy:
   // True when the origin switched a granted WebSocket handshake to its stream, which the caller relays
   // (relayStream). An `Upgrade` in `head` is one that authorizeInspectedRequest granted.
   //
-  // With `checked`, the request is a write under a brokered login's checked prefix (LoginBrokering): its decision
+  // With `checked`, the proxy reads the request's answer whole (LoginBrokering.CheckedRequest): the decision
   // runs the exchange, and nothing of the final response reaches the client before the decision returns the body
   // to forward. A response that the decision refuses ends in ResponseRefused. `announce` prints the request's
   // `allow` line as the exchange sends, with the mark of the decision that the request goes out under.
@@ -981,7 +981,7 @@ object AgentEgressProxy:
     // Called once for a request with a body: from the upload's thread when the body ends, or once a body that this
     // hop read whole is written.
     bodyRelayed: BodyRelayed => Unit = _ => (),
-    checked: Option[CheckedWrite] = None,
+    checked: Option[CheckedRequest] = None,
     announce: Option[String] => Unit = _ => (),
   ): Boolean =
     val toOrigin = originTls.getOutputStream
@@ -1084,12 +1084,14 @@ object AgentEgressProxy:
         if retaining then retained += interim else headToClient(interim)
         finalResponseHead(interimRead + 1)
 
-    /** A checked write's exchange: the request, asking for a body without a content coding, and the final
+    /** A checked request's exchange: the request, asking for a body without a content coding, and the final
       * response read whole. The response's head waits in `answered` for the decision. */
     var answered: Option[(HttpResponseHead, BodyFraming)] = None
     val exchange = new OriginExchange:
-      def run(body: Option[Array[Byte]], mark: Option[String], withinMillis: Option[Int]): WholeResponse =
-        if answered.isDefined then throw IllegalStateException("a checked write runs one exchange")
+      def run(
+        body: Option[Array[Byte]], mark: Option[String], withinMillis: Option[Int], maxBytes: Int,
+      ): WholeResponse =
+        if answered.isDefined then throw IllegalStateException("a checked request runs one exchange")
         retaining = body.isDefined
         announce(mark)
         within(withinMillis, originTransport):
@@ -1098,11 +1100,11 @@ object AgentEgressProxy:
           val response = finalResponseHead()
           val responseFraming = response.bodyFraming(head.method)
           val bytes =
-            try readWhole(fromOrigin, responseFraming, TokenBody.MaxBytes)
+            try readWhole(fromOrigin, responseFraming, maxBytes)
             catch
               case _: BodyTooLong =>
                 throw ResponseRefused(
-                  s"token response: a body longer than ${TokenBody.MaxBytes} bytes", "http_response_body_size",
+                  s"token response: a body longer than $maxBytes bytes", "http_response_body_size",
                 )
               case ex: EOFException => throw IOException(s"origin response body: ${ex.getMessage}")
               case ex: BadRequest   => throw IOException(s"origin chunking unparseable: ${ex.getMessage}")
@@ -1123,7 +1125,7 @@ object AgentEgressProxy:
                 catch case _: ClientFailure => ()
                 throw ex
           val (response, responseFraming) =
-            answered.getOrElse(throw IllegalStateException("a checked write's decision ran no exchange"))
+            answered.getOrElse(throw IllegalStateException("a checked request's decision ran no exchange"))
           retained.result().foreach(headToClient)
           // The body's length is this hop's own: a rewrite changes it, and the origin may have chunked the body.
           headToClient(response.toClientBytesWhole(Option.when(responseFraming != BodyFraming.Empty)(body.length)))

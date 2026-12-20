@@ -48,8 +48,14 @@ case class RequestRefusal(grantType: String, field: String, advice: String)
 case class FieldLocator(claimsOf: Option[String], path: Vector[String])
 
 /** A write that answers with a new credential. The proxy refuses it whatever credential it carries, or, where
-  * `placeholderOnly`, only in a request that carries the login's access placeholder. */
+  * `placeholderOnly`, only in a request that carries a placeholder of the login. */
 case class LoginRoute(route: CatalogRoute, placeholderOnly: Boolean)
+
+/** A request whose answer brings a further token of the login in `field`: of the answer, or of the JSON object that
+  * the answer's field `encoded` holds in base64. `prefix` starts an opaque token's placeholder. */
+case class TokenIssue(
+  route: CatalogRoute, field: String, shape: TokenShape, prefix: String, encoded: Option[String],
+)
 
 /**
  * A login of the catalog.
@@ -58,6 +64,8 @@ case class LoginRoute(route: CatalogRoute, placeholderOnly: Boolean)
  *   login's token endpoints.
  * - `passes` name, by grant type, the ID token's field that reaches the client as sent.
  * - `routes` are the writes that answer with a new credential, where a `*` segment stands for any one segment.
+ * - `issues` are the requests whose answer brings a further token of the login, and `checks` the hosts and paths where
+ *   no answer may bring one. Both apply to a request that carries a placeholder of the login.
  * - `declarable` are the labels by which a launch can declare the login's account (LoginSelection).
  * - `writesWithoutCredential` are the writes at its API hosts that the login's client sends without a credential,
  *   which a host that a declaration locks forwards (CredentialLock).
@@ -74,6 +82,8 @@ case class Login(
   echo: Option[String],
   apiHosts: Vector[CredentialForm],
   routes: Vector[LoginRoute],
+  issues: Vector[TokenIssue],
+  checks: Vector[(String, String)],
   account: Vector[(AccountField, FieldLocator)],
   declarable: Vector[AccountLabel],
   writesWithoutCredential: Vector[CatalogRoute],
@@ -84,9 +94,21 @@ case class Login(
 
   def locator(field: AccountField): Option[FieldLocator] = account.collectFirst { case (`field`, locator) => locator }
 
+  /** The fields of `issues` lines, as TokenBody.nameKey spells them: each holds a token, or an object with one. */
+  val issuedNames: Set[String] =
+    issues.flatMap(issue => issue.field +: issue.encoded.toVector).map(TokenBody.nameKey).toSet
+
   /** Whether the proxy reads the response to a write at `path` of `host` whole. */
-  def checks(host: String, path: String): Boolean =
+  def checksWrite(host: String, path: String): Boolean =
     prefixes.exists((prefixHost, prefix) => prefixHost == host && RulePath.contains(prefix, path))
+
+  /** Whether the proxy reads the answer to each request with this login's placeholder at `path` of `host` whole. */
+  def checksAnswer(host: String, path: String): Boolean =
+    checks.exists((checkHost, checkPath) => checkHost == host && LoginCatalog.routeMatches(checkPath, path))
+
+  /** Whether an `issue` or a `check` line selects the reads at `host` by path. */
+  def selectsReads(host: String): Boolean =
+    checks.exists(_(0) == host) || issues.exists(issue => issue.route.host == host && issue.route.method == "GET")
 
   def hosts: Vector[String] =
     (endpoints.map(_.host) ++ prefixes.map(_(0)) ++ apiHosts.map(_.host) ++ routes.map(_.route.host)).distinct
@@ -100,10 +122,15 @@ case class LoginCatalog(logins: Vector[Login]):
       .headOption
 
   /** Whether the proxy reads the response to a write at `path` of `host` whole. */
-  def checks(host: String, path: String): Boolean = logins.exists(_.checks(host, path))
+  def checksWrite(host: String, path: String): Boolean = logins.exists(_.checksWrite(host, path))
+
+  /** The login and its line that issue a token in the answer to a request of `method` at `path` of `host`. */
+  def issueAt(host: String, method: String, path: String): Option[(Login, TokenIssue)] =
+    logins.flatMap(login => login.issues.map(login -> _)).find: (_, issue) =>
+      issue.route.host == host && issue.route.method == method && LoginCatalog.routeMatches(issue.route.path, path)
 
   /** The login and its route that refuse a write of `method` at `path` of `host`, in a request that carries the
-    * access placeholders of the logins named `carried`. */
+    * placeholders of the logins named `carried`. */
   def refusedRoute(
     host: String, method: String, path: String, carried: Vector[String],
   ): Option[(Login, LoginRoute)] =
@@ -112,7 +139,7 @@ case class LoginCatalog(logins: Vector[Login]):
         route.host == host && route.method == method && LoginCatalog.routeMatches(route.path, path)
           && (!placeholderOnly || carried.contains(login.name))
 
-  /** The logins whose access placeholder resolves at `host`. */
+  /** The logins whose placeholders resolve at `host`. */
   def loginsAt(host: String): Vector[Login] = logins.filter(_.apiHosts.exists(_.host == host))
 
 object LoginCatalog:
@@ -125,12 +152,15 @@ object LoginCatalog:
   /** The segment of a route's path that stands for any one segment. */
   val AnySegment = "*"
 
-  /** Whether a route's path names `path`: segment for segment, with any one segment in an AnySegment's place. */
+  /** Whether a route's path names `path`: segment for segment, with any one segment in an AnySegment's place. A path
+    * that ends in `/` names what is below it. */
   def routeMatches(routePath: String, path: String): Boolean =
-    val patterns = routePath.split("/", -1)
+    val below = routePath.endsWith("/")
+    val patterns = routePath.stripSuffix("/").split("/", -1)
     val segments = path.split("/", -1)
-    patterns.length == segments.length && patterns.zip(segments).forall: (pattern, segment) =>
-      if pattern == AnySegment then segment.nonEmpty else pattern == segment
+    (if below then segments.length > patterns.length else segments.length == patterns.length)
+      && patterns.zip(segments).forall: (pattern, segment) =>
+        if pattern == AnySegment then segment.nonEmpty else pattern == segment
 
   private enum CatalogLine:
     case Endpoint(endpoint: LoginEndpoint)
@@ -143,11 +173,13 @@ object LoginCatalog:
     case Echo(field: String)
     case Host(form: CredentialForm)
     case Route(route: LoginRoute)
+    case Issue(issue: TokenIssue)
+    case Check(host: String, path: String)
     case Account(field: AccountField, locator: FieldLocator)
     case Declare(label: AccountLabel)
     case WriteWithoutCredential(route: CatalogRoute)
 
-  /** The last word of a `route` line that refuses the login's access placeholder alone. */
+  /** The last word of a `route` line that refuses the login's placeholder alone. */
   private val PlaceholderOnly = "placeholder"
 
   private val LineGrammar =
@@ -156,6 +188,8 @@ object LoginCatalog:
       "'token <login> access|refresh|id <field> opaque|jwt [<prefix>]', 'pass <login> <grant_type> <field>', " +
       "'echo <login> <field>', 'host <login> <host>[:<header>|?<param>]', " +
       s"'route <login> <host> <method> <path> [$PlaceholderOnly]', " +
+      "'issue <login> <host> GET|<method> <path> <field> opaque [<prefix>]|jwt [<encoded>]', " +
+      "'check <login> <host> <path>', " +
       "'account <login> <what> body <name>...|claim <field> <name>...', 'declare <login> email|account-id' or " +
       "'write-without-credential <login> <host> <method> <path>'"
 
@@ -177,7 +211,9 @@ object LoginCatalog:
    * - A `claim` locator names a declared token that is a JWT.
    * - A `declare` line names an account field that the login locates, and needs an API host: a declaration changes
    *   what the proxy accepts there.
-   * - A `write-without-credential` line names an API host of the login: a line elsewhere would change nothing.
+   * - A `write-without-credential`, an `issue` and a `check` line name an API host of the login: a line elsewhere would
+   *   change nothing.
+   * - An `issue` line's request is no `route` line's, which would refuse it.
    */
   def parse(file: String, text: String): LoginCatalog =
     def refuseLine(tokens: Vector[String])(problem: String): Nothing =
@@ -204,12 +240,14 @@ object LoginCatalog:
       val passes = distinct(each { case CatalogLine.Pass(grantType, field) => (grantType, field) }, "a pass")
       val echoes = each { case CatalogLine.Echo(field) => field }
       val routes = each { case CatalogLine.Route(route) => route }
+      val issues = each { case CatalogLine.Issue(issue) => issue }
+      val checks = distinct(each { case CatalogLine.Check(host, path) => (host, path) }, "a checked path")
       val account = each { case CatalogLine.Account(field, locator) => (field, locator) }
       distinct(grants.map(_(0)), "a grant type")
       distinct(tokens.map(_.kind.spelled), "a token")
       distinct(tokens.map(token => TokenBody.nameKey(token.field)), "a token's field")
       distinct(account.map(_(0).spelled), "an account field")
-      distinct(routes.map(_.route.spelled), "a route")
+      distinct(routes.map(_.route.spelled) ++ issues.map(_.route.spelled), "a route")
       endpoints.foreach: endpoint =>
         if !prefixes.exists((host, prefix) => host == endpoint.host && RulePath.contains(prefix, endpoint.path)) then
           refuse(s"has the endpoint ${endpoint.host} ${endpoint.path} under none of its prefixes")
@@ -244,6 +282,8 @@ object LoginCatalog:
       distinct(writes.map(_.spelled), "a write without a credential")
       writes.find(route => !hosts.exists(_.host == route.host)).foreach: route =>
         refuse(s"names a write without a credential at ${route.host}, which no host line of it names")
+      (issues.map(_.route.host) ++ checks.map(_(0))).find(host => !hosts.exists(_.host == host)).foreach: host =>
+        refuse(s"names an issued token or a checked path at $host, which no host line of it names")
       Login(
         name, endpoints, prefixes,
         distinct(each { case CatalogLine.Client(id) => id }, "a client ID"),
@@ -252,6 +292,8 @@ object LoginCatalog:
         tokens, passes, echoes.headOption,
         hosts,
         routes,
+        issues,
+        checks,
         account,
         declarable,
         writes,
@@ -271,6 +313,13 @@ object LoginCatalog:
     def member(text: String): String =
       if !word(text) then refuse(s"names '$text', which is not visible ASCII")
       text
+    def placeholderPrefix(text: String): String =
+      if !text.forall(CredentialCatalog.prefixCharacter) then refuse("names a prefix outside letters, digits and -._~")
+      text
+    def issuing(host: String, method: String, path: String): CatalogRoute =
+      if method == "GET" then
+        CatalogRoute(CredentialCatalog.writeHost(refuse, host), method, CredentialCatalog.writePath(refuse, path))
+      else CredentialCatalog.route(refuse, host, method, path)
     tokens match
       case Vector("endpoint", _, kind, host, path) =>
         CatalogLine.Endpoint(
@@ -290,10 +339,8 @@ object LoginCatalog:
       case "token" +: _ +: kind +: field +: shape +: prefix if prefix.size <= 1 =>
         val token = LoginToken(
           named(TokenKind.values, _.spelled, kind, "token kind"), member(field),
-          named(TokenShape.values, _.spelled, shape, "token shape"), prefix.headOption.getOrElse(""),
+          named(TokenShape.values, _.spelled, shape, "token shape"), placeholderPrefix(prefix.headOption.getOrElse("")),
         )
-        if !token.prefix.forall(CredentialCatalog.prefixCharacter) then
-          refuse("names a prefix outside letters, digits and -._~")
         if token.shape == TokenShape.Jwt && token.prefix.nonEmpty then
           refuse("gives a JWT a prefix; a JWT's placeholder keeps the token's header")
         CatalogLine.Token(token)
@@ -307,6 +354,22 @@ object LoginCatalog:
         CatalogLine.Host(CredentialForm(binding.host, binding.place))
       case "route" +: _ +: host +: method +: path +: only if only.isEmpty || only == Vector(PlaceholderOnly) =>
         CatalogLine.Route(LoginRoute(CredentialCatalog.route(refuse, host, method, path), only.nonEmpty))
+      case "issue" +: _ +: host +: method +: path +: field +: "opaque" +: prefix if prefix.size <= 1 =>
+        CatalogLine.Issue(
+          TokenIssue(
+            issuing(host, method, path), member(field), TokenShape.Opaque,
+            placeholderPrefix(prefix.headOption.getOrElse("")), None,
+          ),
+        )
+      case "issue" +: _ +: host +: method +: path +: field +: "jwt" +: encoded if encoded.size <= 1 =>
+        CatalogLine.Issue(
+          TokenIssue(
+            issuing(host, method, path), member(field), TokenShape.Jwt, "", encoded.headOption.map(member),
+          ),
+        )
+      case Vector("check", _, host, path) =>
+        if path == RulePath.Root then refuse("names the root, below which a model host's answers stream")
+        CatalogLine.Check(CredentialCatalog.writeHost(refuse, host), CredentialCatalog.writePath(refuse, path))
       case "account" +: _ +: what +: "body" +: path if path.nonEmpty =>
         CatalogLine.Account(
           named(AccountField.values, _.spelled, what, "account field"), FieldLocator(None, path.map(member)),

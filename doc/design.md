@@ -1279,18 +1279,20 @@ Why the reasons for leaving the logins out no longer hold:
   that the sandbox reads. The store moves them where the sandbox cannot read them, in the same
   volume, so they need no cleanup of their own. One placeholder per token kind keeps one entry set
   per login, with no generations of placeholders to track; the store's lock serializes refreshes
-  ("The persistent volume's store").
+  ("The persistent volume's store"). Remote Control's tokens are the exception, below.
 - "Never in a body or a response": the proxy rewrites only a declared field, in a request to a
-  declared token or revoke endpoint and in its response, and a real token of the volume's login that
-  the response to a checked write repeats elsewhere. Such a token is the login's own, by its exact
-  value, never an application's. Every other body and response passes as sent.
+  declared token or revoke endpoint and in its response, in an answer that issues a further token of
+  the login, and a real token of the volume's login that a checked response repeats elsewhere. Such
+  a token is the login's own, by its exact value, never an application's. Every other body and
+  response passes as sent.
 - "Such a refusal is a per-release contract with each CLI" ("Model hosts inspected by default"):
   the catalog accepts that contract for the few known writes that answer with a new credential. A
   release that moves one of them returns its credential unrewritten until the catalog follows, and
   each release's measurement compares the paths that the client calls with the records.
 - "A denial by path fails open" (SECURITY.md, "Adding hosts, not patterns"): at a host that a
   brokered login names, the proxy refuses a write whose path is not in a rule path's canonical
-  form, so a route or a checked prefix has one spelling there. A spelling that an origin routes
+  form, so a route or a checked prefix has one spelling there. So does a read with the login's
+  placeholder at a host where the catalog checks reads by path. A spelling that an origin routes
   within that form still passes, and each login's measurement probes for one.
 - "Any log field from a body": a field of a request's audit line that the proxy derives from a
   token body holds a login's name from the catalog, a fixed word or a count, never text from a body.
@@ -1327,6 +1329,65 @@ could otherwise bring real tokens into the volume.
   client signed in under brokering must sign in again. Not chosen: a `403` from the proxy for such a
   placeholder, which would need a store read for each request at the login's hosts, waiting up to a
   refresh's 50 seconds.
+
+Claude Code's Remote Control uses two further kinds of token (`anthropic-evidence.md`, "account IDs
+and Remote Control", "Remote Control's renewals"): an environment token, and each session's token,
+which is a `session_ingress_token` under `claude remote-control` and a `worker_jwt` under
+`/remote-control`. The catalog's `issue` lines name the three answers that bring them. The store
+keeps each token, and the sandbox gets a placeholder that resolves where the access placeholder
+does.
+
+- Not chosen: forwarding every token at Remote Control's paths. That would admit a token that an
+  attacker's account obtained, and a session's events are data that the account reads back.
+  Capturing each token from the answer that issues it to this volume tells the two apart.
+- Each token has a placeholder of its own, not one per login. A worker went on sending its earlier
+  token after a new work item brought another, and the provider accepted both.
+  - Not chosen: resolving a session's every placeholder to its latest token. The worker also sends
+    `x-ccr-ticket-session`, which the client keeps only beside the `Authorization` value that it
+    came with. An earlier placeholder would send the earlier token's ticket beside the later token,
+    a pair that no measurement covers.
+- The store keeps these tokens inside the login whose placeholder asked for them, so a sign-in that
+  replaces the login, a revoke and `--reset-login` retire them with it. An answer that arrives after
+  its login ended is withheld, and its token stored nowhere. The proxy decides on the answer under
+  the store's lock, and runs the exchange outside it: a poll waits at the provider.
+- Each change to the store drops every login's tokens that ended a day before. Until then an expired
+  token still resolves, so the client gets the provider's own answer to it, as after a computer's
+  sleep. At a credential-locked host, a placeholder that resolves to nothing gets the proxy's `403`
+  instead.
+- The proxy withholds an answer whose token would take the store's file past half of what a proxy
+  reads, 1 MiB. Any process in the session can ask for tokens without a limit, and a longer file
+  would stop the next proxy from starting.
+- An `issue` or a `check` line applies only to a request with the login's placeholder. The worker of
+  a self-hosted environment polls the same path with a key of the user's own
+  (https://platform.claude.com/docs/en/api/beta/environments/work/poll), and its answers pass as
+  sent. A write that an `issue` line names is refused without the placeholder, as a
+  credential-creating route is.
+- A request that an `issue` line names is refused when it carries the placeholder beside another
+  credential. The provider's documentation does not say which of two it reads ("Refusing another
+  credential at a credential-locked host"), and a token of the other's account would join the login.
+- A process in the sandbox reads every field of an answer, those that the client ignores included.
+  So the proxy decodes a work item's `secret`, replaces the session token wherever the `secret`
+  repeats it, such as in `auth[].token`, and withholds an answer with any other token field.
+- The session token is a JWT whose claims the client reads without checking the signature, so its
+  placeholder keeps the claims, as Codex's do (`plan-login-brokering.md`, "One placeholder per token
+  kind").
+- The `check` lines cover answers where a later release could renew a token: those under
+  `/v1/environments/`, and those to a worker's `register` and `heartbeat`. A worker's other answers
+  pass unchecked: they can hold the conversation, and the check would refuse a tool call's own
+  `token` field. The check matches names, so a token under an unknown name passes.
+- The proxy reads such an answer whole up to 1 MiB, not a token response's 64 KiB: a poll's answer
+  with a work item was "≈75 KB" under Claude Code 2.1.301 on macOS (anthropics/claude-code #100377).
+- The proxy passes the fields that configure a dispatched session unchanged: `claude_code_args`,
+  `mcp_config` and `auto_mode_environment`. The client applies only a model, an effort, forbidden
+  tools, text appended to the system prompt, descriptive entries for auto mode, and one server of
+  Anthropic's own, whose tools run without asking where that server's `permission_policy` says so
+  (`anthropic-evidence.md`, "Read in the claude 2.1.330 binary"). None of them opens a host or a
+  command to the sandbox, and the appended text instructs the model as the prompts that the remote
+  side sends to the session already do.
+  - Docker Sandboxes withholds remote MCP configuration and environment variables
+    (`plan-login-brokering.md`, "Prior art").
+  - A release that applies more of these fields reopens this, so each release's measurement compares
+    them with that section (`agent-measurement.md`, "The measurement suite").
 
 Declaring a login's account:
 

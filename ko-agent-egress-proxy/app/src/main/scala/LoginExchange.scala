@@ -57,7 +57,15 @@ enum ResponseOutcome:
 /** `store` is the login that the proxy writes to the store, before it forwards or refuses the response. */
 case class ResponseDecision(store: Option[(String, StoredLogin)], outcome: ResponseOutcome)
 
+/** `issued` is the token that the proxy stores before it forwards the response. */
+case class IssueDecision(issued: Option[IssuedToken], outcome: ResponseOutcome)
+
 object LoginExchange:
+
+  /** The longest answer that the proxy reads whole where the catalog names an issued token or a checked answer. A
+    * work item of Remote Control was reported at 75 KB (anthropics/claude-code #100377), and holds text that the
+    * account's settings and connectors lengthen. */
+  val IssuedMaxBytes: Int = 1024 * 1024
 
   val GrantType = "grant_type"
   val ClientId = "client_id"
@@ -68,10 +76,13 @@ object LoginExchange:
   /** The field in which a revoke sends its token (RFC 7009, section 2.1). */
   val RevokedToken = "token"
 
-  private def read(contentTypes: Vector[String], body: Array[Byte]): Either[String, ParsedBody] =
+  private def read(
+    contentTypes: Vector[String], body: Array[Byte], maxBytes: Int = TokenBody.MaxBytes,
+  ): Either[String, ParsedBody] =
     contentTypes match
       case Vector(one) =>
-        TokenBody.formatOf(one).toRight("a body that is neither JSON nor a form").flatMap(TokenBody.parse(_, body))
+        TokenBody.formatOf(one).toRight("a body that is neither JSON nor a form")
+          .flatMap(TokenBody.parse(_, body, maxBytes))
       case Vector() => Left("a body without a Content-Type")
       case _        => Left("more than one Content-Type")
 
@@ -262,6 +273,116 @@ object LoginExchange:
               case unreadable: Unreadable => refuse(unreadable.reason)
               case other: OtherAccount    => refuse(other.reason, other.advice)
 
+  /**
+   * The decision on the answer to a request that `issue` describes, which carried a placeholder of `held`.
+   *
+   * - The issued token becomes the placeholder that `secret` makes, or the one that `held` has for the same token. It
+   *   does so in each field named like a token too: a work item repeats its session token in `auth[].token`.
+   * - Every other field that could hold a token is refused, as checkedAnswer refuses it, in the encoded object too.
+   * - An answer without the token passes as a checked one: a poll that brought no work answers `null`.
+   * - `now` is in seconds since the epoch. An answer that does not state the token's end is refused: the store drops
+   *   an issued token by its end.
+   */
+  def issued(
+    login: Login,
+    issue: TokenIssue,
+    status: Int,
+    contentTypes: Vector[String],
+    body: Array[Byte],
+    held: StoredLogin,
+    earlier: Vector[StoredLogin],
+    secret: String,
+    now: Long,
+  ): IssueDecision =
+    def checked = IssueDecision(None, checkedAnswer(login, contentTypes, body, earlier))
+    if status / 100 != 2 || holdsNothing(body) then checked
+    else
+      try
+        val parsed = read(contentTypes, body, IssuedMaxBytes).fold(problem => throw Unreadable(problem), identity)
+        val encoded = issue.encoded.flatMap(tokenIn(parsed, _)).filter(_.value.nonEmpty)
+        val holder = if issue.encoded.isEmpty then Some(parsed) else encoded.map(text => decoded(text.value))
+        holder.flatMap(holder => tokenIn(holder, issue.field).map(holder -> _)) match
+          case None => checked
+          case Some((holder, sent)) =>
+            val what = s"the token in '${TokenBody.shown(issue.field)}'"
+            val token = realToken(what, issue.shape, sent)
+            val ends = (issue.shape match
+              case TokenShape.Opaque => seconds(holder, s"${issue.field}_expires_in").map(now + _)
+              case TokenShape.Jwt    => TokenBody.jwtClaims(token).toOption.flatMap(seconds(_, "exp"))
+            ).getOrElse(throw Unreadable(s"$what without its end"))
+            val before = held.issued.find(_.token == token)
+            val placeholder = before.fold(Placeholder(issue.shape, issue.prefix + secret))(_.placeholder)
+            val standing = placeholder.standingFor(token).get
+            val known = (token -> standing) +: (held +: earlier).flatMap(pairs)
+            /** `body` with the placeholder in each field that holds the token, and `spliced` in its string's place. */
+            def replaced(body: ParsedBody, spliced: Option[(BodyValue.Text, String)]): ResponseOutcome =
+              val fields = body.members.filter: (name, value) =>
+                undeclaredToken(login, name, value) && !spliced.exists(_(0) eq value)
+              val repeats = fields.collect { case (_, text: BodyValue.Text) if text.value == token => text -> standing }
+              if repeats.size < fields.size then ResponseOutcome.Refuse(s"token response: $UndeclaredToken")
+              else forwarded(body, repeats ++ spliced, known)
+            val outcome = encoded match
+              case None => replaced(parsed, None)
+              case Some(text) =>
+                replaced(holder, None) match
+                  case ResponseOutcome.Forward(inner, within) =>
+                    replaced(parsed, Some(text -> java.util.Base64.getUrlEncoder.encodeToString(inner))) match
+                      case ResponseOutcome.Forward(whole, around) => ResponseOutcome.Forward(whole, within + around)
+                      case refused                                => refused
+                  case refused => refused
+            outcome match
+              case forward: ResponseOutcome.Forward if before.isEmpty =>
+                IssueDecision(Some(IssuedToken(placeholder, token, ends)), forward)
+              case outcome => IssueDecision(None, outcome)
+      catch
+        case unreadable: Unreadable =>
+          IssueDecision(None, ResponseOutcome.Refuse(s"token response: ${unreadable.reason}"))
+
+  /**
+   * The decision on an answer in which the catalog lets `login` receive no token, with the logins whose real tokens
+   * it must not repeat. The refused fields are those that undeclaredToken names.
+   */
+  def checkedAnswer(
+    login: Login, contentTypes: Vector[String], body: Array[Byte], known: Vector[StoredLogin],
+  ): ResponseOutcome =
+    if holdsNothing(body) then ResponseOutcome.Forward(body, 0)
+    else
+      read(contentTypes, body, IssuedMaxBytes) match
+        case Left(problem) => ResponseOutcome.Refuse(s"token response: $problem")
+        case Right(parsed) if parsed.members.exists((name, value) => undeclaredToken(login, name, value)) =>
+          ResponseOutcome.Refuse(s"token response: $UndeclaredToken")
+        case Right(parsed) => forwarded(parsed, Vector.empty, known.flatMap(pairs))
+
+  /** An empty body, or JSON's `null`, which TokenBody does not read: it is no object. */
+  private def holdsNothing(body: Array[Byte]): Boolean =
+    body.length < 16 && Set("", "null")(String(body, java.nio.charset.StandardCharsets.ISO_8859_1).trim)
+
+  /** Whether a member could bring a token that the catalog does not declare there: one named like a token, whatever it
+    * holds, or one that an `issue` line names, unless it is `null` or empty. An acknowledged work item's `secret` is
+    * `null`. */
+  private def undeclaredToken(login: Login, name: String, value: BodyValue): Boolean =
+    def holdsNothing = value match
+      case BodyValue.Literal("null") | BodyValue.Text("", _, _) => true
+      case _                                                    => false
+    TokenBody.tokenLike(name) || login.issuedNames(TokenBody.nameKey(name)) && !holdsNothing
+
+  /** The JSON object that a base64 string holds. Both alphabets pass, with and without padding, as Claude Code's
+    * decoder reads them. */
+  private def decoded(text: String): ParsedBody =
+    val bytes =
+      try java.util.Base64.getUrlDecoder.decode(text.replace('+', '-').replace('/', '_'))
+      catch case _: IllegalArgumentException => throw Unreadable("an encoded object that is not base64")
+    TokenBody.parse(BodyFormat.Json, bytes, IssuedMaxBytes)
+      .fold(problem => throw Unreadable(s"an encoded object: $problem"), identity)
+
+  /** The whole number that the member `name` holds, its fraction dropped. */
+  private def seconds(body: ParsedBody, name: String): Option[Long] =
+    body.field(name).collect { case BodyValue.Literal(spelled) => spelled }.flatMap(_.toDoubleOption)
+      .filter(number => number >= 0 && number < MaxSeconds).map(_.toLong)
+
+  /** Past every date that a token states, and within what a Double holds exactly. */
+  private val MaxSeconds = 1e12
+
   /** A response that stores nothing and is not forwarded. */
   private final class Unreadable(val reason: String) extends RuntimeException(reason, null, false, false)
 
@@ -284,7 +405,9 @@ object LoginExchange:
       .filter(name => TokenBody.tokenLike(name) && !keys(TokenBody.nameKey(name)))
     val below = parsed.root.fields.flatMap((_, value) => TokenBody.membersOf(value)).map(_(0))
       .filter(TokenBody.tokenLike)
-    Option.when(atRoot.nonEmpty || below.nonEmpty)("a token field that the catalog does not declare for the path")
+    Option.when(atRoot.nonEmpty || below.nonEmpty)(UndeclaredToken)
+
+  private val UndeclaredToken = "a token field that the catalog does not declare for the path"
 
   /** The string in a declared token's field, or None for a field that is absent or `null`. */
   private def tokenIn(parsed: ParsedBody, field: String): Option[BodyValue.Text] =
@@ -296,10 +419,11 @@ object LoginExchange:
   /** A real token as the store keeps it: within the value grammar, since it travels in a request head, and a JWT
     * where its kind is one. */
   private def real(token: LoginToken, sent: BodyValue.Text): String =
-    CredentialGrammar.valueProblem(s"the ${token.kind.spelled} token", sent.value)
-      .foreach(problem => throw Unreadable(problem))
-    if token.shape == TokenShape.Jwt && TokenBody.jwtParts(sent.value).isEmpty then
-      throw Unreadable(s"the ${token.kind.spelled} token is not a JWT")
+    realToken(s"the ${token.kind.spelled} token", token.shape, sent)
+
+  private def realToken(what: String, shape: TokenShape, sent: BodyValue.Text): String =
+    CredentialGrammar.valueProblem(what, sent.value).foreach(problem => throw Unreadable(problem))
+    if shape == TokenShape.Jwt && TokenBody.jwtParts(sent.value).isEmpty then throw Unreadable(s"$what is not a JWT")
     sent.value
 
   /** The value at a locator, or None where the response does not hold it. A token that the response holds and whose
@@ -350,7 +474,8 @@ object LoginExchange:
 
   /** Each real token of `login` with the placeholder that stands for it. */
   private def pairs(login: StoredLogin): Vector[(String, String)] =
-    Vector(login.access -> login.accessToken, login.refresh -> login.refreshToken)
+    (Vector(login.access -> login.accessToken, login.refresh -> login.refreshToken)
+      ++ login.issued.map(issued => issued.placeholder -> issued.token))
       .flatMap((placeholder, token) => placeholder.standingFor(token).map(token -> _))
 
   /**

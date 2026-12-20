@@ -351,6 +351,186 @@ class LoginBrokeringTest extends munit.FunSuite:
       assertEquals(read.status, "HTTP/1.1 200 OK")
       assertEquals(refusal("docs.example", "//v1/oauth/token")(0), "HTTP/1.1 200 OK")
 
+  private def claims(signature: String) =
+    s"sk-ant-si-${encoded("{}")}.${encoded("""{"session_id":"cse_1","exp":4102444800}""")}.$signature"
+
+  private val EnvironmentAnswer =
+    """{"environment_id":"env_1","environment_secret":"sk-ant-oat01-REALENV","environment_secret_expires_in":2592000}"""
+
+  private def api(method: String, path: String, token: String, body: String = "") =
+    val framing =
+      if method == "GET" then "" else s"Content-Type: application/json\r\nContent-Length: ${body.length}\r\n"
+    s"$method $path HTTP/1.1\r\nHost: api.anthropic.com\r\nAuthorization: Bearer $token\r\n$framing\r\n$body"
+
+  private def workItem(token: String, padding: Int = 0) =
+    val secret = s"""{"session_ingress_token":"$token","auth":[{"token":"$token"}],"pad":"${"x" * padding}"}"""
+    s"""{"id":"cse_1","secret":"${encoded(secret)}"}"""
+
+  private def sessionToken(item: String): String =
+    field(String(java.util.Base64.getUrlDecoder.decode(field(item, "secret")), UTF_8), "session_ingress_token")
+
+  /** A request of Remote Control that the provider answers 200, with no real token in what the client gets, and the
+    * bearer that the provider got. */
+  private def remote(logins: LoginBrokering, method: String, path: String, token: String)(
+    answer: String,
+  ): (Outcome, String) =
+    val body = if method == "GET" then "" else "{}"
+    val outcome = exchange(logins, "api.anthropic.com", api(method, path, token, body))(_ => ok(answer))
+    assertEquals(outcome.status, "HTTP/1.1 200 OK", outcome.client)
+    assert(!outcome.client.contains("REAL"), outcome.client)
+    assert(outcome.log.head.contains(" inject=login:claude "), outcome.log.head)
+    assert(!outcome.log.mkString.contains("token-echo"), outcome.log.toString)
+    val bearer =
+      outcome.seen.get.head.linesIterator.collectFirst { case s"Authorization: Bearer $token" => token }
+    (outcome, bearer.get)
+
+  store.test("claude remote-control's tokens reach the sandbox as placeholders, and the provider as issued"):
+    directory =>
+      val logins = brokering(directory)
+      val (access, _) = signedIn(logins)
+      val (registered, asking) = remote(logins, "POST", "/v1/environments/bridge", access)(EnvironmentAnswer)
+      assertEquals(asking, "sk-ant-oat01-REALACCESS1")
+      val environment = field(registered.body, "environment_secret")
+      assert(environment != access && environment.startsWith("sk-ant-oat01-"), environment)
+      val poll = "/v1/environments/env_1/work/poll"
+      assertEquals(remote(logins, "GET", s"$poll?block_ms=1", environment)("null")(0).body, "null")
+      // A work item longer than a token response may be.
+      val (polled, polling) =
+        remote(logins, "GET", poll, environment)(workItem(claims("REALSESSION1"), padding = 100_000))
+      assertEquals(polling, "sk-ant-oat01-REALENV")
+      val first = sessionToken(polled.body)
+      val second = sessionToken(remote(logins, "GET", poll, environment)(workItem(claims("REALSESSION2")))(0).body)
+      // Each placeholder keeps its own token.
+      val held = logins.logins()("claude")
+      assertEquals(Vector(first, second).flatMap(held.resolve), Vector(claims("REALSESSION1"), claims("REALSESSION2")))
+      val beat = "/v1/code/sessions/cse_1/worker/heartbeat"
+      assertEquals(remote(logins, "POST", beat, first)("{}")(1), claims("REALSESSION1"))
+
+  store.test("a declaring launch passes /remote-control's token, which outlasts a refresh and ends with a sign-in"):
+    directory =>
+      val declared = Map("claude" -> DeclaredAccount(AccountLabel.Email, "a@example.com"))
+      val logins = brokering(directory, accounts = declared)
+      val (access, refresh) = signedIn(logins)
+      val (bridged, _) = remote(logins, "POST", "/v1/code/sessions/cse_1/bridge", access):
+        s"""{"worker_jwt":"${claims("REALWORKER")}","expires_in":46800}"""
+      exchange(logins, "api.anthropic.com", post("api.anthropic.com", "/v1/oauth/token", refreshBody(refresh))): _ =>
+        ok(claudeAnswer("sk-ant-oat01-REALACCESS2", "sk-ant-ort01-REALREFRESH2"))
+      assertEquals(logins.logins()("claude").accessToken, "sk-ant-oat01-REALACCESS2")
+      val worker = field(bridged.body, "worker_jwt")
+      assertEquals(remote(logins, "GET", "/v1/code/sessions/cse_1/worker", worker)("{}")(1), claims("REALWORKER"))
+      signedIn(logins)
+      assertEquals(logins.logins()("claude").issued, Vector.empty)
+
+  store.test("a token is issued under the login's placeholder, and another key's poll passes as sent"): directory =>
+    val logins = brokering(directory)
+    val (access, _) = signedIn(logins)
+    def register(token: String)(answer: Seen => String) =
+      exchange(logins, "api.anthropic.com", api("POST", "/v1/environments/bridge", token, "{}"))(answer)
+    val foreign = register("sk-ant-foreign")(_ => ok(EnvironmentAnswer))
+    assertEquals((foreign.status, foreign.seen), ("HTTP/1.1 403 Forbidden", None))
+    assert(foreign.body.contains(RefusalAdvice.loginIssue), foreign.body)
+    // A self-hosted environment's worker polls under the user's own key, and its answer passes as sent.
+    val poll = "/v1/environments/env_1/work/poll"
+    val item = workItem(claims("OWN"))
+    assertEquals(exchange(logins, "api.anthropic.com", api("GET", poll, "own-key"))(_ => ok(item)).body, item)
+    // A read has one spelling only under the login's placeholder, where its path selects the rewrite.
+    def spelled(token: String) = exchange(logins, "api.anthropic.com", api("GET", s"/$poll", token))(_ => ok(item))
+    assertEquals(spelled("own-key").status, "HTTP/1.1 200 OK")
+    assertEquals((spelled(access).status, spelled(access).seen), ("HTTP/1.1 403 Forbidden", None))
+
+    val undeclared = exchange(logins, "api.anthropic.com", api("POST", "/v1/environments/env_1/x", access, "{}")):
+      _ => ok("""{"environment_secret":"REAL"}""")
+    assertEquals(undeclared.status, "HTTP/1.1 502 Bad Gateway")
+    assert(!undeclared.client.contains("REAL"), undeclared.client)
+
+  store.test("a request for an issued token carries one credential, the login's placeholder"): directory =>
+    val logins = brokering(directory)
+    val (access, _) = signedIn(logins)
+    val own = s"Authorization: Bearer $access\r\n"
+    val poll = "/v1/environments/env_1/work/poll"
+    def refused(line: String, credentials: String): Unit =
+      val request = s"$line HTTP/1.1\r\nHost: api.anthropic.com\r\n$credentials\r\n"
+      val outcome = exchange(logins, "api.anthropic.com", request)(_ => ok(EnvironmentAnswer))
+      assertEquals((outcome.status, outcome.seen), ("HTTP/1.1 403 Forbidden", None), credentials)
+      assert(outcome.body.contains(RefusalAdvice.loginIssue), outcome.body)
+    refused("POST /v1/environments/bridge", s"${own}x-api-key: foreign\r\nContent-Length: 0\r\n")
+    refused("POST /v1/environments/bridge", s"Authorization: Bearer foreign\r\n${own}Content-Length: 0\r\n")
+    refused(s"GET $poll", s"x-api-key: foreign\r\n$own")
+    refused(s"GET $poll", s"${own}Authorization: Bearer foreign\r\n")
+    refused(s"GET $poll", own + own)
+    // A binding's value in a header that no accepts line names is a second credential too.
+    val binding = CredentialGrammar.parseBinding("OWN_KEY@api.anthropic.com:X-Own-Key").toOption.get
+    val bound = exchange(
+      logins, "api.anthropic.com",
+      s"GET $poll HTTP/1.1\r\nHost: api.anthropic.com\r\n${own}X-Own-Key: OWNPH\r\n\r\n",
+      credentials = Vector(BrokeredCredential(binding, "OWNPH", "own-value")),
+    )(_ => ok("null"))
+    assertEquals((bound.status, bound.seen), ("HTTP/1.1 403 Forbidden", None))
+
+  store.test("a revoke of another token leaves the store as it is, a token that ended long ago included"): directory =>
+    val logins = brokering(directory)
+    signedIn(logins)
+    val volume = LoginStore(directory)
+    val ended = IssuedToken(Placeholder(TokenShape.Opaque, "ENDEDPH"), "ended", 1)
+    volume.update(held => (held + ("claude" -> held("claude").copy(issued = Vector(ended))), ()))
+    val body = """{"token":"sk-ant-ort01-FROM-BEFORE"}"""
+    val outcome =
+      exchange(logins, "platform.claude.com", post("platform.claude.com", "/v1/oauth/token/revoke", body)): _ =>
+        ok("{}")
+    assertEquals((outcome.status, outcome.seen.map(_.body)), ("HTTP/1.1 200 OK", Some(body)))
+    assertEquals(volume.logins()("claude").issued, Vector(ended))
+
+  store.test("an answer is withheld when the login that asked ended meanwhile, with or without a token"): directory =>
+    val logins = brokering(directory)
+    val (access, _) = signedIn(logins)
+    val volume = LoginStore(directory)
+    val registered = IssuedToken(Placeholder(TokenShape.Opaque, "ENVPH"), "sk-ant-oat01-REALENV", Long.MaxValue)
+    val login = volume.logins()("claude").copy(issued = Vector(registered))
+    def ending(path: String, answer: String, token: String, after: Map[String, StoredLogin]) =
+      volume.update(_ => (Map("claude" -> login), ()))
+      val request = if path.endsWith("poll") then api("GET", path, token) else api("POST", path, token, "{}")
+      val outcome = exchange(logins, "api.anthropic.com", request):
+        _ =>
+          volume.update(_ => (after, ()))
+          ok(answer)
+      assertEquals(outcome.status, "HTTP/1.1 502 Bad Gateway", path)
+      assert(!outcome.client.contains("REAL"), outcome.client)
+      assertEquals(volume.logins(), after)
+    val replaced = Map("claude" -> login.copy(access = Placeholder(TokenShape.Opaque, "NEXT"), issued = Vector.empty))
+    // The answers repeat a token that the login holds, bring a new one, and bring none.
+    ending("/v1/environments/bridge", EnvironmentAnswer, access, replaced)
+    ending("/v1/environments/env_1/work/poll", workItem(claims("REALSESSION")), "ENVPH", Map.empty)
+    ending("/v1/environments/env_1/work/poll", "null", "ENVPH", Map.empty)
+
+  store.test("two answers with one token share its placeholder, whichever the store holds first"): directory =>
+    val logins = brokering(directory)
+    val (access, _) = signedIn(logins)
+    val volume = LoginStore(directory)
+    val first = IssuedToken(Placeholder(TokenShape.Opaque, "sk-ant-oat01-FIRST"), "sk-ant-oat01-REALENV", Long.MaxValue)
+    val outcome = exchange(logins, "api.anthropic.com", api("POST", "/v1/environments/bridge", access, "{}")): _ =>
+      volume.update(held => (held + ("claude" -> held("claude").copy(issued = Vector(first))), ()))
+      ok(EnvironmentAnswer)
+    assertEquals(field(outcome.body, "environment_secret"), "sk-ant-oat01-FIRST")
+    assertEquals(volume.logins()("claude").issued, Vector(first))
+
+  store.test("an issued token that would fill the store is withheld, and a sign-in makes room"): directory =>
+    val logins = brokering(directory)
+    val (access, _) = signedIn(logins)
+    LoginStore(directory).update: held =>
+      val full = (1 to 140).map: index =>
+        IssuedToken(Placeholder(TokenShape.Opaque, s"PH$index"), "t" * 4_000 + index, Long.MaxValue)
+      (held + ("claude" -> held("claude").copy(issued = full.toVector)), ())
+    val register = api("POST", "/v1/environments/bridge", access, "{}")
+    val refused = exchange(logins, "api.anthropic.com", register)(_ => ok(EnvironmentAnswer))
+    assertEquals(refused.status, "HTTP/1.1 502 Bad Gateway")
+    assert(refused.body.contains(RefusalAdvice.loginIssuedFull("claude")), refused.body)
+    assertEquals(logins.logins()("claude").issued.size, 140)
+    val (renewed, _) = signedIn(logins)
+    val registered =
+      exchange(logins, "api.anthropic.com", api("POST", "/v1/environments/bridge", renewed, "{}")): _ =>
+        ok(EnvironmentAnswer)
+    assertEquals(registered.status, "HTTP/1.1 200 OK", registered.client)
+
   store.test("a route for the placeholder alone is refused with the login's token, and passes with an own key"):
     directory =>
       val logins = brokering(directory)
@@ -643,7 +823,7 @@ class LoginBrokeringTest extends munit.FunSuite:
   /** An exchange that the test answers, which records what the decision sent, and under which mark. */
   private final class Recorded(answer: WholeResponse) extends OriginExchange:
     var sent = Vector.empty[(String, Option[String])]
-    def run(body: Option[Array[Byte]], mark: Option[String], withinMillis: Option[Int]): WholeResponse =
+    def run(body: Option[Array[Byte]], mark: Option[String], withinMillis: Option[Int], maxBytes: Int): WholeResponse =
       sent :+= (body.fold("")(String(_, UTF_8)), mark)
       answer
 
@@ -662,7 +842,7 @@ class LoginBrokeringTest extends munit.FunSuite:
       // The request's head carried the access token of the first read.
       assertEquals(request.substitutes.head.valueFor("sk-ant-oat01-ACCESSPH"), Some("sk-ant-oat01-REALACCESS1"))
       val (head, bytes) = claudeToken(refreshBody("REFRESHPH"))
-      val write = request.checkedWrite(head, () => bytes).get
+      val write = request.checkedRequest(head, Vector.empty, () => bytes).get
       // Another proxy refreshes between this request's arrival and its turn at the lock.
       val rotated =
         ClaudeLogin.copy(accessToken = "sk-ant-oat01-REALACCESS2", refreshToken = "sk-ant-ort01-REALREFRESH2")
@@ -680,7 +860,8 @@ class LoginBrokeringTest extends munit.FunSuite:
       val volume = LoginStore(directory)
       volume.update(held => (held + ("claude" -> ClaudeLogin), ()))
       val (refreshHead, refreshBytes) = claudeToken(refreshBody("REFRESHPH"))
-      val refresh = logins.Request("api.anthropic.com").checkedWrite(refreshHead, () => refreshBytes).get
+      val refresh =
+        logins.Request("api.anthropic.com").checkedRequest(refreshHead, Vector.empty, () => refreshBytes).get
       volume.update(held => (held - "claude", ()))
       val unused = Recorded(json(200, "{}"))
       val refused = intercept[Refusal](refresh.answer(unused))
@@ -692,7 +873,8 @@ class LoginBrokeringTest extends munit.FunSuite:
       val revokeHead = HttpRequestHead(
         "POST", "/v1/oauth/token/revoke", Vector("Host" -> "api.anthropic.com", "Content-Type" -> "application/json"),
       )
-      val revoke = logins.Request("api.anthropic.com").checkedWrite(revokeHead, () => revokeBody.getBytes(UTF_8)).get
+      val revoke = logins.Request("api.anthropic.com")
+        .checkedRequest(revokeHead, Vector.empty, () => revokeBody.getBytes(UTF_8)).get
       // A sign-in replaces the login, with new placeholders, before the revoke holds the lock.
       val replaced = ClaudeLogin.copy(refresh = Placeholder(TokenShape.Opaque, "NEWREFRESHPH"))
       volume.update(held => (held + ("claude" -> replaced), ()))

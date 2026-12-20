@@ -671,17 +671,21 @@ What you do differently:
 - For a Console account, choose "Sign in with your Console account". The proxy refuses the request
   of "Create an API key (legacy)", which would bring a real API key into the volume.
 - Run `claude setup-token` outside the sandbox: the proxy refuses its exchange.
-- Claude Code's Remote Control fails at its start: the proxy refuses its registration, its session
-  bridge and its trusted-device enrollment, whose answers hold credentials that the proxy does not
-  capture yet. It refuses Claude Code's request for an organization memory token for the same
-  reason.
+- Claude Code's Remote Control runs: the store keeps its environment and session tokens, and the
+  sandbox gets placeholders. After a sign-in, start Remote Control again: its tokens end with the
+  login that they were issued under.
+- The proxy refuses Claude Code's trusted-device enrollment and its request for an organization
+  memory token, whose answers hold credentials that the proxy does not capture. Where the account
+  requires trusted devices, Remote Control runs only under `no-broker`, which leaves real tokens in
+  the volume. An organization's owner turns that requirement on, or the user of a Pro, Max or Ultra
+  plan (https://code.claude.com/docs/en/remote-control, "Trusted Devices").
 - Codex's remote control fails at its enrollment, and its switch to another ChatGPT workspace is
-  refused, for that reason too. To use another workspace, sign in again and choose it.
+  refused, for the same reason. To use another workspace, sign in again and choose it.
   - `no-broker` does not bring the remote control back: the `openai` preset grants no WebSocket at
     `chatgpt.com`, where Codex connects after the enrollment.
 - Declare your account with `--egress-login=<login>=email=<email>` ("Declaring your account").
-- `--egress-login=<login>=no-broker` turns brokering off for one login in one launch, such as to run
-  Remote Control, or when a client release fails under brokering.
+- `--egress-login=<login>=no-broker` turns brokering off for one login in one launch, such as when a
+  client release fails under brokering.
   - Without brokering, the login's sign-in and refresh pass with real tokens, which every session on
     the volume can read, and the proxy refuses none of the login's routes.
   - The placeholders of a sign-in under brokering then authenticate nothing, so the agent signs in
@@ -761,10 +765,13 @@ and its evidence):
 - It refuses the login's credential-creating routes whatever credential they carry. At
   `api.openai.com`, it refuses them with the `opencode` login's placeholder alone, so a user's own
   API key still gets a realtime or ChatKit key there.
+- It keeps each token that Claude Code's Remote Control is issued, behind a placeholder of its own.
+  It refuses the write that asks for one without the login's placeholder, and each request that
+  asks for one with the placeholder beside another credential.
 - It refuses a write at one of the login's hosts whose path is not in a rule path's canonical form
-  ("The rule file").
+  ("The rule file"), and at `api.anthropic.com` a read with the `claude` login's placeholder too.
 - It marks the audit line: `login=<name>:<decision>` on a write to a token or revoke endpoint,
-  `inject=login:<name>` where the access placeholder resolved, and a `token-echo` line where a
+  `inject=login:<name>` where a placeholder of the login resolved, and a `token-echo` line where a
   response repeated a real token outside its field (SECURITY.md, "The audit line grammar").
 
 `design.md`, "Brokered agent logins", says why the proxy brokers the logins, and SECURITY.md what

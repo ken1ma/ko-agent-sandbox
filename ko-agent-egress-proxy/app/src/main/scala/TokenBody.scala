@@ -1,4 +1,4 @@
-// The body of a token or revoke request, or of a response to a checked write (doc/plan-login-brokering.md, "The
+// The body of a token or revoke request, or of a response to a checked request (doc/plan-login-brokering.md, "The
 // rewrite"): a JSON object or a form, read whole.
 //
 // - The reader is strict. Where a lenient receiver could read a body in a second way, such as by the last of two

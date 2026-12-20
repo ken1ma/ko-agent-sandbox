@@ -157,8 +157,9 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
     1. For a Console account, choose "Sign in with your Console account". "Create an API key
        (legacy)" fails with "Unable to create API key", because the proxy refuses the request that
        creates the key.
-    1. Remote Control fails at its start, because the proxy refuses its registration. Launch with
-       `--egress-login=claude=no-broker` to run it, which keeps real tokens in the volume.
+    1. Remote Control runs with placeholders too. Where you or your organization turned on "Require
+       trusted devices", launch with `--egress-login=claude=no-broker` to run it, which keeps real
+       tokens in the volume: the proxy refuses the enrollment of a device.
     1. Run `claude setup-token` outside the sandbox: the proxy refuses its exchange.
     1. Put your account in the [options file](#options-file), as
        `--egress-login=claude=email=<your email>`: the proxy then refuses a sign-in to any other
@@ -527,8 +528,8 @@ restore permission prompts and set the Claude Code status line.
                          case included; <id> is the account ID that the banner shows, which
                          opencode does not take.
                          no-broker stops the brokering: a sign-in writes real tokens that
-                         every session on the volume can read, an agent signed in under
-                         brokering must sign in again, and Claude Code's Remote Control runs.
+                         every session on the volume can read, and an agent signed in under
+                         brokering must sign in again.
                          Refused when the session's rules make one of a brokered login's hosts
                          a tunnel. Repeatable, each login once; the logins are claude, codex
                          and opencode. See doc/egress-proxy.md "Brokered logins"
