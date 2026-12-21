@@ -1331,11 +1331,11 @@ could otherwise bring real tokens into the volume.
   refresh's 50 seconds.
 
 Claude Code's Remote Control uses two further kinds of token (`anthropic-evidence.md`, "account IDs
-and Remote Control", "Remote Control's renewals"): an environment token, and each session's token,
-which is a `session_ingress_token` under `claude remote-control` and a `worker_jwt` under
-`/remote-control`. The catalog's `issue` lines name the three answers that bring them. The store
-keeps each token, and the sandbox gets a placeholder that resolves where the access placeholder
-does.
+and Remote Control", "Remote Control's renewals", "Remote Control beyond its session tokens' 13
+hours"): an environment token, and each session's token, which is a `session_ingress_token` under
+`claude remote-control` and a `worker_jwt` under `/remote-control`. The catalog's `issue` lines
+name the three answers that bring them. The store keeps each token, and the sandbox gets a
+placeholder that resolves where the access placeholder does.
 
 - Not chosen: forwarding every token at Remote Control's paths. That would admit a token that an
   attacker's account obtained, and a session's events are data that the account reads back.

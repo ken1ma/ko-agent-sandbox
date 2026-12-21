@@ -523,6 +523,32 @@ sessions.
   named like a token with another token than the session's, though the directory's Git remote is on
   GitHub.
 
+## Measured with claude 2.1.353 on 2026-12-21: Remote Control beyond its session tokens' 13 hours
+
+In the production image on macOS, under `--egress-login=claude=email=<email>`: `/remote-control` in
+the TUI and, in another launch, `claude remote-control` with two sessions, for 14 hours each. In
+each mode a turn sent from claude.ai completed at the start and at the end.
+
+- `/remote-control` sent `POST /v1/code/sessions/<id>/bridge` again 12 hours 35 minutes after the
+  first, 25 minutes before the 13 hours that `worker_jwt`'s `expires_in` states ("account IDs and
+  Remote Control"). Its worker then sent the new token's placeholder. Another launch's
+  `/remote-control` bridged again after the same 12 hours 35 minutes.
+  - This fits a `token_refresh_buffer_ms` of 25 minutes for this account ("when Remote Control
+    renews its tokens", below).
+- `claude remote-control` sent `POST /v1/environments/<id>/bridge/reconnect` for each session 12
+  hours 55 minutes after its work item, 5 minutes before the 13 hours that the session token's
+  `exp` states ("account IDs and Remote Control"). The next work item brought the session a new
+  session token, and its worker then sent that token's placeholder.
+- The environment token from the registration served the whole run.
+- About 2 hours into the run, Claude Code sent a refresh, and its worker went on sending the
+  placeholders of tokens issued before it. The log records no answer's status.
+- Each of the 2,414 requests at the paths of the catalog's `issue` and `check` lines had
+  `inject=login:claude`. The proxy withheld no answer, printed no `token-echo` line and refused
+  nothing at `api.anthropic.com`.
+- In both modes the worker's heartbeats switched to a new token's placeholder before the earlier
+  token's 13 hours ended. The log kept no credential of the worker's event streams, so the run does
+  not show the server's answer to an expired token.
+
 ## Measured on 2026-12-19: the documentation server at `platform.claude.com/docs/mcp`
 
 Claude Code 2.1.349 added the built-in plugin "Claude Platform", which connects to the server on

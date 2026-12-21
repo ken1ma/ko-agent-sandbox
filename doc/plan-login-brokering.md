@@ -867,10 +867,13 @@ its own volume's store, and its administrator signs in inside the gateway's sand
 ## Open questions
 
 - What Claude Code's Remote Control leaves open (`design.md`, "Brokered agent logins"):
-  - What the server sends when a session token is old. Each measured renewal came in an answer that
-    the proxy captures (`anthropic-evidence.md`, "Remote Control's renewals"), but that run
-    shortened the lifetimes that Claude Code reads. A run that outlasts the token's 13 hours under
-    brokering shows it (Verification).
+  - What the server answers to a session token past its `exp`. A 14-hour run renewed each token
+    before its end, and does not show it (`anthropic-evidence.md`, "Remote Control beyond its
+    session tokens' 13 hours").
+    - When no work item brings a new token, `claude remote-control` asks again only every 30
+      minutes ("when Remote Control renews its tokens"), so its worker may hold an expired one.
+    - A new token in that answer would reach the sandbox at an unchecked path, and at a checked
+      path under a name that the check does not match (`design.md`, "Brokered agent logins").
   - Whether `x-ccr-ticket-session`, which the server issues and the sandbox reads, authorizes
     anything without the session token.
 - Whether `/v1/code/local/memory/local/enroll`, which the claude 2.1.353 binary names, answers with
@@ -996,7 +999,8 @@ its own volume's store, and its administrator signs in inside the gateway's sand
       that a login's placeholder alone is refused at.
 
    Claude Code's Remote Control is brokered (`design.md`, "Brokered agent logins"), as the user
-   chose. Its run past a session token's end remains (Verification).
+   chose. Both of its modes ran past a session token's end under a declaration
+   (`anthropic-evidence.md`, "Remote Control beyond its session tokens' 13 hours").
 4. The declaration and its refusal exist (`design.md`, "Brokered agent logins"). A declared
    sign-in, turn, refresh and sign-out of each client is measured (`anthropic-evidence.md`, "a
    declared subscription sign-in"; `openai-evidence.md`, "declared sign-ins"), but not Claude Code's
