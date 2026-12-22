@@ -85,7 +85,6 @@ class PodmanTest extends munit.FunSuite:
       PodmanResolutionProbe.getClass, Podman.getClass, HostCommands.getClass, scala.runtime.LazyVals.getClass,
       classOf[Option[?]],
     ).map(location).distinct.mkString(java.io.File.pathSeparator)
-    val jvm = Paths.get(sys.props("java.home"), "bin", "java").toString
     try
       for
         status <- Seq(0, 1)
@@ -98,7 +97,8 @@ class PodmanTest extends munit.FunSuite:
         )
         executable.toFile.setExecutable(true)
         val builder = ProcessBuilder(
-          (Vector(jvm, "-cp", classpath, "agentsandbox.launcher.PodmanResolutionProbe") ++ kernel)*,
+          (JavaWithParsedStdout.command ++
+            Vector("-cp", classpath, "agentsandbox.launcher.PodmanResolutionProbe") ++ kernel)*,
         )
         builder.environment().put("PATH", directory.toString)
         val process = builder.start()

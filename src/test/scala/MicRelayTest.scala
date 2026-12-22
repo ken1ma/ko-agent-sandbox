@@ -113,8 +113,8 @@ class MicRelayTest extends munit.FunSuite:
     def location(of: Class[?]) = Paths.get(of.getProtectionDomain.getCodeSource.getLocation.toURI).toString
     val classpath = Vector(FakeMicRecorder.getClass, MicRelay.getClass, scala.runtime.LazyVals.getClass,
       classOf[Option[?]]).map(location).distinct.mkString(java.io.File.pathSeparator)
-    val command = Vector(Paths.get(sys.props("java.home"), "bin", "java").toString, "-cp", classpath,
-      "agentsandbox.launcher.FakeMicRecorder", mode, host.toString)
+    val command = JavaWithParsedStdout.command ++
+      Vector("-cp", classpath, "agentsandbox.launcher.FakeMicRecorder", mode, host.toString)
     val path = host.resolve(mode)
     val quoted = command.map(word => "'" + word.replace("'", "'\"'\"'") + "'")
     executable(path, s"#!/bin/sh\nexec ${quoted.mkString(" ")}\n")

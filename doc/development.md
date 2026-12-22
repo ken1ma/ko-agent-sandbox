@@ -2,6 +2,14 @@
 
 Run the commands in this section from the repository root.
 
+A test that compares a child JVM's stdout starts that JVM with `-XX:-UsePerfData`. Otherwise, on
+Linux, another JVM's startup can make it print this warning there:
+
+    [warning][perf,memops] Cannot use file /tmp/hsperfdata_<user>/<pid> because it is locked by another process
+
+The launcher's suites take the command from `JavaWithParsedStdout.command`, and ko-review's from
+`HelperFixture.JavaCommand`.
+
 ## launcher
 
 1. On the host, run the container-launching suites against the jar and images from

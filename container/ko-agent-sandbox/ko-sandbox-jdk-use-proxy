@@ -94,30 +94,37 @@ set_proxy() {
     # - A reading in the shell only approximates that format, and an approximation errs in both directions.
     #   `key : value` and `key value` are legal spellings that a grep for `key=` misses. A regex dot in the key
     #   matches characters it should not. The last assignment is the one that counts.
-    # - A JDK whose java cannot run the probe answers nothing, which reads as unprepared. The function then appends
-    #   the block again, and the appended block is the last word either way.
+    # - The probe answers with its exit status, not its stdout: a HotSpot JVM on Linux can print a warning there
+    #   about another JVM's hsperfdata lock. Read as a mismatch, the warning would make the function write to the
+    #   image's JDK, whose net.properties the launcher mounts read-only.
+    # - A JDK whose java cannot run the probe fails it, which reads as unprepared. The function then appends the block
+    #   again, and the appended block is the last word either way.
     probe_dir=$(mktemp -d)
     cat > "$probe_dir/EffectiveProperties.java" <<'EOF'
 import java.io.FileInputStream;
 import java.util.Properties;
 
+// Exits 0 when each key that follows the file has the value after it: `file key value...`.
 public class EffectiveProperties {
     public static void main(String[] args) throws Exception {
         Properties loaded = new Properties();
         try (FileInputStream in = new FileInputStream(args[0])) {
             loaded.load(in);
         }
-        for (int i = 1; i < args.length; i++) {
-            System.out.println(loaded.getProperty(args[i], ""));
+        for (int i = 1; i + 1 < args.length; i += 2) {
+            if (!args[i + 1].equals(loaded.getProperty(args[i]))) {
+                System.exit(1);
+            }
         }
     }
 }
 EOF
-    effective=$("$JAVA_HOME/bin/java" "$probe_dir/EffectiveProperties.java" "$net" \
-        http.proxyHost http.proxyPort https.proxyHost https.proxyPort 2>/dev/null || true)
+    already_set=false
+    "$JAVA_HOME/bin/java" "$probe_dir/EffectiveProperties.java" "$net" http.proxyHost "$PROXY_HOST" \
+        http.proxyPort "$PROXY_PORT" https.proxyHost "$PROXY_HOST" https.proxyPort "$PROXY_PORT" >/dev/null 2>&1 \
+        && already_set=true
     rm -rf "$probe_dir"
-    wanted=$(printf '%s\n%s\n%s\n%s' "$PROXY_HOST" "$PROXY_PORT" "$PROXY_HOST" "$PROXY_PORT")
-    if [ "$effective" = "$wanted" ]; then
+    if [ "$already_set" = true ]; then
         echo "egress proxy already set: $net"
         return
     fi

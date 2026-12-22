@@ -87,10 +87,9 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
           |""".stripMargin,
       )
       podman.toFile.setExecutable(true)
-      val jvm = Paths.get(sys.props("java.home"), "bin", "java").toString
       val builder = ProcessBuilder(
-        jvm, "-cp", EmitRunOnHostProfile.classpathForRelaunch, "agentsandbox.launcher.RequirePodmanProbe",
-        s"$podman.started",
+        (JavaWithParsedStdout.command ++ Vector("-cp", EmitRunOnHostProfile.classpathForRelaunch,
+          "agentsandbox.launcher.RequirePodmanProbe", s"$podman.started"))*,
       )
       builder.environment().put("PATH", dir.toString)
       val process = builder.start()

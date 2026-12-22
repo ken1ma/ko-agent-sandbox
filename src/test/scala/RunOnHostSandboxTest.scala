@@ -659,8 +659,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
         |  }
         |}
         |""".stripMargin)
-    val javaExecutable = Path.of(System.getProperty("java.home"), "bin", "java").toString
-    val process = ProcessBuilder(javaExecutable, holder.toString, lock.toString)
+    val process = ProcessBuilder((JavaWithParsedStdout.command ++ Vector(holder.toString, lock.toString))*)
       .redirectError(ProcessBuilder.Redirect.DISCARD).start()
     try
       val said = java.io.BufferedReader(java.io.InputStreamReader(process.getInputStream, UTF_8)).readLine()

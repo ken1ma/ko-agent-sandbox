@@ -36,6 +36,19 @@ object Main:
       |  digest                  print the content digest of the reviewable files
       |""".stripMargin
 
+  /** The command that starts a JVM on `classPath`, for `JoinGroup`, whose stdout becomes the reviewer's event stream.
+    *
+    * `-XX:-UsePerfData`: without the flag, a JVM on Linux locks an hsperfdata file of its own, and another JVM's
+    * startup can hold that lock for a moment. The JVM then prints a warning to its stdout, and one line there that is
+    * not JSON discards the finished turn. With the flag, `jps` and `jstat` do not see the JVM. */
+  def javaCommand(classPath: String, options: String*): Seq[String] =
+    Seq(
+      Path.of(System.getProperty("java.home"), "bin", "java").toString,
+      "--enable-native-access=ALL-UNNAMED",
+      "--sun-misc-unsafe-memory-access=allow",
+      "-XX:-UsePerfData",
+    ) ++ options ++ Seq("-cp", classPath)
+
   def main(arguments: Array[String]): Unit =
     val mainThread = Thread.currentThread()
     // The first terminating signal interrupts the command, which kills the reviewer, records the turn's error and
@@ -46,13 +59,6 @@ object Main:
           Interruption.signal = Some(name)
           mainThread.interrupt()
       )
-    val javaCommand = Seq(
-      Path.of(System.getProperty("java.home"), "bin", "java").toString,
-      "--enable-native-access=ALL-UNNAMED",
-      "--sun-misc-unsafe-memory-access=allow",
-      "-cp",
-      System.getProperty("java.class.path"),
-    )
     val ctx = CommandContext(
       cwd = Path.of("").toAbsolutePath,
       env = sys.env,
@@ -60,7 +66,7 @@ object Main:
       err = System.err,
       pluginRoot = Path.of(System.getProperty("ko-review.plugin-root", "")).toAbsolutePath, // set by bin/ko-review
       pluginVersion = Option(classOf[Commands].getPackage.getImplementationVersion),
-      javaCommand = javaCommand,
+      javaCommand = javaCommand(System.getProperty("java.class.path")),
     )
     System.exit(run(ctx, arguments.toSeq))
 

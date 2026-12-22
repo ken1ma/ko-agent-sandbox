@@ -3,6 +3,7 @@
 # names the plugin's directory, where the helper reads prompts/ and schemas/.
 plugin=$(dirname "$(dirname "$(realpath "$0")")")
 # The calls into the C library need native access, and Scala's lazy values call sun.misc.Unsafe, which prints a
-# warning at every start otherwise.
-exec java --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow \
+# warning at every start otherwise. -XX:-UsePerfData keeps another warning out of the JSON that the agent reads from
+# stdout (Main.javaCommand).
+exec java --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow -XX:-UsePerfData \
     -Dko-review.plugin-root="$plugin" -cp "$plugin/lib/*" koreview.Main "$@"

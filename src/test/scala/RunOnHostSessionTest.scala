@@ -946,10 +946,9 @@ class RunOnHostSessionTest extends UnixHostSuite:
   /** What another process finds at the lock file, `held` or `taken` (RunOnHostLockProbe). Only another process can
     * observe this JVM's fcntl lock; this JVM's own FileChannel cannot. */
   def probedByAnotherProcess(lockFile: Path): String =
-    val launcher = Path.of(System.getProperty("java.home")).resolve("bin").resolve("java").toString
     val process = java.lang.ProcessBuilder(
-      launcher, "-cp", EmitRunOnHostProfile.classpathForRelaunch, "agentsandbox.launcher.RunOnHostLockProbe",
-      lockFile.toString,
+      (JavaWithParsedStdout.command ++ Vector("-cp", EmitRunOnHostProfile.classpathForRelaunch,
+        "agentsandbox.launcher.RunOnHostLockProbe", lockFile.toString))*,
     ).redirectError(java.lang.ProcessBuilder.Redirect.DISCARD).start()
     val said = String(process.getInputStream.readAllBytes(), UTF_8).trim
     assertEquals(process.waitFor(), 0, s"the probe exited with $said")

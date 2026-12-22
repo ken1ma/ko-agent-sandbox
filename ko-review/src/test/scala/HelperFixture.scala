@@ -193,14 +193,8 @@ object HelperFixture:
 
   val PluginRoot: Path = Path.of("plugin").toAbsolutePath
 
-  val JavaCommand: Seq[String] = Seq(
-    Path.of(System.getProperty("java.home"), "bin", "java").toString,
-    "--enable-native-access=ALL-UNNAMED",
-    "--sun-misc-unsafe-memory-access=allow",
-    "-XX:TieredStopAtLevel=1",
-    "-cp",
-    System.getProperty("ko-review.test-classpath"),
-  )
+  val JavaCommand: Seq[String] =
+    Main.javaCommand(System.getProperty("ko-review.test-classpath"), "-XX:TieredStopAtLevel=1")
 
   def json(text: String): Json = io.circe.parser.parse(text).fold(throw _, identity)
 

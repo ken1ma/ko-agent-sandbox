@@ -68,6 +68,17 @@ class PluginTest extends munit.FunSuite:
     assertEquals(Files.readString(assembled.resolve("skills/ko-review/SKILL.md")),
       Files.readString(plugin.resolve("skills/ko-review/SKILL.md")))
 
+  // Main.javaCommand gives the reason. The warning itself needs another JVM's startup at the right moment.
+  test("the helper's JVM and the JVMs it starts keep no perf data file"):
+    assume(!scala.util.Properties.isWin, "bin/ko-review is a /bin/sh script")
+    // The JVM prints its flags before it loads the main class, which fails here: the assembly's lib/ lacks the
+    // dependencies.
+    val helper = Seq(assembled.resolve("bin/ko-review").toString, "--help")
+    for command <- Seq(helper, HelperFixture.JavaCommand :+ "-version") do
+      val (_, out, err) =
+        run(Path.of("").toAbsolutePath, Map("JDK_JAVA_OPTIONS" -> "-XX:+PrintFlagsFinal"), command)
+      assert(out.linesIterator.exists(_.matches(raw"\s*bool UsePerfData\s*= false\s.*")), s"$command: $err")
+
   test("the assembled plugin validates"):
     val claude = onPath("claude")
     assume(claude.isDefined, "needs claude on PATH")

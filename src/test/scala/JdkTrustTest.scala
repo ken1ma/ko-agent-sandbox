@@ -1,6 +1,6 @@
 // Tests how JVMs reach the proxy: locating the image's JDK, the -D spelling of what
-// ko-sandbox-jdk-use-proxy writes into a JDK's files, the script's refusal of a shared JDK, and the
-// run's CA added to a store.
+// ko-sandbox-jdk-use-proxy writes into a JDK's files, the script's refusal of a shared JDK, its check of
+// a JDK it already prepared, and the run's CA added to a store.
 // SessionBoundaryTest exercises the script itself, on the image's JDK that the script prepared.
 
 package agentsandbox.launcher
@@ -90,6 +90,41 @@ class JdkTrustTest extends munit.FunSuite:
     Files.delete(elsewhere.resolve("conf/net.properties"))
     val passed = prepare(elsewhere)
     assert(passed.err.contains("net.properties") && !passed.err.contains("persistent volume"), passed.err)
+
+  test("ko-sandbox-jdk-use-proxy finds the proxy already set whatever the JDK's java prints to stdout"):
+    assume(!scala.util.Properties.isWin, "runs the script, which a POSIX host can")
+    val home = Files.createTempDirectory("jdk-home").toRealPath()
+    try
+      val jdk = home.resolve("jdk")
+      Files.createDirectories(jdk.resolve("bin"))
+      Files.createDirectories(jdk.resolve("conf"))
+      // The script checks for keytool first and uses it only after the proxy step, which this test reads.
+      Files.writeString(jdk.resolve("bin/keytool"), "#!/bin/sh\nexit 0\n").toFile.setExecutable(true)
+      // The warning that a HotSpot JVM on Linux prints when another JVM's startup holds its hsperfdata lock.
+      Files.writeString(jdk.resolve("bin/java"), "#!/bin/sh\necho '[warning][perf,memops] Cannot use file " +
+        "/tmp/hsperfdata_u/1 because it is locked by another process'\nexec \"$REAL_JAVA\" \"$@\"\n")
+        .toFile.setExecutable(true)
+      val script = Paths.get("container/ko-agent-sandbox/ko-sandbox-jdk-use-proxy").toAbsolutePath.toString
+      val netProperties = jdk.resolve("conf/net.properties")
+      def prepare(): HostCommands.Run = HostCommands.runWithEnvironment(
+        Map(
+          "HOME" -> home.toString, "HTTPS_PROXY" -> "http://egress-proxy:3128",
+          "REAL_JAVA" -> Paths.get(sys.props("java.home"), "bin", "java").toString,
+        ),
+        "sh", script, jdk.toString,
+      )
+      val prepared = "https.proxyPort = 3128\nhttp.proxyHost=egress-proxy\nhttp.proxyPort 3128\n" +
+        "https.proxyHost:egress-proxy\n"
+      Files.writeString(netProperties, prepared)
+      val again = prepare()
+      assert(again.text.contains(s"egress proxy already set: $netProperties"), again.text + again.err)
+      assertEquals(Files.readString(netProperties), prepared)
+      // Another proxy's values still get the block appended.
+      Files.writeString(netProperties, prepared.replace("3128", "8080"))
+      val other = prepare()
+      assert(other.text.contains(s"egress proxy added to $netProperties"), other.text + other.err)
+      assert(Files.readString(netProperties).endsWith("https.proxyPort=3128\n"))
+    finally FileHelper.deleteRecursively(home)
 
   test("the JDK's home comes from the image's own declaration, or is absent"):
     // The reasons that the store is merged and that JAVA_HOME comes from the image are in SECURITY.md
