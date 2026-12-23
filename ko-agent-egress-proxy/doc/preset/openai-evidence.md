@@ -452,6 +452,45 @@ compared.
 - Codex's tokens also hold `chatgpt_user_id` and `chatgpt_account_id`. OpenCode's hold neither; they
   hold `per_user_salt` under `https://api.openai.com/auth`.
 
+## Read on 2026-12-21: the issuer and the workspace in Codex's tokens
+
+In a sandbox's `~/.codex/auth.json`, written by codex 0.179.0 after a ChatGPT sign-in under the
+client ID `app_EMoamEEZ73f0CkXaXp7hrann` and last refreshed on 2026-12-19:
+
+- The ID token's and the access token's `iss` was `https://auth.openai.com`, as was
+  `oauth_provenance.issuer`. The ID token's `aud` held the client ID.
+- The `sub` had 30 characters, as Codex's had in "account IDs".
+- Under `https://api.openai.com/auth`, `organizations` held two entries, each with `id`, `title`,
+  `role` and `is_default`, and each `id` started with `org-`. `chatgpt_account_id`, a UUID, was
+  none of them, and `chatgpt_plan_type` was `plus`.
+  - Codex asks for the claim with `id_token_add_organizations=true` and reads none of it
+    (openai/codex at `37c4a20`, `codex-rs/login/src/server.rs`). Open: what these organizations
+    are. OpenAI's API takes an organization ID in `OpenAI-Organization`
+    (https://developers.openai.com/api/reference/overview.md), and no document read so far ties
+    the claim to it, Codex's authentication page included.
+- Codex's documentation names a "ChatGPT workspace" for a ChatGPT sign-in and an "API organization"
+  for an API key. Its `forced_chatgpt_workspace_id`, a UUID, restricts a sign-in to one workspace
+  (https://learn.chatgpt.com/docs/auth.md, "Enforce a login method or workspace"), and Codex
+  compares that setting with `chatgpt_account_id` ("Read in the codex source on 2026-12-20").
+- OpenCode's `iss` is not recorded.
+
+## Read in OpenAI's documentation on 2026-12-22: the key of a user
+
+- The discovery document names the issuer `https://auth.openai.com`, the token endpoint
+  `/api/accounts/oauth/token`, which OpenCode's sign-in uses, and `"subject_types_supported":
+  ["public"]` (https://auth.openai.com/.well-known/openid-configuration).
+- OpenAI's guides for "Sign in with ChatGPT" key a user by the issuer, the client ID and `sub`:
+  - "Use the verified OpenAI `sub` as the stable external identity. Include the issuer and client
+    to prevent collisions across providers and environments"
+    (https://developers.openai.com/siwc/website.md);
+  - "store the verified issuer, client ID, and `sub`", and "Find the user by issuer, client ID, and
+    `sub`" (https://developers.openai.com/siwc/account-security-notification.md);
+  - "Keep each registration's basic account info, issued client ID, and credentials separate, even
+    when two registrations have the same email address"
+    (https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions.md).
+- So one person's `sub` can differ between two clients, as Codex's and OpenCode's did in "account
+  IDs", whatever the discovery document lists. OpenCode gets a client ID per sign-in.
+
 ## Measured with codex 0.179.0 and opencode 2.6.5 on 2026-12-20: declared sign-ins
 
 In the production image on macOS, on one new volume, each login declared by `email=`.

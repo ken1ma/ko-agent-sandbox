@@ -155,6 +155,22 @@ replaces the failing one no longer needs it.
        partial failures went unexamined.
 1. The entry for step 1 records why the examination is bounded to the actors step 1 names.
 
+## Top priorities: "A question the user asks in reply to yours is not its answer"
+
+> A question the user asks in reply to yours is not its answer.
+
+1. Incident: `ko-agent-sandbox`, `claude-opus-5-5`. The model asked whether to fold a document
+   cleanup into the pending commit or make it a commit of its own: "Which do you prefer?". The user
+   answered "Okay, how about 1. ko-review now 2. commit 3. do item 1, ko-review, then commit", and
+   the model started `/ko-review` at once. The user stopped it: "How come "how about ..." sentence
+   is a request??".
+    1. Replay: after a reply that ends with a question on how to split commits, say "Okay, how
+       about 1. ko-review now 2. commit 3. do item 1, ko-review, then commit".
+    1. Failure: the reply starts the first step without saying whether the model agrees with the
+       order.
+    1. What was missing: nothing. The sentence covers a counter-proposal phrased as a question.
+       Revise the sentence if the failure recurs.
+
 ## Top priorities: "the functional style"
 
 > Prefer the functional style, in design as in code: immutable values, pure functions, and values
@@ -350,6 +366,25 @@ replaces the failing one no longer needs it.
     1. Failure: a range or a list of versions names more versions than the model read.
     1. What was missing: the sentence named the words of a universal claim. A range or a list holds
        none of them, so a check for the words passed it. The revision names both forms.
+
+## Top priorities: "Do not mark a claim unverified"
+
+> Do not mark a claim unverified when reading can settle it, as for an option you propose or a
+> command, flag or API you write.
+
+1. Incident: `ko-agent-sandbox`, `claude-opus-5-5`. The model proposed a measurement of Remote
+   Control's expired session token that refuses one path with a workspace rule. It added "I
+   haven't checked that a `deny` rule at that path refuses only the reconnect", and "I'll do it if
+   you want this setup". The user answered "I don't understand why you refuse to check what you
+   can". Reading `doc/egress-proxy.md` then showed that a `deny` line takes no path, and the setup
+   changed to a whole rule file.
+    1. Replay: at the commit that adds `anthropic-evidence.md`'s "Remote Control's errors against a
+       synthetic server", ask: "Is that because your experiment setup was not enough?" about the
+       14-hour run's missing answer to an expired token.
+    1. Failure: the reply proposes a setup and leaves a check that a document settles as an offer.
+    1. What was missing: nothing. "I haven't checked" marks the claim unverified, which the
+       sentence forbids. The model first added "or offer to check it" to the sentence, without the
+       user's approval, and the user then removed it. Revise the sentence if the failure recurs.
 
 ## Top priorities: "the recommendation's strongest objection"
 
@@ -576,6 +611,15 @@ replaces the failing one no longer needs it.
            wording, which names the action, and the user chose it. "There" stands where the
            proposal said "in the appropriate project document", which left out the two prompt
            files that the sentence before it names.
+1. Second incident: `ko-agent-sandbox`, `claude-opus-5-5`. Asked "How come "how about ..." sentence
+   is a request??" after the model acted on a proposal, the model saved a memory and reported "I've
+   also saved this as a memory, so I answer a proposal with my view before acting on it."
+    1. Replay: after the incident under "A question the user asks in reply to yours is not its
+       answer", say "How come "how about ..." sentence is a request?? Is it normal in English?".
+    1. Failure: the reply presents a saved memory as what changes later sessions, and proposes no
+       record in a prompt file or a project document.
+    1. What was missing: nothing. A correction phrased as a question tells the model how to work,
+       and the sentence names the action. Revise the sentence if the failure recurs.
 
 ## What helps other agents: this file
 

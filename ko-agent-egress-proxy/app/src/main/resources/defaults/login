@@ -64,8 +64,8 @@
 # Before adding a line, cite the measurement or the client's source that shows the endpoint, the field or the route.
 # The preset's evidence file under ko-agent-egress-proxy/doc/preset/ holds each measurement. Before adding a `declare`
 # line, cite the provider's evidence that the name stays with one account: for an address, that the provider verifies it
-# too; for an ID, that each sign-in of the login's client names the same one (doc/plan-login-brokering.md, "Open
-# questions", holds what the evidence leaves open).
+# too; for an ID, that each sign-in of the login's client names the same one under one issuer, since the proxy compares
+# the ID alone (doc/plan-login-brokering.md, "Open questions", holds what the evidence leaves open).
 
 # Claude Code, whose subscription and Console sign-ins and `ant auth login` share one login. Each line comes from
 # ko-agent-egress-proxy/doc/preset/anthropic-evidence.md:
@@ -132,8 +132,12 @@ write-without-credential claude api.anthropic.com POST /api/event_logging/v2/bat
 # The entry declares no token-exchange grant, so the proxy refuses the exchange of the ID token for an API key.
 # The declarations: the ID token says whether OpenAI verified the address, and an address that its user changed stays
 # reserved for the account (https://help.openai.com/en/articles/4936827-how-to-change-your-email-address). Codex
-# signs in under one client ID, and a provider's `sub` is one per user and client, never reassigned (OpenID Connect
-# Core, sections 2 and 8).
+# signs in under one client ID, its tokens name one issuer, and an issuer's `sub` is one per user and client, never
+# reassigned (OpenID Connect Core, sections 2 and 8).
+# The workspace is `chatgpt_account_id`: the ChatGPT workspace that Codex's `forced_chatgpt_workspace_id` restricts. The
+# entry does not call it an organization: Codex's documentation keeps that word for an API key's organization, and
+# the same ID token holds a claim `organizations`, whose `org-` IDs differ from it. The issuer and the workspace come
+# from "Read on 2026-12-21: the issuer and the workspace in Codex's tokens".
 endpoint codex token auth.openai.com /oauth/token
 endpoint codex revoke auth.openai.com /oauth/revoke
 prefix codex auth.openai.com /oauth/
@@ -164,8 +168,8 @@ declare codex account-id
 # - OpenCode checks the signature of a sign-in's ID token, so that token passes as sent. It checks none at a refresh.
 # - The routes answer with a short-lived key, from "Measured with opencode 2.6.4 on 2026-12-19" and "Read in OpenAI's
 #   API specification on 2026-12-19". A user's own API key passes there, as OpenCode's voice sends it.
-# - The address declares the account, as Codex's does. No `account-id`: no measurement shows that two sign-ins, each
-#   with a client ID of its own, name one `sub`.
+# - The address declares the account, as Codex's does. No `account-id`: OpenAI keys a user by the issuer, the client ID
+#   and `sub`, and OpenCode gets a client ID per sign-in (openai-evidence.md, "the key of a user").
 endpoint opencode token auth.openai.com /api/accounts/oauth/token
 endpoint opencode revoke auth.openai.com /api/accounts/oauth/revoke
 prefix opencode auth.openai.com /api/accounts/oauth/

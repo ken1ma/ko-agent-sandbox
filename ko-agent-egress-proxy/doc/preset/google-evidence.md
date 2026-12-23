@@ -117,6 +117,83 @@ and `MeasurementReport` accepted every line. In the TUI, `/logout` and a new sig
 - The sign-in posted to `oauth2.googleapis.com/token` five times within four seconds, and the
   requests after it carried four credential indexes, where each sign-in of 1.5.8 carried one.
 
+## Read in Google's documentation on 2026-12-22: the account's identifiers
+
+- Google's token endpoint answers an `id_token` "during the initial Authorization Code exchange and
+  can also be returned during a Refresh Token request if the openid scope was granted". It answers a
+  `refresh_token` "only" at the code exchange
+  (https://developers.google.com/identity/openid-connect/reference, "Token Endpoint").
+- An ID token's `sub` is "unique among all Google Accounts and never reused", and "the sub value is
+  never changed". Its `email` "may not be unique to this account and could change over time"
+  (https://developers.google.com/identity/openid-connect/openid-connect, "An ID token's payload").
+  `hd` is "The hosted domain associated with the user's Google Workspace or Cloud organization"
+  (the reference above, "UserInfo Endpoint").
+- Google gives a Gmail address to no other account:
+  - Gmail refuses a username that is "The same as a username that someone used in the past and
+    then deleted" (https://support.google.com/mail/answer/56256, "The username I want is taken");
+  - after a change of address, "no one else can use it. Even if you delete your Google Account, no
+    one can use your old Google Account email" (https://support.google.com/accounts/answer/19870).
+- An address "set up through your work, school, or other group" changes only through "your
+  administrator" (the last page above). Google promises nothing about such an address's next owner.
+- agy keeps its token in the operating system's keyring, on Linux "Secret Service/dbus", and its
+  `/logout` "clears active credentials and local cache directories"
+  (https://antigravity.google/docs/cli/authenticate/). Without a D-Bus session it writes the file
+  that "Measured with agy 1.5.8" names.
+
+## Measured with agy 1.6.1 on 2026-12-22: the sign-in's clients and scopes
+
+`agy login --no-browser` with an empty home, which printed the authorization URL and stopped
+without a code; then the same with `AGY_UNIFIED_LOGIN=0`.
+
+- By default the URL named the client `884354919052-36trc1jjb3tguiac32ov6cod268c5blh` and the one
+  scope `https://www.googleapis.com/auth/flexible-api`, without `openid`.
+- With `AGY_UNIFIED_LOGIN=0` it named the client `1071006060591-tmhssin2h21lcre235vtolojh4g403ep`
+  and the scopes `cloud-platform`, `userinfo.email`, `userinfo.profile`, `cclog`,
+  `experimentsandconfigs`, `aicode` and `openid`.
+- The binary holds the string `openid https://www.googleapis.com/auth/userinfo.email`, a scope list
+  that a token request can send.
+- The requests after agy 1.5.30's sign-in carried four credential indexes ("Measured with agy
+  1.5.30"), so agy uses several access tokens of one sign-in at once.
+- Open: whether the code exchange answers an `id_token`, which would name the account by `sub` and
+  `email`. "The sign-in's tokens against a synthetic server" shows the refreshes and the
+  sign-out.
+
+## Measured with agy 1.6.1 on 2026-12-22: the sign-in's tokens against a synthetic server
+
+`agy login --no-browser` with a code on standard input, `agy login --status`, `agy -p` and
+`agy logout`, each with an empty home and `AGY_UNIFIED_LOGIN=1`. `HTTPS_PROXY` named a loopback
+server that terminated TLS with a one-day CA named in `SSL_CERT_FILE`, answered every request
+itself and forwarded none. Each token answer held a new access token, and each case changed what
+the answers held. The server logged each request's host, path, body field names, grant type and
+scopes, and which issued token it carried. So these show what agy sends and keeps, not what Google
+answers.
+
+- The sign-in posted five times to `oauth2.googleapis.com/token`, form-encoded, each with
+  `client_id` and `client_secret`:
+  - the code exchange, with `code_verifier` and the scopes `openid` and `userinfo.email`;
+  - a refresh with `openid`, `userinfo.email` and `userinfo.profile`;
+  - a refresh with `cloud-platform`, `userinfo.email`, `userinfo.profile`, `cclog` and
+    `experimentsandconfigs`;
+  - two refreshes with those and `aicode`.
+- The sign-in sent each refresh's token to other requests: the first and the second to
+  `/oauth2/v2/userinfo` at `www.googleapis.com`, the second to `businessaicode.googleapis.com`, and
+  the third and the fourth to `daily-cloudcode-pa.googleapis.com`.
+- agy kept only the last access token, with the refresh token, in
+  `~/.gemini/antigravity-cli/antigravity-oauth-token-unified`: fields `auth_method`,
+  `id_token_email`, `tier_display_name`, `token` and `unified`, and in `token`, `access_token`,
+  `expiry`, `refresh_token` and `token_type`. A turn sent that token alone, to
+  `daily-cloudcode-pa`, `www.googleapis.com` and `play.googleapis.com/log`.
+- agy reads an ID token's `email`:
+  - with an ID token in the code exchange's answer, the sign-in printed and kept its address, and
+    left out the refresh with `openid`;
+  - with an ID token only in the refreshes' answers, the sign-in printed userinfo's address, and
+    `id_token_email` and `agy login --status` held the ID token's;
+  - a malformed ID token changed nothing.
+- With access tokens shaped as JWTs whose `exp` had passed, the sign-in and the turn completed.
+- `agy login --status` sent one refresh, with the `aicode` scopes. `agy logout` sent no request
+  and deleted the file.
+- Open: whether Google's code exchange answers an `id_token` to these scopes.
+
 ## References
 
 - google-antigravity/antigravity-cli #181, #875 — request paths that ignored `HTTPS_PROXY` in

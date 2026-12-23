@@ -37,6 +37,7 @@ allow https://help.openai.com/        read  # codex: account, plan and sign-in h
 allow https://learn.chatgpt.com/      read  # codex: 2026-09: developers.openai.com/codex redirects here
 allow https://antigravity.google/     read  # agy
 allow https://www.antigravity.google/ read  # agy: 2026-08: agy docs alias
+allow https://support.google.com/     read  # Google Account help
 allow https://kiro.dev/               read  # kiro-cli
 allow https://docs.github.com/        read  # copilot
 

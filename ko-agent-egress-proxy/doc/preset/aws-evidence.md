@@ -86,6 +86,141 @@ refused cognito-identity.us-east-1.amazonaws.com CONNECT
 error management.us-east-1.kiro.dev tunnel: expected 5 bytes, got 0
 ```
 
+## Read in AWS's and Kiro's documentation on 2026-12-22: the sign-ins' identities
+
+- Kiro's GitHub and Google sign-ins use `prod.us-east-1.auth.desktop.kiro.dev` for "Token
+  exchange, refresh, and logout", and `cognito-identity.us-east-1.amazonaws.com` for "Federated
+  identity for social sign-in" (https://kiro.dev/docs/privacy-and-security/firewalls.md). No page
+  read describes those tokens or the account that they name.
+- The Builder ID and Identity Center sign-ins use `oidc.<region>.amazonaws.com` for "OIDC token
+  exchange" (the same page).
+  - AWS's `CreateToken` answers `accessToken`, `expiresIn`, `refreshToken` and `tokenType`. "The
+    idToken is not implemented or supported"
+    (https://docs.aws.amazon.com/singlesignon/latest/OIDCAPIReference/API_CreateToken.html).
+  - A client from `RegisterClient` holds a secret until `clientSecretExpiresAt`, "the time at which
+    the clientId and clientSecret will become invalid"
+    (https://docs.aws.amazon.com/singlesignon/latest/OIDCAPIReference/API_RegisterClient.html).
+  - The OIDC API has four actions, `CreateToken`, `CreateTokenWithIAM`, `RegisterClient` and
+    `StartDeviceAuthorization`, and none of them names the user
+    (https://docs.aws.amazon.com/singlesignon/latest/OIDCAPIReference/API_Operations.html). The
+    access portal's `emailAddress` is "The email address of the AWS account that is assigned to the
+    user" (https://docs.aws.amazon.com/singlesignon/latest/PortalAPIReference/API_AccountInfo.html).
+- In Identity Center, `userId` is "The unique and immutable user identifier from the Identity
+  Store", and the username "can change (for example, with a SCIM update)"
+  (https://docs.aws.amazon.com/singlesignon/latest/userguide/sso-cloudtrail-use-cases.html). The
+  email address "is an editable field and the value you provide must be unique"
+  (https://docs.aws.amazon.com/singlesignon/latest/userguide/edituser.html). An identity store's ID
+  is "globally unique"
+  (https://docs.aws.amazon.com/singlesignon/latest/IdentityStoreAPIReference/API_DescribeUser.html).
+- A Builder ID "is independent from any credentials and data you may have in existing AWS accounts"
+  (https://docs.aws.amazon.com/signin/latest/userguide/sign-in-aws_builder_id.html). Its address is
+  verified by a code at creation and again after a change
+  (https://docs.aws.amazon.com/signin/latest/userguide/create-aws_builder_id.html,
+  https://docs.aws.amazon.com/signin/latest/userguide/edit-details-builder-id.html), and its
+  session lasts 30 days by default
+  (https://docs.aws.amazon.com/signin/latest/userguide/builder_id-apps.html).
+- `kiro-cli whoami` prints a "Username/user ID", and `kiro-cli logout` clears "Authentication
+  tokens" and is "user-wide" (https://kiro.dev/docs/reference/cli-commands.md). A Kiro profile
+  belongs to one AWS account and Region (https://kiro.dev/docs/enterprise/concepts.md).
+- Kiro's CloudTrail events name the user by `onBehalfOf.userId` and `onBehalfOf.identityStoreArn`,
+  and an Okta or Entra ID user's `principalId` is `<profileArn>/<issuer>.<userId>`
+  (https://kiro.dev/docs/enterprise/monitor-and-track/cloudtrail.md). These are an administrator's
+  records, not answers that kiro-cli reads.
+- With Okta or Entra ID, "Kiro uses OIDC refresh tokens to maintain user sessions"
+  (https://kiro.dev/docs/enterprise/identity-provider/okta.md), and in a device sign-in "the URL
+  and one-time code come from the identity provider"
+  (https://kiro.dev/docs/getting-started/authentication.md).
+- Open: the format, lifetime and account of the GitHub and Google sign-ins' tokens. `whoami`
+  reads the address from `GetUsageLimits` ("the sign-ins against a synthetic server").
+
+## Read in Kiro's KiroCrew source on 2026-12-22: the sign-in protocols
+
+kirodotdev/KiroCrew at `a170969`, a Kiro product that signs in "by driving Kiro's own
+portal/service exactly as the CLI does" (`docs/system-specs/modules/kas-auth.md`, "Social (Google /
+GitHub)"). kiro-cli itself is closed source: Amazon Q Developer CLI "is now available as Kiro CLI,
+a closed-source product" (https://github.com/aws/amazon-q-developer-cli, README).
+
+- The GitHub and Google sign-ins have no client secret; the client is named by `Kiro-CLI` in the
+  `User-Agent` and in `clientId` (the same section). At `prod.us-east-1.auth.desktop.kiro.dev`:
+  - `POST /oauth/token` exchanges a code from `app.kiro.dev/signin`, and
+    `POST /oauth/device/authorization` and `/oauth/device/poll` run a device sign-in;
+  - each answers `{accessToken, refreshToken, expiresIn, profileArn}`, and a device poll can leave
+    out `expiresIn`;
+  - `POST /refreshToken` sends `{refreshToken}` and answers `{accessToken, refreshToken?,
+    expiresIn, profileArn?}`: a refresh can keep the refresh token (the same file, "Refresh").
+- `profileArn` names no account: "Two accounts of one kind (Google A, then Google B) can come back
+  with the same `profileArn`" (the same file, "Sign-in generation").
+- Builder ID and Identity Center register a public client at AWS SSO OIDC with the scopes
+  `codewhisperer:completions`, `codewhisperer:analysis` and `codewhisperer:conversations`
+  (`src/kiro_crew/auth/login/endpoints.py`, `builder_id.py`). A refresh sends `clientId`,
+  `clientSecret`, `grantType` `refresh_token` and `refreshToken` to AWS's `/token`
+  (`src/kiro_crew/auth/refresh.py`, `_refresh_sso_oidc`).
+- `GetUsageLimits` at the `management` host answers `userInfo.userId` and, when the request sends
+  `isEmailRequired: true` "as kiro-cli does", `userInfo.email` (`kas-auth.md`). The user ID "names
+  the account, not a credential", and "An Identity Center id reads `d-<directory>.<uuid>`"
+  (`src/kiro_crew/dashboard/handlers/kiro_usage_fields.py`, `user_id_field`). The kiro-cli 3.13.0
+  binary holds the strings `GetUsageLimits` and `isEmailRequired`.
+- Open: whether a `GetUsageLimits` answer to `isEmailRequired` `false` holds `userInfo.userId`;
+  whether a GitHub, Google or Builder ID user's ID is ever given to another user; and what
+  `/logout` and AWS's `/token` answer.
+
+## Measured with kiro-cli 3.13.0 on 2026-12-22: the sign-ins against a synthetic server
+
+`kiro-cli login --use-device-flow` for each sign-in kind, then `whoami --format json`,
+`chat --no-interactive` and `logout`, each with an empty home. Builder ID took `--license free`;
+Identity Center `--identity-provider https://<directory>.awsapps.com/start`; an external identity
+provider a work address as `--identity-provider`; GitHub and Google their menu entries.
+`HTTPS_PROXY` named a loopback server that terminated TLS with a one-day CA named in
+`SSL_CERT_FILE` and `KIRO_EXTRA_CA_CERTS`, answered every request itself and forwarded none. Each
+token answer held a new access token, and each case changed what the answers held. The server
+logged each request's host, path, operation, body field names and grant type, and which issued
+token or secret it carried. So these show what kiro-cli sends and keeps, not what Kiro or AWS
+answers.
+
+- Builder ID and Identity Center registered a client at `oidc.us-east-1.amazonaws.com`, then sent
+  its secret in every request there. All bodies were JSON:
+  - `/client/register`: `clientName` `Kiro CLI`, `clientType` `public`, and the scopes
+    `codewhisperer:completions`, `codewhisperer:analysis` and `codewhisperer:conversations`;
+  - `/device_authorization`: `clientId`, `clientSecret` and `startUrl`;
+  - `/token`: `clientId`, `clientSecret`, `deviceCode` and the device grant, and for a refresh
+    `clientId`, `clientSecret`, `grantType` `refresh_token` and `refreshToken`.
+- GitHub and Google sent `clientId` and `loginProvider` to `/oauth/device/authorization` and
+  `clientId` and `deviceCode` to `/oauth/device/poll`, at `prod.us-east-1.auth.desktop.kiro.dev`,
+  with no secret.
+- An external identity provider's sign-in follows the provider's discovery document:
+  - `POST /GetLoginMetadata` at `management.us-east-1.kiro.dev` sent `domainName`, and the answer
+    named the issuer;
+  - kiro-cli read the issuer's discovery document, sent `client_id` and the scopes `openid` and
+    `offline_access` to its device authorization endpoint, and posted the device grant and
+    refreshes, form-encoded and without a secret, to the `token_endpoint` that it named.
+- A token that the answer gave one second was refreshed within the sign-in.
+- Each sign-in sent `GetUsageLimits` to `management` with `isEmailRequired` `false`, `origin` and
+  `profileArn`. `whoami` sent it with `isEmailRequired` `true` and printed the answer's
+  `userInfo.email`.
+- Identity Center sent `ListAvailableProfiles` to `management` in `us-east-1` and
+  `eu-central-1`. An external identity provider's sign-in sent it there too, to
+  `management.us-gov-east-1.kiro.dev` and `management.us-gov-west-1.kiro.dev`, and to four
+  `kiro-management` hosts under `ic.gov` and `sgov.gov`.
+- Access tokens went to `management`, to `runtime` for `GenerateAssistantResponse`, and to
+  `telemetry.us-east-1.kiro.dev/v1/metrics`. `cognito-identity.us-east-1.amazonaws.com` got none.
+  - With `KIRO_DISABLE_TELEMETRY=1`, or after `kiro-cli settings telemetry.enabled false`, the
+    GitHub and Builder ID cases sent no request to `telemetry` or `cognito-identity`, and their
+    turns completed.
+- kiro-cli keeps its tokens in `~/.local/share/kiro-cli/data.sqlite3`, table `auth_kv`, as JSON:
+  - `kirocli:odic:device-registration`: `client_id`, `client_secret`, `client_secret_expires_at`,
+    `oauth_flow`, `region` and `scopes`;
+  - `kirocli:odic:token`, for Builder ID and Identity Center: `access_token`, `expires_at`,
+    `oauth_flow`, `refresh_token`, `region`, `scopes`, `start_url` and `telemetry_generation`;
+  - `kirocli:social:token`: `access_token`, `expires_at`, `profile_arn`, `provider`,
+    `refresh_token` and `telemetry_generation`;
+  - `kirocli:external-idp:token`: `access_token`, `client_id`, `expires_at`, `issuer_url`,
+    `oauth_flow`, `refresh_token`, `scopes`, `telemetry_generation` and `token_endpoint`.
+- `logout` after a GitHub or Google sign-in posted `{refreshToken}` to `/logout` at
+  `prod.us-east-1.auth.desktop.kiro.dev`; after the others it sent no request. Each left no
+  issued token or secret in the database.
+- With access tokens shaped as JWTs, one with an `exp` that had passed and one with another `sub`,
+  the sign-in, `whoami` and the turn completed.
+
 ## References
 
 - kirodotdev/Kiro #9608, #9860 — a child process without the proxy variables; a harness that

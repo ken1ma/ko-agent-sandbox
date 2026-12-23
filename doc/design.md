@@ -1421,10 +1421,11 @@ What the declaration rests on, per label:
 
 - `email=` rests on the provider's verifying an address and keeping it on one account. The login
   catalog cites the evidence per login, and `plan-login-brokering.md`, "Open questions", has what it
-  leaves open: an address that an organization's single sign-on names at Claude, and one that an
-  administrator changed at OpenAI.
-- `account-id=` rests on the provider's giving an ID to one user alone. OpenCode's entry does not
-  take it: no measurement shows that two of its sign-ins name one `sub`.
+  leaves open: an address that an organization's single sign-on names at Claude, one that an
+  administrator changed at OpenAI, and a Google Account's work or external address.
+- `account-id=` rests on the provider's giving an ID to one user alone, under the one issuer of the
+  entry's tokens: the proxy compares the ID alone. OpenCode's entry does not take it: OpenAI keys a
+  user by the client ID too, and OpenCode gets a client ID per sign-in.
 
 The launcher reaches the store only through a proxy container. A proxy logs a report of the
 volume's logins, under the store's lock, at its start and after each sign-in or revoke that changes

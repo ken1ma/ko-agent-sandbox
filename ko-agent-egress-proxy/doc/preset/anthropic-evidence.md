@@ -539,7 +539,8 @@ each mode a turn sent from claude.ai completed at the start and at the end.
   hours 55 minutes after its work item, 5 minutes before the 13 hours that the session token's
   `exp` states ("account IDs and Remote Control"). The next work item brought the session a new
   session token, and its worker then sent that token's placeholder.
-- The environment token from the registration served the whole run.
+- The environment token from the registration served the whole run. The run's three registrations
+  named one environment ID.
 - About 2 hours into the run, Claude Code sent a refresh, and its worker went on sending the
   placeholders of tokens issued before it. The log records no answer's status.
 - Each of the 2,414 requests at the paths of the catalog's `issue` and `check` lines had
@@ -548,6 +549,46 @@ each mode a turn sent from claude.ai completed at the start and at the end.
 - In both modes the worker's heartbeats switched to a new token's placeholder before the earlier
   token's 13 hours ended. The log kept no credential of the worker's event streams, so the run does
   not show the server's answer to an expired token.
+
+## Measured with claude 2.1.353 on 2026-12-22: Remote Control's errors against a synthetic server
+
+claude 2.1.353 for Linux arm64, each run with an empty home that held a fictional Max login.
+`HTTPS_PROXY` named a loopback server that terminated TLS with a one-day CA named in
+`NODE_EXTRA_CA_CERTS`, answered every request itself and forwarded none. Its feature settings
+turned on Remote Control and connector downloads, and in the heartbeat cases set
+`tengu_bridge_poll_interval_config`'s `non_exclusive_heartbeat_interval_ms` to 1,500. It answered
+one chosen request, or in the heartbeat cases each, with 401, 403 or 500, and logged which issued
+token each request carried. So these show what Claude Code does after an answer, not what
+Anthropic's server answers.
+
+- `/remote-control`:
+  - after a 401 to `GET /v1/code/sessions/<id>/worker/events/stream`, Claude Code refreshed its
+    OAuth token, sent `POST /v1/code/sessions/<id>/bridge` again, and its worker went on with the
+    new `worker_jwt`;
+  - after a 403 or 500 there, or a 401 to `POST .../worker/events`, the worker went on with the
+    same `worker_jwt`.
+- `claude remote-control`:
+  - after a 401 or 403 to the environment's `POST /v1/environments/<id>/work/<work>/heartbeat`,
+    from the second such answer on, it sent `POST /v1/environments/<id>/bridge/reconnect` within
+    a second, at each heartbeat, every 2.7 seconds. The worker went on with the same session token;
+  - after a new work item for the running session, its `ack` and the environment's heartbeats sent
+    the new session token, while the worker's event stream, `PUT .../worker` and
+    `worker/heartbeat` went on with the earlier one for the 19 seconds until the run ended;
+  - after a 401, 403 or 500 to the worker's event stream, the worker went on with the same session
+    token for the 13 seconds observed, and no request asked for another;
+  - after a 401 to `POST .../worker/register`, it stopped the work with the environment token.
+- In these runs and in `-p`, a turn, `/logout` and a claude.ai connector's call and download, the
+  OAuth token went only to `api.anthropic.com` and `mcp-proxy.anthropic.com`. The download sent it
+  beside `x-download-token`.
+- In the 14-hour run ("Remote Control beyond its session tokens' 13 hours"), `claude remote-control`
+  sent each session's environment heartbeat every 3 minutes. So a heartbeat refused for an expired
+  session token would bring a reconnect within minutes, not after the 30 minutes of the scheduled
+  renewal.
+
+The claude 2.1.337 binary's code explains the heartbeat case. It counts a 401 or 403 to an
+environment heartbeat as "token expired — re-queuing via bridge/reconnect", and reconnects that
+session at most once a minute where a condition named `governs()` holds. A new work item for a
+running session updates the token of two of its components.
 
 ## Measured on 2026-12-19: the documentation server at `platform.claude.com/docs/mcp`
 
@@ -653,6 +694,17 @@ text, and 2.1.339 does not.
   `local/notes/status`, `local/export`, `local/import/check`, `local/import/create` and
   `local/tools/mcp` under `/v1/code/local/memory/`. None is in 2.1.337. Open: whether
   `local/enroll` answers with a credential.
+
+## Read in Anthropic's documentation on 2026-12-22: account, organization and workspace
+
+- Claude Code's telemetry names the account by `user.account_uuid`, "Account UUID", and
+  `user.account_id`, an "Account ID in tagged format matching Anthropic admin APIs", such as
+  `user_01…`. Its `user.id` is a "Random anonymous identifier generated on first run"
+  (https://code.claude.com/docs/en/monitoring-usage.md).
+- "Workspaces provide a way to organize your API usage within an organization", "while maintaining
+  centralized billing and administration". Each workspace has a `wrkspc_` ID, which API answers
+  carry in `anthropic-workspace-id`
+  (https://platform.claude.com/docs/en/manage-claude/workspaces.md).
 
 ## References
 
