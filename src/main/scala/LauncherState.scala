@@ -158,8 +158,8 @@ object LauncherState:
   /**
    * `--reset-login=<login>`, or `--reset-login=all` for every login: drops the login from the store of the volume
    * that a launch in this directory would use without the start prompt, `--persistent-volume`'s or the directory's
-   * own (doc/plan-login-brokering.md, "The login's account"). A short-lived container of the proxy image writes the
-   * change under the store's lock, so a session on the volume may run, and its next request finds no login.
+   * own (doc/login-brokering-internals.md, "Brokered agent logins"). A short-lived container of the proxy image writes
+   * the change under the store's lock, so a session on the volume may run, and its next request finds no login.
    *
    * - The container's report of the volume's logins is saved for the next banner (LoginReports).
    * - A volume that does not exist holds no login, and the action runs no container for it.

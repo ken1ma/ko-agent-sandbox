@@ -465,11 +465,11 @@ defense.
   - `--egress-login=<login>=email=<email>` or `=account-id=<id>` declares the account of a
     brokered login. At the login's API hosts where the rules grant writes, the proxy then refuses
     any credential but the login's and those that the launch selected, as above, and it refuses a
-    sign-in to another account (`doc/egress-proxy.md`, "Brokered logins"). The limits above on the
+    sign-in to another account (`doc/login-brokering.md`). The limits above on the
     counted forms and on reads apply.
     - `email=` is as strong as the provider's check of an address. An attacker who could sign in
       under the declared address would pass; `account-id=` names the provider's own ID instead
-      (`doc/design.md`, "Brokered agent logins").
+      (`doc/login-brokering-internals.md`, "Brokered agent logins").
     - The declaration holds for its launch alone. Another launch on the volume can sign in to
       another account, and this launch then refuses the login until a sign-in to the declared one.
     - A WebSocket that opened before such a sign-in runs on under the account that it opened with.
@@ -851,7 +851,7 @@ lifecycle, benchmark and launcher suites binds its figures to the digest of its 
 - The sandbox mounts the volume's `home` at `~/persistent-volume`. The egress proxy alone mounts
   the volume's `store`, which keeps the placeholder of each preset credential that a launch on the
   volume selected, and each brokered login's real tokens (`doc/design.md`, "The persistent volume's
-  store", "Brokered agent logins").
+  store"; `doc/login-brokering-internals.md`, "Brokered agent logins").
   - Every launch on the volume shares its logins, those of agents that it never runs included.
     `--reset` removes the store with the volume; `--reset-login=<login>` drops one login, and
     `--reset-login=all` every login, including on a volume named by `--persistent-volume`, on its
@@ -1072,8 +1072,8 @@ timestamp, including startup lines; the examples below omit it.
     percent-escaped spelling of a placeholder prints as sent.
   - A request denied after the substitution sent no credential, and its line has no `inject`.
   - `login:<name>` names a brokered login of which the proxy resolved a placeholder, the access
-    token's or a later issued one's (`doc/design.md`, "Brokered agent logins"). A binding's name
-    holds no `:`.
+    token's or a later issued one's (`doc/login-brokering-internals.md`, "Brokered agent logins"). A
+    binding's name holds no `:`.
 - **`<fields>`** follow on an inspected `allow` line, in this order, each except `id=` only when
   the request supplies it (`RequestAudit` in the proxy):
   - `content-length=<bytes>` from a declared `Content-Length`, or `chunked`. The relay forwards
@@ -1096,7 +1096,8 @@ timestamp, including startup lines; the examples below omit it.
     - The proxy keeps a digest of each credential, never the value, in memory for its lifetime.
       Past 1024 credentials, a new one prints `cred=?`.
   - `login=<name>:<decision>`, on a write to a token or revoke endpoint of a brokered login: what
-    the proxy decided on the request's body (`doc/plan-login-brokering.md`, "The rewrite").
+    the proxy decided on the request's body (`doc/login-brokering-internals.md`, "The checks of a
+    brokered login's traffic").
     - `sign-in`, `refresh` and `revoke` mark a request that the proxy brokers. `other-client`
       marks a token request that it forwards as another client's, whose answer may bring real
       tokens into the sandbox, and `other-token` a revoke of a token that is not the volume's
@@ -1479,7 +1480,7 @@ What brokering leaves open:
   session wrote into the workspace is still substituted in later sessions on that volume. The
   store holds no value.
 
-What a brokered login leaves open (`doc/egress-proxy.md`, "Brokered logins"):
+What a brokered login leaves open (`doc/login-brokering.md`):
 
 - A proxy can read every login in its volume's store, those of agents that its session never runs
   included, where it otherwise holds only the credentials sent through it.
@@ -1572,7 +1573,8 @@ that a brokered login names, the proxy therefore refuses a write whose path is n
 canonical form, so each such path has one spelling there. Where the catalog checks reads too, at
 `api.anthropic.com`, it refuses such a read that carries the login's placeholder. A spelling that
 the origin routes within that form, such as another letter case at an origin that folds it, still
-passes, and each login's measurement probes for one (`doc/plan-login-brokering.md`, "The rewrite").
+passes, and each login's measurement probes for one (`doc/plan-login-brokering.md`, "Measuring a
+login").
 
 A path on an `allow` line, written after a host-wide `deny`, restricts access relative to a
 whole-host grant. The path does not prove tenant isolation for every possible origin. The proxy

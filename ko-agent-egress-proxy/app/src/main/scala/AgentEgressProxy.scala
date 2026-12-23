@@ -139,10 +139,10 @@ object AgentEgressProxy:
         sys.exit(refusal.exit)
 
   /**
-   * The container of the launcher's --reset-login (doc/plan-login-brokering.md, "The login's account"): drops the
-   * login from the store of the volume mounted at `root`, under the store's exclusive lock, so a session on the volume
-   * may run meanwhile. Prints what it did, then the volume's logins as a report (LoginReport), which the launcher saves
-   * for the banner.
+   * The container of the launcher's --reset-login (doc/login-brokering-internals.md, "Brokered agent logins"): drops
+   * the login from the store of the volume mounted at `root`, under the store's exclusive lock, so a session on the
+   * volume may run meanwhile. Prints what it did, then the volume's logins as a report (LoginReport), which the
+   * launcher saves for the banner.
    *
    * - A volume without `store` holds no login: a launch has not settled its layout yet.
    * - A volume whose version file names an unknown layout is refused, as the layout container refuses it.
@@ -1191,7 +1191,8 @@ object AgentEgressProxy:
 
   /**
    * The body of a token or revoke request, read whole before any of the request is forwarded, so that the proxy
-   * decides and substitutes on the bytes that it sends (doc/plan-login-brokering.md, "The rewrite").
+   * decides and substitutes on the bytes that it sends (doc/login-brokering-internals.md, "The checks of a brokered
+   * login's traffic").
    *
    * - A body over TokenBody.MaxBytes is refused: at once for a declared length, and for a chunked body when the
    *   bytes read pass the bound.

@@ -60,9 +60,8 @@ FUSE backend's, the launcher's side included.
   - A volume created again under the same name gets a new placeholder for an entry.
   - Two launches on one volume from launchers with different state roots get the same placeholder
     for an entry. `ProxyContainerTest` changes only the value between its launches.
-- [ ] Implement `plan-login-brokering.md` in its delivery order.
-  It keeps the agents' own login tokens out of the sandbox, and lets the refusal cover a
-  signed-in session whose launch declares the login's account.
+- [ ] Do what `plan-login-brokering.md` holds: its open questions, the other agents' logins, and
+  the checks that no test makes yet.
 - [ ] Measure `CODEX_ACCESS_TOKEN@openai`, which the catalog takes from Codex's source, with a
   token from a ChatGPT Business or Enterprise workspace:
   - launch with `--egress-preset=openai --egress-preset-cred=CODEX_ACCESS_TOKEN@openai bash` and
@@ -77,7 +76,7 @@ FUSE backend's, the launcher's side included.
 
 ## The brokered login store off disk
 
-`plan-login-brokering.md` keeps an agent login's real tokens in the persistent volume's `store`
+The brokered logins keep an agent login's real tokens in the persistent volume's `store`
 subdirectory, a plaintext file at rest. Keeping them off disk takes a secret that no file holds:
 
 - [ ] The host's keychain holds a key, the launcher pipes it to the proxy at launch as it pipes a
@@ -119,9 +118,9 @@ measurement showing whether Claude Code or Codex sends what it refuses:
   `api.anthropic.com`, or `mcp` at `api.openai.com`
   (https://developers.openai.com/api/docs/guides/tools-connectors-mcp.md).
   - The proxy parses a body only at a brokered login's token and revoke endpoints, where
-    `plan-login-brokering.md` decided to refuse by body ("The rewrite"). A refusal by body at a
-    model host's API endpoints needs a decision of its own, since the proxy would then read every
-    model request whole before forwarding it.
+    `login-brokering-internals.md` decided to refuse by body ("The checks of a brokered login's
+    traffic"). A refusal by body at a model host's API endpoints needs a decision of its own, since
+    the proxy would then read every model request whole before forwarding it.
   - The tool types carry version dates, so the check follows each release's names.
   - Claude Code's WebSearch runs on the provider's servers, so the check leaves the search tool
     alone.
@@ -136,8 +135,8 @@ read and the ideas still undecided.
 - nono (https://github.com/nolabs-ai/nono): a sandbox with a credential proxy, a sandbox per tool,
   Sigstore attestation of skills and instruction files, a tamper-evident audit log and file
   rollback. Read 2026-11-21: nono-proxy 0.82.0, and the documentation at e75c83b. Undecided:
-  - Sandboxed OAuth logins (`docs/cli/features/sandboxed-oauth-logins.mdx`) are taken up in
-    `plan-login-brokering.md`.
+  - Sandboxed OAuth logins (`docs/cli/features/sandboxed-oauth-logins.mdx`) are taken up by the
+    brokered logins (`login-brokering-internals.md`, "Brokered agent logins").
   - [ ] A placeholder in a declared shape, such as `sk-ant-oat01-{}` or `ghp_{}`, for a client that
     checks a token's prefix. The item on token prefixes, under "Credential brokering", lists the
     known clients.
@@ -147,7 +146,7 @@ read and the ideas still undecided.
 - Docker Sandboxes (https://github.com/docker/sbx-releases): the releases and issues, the source of
   many failure reports that design.md cites. Not yet read as a pass. Its agent logins, brokered by
   answering the token endpoint (https://github.com/docker/sandbox-kit-spec, `credential@1.md`,
-  `oauth`), are weighed in `plan-login-brokering.md`.
+  `oauth`), are weighed in `login-brokering-internals.md`, "Brokered agent logins".
 - sandbox-runtime (https://github.com/anthropics/sandbox-runtime), Claude Code's sandbox:
   credential masking, SigV4 re-signing and violation reports. Not yet read as a pass.
 - Codex's `codex-rs/network-proxy` (https://github.com/openai/codex): the credential broker and
@@ -627,8 +626,9 @@ SECURITY.md, "The supply chain", has npm's seven-day window and why uv gets none
     `ko-agent-egress-proxy/doc/preset/anthropic-evidence.md` records, as `preset/github` grants.
   - Each Claude Code release can add a write path, which the list then refuses until a line names
     it.
-  - The change revises `plan-login-brokering.md`'s "`api.anthropic.com` keeps its writes at the
-    root" and SECURITY.md's statements that model hosts grant every method at their root.
+  - The change revises `login-brokering-internals.md`'s statement that `api.anthropic.com` takes
+    writes at its root ("The checks of a brokered login's traffic") and SECURITY.md's statements
+    that model hosts grant every method at their root.
 
 ## Deferred — inspected-connection keep-alive
 
@@ -1142,7 +1142,7 @@ In that model:
   a reboot.
 - Every client shares the credentials that the gateway's launch selects and the logins that it
   declares. At each credential-locked host, the refusal accepts those placeholders alone
-  (`plan-login-brokering.md`, "Selection and the refusal"), whichever machine sends them. Any
+  (`login-brokering-internals.md`, "Brokered agent logins"), whichever machine sends them. Any
   machine on the subnet can therefore use every such credential.
 - The administrator provisions a static credential by launching the gateway with
   `--egress-preset-cred`. The gateway's volume keeps the placeholder
@@ -1150,8 +1150,8 @@ In that model:
   proxy, so a restart or a rotated value keeps the placeholder.
 - The administrator signs in to an agent's account inside the gateway's own sandbox. The volume's
   `store` keeps the real tokens. A new sign-in replaces the login's placeholders, and a revoke
-  retires them (`plan-login-brokering.md`, "The login's account" and "The store"). Clients then
-  take the credential file of the administrator's next sign-in.
+  retires them (`login-brokering-internals.md`, "Brokered agent logins" and "A brokered login in the
+  store"). Clients then take the credential file of the administrator's next sign-in.
 - Clients take a static credential's placeholder from the gateway's banner, and a signed-in
   agent's credential file from the agent's directory under the volume's `home`, which holds
   placeholders alone. The `store` stays on the gateway.

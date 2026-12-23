@@ -1,6 +1,7 @@
-// What a run does with the logins that it brokers (doc/plan-login-brokering.md, "The rewrite", "The store"): the
-// substitution of a login's placeholders at its API hosts, the refusals that a login's hosts add, and the exchange of
-// each request whose answer the proxy checks, around the pure decisions of LoginExchange.
+// What a run does with the logins that it brokers (doc/login-brokering-internals.md, "Brokered agent logins", "A
+// brokered login in the store"): the substitution of a login's placeholders at its API hosts, the refusals that a
+// login's hosts add, and the exchange of each request whose answer the proxy checks, around the pure decisions of
+// LoginExchange.
 //
 // The relay supplies the bytes: AgentEgressProxy reads a token or revoke request whole, runs the exchange with the
 // origin, and forwards what a decision returns (relayInspected).

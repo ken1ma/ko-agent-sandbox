@@ -1,5 +1,5 @@
-// The catalog of the agents' logins that the proxy brokers, defaults/login (doc/plan-login-brokering.md, "The
-// rewrite"). The file's header comment holds its grammar.
+// The catalog of the agents' logins that the proxy brokers, defaults/login (doc/login-brokering-internals.md, "Brokered
+// agent logins"). The file's header comment holds its grammar.
 
 package agentsandbox.egress
 

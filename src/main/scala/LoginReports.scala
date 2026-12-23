@@ -1,7 +1,7 @@
-// The banner's logins (doc/plan-login-brokering.md, "The store", "What an undeclared launch leaves open"). A proxy
-// reports its volume's logins in its log (LoginReport). On macOS and Linux no launcher runs after the handover, so a
-// launch saves the latest report that this workspace's earlier runs on the volume logged, and its own proxy's start
-// report, one saved report per volume for every workspace.
+// The banner's logins (doc/login-brokering-internals.md, "Brokered agent logins"; doc/login-brokering.md, "What the
+// launch checks and shows"). A proxy reports its volume's logins in its log (LoginReport). On macOS and Linux no
+// launcher runs after the handover, so a launch saves the latest report that this workspace's earlier runs on the
+// volume logged, and its own proxy's start report, one saved report per volume for every workspace.
 //
 // A volume's name outlives the volume: a reset removes it, and a launch creates it again under its name. A report
 // counts for the volume only when it is later than the volume's creation, which podman reports on the clock of the

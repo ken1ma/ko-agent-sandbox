@@ -1,7 +1,8 @@
 # Plan: measurements for the credential plans
 
-The preset credentials' measurements, step 1 of `plan-login-brokering.md`, steps 2 and 6 of the
-brokering plan, and the brokering plan's open questions that a session settles, run on the host.
+The preset credentials' measurements, the login measurements of `plan-login-brokering.md`
+("Measuring a login", "The other agents' logins"), and the brokering plan's open questions that a
+session settles, run on the host.
 
 - Record each result in the provider's evidence file, with the client's version and the date
   (`agent-measurement.md`, "Measurement"), and settle the plan item that it answers.
@@ -46,10 +47,10 @@ brokering plan, and the brokering plan's open questions that a session settles, 
 ## Claude Code
 
 Items 3 to 7 measure what the provider and Claude Code do with real tokens, and Remote Control,
-which the proxy's brokering of Claude Code's login hides or refuses (`egress-proxy.md`, "Brokered
-logins"). So each of their launches adds `--egress-login=claude=no-broker`, as their launch lines
-show. The production image's checks of brokering itself are in `plan-login-brokering.md`,
-"Verification".
+which the proxy's brokering of Claude Code's login hides or refuses (`login-brokering.md`). So each
+of their launches adds `--egress-login=claude=no-broker`, as their launch lines show. The evidence
+files record the production image's runs of brokering itself, and `plan-login-brokering.md`,
+"Verification", the checks still to make.
 
 1. The API key's header, and its approval prompt (preset credentials):
 
@@ -153,7 +154,8 @@ show. The production image's checks of brokering itself are in `plan-login-broke
    - Sign out as in item 4, with `profile.json` as the saved file, and record the revoke requests
      and `ls -la ~/.config/anthropic/credentials ~/.config/anthropic/configs` after each. Claude
      Code prints the same success after a refused revoke as after an allowed one.
-6. Whether a refresh retires the old refresh token, and how soon (brokering plan, "The store"):
+6. Whether a refresh retires the old refresh token, and how soon (`login-brokering-internals.md`, "A
+   brokered login in the store"):
    - Launch as in item 3 with `--persistent-volume=measure-claude-rotation`, sign in, and quit.
    - Save the credentials on the volume, since a new launch discards the rest of `~`, and hash the
      refresh token, which shows a change without the value:
@@ -257,15 +259,16 @@ show. The production image's checks of brokering itself are in `plan-login-broke
 
     - Repeat with an empty payload, `e30` in place of `{payload}`. Record which ID token Codex
       accepts from storage. The sign-in also checks the token's account claim before it stores the
-      token (`codex-rs/login/src/device_code_auth.rs`), so only the brokered sign-in in step 3 of
-      the brokering plan tests that path.
+      token (`codex-rs/login/src/device_code_auth.rs`), so only a brokered sign-in tests that
+      path.
     - A refresh in the scratch home can retire the volume's refresh token: sign in again if the
       volume's login stops working.
 11. A sign-out whose revocation fails (brokering plan): as item 4, with
     `deny https://auth.openai.com/ method=POST`, `~/.codex/auth.json` saved and restored,
     `codex logout`, the refused `POST /oauth/revoke`, and the shape of `~/.codex/auth.json` with
     item 10's first command.
-12. The TUI with a stored synthetic ID token (brokering plan, "One placeholder per token kind"):
+12. The TUI with a stored synthetic ID token (`login-brokering-internals.md`, "A brokered login's
+    placeholders"):
     - Launch with `--egress-preset=openai --egress-login=codex=no-broker
       --persistent-volume=measure-codex-tui bash`, and sign in with `codex login --device-auth`.
     - Copy the sign-in to `/tmp/codex-a` with a fake ID token signature: run item 10's script
@@ -295,7 +298,7 @@ show. The production image's checks of brokering itself are in `plan-login-broke
       error before any request means a check beyond the structure, likely a checksum; a 401 means
       no such check.
 
-## The store's lock (brokering plan, step 2)
+## The store's lock (`design.md`, "The persistent volume's store")
 
 14. On macOS, Windows and Linux, in the podman that the launcher uses. On macOS and Linux, save
     the script as a file and run it with `sh <file>`: pasted into a shell, its `set -eu` and its
@@ -366,7 +369,7 @@ show. The production image's checks of brokering itself are in `plan-login-broke
       30 seconds to take the lock, stops if setting up or the kill fails, and removes both on
       every exit.
 
-## The other agents' logins (brokering plan, step 6)
+## The other agents' logins (brokering plan, "The other agents' logins")
 
 15. Copilot CLI's sign-in:
     - Choose an account whose other Copilot CLI sign-ins may end: "After the session" deletes

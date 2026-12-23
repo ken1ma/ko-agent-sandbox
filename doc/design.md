@@ -9,7 +9,8 @@ What was decided and must not change silently:
 - the principles to preserve.
 
 TODO.md lists what remains to do, and SECURITY.md states the security model. `design-win.md`
-holds the standing decisions that only Windows hosts motivate.
+holds the standing decisions that only Windows hosts motivate. `login-brokering-internals.md` holds
+those on the agents' own logins, which the egress proxy brokers.
 
 ## Terminology
 
@@ -614,7 +615,7 @@ Not done:
   writes that answer with a new credential. Such a refusal is a per-release contract with each CLI
   ("Credential brokering at the egress proxy"), and a storage behavior added at an allowed endpoint
   reopens the attack ("Preset credentials", "Left open"). The login catalog accepts that contract
-  for its few routes alone ("Brokered agent logins").
+  for its few routes alone (`login-brokering-internals.md`, "Brokered agent logins").
 - Logging a credential's value, prefix or digest. The credential index tells a reader the one fact
   needed: that the credential changed.
 - Removing query values from the logged target. The URL is the message that an allowed `GET`
@@ -623,7 +624,7 @@ Not done:
 - A launch option that returns the model hosts to tunnels. A host's treatment is chosen in the
   ruleset alone, where a reviewer of the rule file reads it. So a launch that brokers a login
   refuses a ruleset that makes one of the login's hosts a tunnel, rather than overriding the line
-  ("Brokered agent logins").
+  (`login-brokering-internals.md`, "Brokered agent logins").
 - Request headers beyond the `User-Agent` and the credential as log fields. Claude Code's hint
   headers wait in `TODO.md` ("Deferred — Claude Code's hint headers on the audit line"). Neither
   Codex's nor Copilot CLI's documentation names a request header (read 2026-09-28). Revisit per
@@ -631,7 +632,7 @@ Not done:
 - Any log field from a body, beyond a brokered login's marks, which hold a login's name from the
   catalog, a fixed word or a count, never text from a body, and the report of the volume's logins,
   which holds each login's email address, account ID and names (SECURITY.md, "The audit line
-  grammar"; "Brokered agent logins").
+  grammar"; `login-brokering-internals.md`, "Brokered agent logins").
 - A relay change for a client that fails the measurement, beyond the `upgrade=websocket` grant.
 - Any `upgrade=` value but `websocket`. Cleartext HTTP/2 (`h2c`) would turn the one request into a
   stream of requests that the proxy does not read.
@@ -710,7 +711,8 @@ with which it answers `Expect: 100-continue` at a login's token or revoke endpoi
     `http_response_body_size`, `http_response_content_coding` or `http_protocol_error`. A `403`
     reads to a client as a rejected credential, and `ant`'s SDK then says to sign in again, while
     the provider has already acted on the request and the store may hold its tokens.
-    `plan-login-brokering.md`, "The rewrite", gives each client's handling. RFC 9209 registers no
+    `login-brokering-internals.md`, "The checks of a brokered login's traffic", gives each client's
+    handling. RFC 9209 registers no
     type for a response refused by policy, and its `http_request_denied` says that "the request
     wasn't forwarded to the next hop".
   - The `100` carries the field without an `error`: its presence alone tells the client that the
@@ -788,7 +790,7 @@ issuer's scope and the ruleset (SECURITY.md, "Why the ruleset is not a capabilit
 converged on one design. This launcher keeps that design's recurring rules: a placeholder inside,
 one host per secret, and a rewrite in a declared header or one named parameter, never in a body or
 a response. A brokered login's token and revoke bodies and their responses are the one exception
-("Brokered agent logins").
+(`login-brokering-internals.md`, "Brokered agent logins").
 
 - Claude Code on the web: the real GitHub token in a proxy outside the VM
   (https://code.claude.com/docs/en/cloud-environments);
@@ -854,7 +856,8 @@ Left out:
     (docker/sbx-releases #8).
   - A declared header or one named parameter is the durable form.
   - A brokered login rewrites only fields that its catalog declares, and its own real tokens by
-    their exact value, so no application's token is touched ("Brokered agent logins").
+    their exact value, so no application's token is touched (`login-brokering-internals.md`,
+    "Brokered agent logins").
 - Brokering at a tunnel host, where no substitution can happen.
   - The launcher refuses such a binding, such as `AWS_BEARER_TOKEN_BEDROCK` at a workspace's
     `bedrock-runtime.<region>.amazonaws.com`.
@@ -881,13 +884,14 @@ Left out:
     #492), and refresh raced across processes (#402). A per-run value needs none of these.
   - Revisit when a session needs a token that expires before the run ends.
   - A brokered login's tokens are stored, in the persistent volume's store, which ends with its
-    volume and holds one entry set per login ("Brokered agent logins").
+    volume and holds one entry set per login (`login-brokering-internals.md`, "Brokered agent
+    logins").
 - Rotation or revocation on exit:
   - The value is in no file for an exit to leave.
   - The issuer's own revocation covers a leak.
   - An automatic revoke needs a provider API call that the launcher does not make.
-- Copilot CLI's `copilot login`, until its measurement (`plan-login-brokering.md`, "Delivery
-  order", step 6). A personal access token in `COPILOT_GITHUB_TOKEN` takes its place ("The preset
+- Copilot CLI's `copilot login`, until its measurement (`plan-login-brokering.md`, "The other
+  agents' logins"). A personal access token in `COPILOT_GITHUB_TOKEN` takes its place ("The preset
   credential catalog").
 
 ### Preset credentials
@@ -911,7 +915,8 @@ VM's own provisioned session token; an attacker-embedded key is rejected by the 
 A preset credential reuses `--egress-cred`'s placeholder, value grammar, exact-token substitution,
 audit field and pipe ("Credential brokering at the egress proxy"). That section's "Left out" list
 holds what neither covers: stored credentials, refresh, OAuth flows and brokering at a tunnel host.
-`plan-login-brokering.md` takes up the first three.
+The brokered logins take up the first three (`login-brokering-internals.md`, "Brokered agent
+logins").
 
 An `--egress-cred=<name>@<host>` binding lacks three things that the refusal and a forge token need:
 
@@ -984,9 +989,9 @@ The selection:
 Left open:
 
 - A session that signs in interactively gets no refusal unless the launch declares the login's
-  account ("Brokered agent logins"): a brokered login's placeholder is the volume's, which any
-  sign-in on the volume can point at another account. `copilot login` and agy cannot be declared:
-  the proxy does not broker them.
+  account (`login-brokering-internals.md`, "Brokered agent logins"): a brokered login's placeholder
+  is the volume's, which any sign-in on the volume can point at another account. `copilot login` and
+  agy cannot be declared: the proxy does not broker them.
   - A ChatGPT Plus or Pro user has no static token to select instead: only Business and
     Enterprise workspaces issue Codex access tokens.
 - A request that makes the provider connect to a server the request names carries the session's own
@@ -995,8 +1000,9 @@ Left open:
 - A path refusal on the model host does not replace the credential refusal ("Model hosts inspected
   by default", "Not done"). A preset credential's placeholder resolves at every path of its hosts,
   and the key's scope at its issuer bounds what it does (SECURITY.md, "Why the ruleset is not a
-  capability system"). `plan-login-brokering.md` refuses the known writes that answer with a new
-  credential, and says why no list of a client's writes is chosen ("The rewrite").
+  capability system"). The login catalog refuses the known writes that answer with a new
+  credential, and `login-brokering-internals.md`, "The checks of a brokered login's traffic", says
+  why no list of a client's writes is chosen.
 - A write that answers with a new credential returns it unrewritten under a preset credential, as
   a response that echoes a credential does (SECURITY.md, "Who holds a brokered value").
 
@@ -1120,7 +1126,7 @@ says otherwise:
   send the key in the query (`ko-agent-egress-proxy/doc/preset/google-evidence.md`).
   kiro-cli has none either: its sign-in token is refreshed at expiry
   (`ko-agent-egress-proxy/doc/preset/aws-evidence.md`). `plan-login-brokering.md` brokers both
-  logins (Delivery order, step 6).
+  logins ("The other agents' logins").
 
 ### Refusing another credential at a credential-locked host
 
@@ -1130,7 +1136,7 @@ are the sign-in requests that the catalog lists, by method and path, is not cred
 such as `github.com` with its device-sign-in `POST`s. Any other write grant at a sign-in path,
 or a write grant at a tree that holds one, such as `/login/`, locks it
 (`Catalog.credentialLocked`). The same rule locks the API hosts of a login whose account the launch
-declares ("Brokered agent logins").
+declares (`login-brokering-internals.md`, "Brokered agent logins").
 
 - The rule decides by what the rules grant, not by what the service stores, and rests on two
   assumptions that the proxy does not check:
@@ -1252,212 +1258,16 @@ has no credential-locked host: each program's rules grant `read` alone
 
 ### Brokered agent logins
 
-Considered: leaving the agents' own logins in the persistent volume, where any process in the
-session reads their refresh tokens and can send them out. Chosen instead: the proxy brokers each
-login that its catalog names (`defaults/login`). An agent signs in inside the sandbox as before; the
-volume's store keeps the real tokens, and the agent's credentials hold placeholders, which resolve
-only through this volume's proxies, at the catalog's hosts (`egress-proxy.md`, "Brokered logins").
-`plan-login-brokering.md` holds each rule with its evidence, and the logins that later steps add.
-
-The proxy never builds a token request or writes a credentials file, unlike Docker Sandboxes,
-which answers the token endpoint itself. The client keeps its own sign-in, expiry and refresh, and
-the proxy rewrites the tokens that pass (`plan-login-brokering.md`, "Prior art", "The rewrite").
-
-Why the reasons for leaving the logins out no longer hold:
-
-- "The proxy would mirror that lifecycle per release": the client keeps its lifecycle. The catalog
-  follows each release's token endpoints and token field names, as the presets follow each
-  release's hosts (`agent-measurement.md`). A moved endpoint fails closed, within the limits that
-  `plan-login-brokering.md`, "The rewrite", states.
-- "A host-side OAuth flow needs a public-client registration": the client signs in and refreshes
-  under its own client identity.
-- "Hiding the model token does not pay", since a stolen model token is "a nuisance to the account
-  holder": a token copied out of the volume works from anywhere until its owner revokes it, and
-  some logins grant more than model access (SECURITY.md, "The web reached through the model
-  provider").
-- "Storing a credential on the host across runs": the tokens already outlived the run, in a volume
-  that the sandbox reads. The store moves them where the sandbox cannot read them, in the same
-  volume, so they need no cleanup of their own. One placeholder per token kind keeps one entry set
-  per login, with no generations of placeholders to track; the store's lock serializes refreshes
-  ("The persistent volume's store"). Remote Control's tokens are the exception, below.
-- "Never in a body or a response": the proxy rewrites only a declared field, in a request to a
-  declared token or revoke endpoint and in its response, in an answer that issues a further token of
-  the login, and a real token of the volume's login that a checked response repeats elsewhere. Such
-  a token is the login's own, by its exact value, never an application's. Every other body and
-  response passes as sent.
-- "Such a refusal is a per-release contract with each CLI" ("Model hosts inspected by default"):
-  the catalog accepts that contract for the few known writes that answer with a new credential. A
-  release that moves one of them returns its credential unrewritten until the catalog follows, and
-  each release's measurement compares the paths that the client calls with the records.
-- "A denial by path fails open" (SECURITY.md, "Adding hosts, not patterns"): at a host that a
-  brokered login names, the proxy refuses a write whose path is not in a rule path's canonical
-  form, so a route or a checked prefix has one spelling there. So does a read with the login's
-  placeholder at a host where the catalog checks reads by path. A spelling that an origin routes
-  within that form still passes, and each login's measurement probes for one.
-- "Any log field from a body": a field of a request's audit line that the proxy derives from a
-  token body holds a login's name from the catalog, a fixed word or a count, never text from a body.
-  A refusal's reason has the same bound. The report of the volume's logins is the exception, a line
-  of its own: it names each login's email address, its account ID and its organization's and
-  workspace's names, which the banner shows, escaped (SECURITY.md, "The audit line grammar").
-- "A refusal is a `403` whatever its type": a response that the proxy withholds answered a request
-  that the provider has already acted on ("Proxy-Status on the proxy's own responses").
-
-A host's treatment stays the ruleset's alone ("Model hosts inspected by default"). A login host
-that a workspace made a tunnel would let a sign-in's real tokens into the volume, and an API host
-would pass foreign credentials. So a launch that brokers a login refuses to start on such a
-ruleset, and names the tunnel and `--egress-login=<login>=no-broker`.
-
-- Not chosen: a launch that starts with a proxy that refuses the `CONNECT`. `--egress-effective`
-  would print a tunnel that the proxy refuses, a second decision beside the ruleset's ("No richer
-  rule format").
-- Not chosen: `deny https://<host>/ tunnel` lines that brokering adds after the rule file's last
-  line. No line of the file could follow them, and the grammar has no "denial that no later line
-  can undo" (the same section).
-
-`--egress-login=<login>=no-broker` is the way back for a client release that fails under
-brokering, as a workspace's `tunnel` line is for one that fails under inspection. Each launch
-decides for itself, and the store keeps no setting. The option comes from the command line or the
-options file, never from a repository file, as `--egress-preset-cred` does: a workspace's file
-could otherwise bring real tokens into the volume.
-
-- The launcher passes the merged values to the proxy in `EGRESS_LOGIN`, spelled as after the
-  option's `=`. The dry run gets the variable too, so one check refuses the tunnel for a launch,
-  `--egress-effective` and the serving proxy. Not the pipe that carries the credentials: the dry run
-  reads no pipe, and the values hold no secret.
-- A placeholder in a launch without brokering fails closed: the provider refuses it as a token it
-  never issued. So that launch's proxy reads no store for the login, and the banner says that a
-  client signed in under brokering must sign in again. Not chosen: a `403` from the proxy for such a
-  placeholder, which would need a store read for each request at the login's hosts, waiting up to a
-  refresh's 50 seconds.
-
-Claude Code's Remote Control uses two further kinds of token (`anthropic-evidence.md`, "account IDs
-and Remote Control", "Remote Control's renewals", "Remote Control beyond its session tokens' 13
-hours"): an environment token, and each session's token, which is a `session_ingress_token` under
-`claude remote-control` and a `worker_jwt` under `/remote-control`. The catalog's `issue` lines
-name the three answers that bring them. The store keeps each token, and the sandbox gets a
-placeholder that resolves where the access placeholder does.
-
-- Not chosen: forwarding every token at Remote Control's paths. That would admit a token that an
-  attacker's account obtained, and a session's events are data that the account reads back.
-  Capturing each token from the answer that issues it to this volume tells the two apart.
-- Each token has a placeholder of its own, not one per login. A worker went on sending its earlier
-  token after a new work item brought another, and the provider accepted both.
-  - Not chosen: resolving a session's every placeholder to its latest token. The worker also sends
-    `x-ccr-ticket-session`, which the client keeps only beside the `Authorization` value that it
-    came with. An earlier placeholder would send the earlier token's ticket beside the later token,
-    a pair that no measurement covers.
-- The store keeps these tokens inside the login whose placeholder asked for them, so a sign-in that
-  replaces the login, a revoke and `--reset-login` retire them with it. An answer that arrives after
-  its login ended is withheld, and its token stored nowhere. The proxy decides on the answer under
-  the store's lock, and runs the exchange outside it: a poll waits at the provider.
-- Each change to the store drops every login's tokens that ended a day before. Until then an expired
-  token still resolves, so the client gets the provider's own answer to it, as after a computer's
-  sleep. At a credential-locked host, a placeholder that resolves to nothing gets the proxy's `403`
-  instead.
-- The proxy withholds an answer whose token would take the store's file past half of what a proxy
-  reads, 1 MiB. Any process in the session can ask for tokens without a limit, and a longer file
-  would stop the next proxy from starting.
-- An `issue` or a `check` line applies only to a request with the login's placeholder. The worker of
-  a self-hosted environment polls the same path with a key of the user's own
-  (https://platform.claude.com/docs/en/api/beta/environments/work/poll), and its answers pass as
-  sent. A write that an `issue` line names is refused without the placeholder, as a
-  credential-creating route is.
-- A request that an `issue` line names is refused when it carries the placeholder beside another
-  credential. The provider's documentation does not say which of two it reads ("Refusing another
-  credential at a credential-locked host"), and a token of the other's account would join the login.
-- A process in the sandbox reads every field of an answer, those that the client ignores included.
-  So the proxy decodes a work item's `secret`, replaces the session token wherever the `secret`
-  repeats it, such as in `auth[].token`, and withholds an answer with any other token field.
-- The session token is a JWT whose claims the client reads without checking the signature, so its
-  placeholder keeps the claims, as Codex's do (`plan-login-brokering.md`, "One placeholder per token
-  kind").
-- The `check` lines cover answers where a later release could renew a token: those under
-  `/v1/environments/`, and those to a worker's `register` and `heartbeat`. A worker's other answers
-  pass unchecked: they can hold the conversation, and the check would refuse a tool call's own
-  `token` field. The check matches names, so a token under an unknown name passes.
-- The proxy reads such an answer whole up to 1 MiB, not a token response's 64 KiB: a poll's answer
-  with a work item was "≈75 KB" under Claude Code 2.1.301 on macOS (anthropics/claude-code #100377).
-- The proxy passes the fields that configure a dispatched session unchanged: `claude_code_args`,
-  `mcp_config` and `auto_mode_environment`. The client applies only a model, an effort, forbidden
-  tools, text appended to the system prompt, descriptive entries for auto mode, and one server of
-  Anthropic's own, whose tools run without asking where that server's `permission_policy` says so
-  (`anthropic-evidence.md`, "Read in the claude 2.1.330 binary"). None of them opens a host or a
-  command to the sandbox, and the appended text instructs the model as the prompts that the remote
-  side sends to the session already do.
-  - Docker Sandboxes withholds remote MCP configuration and environment variables
-    (`plan-login-brokering.md`, "Prior art").
-  - A release that applies more of these fields reopens this, so each release's measurement compares
-    them with that section (`agent-measurement.md`, "The measurement suite").
-
-Declaring a login's account:
-
-- `--egress-login=<login>=email=<email>` or `=account-id=<id>` names the account that the launch
-  trusts. The refusal of other credentials needs a value that the user chose at launch, and a
-  login's placeholder is no such value: any process can sign in to its own account, whose token then
-  stands behind it. `plan-login-brokering.md`, "Declaring the account", holds each rule.
-- The lock's accepted set is the launch's alone: the placeholder of each declared login, beside
-  those of its entries and bindings. Which account the login has can change at any sign-in on the
-  volume, so the proxy compares the account in a step of its own, with the token's read of the store
-  (`LoginBrokering.Request.checkAccount`).
-  - That step applies at a login's API host that is not credential-locked too, so the session never
-    runs on another account there.
-  - It comes after the authorization, so that a WebSocket handshake that no line grants keeps the
-    426 that sends Codex to HTTP.
-- A refresh and a revoke pass whatever account is declared. Refusing them would protect nothing:
-  both reach a token or revoke endpoint alone, a refresh cannot change the login's account, and the
-  refusal at the API hosts applies either way.
-- A refusal names both accounts in its body and neither in its audit line, which holds no text from
-  a body ("Any log field from a body", above).
-- Two labels, not one that takes either name: with one, a mistyped address would be taken for an ID.
-- The proxy compares the address exactly. No evidence shows that each provider ignores its letter
-  case, and a declaration in another case is refused with both spellings.
-- The proxy refuses to start on a declaration that it could not enforce, without the store or
-  without inspection.
-- Not chosen: the banner's option with the store's address filled in. A user who copied it on a
-  volume where an attacker's account signed in would declare that account.
-- Not required: every user would need each client's exact account before its first start.
-
-What the declaration rests on, per label:
-
-- `email=` rests on the provider's verifying an address and keeping it on one account. The login
-  catalog cites the evidence per login, and `plan-login-brokering.md`, "Open questions", has what it
-  leaves open: an address that an organization's single sign-on names at Claude, one that an
-  administrator changed at OpenAI, and a Google Account's work or external address.
-- `account-id=` rests on the provider's giving an ID to one user alone, under the one issuer of the
-  entry's tokens: the proxy compares the ID alone. OpenCode's entry does not take it: OpenAI keys a
-  user by the client ID too, and OpenCode gets a client ID per sign-in.
-
-The launcher reaches the store only through a proxy container. A proxy logs a report of the
-volume's logins, under the store's lock, at its start and after each sign-in or revoke that changes
-the report. On macOS and Linux no launcher runs after the handover, which replaces it with podman,
-so a launch saves the latest report that this workspace's earlier runs on the volume logged, and
-its own proxy's start report; the launcher keeps one saved report per volume, and the banner prints
-it as last reported.
-
-- A volume's name outlives the volume, so a report counts only when it is later than the volume's
-  creation, which `podman volume inspect` reports on the clock that the volume's proxies run on.
-  A linked worktree's logs of an earlier volume of that name then add nothing.
-- `--reset` removes the saved report of the volume that it removes, and `--reset-all` every saved
-  report, so a retry after a failed step leaves none of a removed volume. A user-named volume that
-  `--reset-all` keeps gets its report again from its next proxy's start.
-- A save asks podman for the volume's creation under the lock that a reset's removal holds too.
-  So a launch that waited at its start prompt through a reset saves nothing of the removed volume.
-  The check costs a launch one `podman volume inspect` after the prompt, which times out after 10
-  seconds and then costs that launch's report. Other saves and resets wait while the launcher runs
-  the inspection and cleans up a stalled command.
-  - The answer must name the volume exactly: podman also answers for a unique partial name.
-
-- Not chosen: a report file that the proxy writes on a host mount. A writable mount from the proxy
-  into the host is a boundary to keep secure for as long as it exists.
-- Not chosen: reading every workspace's runs. A sign-in in another workspace on a shared volume
-  reaches this banner once any launch on the volume has saved a later report, and the wider read
-  would close only that window, at the cost of scanning each workspace's runs before every banner.
+The proxy brokers the agents' own logins, under the decisions that `login-brokering-internals.md`
+records: why it brokers them, the checks of their traffic, their placeholders, and how the
+volume's store keeps them.
 
 ### The persistent volume's store
 
 The proxy keeps per-volume state in the persistent volume itself, in a subdirectory that the
 sandbox cannot see. Removing the volume, `--reset` included, removes that state, so nothing
-outlives the volume or needs a record of it. `plan-login-brokering.md` keeps its logins there too.
+outlives the volume or needs a record of it. The brokered logins are kept there too
+(`login-brokering-internals.md`, "A brokered login in the store").
 In a gateway model under consideration, a launch's proxy also serves other machines, and its
 volume's store holds the placeholders that every client shares; the values stay in that launch's
 proxy (`TODO.md`, "Deferred — the egress proxy as a gateway, and as a published image").

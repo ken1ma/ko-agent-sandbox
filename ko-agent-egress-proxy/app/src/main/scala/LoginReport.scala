@@ -1,5 +1,5 @@
 // The report of a volume's logins, which a proxy logs at its start and after each write that changes it, and which
-// the launcher saves for each launch's banner (doc/plan-login-brokering.md, "The store").
+// the launcher saves for each launch's banner (doc/login-brokering-internals.md, "Brokered agent logins").
 
 package agentsandbox.egress
 

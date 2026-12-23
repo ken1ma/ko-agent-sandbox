@@ -2,8 +2,8 @@
 allow https://chatgpt.com/     read method=POST,PUT,PATCH,DELETE  # model traffic for a ChatGPT plan
 allow https://api.openai.com/  read method=POST,PUT,PATCH,DELETE  # API-key use
 # At auth.openai.com these lines allow a write only under the three prefixes below, so the proxy refuses a token
-# endpoint that a release moves to another path of the host. doc/plan-login-brokering.md has the proxy read the
-# responses to the writes under those prefixes ("The rewrite").
+# endpoint that a release moves to another path of the host. The proxy reads the responses to the writes under those
+# prefixes (doc/login-brokering-internals.md, "The checks of a brokered login's traffic").
 allow https://auth.openai.com/                         read
 allow https://auth.openai.com/oauth/                   method=POST,PUT,PATCH,DELETE  # Codex's tokens and revocation
 allow https://auth.openai.com/api/accounts/deviceauth/ method=POST,PUT,PATCH,DELETE  # Codex's device code and its poll

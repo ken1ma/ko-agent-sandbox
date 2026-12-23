@@ -258,7 +258,7 @@ openai/codex at `96316fb`, after `rust-v0.179.0`, under `codex-rs/`.
   - `POST /agent/register` (`runtime-agent-instance/src/registration.rs`,
     `DEFAULT_REGISTRATION_URL`; `runtime_agent_instances`).
 - Two more writes answer with a credential of their own, beside the workspace switch
-  (`doc/plan-login-brokering.md`, "The rewrite"):
+  (`doc/login-brokering-internals.md`, "The checks of a brokered login's traffic"):
   - `POST /backend-api/wham/remote/control/server/enroll` and `.../server/refresh` at
     `chatgpt.com` answer with `remote_control_token`
     (`app-server-transport/src/transport/remote_control/protocol.rs`,

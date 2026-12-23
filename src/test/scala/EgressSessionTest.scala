@@ -351,7 +351,7 @@ class EgressSessionTest extends munit.FunSuite:
       assert(Files.readString(session.log).contains(", 0 tunnel"), Files.readString(session.log))
 
     // The way back to the tunnel: deny defaults, then the whole ruleset (egress-proxy.md, "The rule file"). A tunnel
-    // at a host of a brokered login also needs that login's brokering off (egress-proxy.md, "Brokered logins").
+    // at a host of a brokered login also needs that login's brokering off (login-brokering.md).
     val tunnelRule = "deny defaults\nallow preset anthropic\ndeny https://api.anthropic.com/\n" +
       "allow https://api.anthropic.com/ tunnel\n"
     val refused = scratchWorkspace()

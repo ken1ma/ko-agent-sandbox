@@ -262,10 +262,10 @@ object RefusalAdvice:
 case class BadTls(message: String) extends RuntimeException(message)
 
 /**
- * A response to a checked request that the proxy read whole and does not forward (doc/plan-login-brokering.md, "The
- * rewrite"). The client receives a `502` in its place: a `403` reads as a rejected credential, and the provider has
- * already acted on the request. `proxyError` is the RFC 9209 type, which has none for a response refused by policy,
- * and `advice` is the body's next step.
+ * A response to a checked request that the proxy read whole and does not forward (doc/design.md, "Proxy-Status on
+ * the proxy's own responses"). The client receives a `502` in its place: a `403` reads as a rejected credential, and
+ * the provider has already acted on the request. `proxyError` is the RFC 9209 type, which has none for a response
+ * refused by policy, and `advice` is the body's next step.
  */
 case class ResponseRefused(
   message: String,

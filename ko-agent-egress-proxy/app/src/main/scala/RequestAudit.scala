@@ -101,7 +101,7 @@ object RequestAudit:
 
   /** The line after a checked response in which the proxy replaced `replaced` real tokens of the volume's login
     * outside their declared fields, with the `id=` of the request's `allow` line. A measurement that sees the line
-    * declares the field (doc/plan-login-brokering.md, "The rewrite"). */
+    * declares the field (doc/login-brokering-internals.md, "The checks of a brokered login's traffic"). */
   def tokenEchoLine(host: String, method: String, target: String, id: Long, replaced: Int): String =
     auditLine("token-echo", host, method, target, s"id=$id replaced=$replaced")
 

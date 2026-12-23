@@ -608,6 +608,18 @@ Pro, Max and Ultra in interactive terminal sessions
   token endpoint is `api.anthropic.com` `/v1/oauth/token`, and its scope is
   `user:console_flags:read` (`/.well-known/oauth-authorization-server/docs/mcp`).
 
+## Read in the claude 2.1.326 binary, recorded on 2026-11-23: the Console sign-ins
+
+- The legacy Console sign-in, "Create an API key", sends `POST` `api.anthropic.com`
+  `/api/oauth/claude_cli/create_api_key` with the access token, and stores the response's
+  `raw_key`, a real API key. A subscription sign-in, whose token has the `user:inference` scope,
+  skips that request.
+- The authorize request asks for the `org:create_api_key` scope beside the claude.ai scopes.
+- The subscription sign-in sends Claude Code's `CLIENT_ID`. The keyless Console sign-in sends the
+  Anthropic profile client, and writes it into the profile. Claude Code takes a profile of that
+  client as its own sign-in, and refuses a profile of any other client. `ant auth login` uses the
+  profile client too (anthropic-cli `pkg/cmd/cmd_auth.go`, `oauthClientIDProd`).
+
 ## Read in the claude 2.1.330 binary on 2026-12-18: Remote Control, connectors and token hosts
 
 The npm package `@anthropic-ai/claude-code-linux-arm64` 2.1.330 holds Claude Code's JavaScript as

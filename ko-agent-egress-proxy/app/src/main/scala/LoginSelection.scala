@@ -1,6 +1,6 @@
-// A launch's settings for the catalog's logins, --egress-login=<login>=<setting> (doc/plan-login-brokering.md, "The
-// rewrite"). The launcher passes the merged values in EGRESS_LOGIN, and this parser reads them for the launcher and
-// the proxy alike.
+// A launch's settings for the catalog's logins, --egress-login=<login>=<setting> (doc/login-brokering-internals.md,
+// "Brokered agent logins"). The launcher passes the merged values in EGRESS_LOGIN, and this parser reads them for the
+// launcher and the proxy alike.
 
 package agentsandbox.egress
 
@@ -135,8 +135,8 @@ object LoginSelection:
   /**
    * Why the proxy cannot broker `brokered`'s logins under a ruleset with `tunnels`, or None. A login host that the
    * ruleset makes a tunnel would let a sign-in's real tokens into the volume, and an API host would pass foreign
-   * credentials (doc/plan-login-brokering.md, "The rewrite"). The ruleset alone chooses a host's treatment, so the
-   * launch is refused rather than the tunnel.
+   * credentials (doc/login-brokering-internals.md, "Brokered agent logins"). The ruleset alone chooses a host's
+   * treatment, so the launch is refused rather than the tunnel.
    */
   def tunnelProblem(brokered: LoginCatalog, tunnels: Set[String]): Option[String] =
     brokered.logins.flatMap(_.hosts).distinct.find(tunnels).map: host =>

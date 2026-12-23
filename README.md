@@ -532,7 +532,7 @@ restore permission prompts and set the Claude Code status line.
                          brokering must sign in again.
                          Refused when the session's rules make one of a brokered login's hosts
                          a tunnel. Repeatable, each login once; the logins are claude, codex
-                         and opencode. See doc/egress-proxy.md "Brokered logins"
+                         and opencode. See doc/login-brokering.md
       --cache-overlay=<kind>[=<directory>]
                          let the session read a host cache through a podman overlay. Its
                          writes there go to a private layer that podman discards with the
@@ -608,7 +608,7 @@ restore permission prompts and set the Claude Code status line.
                          directory's own; a running session's next request finds no login.
                          Signs the agent out where its own sign-out sent no request. For a
                          linked worktree that shares the main worktree's volume, run it in the
-                         main worktree. See doc/egress-proxy.md "Brokered logins"
+                         main worktree. See doc/login-brokering.md
       --reset-all        the same as --reset, for every workspace
 
       --egress-effective [--] [<command> [args...]]

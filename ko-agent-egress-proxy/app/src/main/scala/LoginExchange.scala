@@ -1,6 +1,7 @@
 // What the proxy decides about a write to a login's token or revoke endpoint, and about the response to a write under
-// a checked prefix (doc/plan-login-brokering.md, "The rewrite"). The decisions are pure, so the tests call them with
-// bodies and no relay: the relay supplies the bytes and the volume's login, and applies what a decision says.
+// a checked prefix (doc/login-brokering-internals.md, "The checks of a brokered login's traffic"). The decisions are
+// pure, so the tests call them with bodies and no relay: the relay supplies the bytes and the volume's login, and
+// applies what a decision says.
 
 package agentsandbox.egress
 

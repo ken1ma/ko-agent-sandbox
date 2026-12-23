@@ -520,7 +520,7 @@ object CommandLine:
             )
           case None => Right(parsed)
 
-  /** Drops one login from the volume's store (doc/plan-login-brokering.md, "The login's account"). It takes its
+  /** Drops one login from the volume's store (doc/login-brokering-internals.md, "Brokered agent logins"). It takes its
     * login after `=`, as --egress-check takes its host. */
   val ResetLoginAction = "--reset-login"
 

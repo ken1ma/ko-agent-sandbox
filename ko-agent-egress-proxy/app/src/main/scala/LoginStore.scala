@@ -1,6 +1,7 @@
-// The logins of a persistent volume's store (doc/plan-login-brokering.md, "The store"): per login of the catalog,
-// the placeholders that the sandbox holds, the real tokens that they stand for, and the account that the sign-in
-// named. The store is a plaintext file that the sandbox cannot read (doc/design.md, "The persistent volume's store").
+// The logins of a persistent volume's store (doc/login-brokering-internals.md, "A brokered login in the store"): per
+// login of the catalog, the placeholders that the sandbox holds, the real tokens that they stand for, and the account
+// that the sign-in named. The store is a plaintext file that the sandbox cannot read (doc/design.md, "The persistent
+// volume's store").
 
 package agentsandbox.egress
 

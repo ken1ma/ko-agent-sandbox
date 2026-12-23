@@ -224,7 +224,7 @@ object VolumeLayout:
   val StoreLockFile = "lock"
 
   /**
-   * The lock of one store in this process (doc/plan-login-brokering.md, "The store").
+   * The lock of one store in this process (doc/login-brokering-internals.md, "A brokered login in the store").
    *
    * - One thread at a time holds or waits for the file lock. The JDK refuses a second lock on the file from one
    *   process, shared or not, with OverlappingFileLockException.

@@ -1,5 +1,5 @@
-// The body of a token or revoke request, or of a response to a checked request (doc/plan-login-brokering.md, "The
-// rewrite"): a JSON object or a form, read whole.
+// The body of a token or revoke request, or of a response to a checked request (doc/login-brokering-internals.md, "The
+// checks of a brokered login's traffic"): a JSON object or a form, read whole.
 //
 // - The reader is strict. Where a lenient receiver could read a body in a second way, such as by the last of two
 //   members of one name, the proxy cannot say which way its receiver reads the body, so the proxy refuses it.
@@ -358,7 +358,7 @@ object TokenBody:
   /**
    * A JWT's three parts, as spelled: header, claims and signature. None for a token of another shape. The proxy
    * checks no signature: it reads the claims that the client reads, and replaces the signature
-   * (doc/plan-login-brokering.md, "One placeholder per token kind").
+   * (doc/login-brokering-internals.md, "A brokered login's placeholders").
    */
   def jwtParts(token: String): Option[(String, String, String)] =
     token.split("\\.", -1) match
