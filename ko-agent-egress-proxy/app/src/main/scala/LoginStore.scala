@@ -30,12 +30,12 @@ case class Placeholder(shape: TokenShape, secret: String):
   * recorded only where the login's entry holds the address verified. */
 case class StoredAccount(
   user: Option[String] = None,
-  organization: Option[String] = None,
-  workspace: Option[String] = None,
+  org: Option[String] = None,
+  project: Option[String] = None,
   scopes: Vector[String] = Vector.empty,
   email: Option[String] = None,
-  organizationName: Option[String] = None,
-  workspaceName: Option[String] = None,
+  orgName: Option[String] = None,
+  projectName: Option[String] = None,
 )
 
 /** A further token that the provider issued under a login, with a placeholder of its own, until `ends`, in seconds
@@ -149,12 +149,12 @@ object LoginStore:
       members(
         Vector(
           "user" -> account.user.map(string),
-          "organization" -> account.organization.map(string),
-          "workspace" -> account.workspace.map(string),
+          "org" -> account.org.map(string),
+          "project" -> account.project.map(string),
           "scopes" -> Some(account.scopes.map(string).mkString("[", ", ", "]")),
           "email" -> account.email.map(string),
-          "organization-name" -> account.organizationName.map(string),
-          "workspace-name" -> account.workspaceName.map(string),
+          "org-name" -> account.orgName.map(string),
+          "project-name" -> account.projectName.map(string),
         ),
       )
     val entries = logins.toVector.sortBy(_(0)).map: (name, login) =>
@@ -225,8 +225,8 @@ object LoginStore:
         refresh, refreshToken.getOrElse(refuse(s"$subject has no refresh token")),
         id,
         StoredAccount(
-          string(account, "user"), string(account, "organization"), string(account, "workspace"), scopes,
-          string(account, "email"), string(account, "organization-name"), string(account, "workspace-name"),
+          string(account, "user"), string(account, "org"), string(account, "project"), scopes,
+          string(account, "email"), string(account, "org-name"), string(account, "project-name"),
         ),
         fields.collectFirst { case ("issued", value) => value } match
           case None                          => Vector.empty

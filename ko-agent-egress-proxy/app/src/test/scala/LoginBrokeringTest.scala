@@ -105,7 +105,7 @@ class LoginBrokeringTest extends munit.FunSuite:
     Placeholder(TokenShape.Jwt, "ACCESSSIG"), s"${encoded("{}")}.${encoded("""{"sub":"user-1"}""")}.REALSIGNATURE",
     Placeholder(TokenShape.Opaque, "REFRESHPH"), "realrefresh",
     Some(Placeholder(TokenShape.Jwt, "IDSIG")),
-    StoredAccount(Some("user-1"), None, Some("workspace-1"), Vector("openid", "email"), Some("a@example.com")),
+    StoredAccount(Some("user-1"), Some("workspace-1"), None, Vector("openid", "email"), Some("a@example.com")),
   )
 
   store.test("a sign-in reaches the provider whole and as sent, and its client with placeholders that the store holds"):
@@ -619,10 +619,10 @@ class LoginBrokeringTest extends munit.FunSuite:
       logins.reportLogins()
       assertEquals(reported(), Vector(s"logins reported: $at {}"))
       val (_, refresh) = signedIn(logins)
-      val signedInLine = s"""logins reported: $at {"claude": {"email": "a@example.com", "account-id": "user-1", """ +
-        """"organization-name": "Org"}}"""
+      val signedInLine = s"""logins reported: $at {"claude": {"email": "a@example.com", "user": "user-1", """ +
+        """"org-name": "Org"}}"""
       assertEquals(reported(), Vector(signedInLine))
-      assertEquals(LoginReport.parse(signedInLine).map(_.logins("claude").organizationName), Some(Some("Org")))
+      assertEquals(LoginReport.parse(signedInLine).map(_.logins("claude").orgName), Some(Some("Org")))
       exchange(logins, "api.anthropic.com", post("api.anthropic.com", "/v1/oauth/token", refreshBody(refresh))): _ =>
         ok(claudeAnswer("sk-ant-oat01-REALACCESS2", "sk-ant-ort01-REALREFRESH2"))
       assertEquals(reported(), Vector.empty)
@@ -707,7 +707,7 @@ class LoginBrokeringTest extends munit.FunSuite:
       assertEquals((refused.status, refused.seen), ("HTTP/1.1 403 Forbidden", None))
       assert(refused.log.head.endsWith(CredentialLock.UndeclaredLogin), refused.log.head)
       assert(refused.body.contains("--egress-login=claude=email=<email>"), refused.body)
-      assertEquals(message(Map("claude" -> DeclaredAccount(AccountLabel.Id, "user-1"))).status, "HTTP/1.1 200 OK")
+      assertEquals(message(Map("claude" -> DeclaredAccount(AccountLabel.User, "user-1"))).status, "HTTP/1.1 200 OK")
 
   store.test("Codex's WebSocket handshake under another account gets the 426 that sends Codex to HTTP"):
     directory =>
@@ -731,7 +731,7 @@ class LoginBrokeringTest extends munit.FunSuite:
     )
     assertEquals(
       report.line,
-      """logins reported: 2026-12-19T10:00:00Z {"claude": {"email": "a@example.com", "organization-name": """ +
+      """logins reported: 2026-12-19T10:00:00Z {"claude": {"email": "a@example.com", "org-name": """ +
         """"Org\u000a2026-12-19T10:00:01Z allow \u001b[31m\u00e9"}}""",
     )
     assertEquals(LoginReport.parse(report.line), Some(report))
@@ -769,7 +769,7 @@ class LoginBrokeringTest extends munit.FunSuite:
       def declaring(variables: Map[String, String], inspecting: Boolean, inspectedHosts: Set[String]) =
         LoginBrokering.configured(
           Catalog, inspecting, Set.empty, variables.get,
-          Map("claude" -> DeclaredAccount(AccountLabel.Id, "user-1")), inspectedHosts,
+          Map("claude" -> DeclaredAccount(AccountLabel.User, "user-1")), inspectedHosts,
         )
       val hosts = Set("api.anthropic.com")
       assertEquals(declaring(named, inspecting = true, hosts).map(_.declared), Some(Vector(Claude)))

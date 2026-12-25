@@ -718,6 +718,17 @@ text, and 2.1.339 does not.
   carry in `anthropic-workspace-id`
   (https://platform.claude.com/docs/en/manage-claude/workspaces.md).
 
+## Read in Anthropic's documentation on 2026-12-23: a member's email change and a deleted account
+
+- In an Enterprise organization's SCIM sync, "Updating a member's email creates a new member
+  record. The member with the old email is removed, and a new member with the new email is
+  created" (https://support.claude.com/en/articles/14499648-how-scim-sync-works-for-enterprise-organizations).
+  The page does not say whether the new member has a new `account.uuid`.
+- A new account's sign-up can fail with "The email you used is either associated with an existing
+  account or an account that was active within the last 30 days"
+  (https://support.claude.com/en/articles/12109679-creating-a-new-account-after-deletion). The page
+  does not say that the address takes a new account after a waiting period.
+
 ## References
 
 - https://code.claude.com/docs/en/llm-gateway-protocol — "Response headers" for the streamed

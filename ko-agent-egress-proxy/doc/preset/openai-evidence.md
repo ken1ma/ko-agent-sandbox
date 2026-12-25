@@ -317,7 +317,7 @@ openai/codex at `80ff018`, under `codex-rs/`.
   - the check that restricts a sign-in to a workspace compares `chatgpt_account_id`, under the
     comment "workspace is the external identifier for account id" (`login/src/auth/manager.rs`).
 - A sign-in saves the `chatgpt_account_id` claim as `account_id` in `auth.json`
-  (`login/src/server.rs`). So `--egress-login=codex=account-id=<id>`, which takes the user's `sub`,
+  (`login/src/server.rs`). So `--egress-login=codex=user=<id>`, which takes the user's `sub`,
   does not take that value.
 - Open: why the word is "account". It may mean the customer account that holds the plan, as a
   company's account with a supplier does, of which one person can have several, such as a personal
@@ -490,6 +490,36 @@ client ID `app_EMoamEEZ73f0CkXaXp7hrann` and last refreshed on 2026-12-19:
     (https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions.md).
 - So one person's `sub` can differ between two clients, as Codex's and OpenCode's did in "account
   IDs", whatever the discovery document lists. OpenCode gets a client ID per sign-in.
+
+## Read in OpenAI's documentation on 2026-12-23: Sign in with ChatGPT for open-source clients
+
+From https://developers.openai.com/siwc/token-sharing-open-source/sign-in.md, section 4:
+
+- "A valid ID token alone does not authorize ChatGPT plan usage." A client must "Check the token
+  response's granted scopes for `chatgpt.tokens.use.direct` before proceeding to inference."
+- "Use its validated `sub` as the account identity." "Email and `sub` are not workspace
+  identifiers", and "The client stays bound to its registered workspace."
+
+## Read in OpenAI's documentation on 2026-12-23: accounts and addresses
+
+- "You can create a new account using the same email address after 30 days, provided the prior
+  account was fully deleted (not deactivated)", except for "email addresses that were previously
+  associated with an Enterprise organization, or were disabled for a violation of our terms or
+  policies" (https://help.openai.com/en/articles/6378407-how-do-i-delete-my-account).
+- The page does not say whether the new account must verify the address. Codex's and OpenCode's
+  entries record an address only where the ID token's `email_verified` is true.
+
+## Read in the codex source and in a sandbox's auth.json on 2026-12-23: the user's identifiers
+
+- In openai/codex `main`, `codex-rs/login/src/token_data.rs`, `managed_session_id` is "Stable
+  across refreshes and workspace changes, including logins that predate login_owner_id". It is
+  `login_owner_id`, which "Identifies one completed login; token rotation preserves it", and
+  otherwise `chatgpt_user_id`.
+- In a sandbox's `~/.codex/auth.json`, compared without printing a value: the ID token's `sub`, 30
+  characters that start with `auth0|`, differed from `chatgpt_user_id`, 29 characters, and
+  `user_id` equalled `chatgpt_user_id`, in the ID token and the access token alike.
+- So Codex's evidence about workspace changes covers `chatgpt_user_id`, not the `sub` that the
+  catalog's `user` field reads.
 
 ## Measured with codex 0.179.0 and opencode 2.6.5 on 2026-12-20: declared sign-ins
 

@@ -8,11 +8,11 @@ import java.time.Instant
 import java.time.format.DateTimeParseException
 
 /** What the banner shows of a login: the email address that the store records, the names, and the user's ID at the
-  * provider, by which `account-id=` declares the account. */
+  * provider, by which `user=` declares the account. */
 case class ReportedLogin(
   email: Option[String] = None,
-  organizationName: Option[String] = None,
-  workspaceName: Option[String] = None,
+  orgName: Option[String] = None,
+  projectName: Option[String] = None,
   id: Option[String] = None,
 )
 
@@ -34,9 +34,9 @@ case class LoginReport(at: Instant, logins: Map[String, ReportedLogin]):
     val entries = logins.toVector.sortBy(_(0)).map: (name, login) =>
       val fields = Vector(
         member("email", login.email),
-        member(AccountLabel.Id.spelled, login.id),
-        member("organization-name", login.organizationName),
-        member("workspace-name", login.workspaceName),
+        member(AccountLabel.User.spelled, login.id),
+        member("org-name", login.orgName),
+        member("project-name", login.projectName),
       ).flatten
       s"${TokenBody.jsonString(name)}: ${fields.mkString("{", ", ", "}")}"
     s"${LoginReport.LineHead}$at ${entries.mkString("{", ", ", "}")}"
@@ -50,7 +50,7 @@ object LoginReport:
       at,
       logins.map: (name, login) =>
         val account = login.account
-        name -> ReportedLogin(account.email, account.organizationName, account.workspaceName, account.user),
+        name -> ReportedLogin(account.email, account.orgName, account.projectName, account.user),
     )
 
   /** The report that a line holds after its stamp, or None for any other line and for one that does not parse. */
@@ -69,7 +69,7 @@ object LoginReport:
               case (done, (name, BodyValue.Members(fields))) =>
                 def text(field: String) = fields.collectFirst { case (`field`, BodyValue.Text(value, _, _)) => value }
                 val login = ReportedLogin(
-                  text("email"), text("organization-name"), text("workspace-name"), text(AccountLabel.Id.spelled),
+                  text("email"), text("org-name"), text("project-name"), text(AccountLabel.User.spelled),
                 )
                 done.map(_ + (name -> login))
               case _ => None

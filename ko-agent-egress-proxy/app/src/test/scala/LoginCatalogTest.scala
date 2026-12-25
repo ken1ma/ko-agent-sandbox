@@ -39,15 +39,16 @@ class LoginCatalogTest extends munit.FunSuite:
     assertEquals(Claude.token(TokenKind.Id), None)
     assertEquals(Claude.locator(AccountField.Email), Some(FieldLocator(None, Vector("account", "email_address"))))
     assertEquals(Codex.echo, Some("token"))
-    assertEquals(Codex.locator(AccountField.Workspace), Some(
+    assertEquals(Codex.locator(AccountField.Project), None)
+    assertEquals(Codex.locator(AccountField.Org), Some(
       FieldLocator(Some("id_token"), Vector("https://api.openai.com/auth", "chatgpt_account_id")),
     ))
     assertEquals(Codex.apiHosts.map(_.spelled), Vector("chatgpt.com:Authorization"))
     assertEquals(OpenCode.clientIds, Vector.empty)
     assertEquals(OpenCode.passes, Vector("authorization_code" -> "id_token"))
     // A launch can declare each login's account by its address, and by an ID where the evidence shows it stable.
-    assertEquals(Claude.declarable, Vector(AccountLabel.Email, AccountLabel.Id))
-    assertEquals(Codex.declarable, Vector(AccountLabel.Email, AccountLabel.Id))
+    assertEquals(Claude.declarable, Vector(AccountLabel.Email, AccountLabel.User))
+    assertEquals(Codex.declarable, Vector(AccountLabel.Email, AccountLabel.User))
     assertEquals(OpenCode.declarable, Vector(AccountLabel.Email))
     assertEquals(
       Claude.writesWithoutCredential.map(_.spelled),
@@ -62,7 +63,7 @@ class LoginCatalogTest extends munit.FunSuite:
     assertEquals(
       LoginCatalog.requireCountedPlaces("test/login", undeclarable, CredentialCatalog.Image), undeclarable,
     )
-    val declarable = LoginCatalog.parse("test/login", s"${text}declare a account-id\n")
+    val declarable = LoginCatalog.parse("test/login", s"${text}declare a user\n")
     val thrown = intercept[IllegalArgumentException](
       LoginCatalog.requireCountedPlaces("test/login", declarable, CredentialCatalog.Image),
     ).getMessage
@@ -172,11 +173,11 @@ class LoginCatalogTest extends munit.FunSuite:
       "account a other body x" -> "names the account field 'other'",
       "account a user body" -> "is not 'endpoint <login>",
       "account a user header x" -> "is not 'endpoint <login>",
-      "declare a other" -> "names the account label 'other'; the account labels are email, account-id",
+      "declare a other" -> "names the account label 'other'; the account labels are email, user",
       "declare a email me@example.com" -> "is not 'endpoint <login>",
       "declare a email\nhost a h.example" -> "declares by email and has no account line for email",
-      "declare a account-id\naccount a user body id" -> "declares by account-id and has no host line",
-      "declare a account-id\ndeclare a account-id" -> "names a declaration twice: account-id",
+      "declare a user\naccount a user body id" -> "declares by user and has no host line",
+      "declare a user\ndeclare a user" -> "names a declaration twice: user",
       "write-without-credential a h.example GET /x" -> "names the method 'GET'",
       "write-without-credential a h.example POST /x\nhost a i.example" ->
         "names a write without a credential at h.example, which no host line of it names",

@@ -8,12 +8,12 @@ package agentsandbox.egress
   * the labels that it takes, on `declare` lines. `placeholder` stands for the value in a message. */
 enum AccountLabel(val spelled: String, val field: AccountField, val placeholder: String):
   case Email extends AccountLabel("email", AccountField.Email, "<email>")
-  case Id extends AccountLabel("account-id", AccountField.User, "<id>")
+  case User extends AccountLabel("user", AccountField.User, "<id>")
 
   /** What an account lacks when this label cannot name it. */
   def missing: String = this match
     case Email => "a verified email address"
-    case Id    => "an account ID"
+    case User  => "a user ID"
 
   /** The label with its placeholder, `email=<email>`. */
   def form: String = s"$spelled=$placeholder"
@@ -21,7 +21,7 @@ enum AccountLabel(val spelled: String, val field: AccountField, val placeholder:
   /** The one of an account's two names that this label compares. */
   def of(email: Option[String], user: Option[String]): Option[String] = this match
     case Email => email
-    case Id    => user
+    case User  => user
 
 /** The account that a launch trusts for a login. */
 case class DeclaredAccount(label: AccountLabel, value: String):
@@ -107,8 +107,8 @@ object LoginSelection:
       CredentialGrammar.valueProblem(s"the value of ${label.spelled}=", value) match
         case Some(problem) => Left(problem)
         case None if label == AccountLabel.Email && !value.contains('@') =>
-          val id = AccountLabel.Id
-          val step = if login.declarable.contains(id) then s"; an account ID goes after ${id.spelled}=" else ""
+          val id = AccountLabel.User
+          val step = if login.declarable.contains(id) then s"; a user ID goes after ${id.spelled}=" else ""
           Left(s"'$value' is no email address$step")
         case None => Right(DeclaredAccount(label, value))
 

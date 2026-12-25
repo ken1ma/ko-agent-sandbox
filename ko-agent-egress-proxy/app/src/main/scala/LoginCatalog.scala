@@ -26,13 +26,13 @@ enum EndpointKind(val spelled: String):
 /** What a token response says about the account. */
 enum AccountField(val spelled: String):
   case User extends AccountField("user")
-  case Organization extends AccountField("organization")
-  case Workspace extends AccountField("workspace")
+  case Org extends AccountField("org")
+  case Project extends AccountField("project")
   case Scope extends AccountField("scope")
   case Email extends AccountField("email")
   case EmailVerified extends AccountField("email-verified")
-  case OrganizationName extends AccountField("organization-name")
-  case WorkspaceName extends AccountField("workspace-name")
+  case OrgName extends AccountField("org-name")
+  case ProjectName extends AccountField("project-name")
 
 case class LoginEndpoint(kind: EndpointKind, host: String, path: String)
 
@@ -190,7 +190,7 @@ object LoginCatalog:
       s"'route <login> <host> <method> <path> [$PlaceholderOnly]', " +
       "'issue <login> <host> GET|<method> <path> <field> opaque [<prefix>]|jwt [<encoded>]', " +
       "'check <login> <host> <path>', " +
-      "'account <login> <what> body <name>...|claim <field> <name>...', 'declare <login> email|account-id' or " +
+      "'account <login> <what> body <name>...|claim <field> <name>...', 'declare <login> email|user' or " +
       "'write-without-credential <login> <host> <method> <path>'"
 
   private def loginName(name: String): Boolean = name.matches("[a-z][a-z0-9-]*")

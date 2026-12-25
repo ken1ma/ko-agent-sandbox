@@ -462,14 +462,18 @@ defense.
     - At an entry's host where the rules grant reads alone, the proxy forwards a foreign key. That
       rests on an assumption that the proxy does not check: a read stores nothing that the key's
       owner retrieves later.
-  - `--egress-login=<login>=email=<email>` or `=account-id=<id>` declares the account of a
+  - `--egress-login=<login>=email=<email>` or `=user=<id>` declares the account of a
     brokered login. At the login's API hosts where the rules grant writes, the proxy then refuses
     any credential but the login's and those that the launch selected, as above, and it refuses a
     sign-in to another account (`doc/login-brokering.md`). The limits above on the
     counted forms and on reads apply.
-    - `email=` is as strong as the provider's check of an address. An attacker who could sign in
-      under the declared address would pass; `account-id=` names the provider's own ID instead
-      (`doc/login-brokering-internals.md`, "Brokered agent logins").
+    - `email=` accepts a login whose provider reports the declared address as verified, or whose
+      sign-in proves control of the address, as Claude's mailed link does. It relies on that
+      verification, which holds for the time that it was made (OpenID Connect Core 1.0, section
+      5.1), and on the address staying with the user: an issuer "MAY re-use an email Claim Value
+      across different End-Users at different points in time" (section 5.7), as OpenAI does 30
+      days after a deletion. So it does not tell apart two accounts that held one address;
+      `user=` pins one identity (`doc/login-brokering-internals.md`, "Brokered agent logins").
     - The declaration holds for its launch alone. Another launch on the volume can sign in to
       another account, and this launch then refuses the login until a sign-in to the declared one.
     - A WebSocket that opened before such a sign-in runs on under the account that it opened with.
@@ -1213,7 +1217,7 @@ Startup lines precede these events and use a separate format. They record, in or
 1. the ready line, with the listening port.
 
 The `logins reported:` line is the one log line with text from a body: each login's email address,
-the user's ID at the provider, and its organization's and workspace's names, from the token response
+the user's ID at the provider, and the names of its org and its project, from the token response
 of its sign-in. JSON's escapes keep a name from adding a line or a control character. An address or
 a name that holds a token of the sign-in, or of the login that it replaces, is left out of the store
 and so of the line; a sign-in whose ID holds one is refused.
@@ -1494,8 +1498,11 @@ What a brokered login leaves open (`doc/login-brokering.md`):
   the tokens elsewhere.
 - OpenCode's "Sign in with ChatGPT" receives its sign-in's real ID token, whose signature OpenCode
   checks. A process that reads it there can send it out: it names the account, with its email
-  address. Open: whether `auth.openai.com` exchanges it for another credential
-  (`doc/plan-login-brokering.md`, "Open questions"). A refresh's ID token is a placeholder.
+  address. It authorizes no inference by itself: "A valid ID token alone does not authorize
+  ChatGPT plan usage" (`ko-agent-egress-proxy/doc/preset/openai-evidence.md`, "Sign in with
+  ChatGPT for open-source clients"). Open: whether `auth.openai.com` exchanges it for another
+  credential (`doc/plan-login-brokering.md`, "Open questions"). A refresh's ID token is a
+  placeholder.
 - Claude Code's Remote Control lets whoever holds the account's claude.ai sign-in send prompts to
   the session, and the service that dispatches a session sets its model, its effort and text of its
   system prompt. Brokering changes neither.

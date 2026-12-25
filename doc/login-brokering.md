@@ -73,6 +73,15 @@ The login catalog, `ko-agent-egress-proxy/app/src/main/resources/defaults/login`
 
 ## Declaring your account
 
+A declaration names one of these labels, which the login catalog lists per login (its `declare`
+lines):
+
+| label | compares | logins |
+| --- | --- | --- |
+| `email=` | the address that the provider verified | `claude`, `codex`, `opencode` |
+| `user=` | your user ID at the provider | `claude`, `codex` |
+| `username=` (to be implemented) | your GitHub username, which can change | `copilot` |
+
 - Put `--egress-login=<login>=email=<email>` in the [options file](../README.md#options-file), one
   line per login, with the address that you sign in with. It then holds in every workspace and on
   every volume. The option never comes from a repository file.
@@ -92,7 +101,7 @@ The login catalog, `ko-agent-egress-proxy/app/src/main/resources/defaults/login`
 - The email address is compared exactly, letter case included. A mistyped one costs one relaunch:
   the refusal's body names the declared address and the sign-in's. The log's `deny` line names
   neither.
-- `--egress-login=<login>=account-id=<id>` declares the account by your user ID at the provider
+- `--egress-login=<login>=user=<id>` declares the account by your user ID at the provider
   instead. Use it where your email address could pass to another person, or where an organization's
   identity provider vouches for it (`login-brokering-internals.md`, "Brokered agent logins").
   - Take the ID from the banner's line of the login, after a sign-in of your own. Check the email
@@ -101,7 +110,6 @@ The login catalog, `ko-agent-egress-proxy/app/src/main/resources/defaults/login`
   - Do not take the `account_id` of Codex's `~/.codex/auth.json`: it is the ChatGPT workspace's ID,
     and the proxy would refuse your sign-in.
   - In a shell, quote the ID where it holds a character that the shell reads, such as `|`.
-  - `opencode` takes no ID.
 - The declared email address or ID is in the proxy container's environment, which `podman inspect`
   shows, and a refusal shows it to the session.
 
@@ -114,8 +122,8 @@ The login catalog, `ko-agent-egress-proxy/app/src/main/resources/defaults/login`
   `--build`, or drop `--proxy-image`.
 - The banner prints one `declared login:` line per declaration, with the login's credential-locked
   hosts. `--egress-effective` prints the same line. The agent instructions name those hosts.
-- The banner names each login in the volume's store with its email address, its account ID where
-  the login takes `account-id=`, and its names, as a proxy last reported them. For a declared login,
+- The banner names each login in the volume's store with its email address, its user ID where
+  the login takes `user=`, and its names, as a proxy last reported them. For a declared login,
   it says whether the account is the declared one. For another, it says where no other credential is
   refused, and names the option that declares it. A client's active account can differ from the
   store's, such as after a sign-in in a launch without brokering.

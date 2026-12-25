@@ -32,7 +32,7 @@ class LoginStoreTest extends munit.FunSuite:
     Placeholder(TokenShape.Opaque, "REFRESHPH"), "real-refresh",
     None,
     StoredAccount(
-      Some("user"), Some("org"), Some("workspace"), Vector("user:inference", "user:profile"), Some("a@example.com"),
+      Some("user"), Some("org"), Some("project"), Vector("user:inference", "user:profile"), Some("a@example.com"),
       Some("Org \"é\"\n"), Some("Workspace"),
     ),
   )

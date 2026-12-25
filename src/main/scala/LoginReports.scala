@@ -119,9 +119,9 @@ object LoginReports:
     * names. */
   private def described(entry: Login, login: ReportedLogin): String =
     val names = Vector(
-      login.id.filter(_ => entry.declarable.contains(AccountLabel.Id)).map(id => s"account ID $id"),
-      login.organizationName.map(name => s"organization $name"),
-      login.workspaceName.map(name => s"workspace $name"),
+      login.id.filter(_ => entry.declarable.contains(AccountLabel.User)).map(id => s"user ID $id"),
+      login.orgName.map(name => s"organization $name"),
+      login.projectName.map(name => s"project $name"),
     ).flatten
     val address = login.email.getOrElse("no verified email address")
     if names.isEmpty then address else s"$address (${names.mkString(", ")})"

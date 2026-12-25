@@ -140,6 +140,21 @@ and `MeasurementReport` accepted every line. In the TUI, `/logout` and a new sig
   (https://antigravity.google/docs/cli/authenticate/). Without a D-Bus session it writes the file
   that "Measured with agy 1.5.8" names.
 
+## Read in Google's documentation on 2026-12-23: the addresses that Google is authoritative for
+
+From https://developers.google.com/identity/gsi/web/guides/verify-google-id-token:
+
+- "Using the `email`, `email_verified` and `hd` fields, you can determine if Google hosts and is
+  authoritative for an email address." Where "`email` has a `@gmail.com` suffix, this is a Gmail
+  account", and where "`email_verified` is true and `hd` is set, this is a Google Workspace
+  account".
+- "When `email` does not contain a `@gmail.com` suffix and `hd` is absent, Google is not
+  authoritative". There `email_verified` "can also be true as Google initially verified the user
+  when the Google account was created, however ownership of the third party email account may
+  have since changed."
+- "The domain of the `email` claim is insufficient to ensure that the account is managed by a
+  domain or organization."
+
 ## Measured with agy 1.6.1 on 2026-12-22: the sign-in's clients and scopes
 
 `agy login --no-browser` with an empty home, which printed the authorization URL and stopped

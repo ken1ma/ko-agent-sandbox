@@ -77,8 +77,8 @@ Why the reasons for leaving the logins out no longer hold:
 - "Any log field from a body": a field of a request's audit line that the proxy derives from a
   token body holds a login's name from the catalog, a fixed word or a count, never text from a body.
   A refusal's reason has the same bound. The report of the volume's logins is the exception, a line
-  of its own: it names each login's email address, its account ID and its organization's and
-  workspace's names, which the banner shows, escaped (SECURITY.md, "The audit line grammar").
+  of its own: it names each login's email address, its user ID and the names of its org and its
+  project, which the banner shows, escaped (SECURITY.md, "The audit line grammar").
 - "A refusal is a `403` whatever its type": a response that the proxy withholds answered a request
   that the provider has already acted on (`design.md`, "Proxy-Status on the proxy's own responses").
 
@@ -209,7 +209,7 @@ The login's account:
 
 Declaring a login's account:
 
-- `--egress-login=<login>=email=<email>` or `=account-id=<id>` names the account that the launch
+- `--egress-login=<login>=email=<email>` or `=user=<id>` names the account that the launch
   trusts. The refusal of other credentials needs a value that the user chose at launch, and a
   login's placeholder is no such value: any process can sign in to its own account, whose token then
   stands behind it. `login-brokering.md`, "Declaring your account", gives each rule.
@@ -217,8 +217,10 @@ Declaring a login's account:
   `--egress-cred` keeps `:` for a header.
 - The option comes from the command line or the options file, never from a repository file: a
   workspace's declaration could name an attacker's account.
-- The user chose `account-id=` over `user-id=`, though Codex's `auth.json` calls the workspace's ID
-  `account_id`. `login-brokering.md`, "Declaring your account", warns about that value.
+- The user chose `user=`, the name of the field that it compares, over `account-id=`. Codex calls
+  the ChatGPT workspace an "account", and its `auth.json` holds the workspace's ID as `account_id`
+  (`openai-evidence.md`, "Read in the codex source on 2026-12-20"), so `account-id=` would invite
+  that value. `login-brokering.md`, "Declaring your account", still warns about it.
 - The lock's accepted set is the launch's alone: the placeholder of each declared login, beside
   those of its entries and bindings. Which account the login has can change at any sign-in on the
   volume, so the proxy compares the account in a step of its own, with the token's read of the store
@@ -246,13 +248,50 @@ Declaring a login's account:
 
 What the declaration rests on, per label:
 
-- `email=` rests on the provider's verifying an address and keeping it on one account. The login
-  catalog cites the evidence per login, and `plan-login-brokering.md`, "Open questions", has what it
-  leaves open: an address that an organization's single sign-on names at Claude, one that an
-  administrator changed at OpenAI, and a Google Account's work or external address.
-- `account-id=` rests on the provider's giving an ID to one user alone, under the one issuer of the
+- `email=` rests on the provider's verification of an address: no one gets an address verified
+  without controlling its mailbox or an identity provider that its domain authorizes. A provider
+  that later gives the address to another account, as OpenAI does 30 days after a deletion, is a
+  limit of `email=` that SECURITY.md records ("Not defended"), not a failure of this rule.
+  - The login catalog cites the evidence per login, and `plan-login-brokering.md`, "Open
+    questions", has what it leaves open: an address that an organization's single sign-on names at
+    Claude, one that an administrator changed at OpenAI, and a Google Account's third-party
+    address.
+- `user=` rests on the provider's giving an ID to one user alone, under the one issuer of the
   entry's tokens: the proxy compares the ID alone. OpenCode's entry does not take it: OpenAI keys a
   user by the client ID too, and OpenCode gets a client ID per sign-in.
+
+Where each login's answers name the account, per field of the catalog's `account` lines:
+
+- `claude`: the token answer's body.
+- `codex` and `opencode`: the claims of the token answer's `id_token`, and `scope` from the body.
+- `agy`: the claims of the code exchange's `id_token`, if Google answers one
+  (`plan-login-brokering.md`, "Open questions").
+- `kiro-cli`: the answer to `GetUsageLimits` (`aws-evidence.md`).
+- `copilot`: the answer to the proxy's own `GET /user` (`plan-login-brokering.md`, "The other
+  agents' logins").
+
+| field | `claude` | `codex` | `agy` | `kiro-cli` | `copilot` | `opencode` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `user` | `account.uuid` | `sub` | `sub` | `userInfo.userId` | `id` | `sub` |
+| `username` | — | — | — | — | `login` | — |
+| `email` | `account.email_address` | `email` | `email` | `userInfo.email` (1) | — | `email` |
+| `email-verified` | — | `email_verified` | `email_verified` (2) | — | — | `email_verified` |
+| `org` | `organization.uuid` | `https://api.openai.com/auth.chatgpt_account_id` | — | — | — | — |
+| `project` | `workspace.id` | — | — | — | — | — |
+| `org-name` | `organization.name` | — | — | — | — | — |
+| `project-name` | `workspace.name` | — | — | — | — | — |
+| `scope` | `scope` | `scope` | open (3) | — | `scope` | `scope` |
+
+- A dot joins nested names, a claim's object and its member included. `—` means that the entry
+  reads none, or for a login that the proxy does not broker yet, that the plan reads none.
+- The columns of `claude`, `codex` and `opencode` copy the catalog's `account` lines. The others
+  are the evidence files' measurements, and become catalog lines when the login is brokered.
+  `username` is a field that Copilot's entry adds.
+- (1) Only when the request sends `isEmailRequired: true`, as `kiro-cli whoami` does
+  (`aws-evidence.md`).
+- (2) With `hd` beside it: `email=` takes a Gmail or Workspace address alone
+  (`plan-login-brokering.md`, "The other agents' logins").
+- (3) Which scopes each answer names is open (`plan-login-brokering.md`, "Open questions").
 
 The launcher reaches the store only through a proxy container. A proxy logs a report of the
 volume's logins, under the store's lock, at its start and after each sign-in or revoke that changes

@@ -62,6 +62,27 @@ FUSE backend's, the launcher's side included.
     for an entry. `ProxyContainerTest` changes only the value between its launches.
 - [ ] Do what `plan-login-brokering.md` holds: its open questions, the other agents' logins, and
   the checks that no test makes yet.
+- [ ] Install `gh` in the image, and broker its login, `gh auth login`, as `plan-login-brokering.md`
+  brokers the other agents' logins: after a measurement ("Measuring a login"), and with its API
+  hosts credential-locked in every launch ("Which launch accepts a login").
+  - The image has no `gh`. The `GH_TOKEN@github` entry and `--egress-cred` give an installed `gh`
+    a token that the host holds (`egress-proxy.md`, "Brokered credentials").
+  - Copilot CLI sends a signed-in `gh`'s token to `/copilot_internal/user` beside its own
+    (`plan-login-brokering.md`, "The other agents' logins"), so the measurement runs both clients
+    on one volume.
+- [ ] Deferred until a user needs it: `--egress-login=<login>=org=<id>`, which accepts a login only
+  when its sign-in names that org, the catalog's `org` field: Anthropic's organization, or Codex's
+  ChatGPT workspace.
+  - It is an operational control, not a security one. `user=` already refuses an attacker's
+    account, which cannot hold the user's ID, and `email=` refuses one while the provider keeps the
+    address on the user's account (SECURITY.md, "Not defended").
+  - It keeps a launch on the org that the work belongs to. One person's identity spans several
+    orgs: Claude's subscription and Console sign-ins named one `account.uuid` under two
+    organizations (`ko-agent-egress-proxy/doc/preset/anthropic-evidence.md`, "account IDs and Remote
+    Control"). So a launch in a company's repository can run on the person's personal plan,
+    outside the company workspace's data handling, audit and contract terms.
+  - Codex's `auth.json` holds the value as `account_id`, which for this option is the right one to
+    give.
 - [ ] Measure `CODEX_ACCESS_TOKEN@openai`, which the catalog takes from Codex's source, with a
   token from a ChatGPT Business or Enterprise workspace:
   - launch with `--egress-preset=openai --egress-preset-cred=CODEX_ACCESS_TOKEN@openai bash` and

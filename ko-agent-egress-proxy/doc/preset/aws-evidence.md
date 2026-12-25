@@ -221,6 +221,14 @@ answers.
 - With access tokens shaped as JWTs, one with an `exp` that had passed and one with another `sub`,
   the sign-in, `whoami` and the turn completed.
 
+## Read in AWS's documentation on 2026-12-23: CreateToken's idToken
+
+- AWS SSO OIDC's `CreateToken` lists an `idToken` in its answer, and says "The `idToken` is not
+  implemented or supported"
+  (https://docs.aws.amazon.com/singlesignon/latest/OIDCAPIReference/API_CreateToken.html). So a
+  Builder ID or Identity Center sign-in names its user only in another answer, such as
+  `GetUsageLimits`'s ("Read in Kiro's KiroCrew source on 2026-12-22").
+
 ## References
 
 - kirodotdev/Kiro #9608, #9860 — a child process without the proxy variables; a harness that

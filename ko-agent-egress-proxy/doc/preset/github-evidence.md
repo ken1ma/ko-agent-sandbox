@@ -201,6 +201,19 @@ refused api.githubcopilot.com CONNECT
   (https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/best-practices-for-creating-an-oauth-app,
   "Use the durable, unique id to store the user").
 
+## Read in GitHub's documentation on 2026-12-23: identity checks and device-flow errors
+
+From https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps:
+
+- "Every time you receive an access token, you should use the token to revalidate the user's
+  identity. A user can change which account they are signed into when you send them to authorize
+  your app."
+- The device flow's error codes include `authorization_pending`, which "occurs when the
+  authorization request is pending and the user hasn't entered the user code yet", and
+  `slow_down`: "When you receive the `slow_down` error, 5 extra seconds are added to the minimum
+  `interval`." The page gives no status code; copilot 1.0.129's `authorization_pending` was a `200`
+  ("the sign-in's bodies").
+
 ## Measured with copilot 1.0.129 on 2026-12-22: the scopes of the device sign-in
 
 `copilot login --device-code --host https://localhost:<port>`, against a local HTTPS server that

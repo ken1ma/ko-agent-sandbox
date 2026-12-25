@@ -28,7 +28,7 @@ class LoginExchangeTest extends munit.FunSuite:
     Placeholder(TokenShape.Jwt, "ACCESSSIG"), jwt(CodexClaims),
     Placeholder(TokenShape.Opaque, "REFRESHPH"), "realrefresh",
     Some(Placeholder(TokenShape.Jwt, "IDSIG")),
-    StoredAccount(Some("user-1"), None, Some("workspace-1"), Vector("openid", "email"), Some("a@example.com")),
+    StoredAccount(Some("user-1"), Some("workspace-1"), None, Vector("openid", "email"), Some("a@example.com")),
   )
 
   private def claudeRequest(
@@ -277,14 +277,14 @@ class LoginExchangeTest extends munit.FunSuite:
     def signIn(label: AccountLabel, value: String, body: String = answer) =
       val declared = DeclaredAccount(label, value)
       respond(Exchange.SignIn(Claude, "authorization_code", Some(ClaudeLogin), Some(declared)), body)
-    Vector(AccountLabel.Email -> "a@example.com", AccountLabel.Id -> "user-1").foreach: (label, value) =>
+    Vector(AccountLabel.Email -> "a@example.com", AccountLabel.User -> "user-1").foreach: (label, value) =>
       val (decision, undeclared) = (signIn(label, value), respond(claudeSignIn(Some(ClaudeLogin)), answer))
       assertEquals((decision.store, forwarded(decision)), (undeclared.store, forwarded(undeclared)))
     val withoutAddress = answer.replace(""","email_address":"a@example.com"""", "")
     Vector(
       signIn(AccountLabel.Email, "b@example.com") -> Vector("\"a@example.com\"", "\"b@example.com\""),
       signIn(AccountLabel.Email, "A@example.com") -> Vector("\"a@example.com\"", "\"A@example.com\""),
-      signIn(AccountLabel.Id, "user-2") -> Vector("\"user-1\"", "\"user-2\""),
+      signIn(AccountLabel.User, "user-2") -> Vector("\"user-1\"", "\"user-2\""),
       signIn(AccountLabel.Email, "a@example.com", withoutAddress) ->
         Vector("an account without a verified email address", "\"a@example.com\""),
     ).foreach: (decision, named) =>
@@ -328,7 +328,7 @@ class LoginExchangeTest extends munit.FunSuite:
     assertEquals(stored.id, Some(Placeholder(TokenShape.Jwt, "FRESHID")))
     assertEquals(
       stored.account,
-      StoredAccount(Some("user-1"), None, Some("workspace-1"), Vector("openid", "email"), Some("a@example.com")),
+      StoredAccount(Some("user-1"), Some("workspace-1"), None, Vector("openid", "email"), Some("a@example.com")),
     )
     assertEquals(
       forwarded(decision)(0),
@@ -492,7 +492,7 @@ class LoginExchangeTest extends munit.FunSuite:
       answer.replace(""""uuid":"org-1",""", "") -> "does not name the login's organization",
       answer.replace(""""scope":"user:profile user:inference",""", "") -> "does not name its scopes",
       answer.dropRight(1) + ""","workspace":{"id":"w","name":"W"}}""" ->
-        "names a workspace, and the login's sign-in named none",
+        "names a project, and the login's sign-in named none",
       claudeAnswer("sk-ant-oat01-newaccess", "r", scope = "user:inference org:admin") ->
         "names a scope that the login's sign-in did not grant",
       """{"refresh_token":"sk-ant-ort01-newrefresh"}""" -> "without its access token",
@@ -501,11 +501,11 @@ class LoginExchangeTest extends munit.FunSuite:
       assertEquals(decision.store, None, problem)
       assert(refused(decision).contains(problem), refused(decision))
     val console = answer.dropRight(1) + ""","workspace":{"id":"w","name":"W"}}"""
-    def inWorkspace(id: String) =
-      claudeRefresh(ClaudeLogin.copy(account = ClaudeLogin.account.copy(workspace = Some(id))))
-    assert(respond(inWorkspace("w"), console).store.isDefined)
-    assert(refused(respond(inWorkspace("x"), console)).contains("names another workspace than the login's"))
-    assert(refused(respond(inWorkspace("w"), answer)).contains("does not name the login's workspace"))
+    def inProject(id: String) =
+      claudeRefresh(ClaudeLogin.copy(account = ClaudeLogin.account.copy(project = Some(id))))
+    assert(respond(inProject("w"), console).store.isDefined)
+    assert(refused(respond(inProject("x"), console)).contains("names another project than the login's"))
+    assert(refused(respond(inProject("w"), answer)).contains("does not name the login's project"))
     // A login whose sign-in named no scope refreshes with an answer that names none.
     val unscoped = claudeRefresh(ClaudeLogin.copy(account = ClaudeLogin.account.copy(scopes = Vector.empty)))
     assert(respond(unscoped, answer.replace(""""scope":"user:profile user:inference",""", "")).store.isDefined)
@@ -548,7 +548,7 @@ class LoginExchangeTest extends munit.FunSuite:
         s""""organization":{"uuid":"o","name":"Org $token"},"workspace":{"id":"w","name":"W"}}"""
       val stored = respond(claudeSignIn(Some(ClaudeLogin)), naming).store.get(1)
       assertEquals(
-        (stored.account.email, stored.account.organizationName, stored.account.workspaceName),
+        (stored.account.email, stored.account.orgName, stored.account.projectName),
         (None, None, Some("W")),
       )
       val line = LoginReport.of(java.time.Instant.EPOCH, Map("claude" -> stored)).line

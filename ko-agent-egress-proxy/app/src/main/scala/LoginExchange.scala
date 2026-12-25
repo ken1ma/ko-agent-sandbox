@@ -234,8 +234,8 @@ object LoginExchange:
    *   nothing: the client would not hold the new login's placeholders. So is one to another account than the launch
    *   declares, or to one that the response does not name.
    * - A refresh's tokens are stored before the checks that decide only whether to forward: the provider has replaced
-   *   the refresh token by then. A refresh stores nothing unless it names the user, the organization and the
-   *   workspace that the sign-in named, and scopes within the sign-in's. An answer that leaves one of them out is
+   *   the refresh token by then. A refresh stores nothing unless it names the user, the org and the
+   *   project that the sign-in named, and scopes within the sign-in's. An answer that leaves one of them out is
    *   refused as one that names another is: the proxy could not tell whose tokens it holds.
    * - Each declared token becomes its placeholder, by its field. Any other string that holds a real token of the
    *   login becomes the placeholder too, so an echo, as in an error's description, shows the client what it sent.
@@ -452,12 +452,12 @@ object LoginExchange:
       .forall(located(parsed, _).contains(BodyValue.Literal("true")))
     StoredAccount(
       user = named(parsed, login, AccountField.User),
-      organization = named(parsed, login, AccountField.Organization),
-      workspace = named(parsed, login, AccountField.Workspace),
+      org = named(parsed, login, AccountField.Org),
+      project = named(parsed, login, AccountField.Project),
       scopes = scopesOf(parsed, login).getOrElse(Vector.empty),
       email = named(parsed, login, AccountField.Email).filter(_ => verified),
-      organizationName = named(parsed, login, AccountField.OrganizationName),
-      workspaceName = named(parsed, login, AccountField.WorkspaceName),
+      orgName = named(parsed, login, AccountField.OrgName),
+      projectName = named(parsed, login, AccountField.ProjectName),
     )
 
   /** The account without each address or name that holds a token of `reals`: the proxy logs these fields
@@ -469,8 +469,8 @@ object LoginExchange:
     if account.user.exists(holdsToken) then throw Unreadable("a token in the user's ID")
     account.copy(
       email = clean(account.email),
-      organizationName = clean(account.organizationName),
-      workspaceName = clean(account.workspaceName),
+      orgName = clean(account.orgName),
+      projectName = clean(account.projectName),
     )
 
   /** Each real token of `login` with the placeholder that stands for it. */
@@ -557,8 +557,8 @@ object LoginExchange:
       sent(TokenKind.Access).getOrElse(throw Unreadable("a refresh's answer without its access token"))
     Vector(
       "user" -> (named(parsed, login, AccountField.User), before.account.user),
-      "organization" -> (named(parsed, login, AccountField.Organization), before.account.organization),
-      "workspace" -> (named(parsed, login, AccountField.Workspace), before.account.workspace),
+      "organization" -> (named(parsed, login, AccountField.Org), before.account.org),
+      "project" -> (named(parsed, login, AccountField.Project), before.account.project),
     ).foreach:
       case (_, (named, recorded)) if named == recorded => ()
       case (what, (None, _)) => throw Unreadable(s"a refresh's answer does not name the login's $what")

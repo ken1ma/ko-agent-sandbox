@@ -81,9 +81,9 @@ class LoginReportsTest extends munit.FunSuite:
       brokered,
       Vector(
         "logins in the persistent volume's store, as last reported; a client's active account can differ:",
-        "  claude: a@example.com (account ID user-1, organization Kenji\u2019s \u7d44\u7e54\\x1b[31m); no other " +
+        "  claude: a@example.com (user ID user-1, organization Kenji\u2019s \u7d44\u7e54\\x1b[31m); no other " +
           "credential is refused at api.anthropic.com; --egress-login=claude=email=<email> declares your account",
-        // The ID shows only where account-id= takes it.
+        // The ID shows only where user= takes it.
         "  opencode: no verified email address; no other credential is refused at api.openai.com; " +
           "--egress-login=opencode=email=<email> declares your account",
       ),
@@ -94,9 +94,9 @@ class LoginReportsTest extends munit.FunSuite:
     def declaring(setting: String) =
       val selection = LoginSelection.parse(s"claude=$setting", LoginCatalog.Image).toOption.get
       LoginReports.bannerLines(Some(saved), selection, Set("api.anthropic.com"))(1)
-    Vector("email=a@example.com", "account-id=user-1").foreach: setting =>
+    Vector("email=a@example.com", "user=user-1").foreach: setting =>
       assert(declaring(setting).endsWith("; the account that this launch declares"), declaring(setting))
-    Vector("email=b@example.com", "account-id=user-2").foreach: setting =>
+    Vector("email=b@example.com", "user=user-2").foreach: setting =>
       assert(
         declaring(setting).endsWith(s"; not the account that this launch declares, $setting: the proxy refuses the " +
           "login's requests until a sign-in to that account"),

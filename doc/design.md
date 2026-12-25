@@ -631,7 +631,7 @@ Not done:
   agent with a documented header list.
 - Any log field from a body, beyond a brokered login's marks, which hold a login's name from the
   catalog, a fixed word or a count, never text from a body, and the report of the volume's logins,
-  which holds each login's email address, account ID and names (SECURITY.md, "The audit line
+  which holds each login's email address, user ID and names (SECURITY.md, "The audit line
   grammar"; `login-brokering-internals.md`, "Brokered agent logins").
 - A relay change for a client that fails the measurement, beyond the `upgrade=websocket` grant.
 - Any `upgrade=` value but `websocket`. Cleartext HTTP/2 (`h2c`) would turn the one request into a

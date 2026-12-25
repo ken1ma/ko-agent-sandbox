@@ -515,17 +515,17 @@ restore permission prompts and set the Claude Code status line.
                          The session's rules must inspect every host of the entry.
                          Repeatable, each name once; an unknown entry's refusal lists the
                          catalog's entries. See doc/egress-proxy.md "Preset credentials"
-      --egress-login=<login>=email=<email>|account-id=<id>|no-broker
+      --egress-login=<login>=email=<email>|user=<id>|no-broker
                          how the egress proxy treats an agent's own login in this launch. By
                          default, for each login of the proxy image's catalog, the persistent
                          volume's store keeps the real tokens and the agent keeps
                          placeholders.
-                         email= and account-id= each declare the one account that the launch
+                         email= and user= each declare the one account that the launch
                          trusts. The proxy then refuses a sign-in to any other account. At
                          the login's API hosts where the session's rules grant writes, it also
                          refuses every credential but that account's and the ones that the
                          launch selects. <email> is the address that you sign in with, letter
-                         case included; <id> is the account ID that the banner shows, which
+                         case included; <id> is the user ID that the banner shows, which
                          opencode does not take.
                          no-broker stops the brokering: a sign-in writes real tokens that
                          every session on the volume can read, and an agent signed in under

@@ -14,7 +14,7 @@ class LoginSelectionTest extends munit.FunSuite:
   test("a value that names no login, another setting or one login twice is refused, with the forms"):
     def refused(text: String) = LoginSelection.parse(text, Catalog).swap.toOption.get
     assertEquals(refused("pi=no-broker"), "'pi' names no login of the catalog; the logins are claude, codex, opencode")
-    val forms = "<login>=email=<email>|account-id=<id>|no-broker"
+    val forms = "<login>=email=<email>|user=<id>|no-broker"
     Vector(
       "broker", "email", "email:me@x.example", "Email=me@x.example", "account=me@x.example", "no-broker=x", "",
     ).foreach: setting =>
@@ -32,14 +32,14 @@ class LoginSelectionTest extends munit.FunSuite:
     assertEquals(thrown, s"EGRESS_LOGIN is 'codex'; 'codex' is not $forms")
 
   test("a declaration names one account by its address or its ID, exactly, and brokers the login"):
-    val text = "claude=account-id=user=1 codex=email=me@example.com opencode=no-broker"
+    val text = "claude=user=user=1 codex=email=me@example.com opencode=no-broker"
     val selection = LoginSelection.parse(text, Catalog).toOption.get
     assertEquals(selection.spelled, text)
     assertEquals(selection.brokered(Catalog).logins.map(_.name), Vector("claude", "codex"))
     assertEquals(
       selection.declared(Catalog).map((login, declared) => login.name -> declared),
       Vector(
-        "claude" -> DeclaredAccount(AccountLabel.Id, "user=1"),
+        "claude" -> DeclaredAccount(AccountLabel.User, "user=1"),
         "codex" -> DeclaredAccount(AccountLabel.Email, "me@example.com"),
       ),
     )
@@ -48,7 +48,7 @@ class LoginSelectionTest extends munit.FunSuite:
     assert(!address.matches(StoredAccount(user = Some("u"), email = Some("Me@example.com"))))
     // An address that the provider does not hold verified is not recorded, and matches no declaration.
     assert(!address.matches(StoredAccount(user = Some("me@example.com"))))
-    val id = DeclaredAccount(AccountLabel.Id, "u")
+    val id = DeclaredAccount(AccountLabel.User, "u")
     assert(id.matches(StoredAccount(user = Some("u"))))
     assert(!id.matches(StoredAccount(email = Some("u"))))
     // The banner's option holds a word where the user's own account goes.
@@ -57,12 +57,12 @@ class LoginSelectionTest extends munit.FunSuite:
   test("a declaration without an account, with another kind of name or by a label that the login lacks is refused"):
     def refused(text: String) = LoginSelection.parseValue(text, Catalog).swap.toOption.get
     assertEquals(refused("codex=email="), "the value of email= is empty")
-    assertEquals(refused("codex=email=user-1"), "'user-1' is no email address; an account ID goes after account-id=")
+    assertEquals(refused("codex=email=user-1"), "'user-1' is no email address; a user ID goes after user=")
     assertEquals(refused("opencode=email=user-1"), "'user-1' is no email address")
     assert(refused("codex=email=me @x.example").startsWith("the value of email= "))
     assertEquals(
-      refused("opencode=account-id=user-1"),
-      "the opencode login takes no account-id=; declare it as email=<email>",
+      refused("opencode=user=user-1"),
+      "the opencode login takes no user=; declare it as email=<email>",
     )
     assertEquals(
       LoginSelection.parse("codex=email=me@example.com codex=no-broker", Catalog),
