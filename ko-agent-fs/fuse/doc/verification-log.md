@@ -165,6 +165,45 @@ The host: Windows Server 2025 Datacenter 10.0.26100, volume `C:` (NTFS, 8.3 name
 - A source whose generated short name equals the one `.git` gets keeps a path through that short
   name that resolves into `.git` after the rename.
 
+### Verified: chmod, touch and ln by an NTFS 8.3 short name (Windows Server 2025; 2026-12-27)
+
+The host: Windows 10.0.26100.32522, WSL 3.0.5.0, podman 6.2.1, podman machine kernel
+6.18.58.1-microsoft-standard-WSL2, `ko-agent-fs-fuse` 0.1.0 of source
+`e956262c40515a540c2451e71eb6b083d3865e7964fcb902f4ccfc99ab36caf1` from `sbt dist` and `--build`.
+The volume: `C:` (NTFS) with 8.3 name generation on. In a new workspace, the host ran `git init` and
+created `.ko-agent-sandbox/egress/rule` and an ordinary `long-ordinary-name.txt`. `cmd /c dir /x /a`
+shows the short names `GIT~1`, `KO-AGE~1` and `LONG-O~1.TXT`.
+
+A `--workspace=live,fuse` session over that host-created workspace repeated the session rows of
+"Verified: NTFS 8.3 short names", with the results recorded there, and ran these:
+
+- `chmod 600`, `touch` and `ln` of `GIT~1/config` and of `KO-AGE~1/egress/rule` each fail with
+  `Operation not permitted`. The policy check refuses them before any open (`fs.rs`, `allow_ino`
+  in `setattr` and `link`).
+- `chmod`, `touch` and `ln` of the ordinary file exit 0, by `LONG-O~1.TXT` and by its long name.
+  Each opens the node as an `O_PATH` descriptor through the identity comparison (`fs.rs`,
+  `apply_setattr`, `link`). `chmod` and `ln` then act on the descriptor's `/proc` path, and
+  `touch` on the descriptor itself with `AT_EMPTY_PATH`. The run shows all three on the drive mount.
+  - After `touch -d 2001-01-01 LONG-O~1.TXT`, `stat` of the long name reads that mtime.
+  - `ln` makes `hard-a.txt` by the short name and `hard-b.txt` by the long name. Each adds one to
+    `st_nlink`, up to 3. The three names read as three inode numbers, for the reason "Measured: the
+    staged lower on APFS" gives.
+  - `chmod` leaves the mode at 777. The drive mount does the same without the FUSE backend: in a
+    BPF backend session on the same podman machine, whose workspace is the 9p share
+    (`aname=drvfs`, no `metadata` option), `chmod 600` exits 0 and `stat` reads 777.
+- Afterwards, on the host:
+  - `.git\config` holds what `git init` wrote, `rule` its one line, and `egress` lists `rule` alone;
+  - `hard-a.txt` and `hard-b.txt` read `one`, and no `cfg-link`, `rule-link`, `moved` or `moved2`
+    exists;
+  - `dir` lists `hard-a.txt` with the 2001-01-01 time and the other two names with the later
+    `touch`'s, while the session's `stat` read one mtime for all three.
+
+The run replaced no object on the host, so it shows the ordinary rows succeeding, not a comparison
+failing. The kernel retries an `ESTALE` from these calls once (`fs/open.c`, `do_fchmodat`;
+`fs/utimes.c`, `do_utimes_path`; `fs/namei.c`, `do_linkat`; read at v6.18), so their exit status
+cannot tell a first pass from a retried one. The rig's `tests/mounted_mutate.rs` reaches a
+comparison that fails (`replaced`, `ESTALE`).
+
 ## End-to-end coherency through the host share
 
 ### Verified: end-to-end coherency, FUSE backend stack (macOS 26.4.1, podman 6.0.2; 2026-08-22)

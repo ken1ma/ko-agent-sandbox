@@ -120,14 +120,6 @@ case-sensitive APFS one end to end. What is left:
 - [ ] The `.ko-agent-sandbox` rows on case-sensitive APFS. Case-insensitive APFS and NTFS pass
   (`verification-log.md`, which also has the measurement behind the U+212A and U+017F folds).
 - [ ] ext4, the control.
-- [ ] The NTFS 8.3 short-name rows with the identity comparisons of the resolver, of `setattr` and
-  of `link` (`fs.rs`, `open_ino`, `apply_setattr`, `link`). The run `verification-log.md` records
-  ("Verified: NTFS 8.3 short names") has the check in `lookup` and the `O_EXCL` in `create`, and
-  none of those.
-  - `sbt dist`, `--build`, then the entry's commands over a host-created workspace.
-  - Add `chmod`, `touch` and `ln` on an ordinary file. Every metadata change and hard link of a
-    file goes through an `O_PATH` descriptor and its `/proc` path. The rig shows that on its own
-    backing, not on the WSL drive mount.
 
 ### End-to-end coherency through the real host share
 
