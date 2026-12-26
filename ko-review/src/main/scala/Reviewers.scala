@@ -14,14 +14,14 @@ sealed trait Reviewer:
   def hosts: Seq[String]
   /** Lowercase words of the reviewer's failure when it no longer has the thread. */
   def lostThread: String
-  def signInAdvice: String
+  def logInAdvice: String
 
   def command(program: Path, model: Option[String], effort: Option[String], resume: Option[String], schema: Path,
       lastMessage: Path): Seq[String]
   def environment(base: Map[String, String], effort: Option[String]): Map[String, String]
   /** Refuses a choice that the reviewer would not honor. */
   def checkChoice(ctx: CommandContext, effort: Option[String]): Unit = ()
-  def signedIn(ctx: CommandContext, program: Path): (Boolean, String)
+  def loggedIn(ctx: CommandContext, program: Path): (Boolean, String)
   def threadId(event: JsonObject): Option[String]
   def failed(event: JsonObject): Boolean
   def failureText(event: JsonObject): Option[String]
@@ -61,10 +61,10 @@ object Codex extends Reviewer:
   val name = "codex"
   val display = "Codex"
   val threadEvent = "thread.started"
-  // A ChatGPT sign-in talks to chatgpt.com, and an API key to api.openai.com.
+  // A ChatGPT login talks to chatgpt.com, and an API key to api.openai.com.
   val hosts = Seq("api.openai.com", "chatgpt.com")
   val lostThread = "no rollout found"
-  val signInAdvice = "run `codex` in this workspace's sandbox, sign in, and retry"
+  val logInAdvice = "run `codex` in this workspace's sandbox, log in, and retry"
 
   def environment(base: Map[String, String], effort: Option[String]): Map[String, String] = base
 
@@ -76,10 +76,10 @@ object Codex extends Reviewer:
       Seq("--json", "--output-schema", schema.toString, "--output-last-message", lastMessage.toString, "-")
 
   /** Asks Codex, which knows its credential stores, the auth.json file or the OS keyring. */
-  def signedIn(ctx: CommandContext, program: Path): (Boolean, String) =
+  def loggedIn(ctx: CommandContext, program: Path): (Boolean, String) =
     Reviewer.output(ctx, Seq(program.toString, "login", "status")) match
       case Some((status, out, err)) => (status == 0, (out + err).trim.takeRight(500))
-      case None => throw error("REVIEWER_FAILED", "codex's sign-in status did not answer within 60s")
+      case None => throw error("REVIEWER_FAILED", "codex's login status did not answer within 60s")
 
   def threadId(event: JsonObject): Option[String] =
     if event("type").flatMap(_.asString).contains("thread.started") then event("thread_id").flatMap(_.asString)
@@ -102,10 +102,10 @@ object Claude extends Reviewer:
   val name = "claude"
   val display = "Claude"
   val threadEvent = "system init"
-  // The hosts carry model traffic, and the OAuth token refresh that a claude.ai sign-in makes.
+  // The hosts carry model traffic, and the OAuth token refresh that a claude.ai login makes.
   val hosts = Seq("api.anthropic.com", "platform.claude.com")
   val lostThread = "no conversation found with session id"
-  val signInAdvice = "run `claude` in this workspace's sandbox, sign in with /login, and retry"
+  val logInAdvice = "run `claude` in this workspace's sandbox, log in with /login, and retry"
   val tools = "Bash,Read,Grep,Glob,WebFetch,WebSearch"
   val allowedTools = Seq(
     "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git status:*)", "Bash(git ls-files:*)",
@@ -137,12 +137,12 @@ object Claude extends Reviewer:
         )
       case _ => ()
 
-  def signedIn(ctx: CommandContext, program: Path): (Boolean, String) =
+  def loggedIn(ctx: CommandContext, program: Path): (Boolean, String) =
     Reviewer.output(ctx, Seq(program.toString, "auth", "status", "--json")) match
       case Some((status, out, err)) =>
         val loggedIn = io.circe.parser.parse(out).toOption.flatMap(_.hcursor.get[Boolean]("loggedIn").toOption)
         (loggedIn.getOrElse(status == 0), (out + err).trim.takeRight(500))
-      case None => throw error("REVIEWER_FAILED", "claude's sign-in status did not answer within 60s")
+      case None => throw error("REVIEWER_FAILED", "claude's login status did not answer within 60s")
 
   def threadId(event: JsonObject): Option[String] =
     val init = event("type").flatMap(_.asString).contains("system") &&

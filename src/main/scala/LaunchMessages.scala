@@ -100,11 +100,11 @@ object LaunchMessages:
     s"agent state: volume $volume, ${chosen("shared", color, source.nonEmpty)} by --persistent-volume=$volume$source"
 
   /** The line for a login that this launch does not broker, printed whether or not a report names the login: the
-    * report can lag a sign-in in another workspace on the volume. */
+    * report can lag a login in another workspace on the volume. */
   def unbrokeredLoginLine(login: String, source: String = "", color: Boolean = colorStderr): String =
     weakened(s"login not brokered: $login", color) +
-      s"$source; a sign-in leaves real tokens in the persistent volume, where every session on it can read them, " +
-      "and a client that signed in under brokering must sign in again"
+      s"$source; a login leaves real tokens in the persistent volume, where every session on it can read them, " +
+      "and a client that logged in under brokering must log in again"
 
   /** The line for a login whose account this launch declares, printed whether or not a report names the login.
     * `locked` are the dry run's credential-locked hosts. */
@@ -362,7 +362,7 @@ object LaunchMessages:
       val accepted = Option.when(bindings.nonEmpty)("one of these placeholders").toVector
         ++ declared.map: login =>
           val hosts = login.apiHosts.map(_.host).distinct.filter(locked.contains)
-          s"the token of the `${login.name}` sign-in at ${hosts.map(host => s"`$host`").mkString(" and ")}"
+          s"the token of the `${login.name}` login at ${hosts.map(host => s"`$host`").mkString(" and ")}"
       val lockedSentence =
         if locked.isEmpty then ""
         else

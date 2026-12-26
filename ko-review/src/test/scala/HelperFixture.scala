@@ -145,7 +145,7 @@ abstract class HelperFixture extends UnixHostSuite:
     if reviewer == "codex" then s"""{"type": "thread.started", "thread_id": "$threadId"}\n"""
     else s"""{"type": "system", "subtype": "init", "session_id": "$threadId"}\n"""
 
-  /** Installs `bin/codex` and `bin/claude`, which answer the version, sign-in and catalog commands themselves and run
+  /** Installs `bin/codex` and `bin/claude`, which answer the version, login and catalog commands themselves and run
     * a turn as FakeReviewer. A turn first evaluates the shell command in FAKE_REVIEWER_BEFORE_JVM, for output or a
     * process that must exist before a timeout can kill the reviewer: the JVM can take seconds to start. */
   private def installFakeReviewer(bin: Path): Unit =
@@ -168,10 +168,10 @@ abstract class HelperFixture extends UnixHostSuite:
          |case "$$name $$*" in
          |  "$$name --version") echo "fake-$$name 0"; exit 0 ;;
          |  "codex login status")
-         |    if [ -n "$$FAKE_REVIEWER_SIGNED_OUT" ]; then echo "Not logged in"; exit 1; fi
+         |    if [ -n "$$FAKE_REVIEWER_LOGGED_OUT" ]; then echo "Not logged in"; exit 1; fi
          |    echo "Logged in using ChatGPT"; exit 0 ;;
          |  "claude auth status --json")
-         |    if [ -n "$$FAKE_REVIEWER_SIGNED_OUT" ]; then logged=false; else logged=true; fi
+         |    if [ -n "$$FAKE_REVIEWER_LOGGED_OUT" ]; then logged=false; else logged=true; fi
          |    echo "{\\"loggedIn\\": $$logged, \\"authMethod\\": \\"claude.ai\\"}"; exit 0 ;;
          |  "codex debug models")
          |    if [ -n "$$FAKE_CODEX_NO_CATALOG" ]; then exit 1; fi

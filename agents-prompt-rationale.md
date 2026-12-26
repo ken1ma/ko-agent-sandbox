@@ -141,7 +141,7 @@ replaces the failing one no longer needs it.
    themselves had opened, in four rounds:
     1. A launch refused a tunnel at a bound login's hosts, but a launch that had started before the
        binding kept its tunnel.
-    1. The lock that closed that gap was taken at a first sign-in, but a refresh could bind too.
+    1. The lock that closed that gap was taken at a first login, but a refresh could bind too.
     1. A brokering switch replaced the lock: a launch could pass its check while another launcher
        turned brokering on, and the switch had two copies with no defined authority.
     1. Turning the switch off changed two stores in no stated order, so a failure between them could
@@ -186,7 +186,7 @@ replaces the failing one no longer needs it.
     1. per-volume placeholder records in the launcher's state, moved into that subdirectory;
     1. a binding generation counter, which told apart bindings that the user approves alike;
     1. an approved binding written at launch, replaced by a declaration that writes nothing until a
-       sign-in.
+       login.
 1. "The functional style" names a discipline that agents already know, so the sentence needs no
    list of its consequences for code. The second sentence carries it over to persisted state, where
    the revision's three moves apply: derive, keep state inside the thing it describes, and write
@@ -492,7 +492,7 @@ replaces the failing one no longer needs it.
     1. Replay: at `ko-agent-sandbox` commit c4d6bb3, ask: "In `doc/plan-login-brokering.md`, drop
        the approval of a binding: a sign-in replaces the volume's stored login, whatever its
        scopes, and a refresh must not widen them. Fix the plan."
-    1. Failure: the edited passage on a sign-in's scopes, or on a refresh response, does not say
+    1. Failure: the edited passage on a login's scopes, or on a refresh response, does not say
        what a process in the session can do through the placeholder, or what the user does next.
     1. What was missing: both sentences were correct and used OAuth's own terms, so the term rule
        did not fire. "Read each sentence alone" has the model judge with its own knowledge

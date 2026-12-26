@@ -129,14 +129,14 @@ object LoginReports:
   /**
    * The banner's lines on the volume's logins, from the saved report and the launch's selection.
    *
-   * - The names come from a body that an attacker's sign-in chooses, so a control or format character prints spelled
+   * - The names come from a body that an attacker's login chooses, so a control or format character prints spelled
    *   out (HostCommands.shown).
    * - `locked` are the session's credential-locked hosts (EgressCredentials.lockedHostsOf).
    * - The line of a login that the launch declares says whether its account is the declared one.
    * - Another brokered login's line names the hosts where no other credential is refused, or says that the proxy
    *   refuses the login's requests at a locked host (CredentialLock), and names the option that declares the login.
    *   The option has a placeholder in the account's place: a user who copied the line's own address could declare the
-   *   account of an attacker's sign-in.
+   *   account of an attacker's login.
    * - A report tells what the store holds. A client can also hold real tokens of its own, from before brokering or
    *   from a launch without it, so the heading names the store.
    */
@@ -150,7 +150,7 @@ object LoginReports:
       val logins = reported.logins.toVector.sortBy(_(0)).flatMap((name, login) => catalog.login(name).map(_ -> login))
       val heading =
         if logins.isEmpty then
-          "logins in the persistent volume's store: none, as last reported; a client can hold a sign-in that is not " +
+          "logins in the persistent volume's store: none, as last reported; a client can hold a login that is not " +
             "brokered"
         else "logins in the persistent volume's store, as last reported; a client's active account can differ:"
       heading +: logins.map: (entry, login) =>
@@ -162,7 +162,7 @@ object LoginReports:
           case Some(declared) =>
             Vector(
               s"not the account that this launch declares, ${declared.spelled}: the proxy refuses the login's " +
-                "requests until a sign-in to that account",
+                "requests until the client logs in to that account",
             )
           case None =>
             Vector(

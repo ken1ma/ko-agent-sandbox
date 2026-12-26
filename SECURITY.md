@@ -47,8 +47,8 @@ The sections below describe the limits and costs of each.
     ChatGPT, keeps its real access and refresh tokens in the volume's `store`, out of the sandbox's
     view. The sandbox holds placeholders, which work only through this volume's proxies, at the
     catalog's hosts. "Who holds a brokered value" has the limits, such as the real ID token that
-    OpenCode's sign-in receives.
-  - A launch with `--egress-login=<login>=no-broker` lets that login's sign-in write real tokens
+    OpenCode's login receives.
+  - A launch with `--egress-login=<login>=no-broker` lets that login's client write real tokens
     into the volume, where every later session on it reads them until the client replaces them.
 - The guarantee covers automatic forwarding only:
   - A credential placed in the workspace is accessible like any other workspace file.
@@ -465,20 +465,21 @@ defense.
   - `--egress-login=<login>=email=<email>` or `=user=<id>` declares the account of a
     brokered login. At the login's API hosts where the rules grant writes, the proxy then refuses
     any credential but the login's and those that the launch selected, as above, and it refuses a
-    sign-in to another account (`doc/login-brokering.md`). The limits above on the
+    login to another account (`doc/login-brokering.md`). The limits above on the
     counted forms and on reads apply.
     - `email=` accepts a login whose provider reports the declared address as verified, or whose
-      sign-in proves control of the address, as Claude's mailed link does. It relies on that
+      login proves control of the address, as Claude's mailed link does. It relies on that
       verification, which holds for the time that it was made (OpenID Connect Core 1.0, section
       5.1), and on the address staying with the user: an issuer "MAY re-use an email Claim Value
       across different End-Users at different points in time" (section 5.7), as OpenAI does 30
       days after a deletion. So it does not tell apart two accounts that held one address;
       `user=` pins one identity (`doc/login-brokering-internals.md`, "Brokered agent logins").
-    - The declaration holds for its launch alone. Another launch on the volume can sign in to
-      another account, and this launch then refuses the login until a sign-in to the declared one.
-    - A WebSocket that opened before such a sign-in runs on under the account that it opened with.
+    - The declaration holds for its launch alone. Another launch on the volume can log in to
+      another account, and this launch then refuses the stored login until the client logs in to
+      the declared one.
+    - A WebSocket that opened before such a login runs on under the account that it opened with.
   - A brokered login whose account the launch does not declare does not change this. A process can
-    also sign in to its own account, which replaces the volume's login: the agent then works under
+    also log in to its own account, which replaces the volume's login: the agent then works under
     that account, and what it uploads goes there. The agent's account display, such as `/status`,
     and a later launch's banner name the account; nothing refuses it.
 - At inspected hosts, the proxy constrains methods, paths and HTTP framing, but does not validate
@@ -511,7 +512,7 @@ Inspection therefore does not establish that a request contains no workspace inf
     writes the request writes the conversation
     (https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-fetch-tool).
 
-Copilot CLI's sign-in stores a forge credential, not merely a model-provider credential.
+Copilot CLI's login stores a forge credential, not merely a model-provider credential.
 
 - `copilot login` obtains an OAuth token with `repo` scope. That scope includes private-repository
   access, subject to the account's permissions and organization restrictions.
@@ -526,7 +527,7 @@ Copilot CLI's sign-in stores a forge credential, not merely a model-provider cre
 - Copilot's model hosts also serve two features that write. Copilot provides
   `--disable-builtin-mcps` and `--no-remote-export` to disable them:
   - the built-in GitHub MCP server, which writes files, branches, issues and pull requests with the
-    signed-in account;
+    logged-in account;
   - Copilot's session export to GitHub's web UI.
 - The proxy rule `deny preset github` denies every host in the `github` preset,
   including `github.com`, `api.github.com` and the model hosts, unless a later rule grants access
@@ -538,19 +539,19 @@ Copilot CLI's sign-in stores a forge credential, not merely a model-provider cre
   [organization access
   restrictions](https://docs.github.com/en/organizations/managing-oauth-access-to-your-organizations-data/about-oauth-app-access-restrictions).
 
-agy's Business sign-in stores a Google Cloud credential for the licensed project.
+agy's Business login stores a Google Cloud credential for the licensed project.
 
 - Google's default rules have no line for the Business hosts, which a workspace adds as tunnels
   (`defaults/preset/google`). Among them is the Agent Platform API, Vertex AI's API, at
   `aiplatform.googleapis.com` and its `us` and `eu` multi-region hosts. The API manages the
   project's resources as well as serving the project's model endpoints.
 - Through such opaque tunnels, the credential can perform whatever operations the user's IAM roles
-  allow in the signed-in project. The proxy cannot distinguish those operations from model traffic.
+  allow in the logged-in project. The proxy cannot distinguish those operations from model traffic.
   - Sufficient permissions can permit deploying or deleting model endpoints, starting paid
     training, tuning or batch-prediction jobs, or deploying agent code. Jobs may also require
     permission to use a service account.
   - A job's server-side Cloud Storage access depends on the service identity that performs the
-    operation, not just on the signed-in user's bucket access. So a job can read or write storage
+    operation, not just on the logged-in user's bucket access. So a job can read or write storage
     without the sandbox contacting a storage host. Google's [batch-inference
     documentation](https://docs.cloud.google.com/gemini-enterprise-agent-platform/machine-learning/predictions/get-batch-predictions)
     describes those execution identities.
@@ -828,7 +829,7 @@ lifecycle, benchmark and launcher suites binds its figures to the digest of its 
   The proxy holds each request's conversation and provider token in memory, in plaintext, whether
   or not the launch selects a credential.
 - An inspected login host, such as `auth.openai.com`, `platform.claude.com`,
-  `oauth2.googleapis.com` and Kiro's `prod.us-east-1.auth.desktop.kiro.dev`, puts the sign-in's
+  `oauth2.googleapis.com` and Kiro's `prod.us-east-1.auth.desktop.kiro.dev`, puts the login's
   codes and tokens in the proxy's memory in plaintext, refresh tokens included.
   `oauth2.googleapis.com` serves every Google client's token exchange, not agy's alone.
 - Inspection lets the retained log record each request's method and target. An opaque tunnel logs
@@ -877,7 +878,7 @@ lifecycle, benchmark and launcher suites binds its figures to the digest of its 
     worktrees. That state includes provider credentials, history, configuration and MCP definitions.
   - `--reset` in the linked worktree removes only that worktree's own volume, and names the volume
     it left.
-  - `--reset` in the main worktree removes the shared volume and signs every worktree out. While a
+  - `--reset` in the main worktree removes the shared volume and logs every worktree out. While a
     linked worktree's session still mounts the volume, podman refuses the removal, and the reset
     reports that failed step. Run the reset again after that session ends.
   - When the launch holds no prompt (`--session-start=immediate`, or no terminal), the launcher
@@ -1102,7 +1103,7 @@ timestamp, including startup lines; the examples below omit it.
   - `login=<name>:<decision>`, on a write to a token or revoke endpoint of a brokered login: what
     the proxy decided on the request's body (`doc/login-brokering-internals.md`, "The checks of a
     brokered login's traffic").
-    - `sign-in`, `refresh` and `revoke` mark a request that the proxy brokers. `other-client`
+    - `login`, `refresh` and `revoke` mark a request that the proxy brokers. `other-client`
       marks a token request that it forwards as another client's, whose answer may bring real
       tokens into the sandbox, and `other-token` a revoke of a token that is not the volume's
       placeholder.
@@ -1218,11 +1219,11 @@ Startup lines precede these events and use a separate format. They record, in or
 
 The `logins reported:` line is the one log line with text from a body: each login's email address,
 the user's ID at the provider, and the names of its org and its project, from the token response
-of its sign-in. JSON's escapes keep a name from adding a line or a control character. An address or
-a name that holds a token of the sign-in, or of the login that it replaces, is left out of the store
-and so of the line; a sign-in whose ID holds one is refused.
+of its login. JSON's escapes keep a name from adding a line or a control character. An address or
+a name that holds a token of the login, or of the login that it replaces, is left out of the store
+and so of the line; a login whose ID holds one is refused.
 
-- A proxy also logs the line after a sign-in or a revoke changes it. The container that
+- A proxy also logs the line after a login or a revoke changes it. The container that
   `--reset-login` runs prints it to the launcher, which saves it and shows the user the other lines.
 - The launcher saves the latest line per volume under its state root, for the banner. A reset that
   removes the volume removes the saved line; the run's log keeps its copies until the run's logs
@@ -1275,7 +1276,7 @@ with the longest literal path match (`doc/egress-proxy.md`, "The rule file"):
     its first request rather than its second.
 - `method=POST` on GitHub's two default login rules, `/login/device/code` and
   `/login/oauth/access_token`. These rules serve GitHub's OAuth device flow, which is how Copilot
-  CLI signs in.
+  CLI logs in.
   - The second path is GitHub's general token endpoint, shared with the web flow's code exchange.
     The web flow's redirect cannot reach the sandbox.
   - These grants are method-and-path grants. The payload limitations under "Exfiltration through
@@ -1284,7 +1285,7 @@ with the longest literal path match (`doc/egress-proxy.md`, "The rule file"):
     requires user authorization on GitHub's device page.
 - `method=`: the listed HTTP methods at that path, inspected and logged. Beyond the login pair, the
   defaults grant every method only in two places: at the roots of the inspected model hosts and
-  of agy's and Kiro's login hosts, and under the paths of the sign-in requests at
+  of agy's and Kiro's login hosts, and under the paths of the login requests at
   `platform.claude.com` and `auth.openai.com`, such as `/v1/oauth/` ("What is inside TLS").
   - The `anthropic` preset also grants `POST` at `platform.claude.com/docs/mcp`, Anthropic's
     documentation server. Each of its tools takes search words, a documentation path or an API
@@ -1402,7 +1403,7 @@ The sandbox trusts that CA through:
   and `GIT_SSL_CAINFO`.
   - The Codex CLI, a statically linked binary, reads `SSL_CERT_FILE` (or its own
     `CODEX_CA_CERTIFICATE`).
-  - Measured with codex-cli 0.155.1 signed in with an API key, against a local server whose CA is
+  - Measured with codex-cli 0.155.1 logged in with an API key, against a local server whose CA is
     in that file alone (2026-09-22): Codex's HTTPS requests and its websocket connection both
     complete the TLS handshake. Without the variable, both fail with `UnknownIssuer`.
   - Under the default rules Codex meets this CA's leaf at `chatgpt.com` and `api.openai.com`, and
@@ -1490,20 +1491,20 @@ What a brokered login leaves open (`doc/login-brokering.md`):
   included, where it otherwise holds only the credentials sent through it.
 - Any process in the session uses the login through the proxy while the session runs: the proxy
   cannot tell the agent's request from another process's ("What the persistent volume holds").
-- A placeholder permits what its latest sign-in's scopes permit at the provider. A sign-in with
+- A placeholder permits what its latest login's scopes permit at the provider. A login with
   other scopes replaces the login, and the user grants those scopes in the host's browser, where
   the proxy sees nothing.
-- While a sign-in runs, the session holds what completes it, such as an authorization code and its
+- While a login runs, the session holds what completes it, such as an authorization code and its
   verifier. A process that sends both out before the client exchanges them lets their receiver take
   the tokens elsewhere.
-- OpenCode's "Sign in with ChatGPT" receives its sign-in's real ID token, whose signature OpenCode
+- OpenCode's "Sign in with ChatGPT" receives its login's real ID token, whose signature OpenCode
   checks. A process that reads it there can send it out: it names the account, with its email
   address. It authorizes no inference by itself: "A valid ID token alone does not authorize
   ChatGPT plan usage" (`ko-agent-egress-proxy/doc/preset/openai-evidence.md`, "Sign in with
   ChatGPT for open-source clients"). Open: whether `auth.openai.com` exchanges it for another
   credential (`doc/plan-login-brokering.md`, "Open questions"). A refresh's ID token is a
   placeholder.
-- Claude Code's Remote Control lets whoever holds the account's claude.ai sign-in send prompts to
+- Claude Code's Remote Control lets whoever holds the account's claude.ai login send prompts to
   the session, and the service that dispatches a session sets its model, its effort and text of its
   system prompt. Brokering changes neither.
 - The sandbox reads `x-ccr-ticket-session`, a value that the server issues to a Remote Control
@@ -1511,7 +1512,7 @@ What a brokered login leaves open (`doc/login-brokering.md`):
 - The proxy reads a Remote Control worker's answers for a new token only at its registration and its
   heartbeat. The other answers can hold the conversation, and pass as they arrive: a token that a
   release brings there would reach the sandbox.
-- A sign-in in a launch without brokering writes real tokens into the client's credential record,
+- A login in a launch without brokering writes real tokens into the client's credential record,
   where they stay until the client replaces that record.
 
 ### Why the rules are per workspace, in the workspace, and read-only

@@ -73,7 +73,7 @@ object LoginSelection:
     (AccountLabel.values.toVector.map(_.form) :+ LoginSetting.NoBrokerSpelled).mkString("<login>=", "|", "")
 
   /** The option that declares `login`'s account, with a placeholder in the account's place: the account comes from
-    * the user, never from what a sign-in named. */
+    * the user, never from what a login named. */
   def declaringOption(login: Login): Option[String] =
     login.declarable.headOption.map(label => s"$OptionName=${login.name}=${label.form}")
 
@@ -134,7 +134,7 @@ object LoginSelection:
 
   /**
    * Why the proxy cannot broker `brokered`'s logins under a ruleset with `tunnels`, or None. A login host that the
-   * ruleset makes a tunnel would let a sign-in's real tokens into the volume, and an API host would pass foreign
+   * ruleset makes a tunnel would let a login's real tokens into the volume, and an API host would pass foreign
    * credentials (doc/login-brokering-internals.md, "Brokered agent logins"). The ruleset alone chooses a host's
    * treatment, so the launch is refused rather than the tunnel.
    */

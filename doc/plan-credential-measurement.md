@@ -13,7 +13,7 @@ session settles, run on the host.
 
 - Launch every session from an empty directory, such as `~/measure-ws`. Some items write a rule to
   its `.ko-agent-sandbox/egress/rule`, which must not reach a real workspace.
-- Give each item the volume that it names with `--persistent-volume=`, so that no existing sign-in
+- Give each item the volume that it names with `--persistent-volume=`, so that no existing login
   takes part. `--reset` leaves these volumes; "After the session" removes them.
   - Before the first launch, check that none of them exists, so that no earlier login takes part
     and the cleanup removes only this session's volumes. Launch only when the check prints nothing:
@@ -79,9 +79,9 @@ files record the production image's runs of brokering itself, and `plan-login-br
    - Expect `inject=` on `/v1/messages`. A failed turn whose request carries `cred=` without
      `inject=` sent the placeholder elsewhere, perhaps in `x-api-key` after reading its prefix:
      record it, since the placeholder then has to keep `sk-ant-oat01-`.
-3. The sign-in and a refresh (brokering plan):
+3. The login and a refresh (brokering plan):
    - Launch with `--egress-preset=anthropic --egress-login=claude=no-broker
-     --persistent-volume=measure-claude-login bash`, run `claude`, sign in with `/login`, and quit.
+     --persistent-volume=measure-claude-login bash`, run `claude`, log in with `/login`, and quit.
    - Record the shapes of `~/.claude/.credentials.json` and of `oauthAccount` in
      `~/.claude/.claude.json`, which name the account:
 
@@ -104,23 +104,23 @@ files record the production image's runs of brokering itself, and `plan-login-br
 
    - Run `claude -p "say ok"`, and record the `POST /v1/oauth/token` line and the new `cred=` index
      after it, as the earlier measurement did (`anthropic-evidence.md`).
-4. A sign-out whose revocation fails (brokering plan):
+4. A logout whose revocation fails (brokering plan):
    - Add `deny https://platform.claude.com/ method=POST` to the rule file, and launch as in
-     item 3. Save the credentials on the volume, so that a later sign-out can revoke this login:
-     `cp ~/.claude/.credentials.json ~/persistent-volume/signed-in.json`. Run `/logout` in
+     item 3. Save the credentials on the volume, so that a later logout can revoke this login:
+     `cp ~/.claude/.credentials.json ~/persistent-volume/logged-in.json`. Run `/logout` in
      `claude`, and quit.
    - Record the refused `POST /v1/oauth/token/revoke`, and the credentials file's shape after the
-     sign-out, with item 3's first command. A missing file means that Claude Code deleted it.
+     logout, with item 3's first command. A missing file means that Claude Code deleted it.
    - Remove the line, launch again, and put the saved file back:
-     `cp ~/persistent-volume/signed-in.json ~/.claude/.credentials.json`. Run `/logout`,
-     record the allowed revoke request, and delete `signed-in.json`.
-5. The keyless Console sign-in, a refresh, its placeholders and a sign-out (brokering plan):
+     `cp ~/persistent-volume/logged-in.json ~/.claude/.credentials.json`. Run `/logout`,
+     record the allowed revoke request, and delete `logged-in.json`.
+5. The keyless Console login, a refresh, its placeholders and a logout (brokering plan):
    - Launch with `--egress-preset=anthropic --egress-login=claude=no-broker
-     --persistent-volume=measure-claude-console bash`, run `claude`, and sign in with `/login`,
+     --persistent-volume=measure-claude-console bash`, run `claude`, and log in with `/login`,
      "Anthropic Console account" and "Sign in with your Console account (recommended)". A claude.ai
      login on the volume would outrank the profile.
    - Record whether the log has `POST /api/oauth/claude_cli/create_api_key`, which only the legacy
-     sign-in sends, and the profile's shape:
+     login sends, and the profile's shape:
 
      ```sh
      f=$(echo ~/.config/anthropic/credentials/*.json)
@@ -146,17 +146,17 @@ files record the production image's runs of brokering itself, and `plan-login-br
      claude -p "say ok"
      ```
 
-   - Save the profile, whose refresh token is the sign-in's last real one:
+   - Save the profile, whose refresh token is the login's last real one:
      `cp "$f" ~/persistent-volume/profile.json`. Repeat the trial with `refresh_token` and
      `expires_at` set to `0` (`jq --arg p "$p" '.refresh_token = $p | .expires_at = 0'`), record
      whether a token `POST` goes out, and put the saved profile back with
-     `cp ~/persistent-volume/profile.json "$f"` instead of signing in again.
-   - Sign out as in item 4, with `profile.json` as the saved file, and record the revoke requests
+     `cp ~/persistent-volume/profile.json "$f"` instead of logging in again.
+   - Log out as in item 4, with `profile.json` as the saved file, and record the revoke requests
      and `ls -la ~/.config/anthropic/credentials ~/.config/anthropic/configs` after each. Claude
      Code prints the same success after a refused revoke as after an allowed one.
 6. Whether a refresh retires the old refresh token, and how soon (`login-brokering-internals.md`, "A
    brokered login in the store"):
-   - Launch as in item 3 with `--persistent-volume=measure-claude-rotation`, sign in, and quit.
+   - Launch as in item 3 with `--persistent-volume=measure-claude-rotation`, log in, and quit.
    - Save the credentials on the volume, since a new launch discards the rest of `~`, and hash the
      refresh token, which shows a change without the value:
 
@@ -182,7 +182,7 @@ files record the production image's runs of brokering itself, and `plan-login-br
    - Record the `POST /v1/oauth/token` lines of each run, and delete `r0.json` and `r1.json`.
 7. Remote Control (brokering plan, "Open questions"; preset credentials, the `setup-token`
    entry):
-   - Launch as in item 3 with `--persistent-volume=measure-claude-rc`, sign in, and quit.
+   - Launch as in item 3 with `--persistent-volume=measure-claude-rc`, log in, and quit.
    - Run `claude remote-control`, open the URL that it prints in a browser or the Claude app, send
      "say ok", wait for the answer, and stop it.
    - Record each `api.anthropic.com` request with its method, path and `cred=` index, and every
@@ -210,9 +210,9 @@ files record the production image's runs of brokering itself, and `plan-login-br
 9. `CODEX_ACCESS_TOKEN` (preset credentials): measured under `--egress-preset-cred`, with a token
    from a ChatGPT Business or Enterprise workspace (`TODO.md`). A binding cannot measure it: its
    placeholder lacks `at-`, so Codex reads it as an agent identity JWT.
-10. The sign-in, a refresh and a stored synthetic ID token (brokering plan):
+10. The login, a refresh and a stored synthetic ID token (brokering plan):
     - Launch with `--egress-preset=openai --egress-login=codex=no-broker
-      --persistent-volume=measure-codex-login bash`, sign in with `codex login --device-auth`, and
+      --persistent-volume=measure-codex-login bash`, log in with `codex login --device-auth`, and
       record the shape of `~/.codex/auth.json` and of the ID
       token's claims, which name the account. The decoded claims hold your email address, so the
       second command pipes them straight into the shape:
@@ -242,7 +242,7 @@ files record the production image's runs of brokering itself, and `plan-login-br
       - Moving `last_refresh` alone forces nothing while the access token is a readable, unexpired
         JWT: Codex checks the token's expiry first (`codex-rs/login/src/auth/manager.rs`,
         `proactive_refresh_reason`).
-    - Copy the sign-in to a scratch home, keep its claims, and replace the ID token's signature:
+    - Copy the login to a scratch home, keep its claims, and replace the ID token's signature:
 
       ```sh
       mkdir -p /tmp/codex-a && cp ~/.codex/auth.json /tmp/codex-a/
@@ -258,20 +258,20 @@ files record the production image's runs of brokering itself, and `plan-login-br
       ```
 
     - Repeat with an empty payload, `e30` in place of `{payload}`. Record which ID token Codex
-      accepts from storage. The sign-in also checks the token's account claim before it stores the
-      token (`codex-rs/login/src/device_code_auth.rs`), so only a brokered sign-in tests that
+      accepts from storage. The login also checks the token's account claim before it stores the
+      token (`codex-rs/login/src/device_code_auth.rs`), so only a brokered login tests that
       path.
-    - A refresh in the scratch home can retire the volume's refresh token: sign in again if the
+    - A refresh in the scratch home can retire the volume's refresh token: log in again if the
       volume's login stops working.
-11. A sign-out whose revocation fails (brokering plan): as item 4, with
+11. A logout whose revocation fails (brokering plan): as item 4, with
     `deny https://auth.openai.com/ method=POST`, `~/.codex/auth.json` saved and restored,
     `codex logout`, the refused `POST /oauth/revoke`, and the shape of `~/.codex/auth.json` with
     item 10's first command.
 12. The TUI with a stored synthetic ID token (`login-brokering-internals.md`, "A brokered login's
     placeholders"):
     - Launch with `--egress-preset=openai --egress-login=codex=no-broker
-      --persistent-volume=measure-codex-tui bash`, and sign in with `codex login --device-auth`.
-    - Copy the sign-in to `/tmp/codex-a` with a fake ID token signature: run item 10's script
+      --persistent-volume=measure-codex-tui bash`, and log in with `codex login --device-auth`.
+    - Copy the login to `/tmp/codex-a` with a fake ID token signature: run item 10's script
       without its last line. The ID token is a JWT, `header.payload.signature`, and the script
       keeps the header and the claims.
     - Run `CODEX_HOME=/tmp/codex-a codex`, send "say ok", run `/status`, and quit.
@@ -371,12 +371,12 @@ files record the production image's runs of brokering itself, and `plan-login-br
 
 ## The other agents' logins (brokering plan, "The other agents' logins")
 
-15. Copilot CLI's sign-in:
-    - Choose an account whose other Copilot CLI sign-ins may end: "After the session" deletes
+15. Copilot CLI's login:
+    - Choose an account whose other Copilot CLI logins may end: "After the session" deletes
       the application's grant, which deletes every token of that application for the user
       (https://docs.github.com/en/rest/apps/oauth-applications).
     - Launch with `--egress-preset=github --persistent-volume=measure-copilot-login bash`, run
-      `copilot`, sign in with `/login`, send a message and quit.
+      `copilot`, log in with `/login`, send a message and quit.
     - Record the files under `~/.copilot` (`ls -la ~/.copilot`), and the shape of each JSON file
       among them with item 3's `jq` filter, a field that holds an expiry or a second token
       included. Whether the token refreshes stays open until a token request at its expiry, or
@@ -389,12 +389,12 @@ files record the production image's runs of brokering itself, and `plan-login-br
       nothing for a token that fails its local check (github/copilot-cli #2431). Put the copy
       back, and delete it.
     - `/logout` fails in the sandbox before any request (`github-evidence.md`), so "After the
-      session" revokes this sign-in at GitHub.
-16. agy's sign-in:
-    - Choose an account whose other agy sign-ins may end: "After the session" removes agy's
+      session" revokes this login at GitHub.
+16. agy's login:
+    - Choose an account whose other agy logins may end: "After the session" removes agy's
       access to the account.
     - Launch with `--egress-preset=google --persistent-volume=measure-agy-login bash`, run `agy`,
-      sign in, send a message and quit.
+      log in, send a message and quit.
     - Record the shape of `~/.gemini/antigravity-cli/antigravity-oauth-token` with item 3's `jq`
       filter.
     - Move the file's expiry into the past, as the earlier measurement did
@@ -405,23 +405,23 @@ files record the production image's runs of brokering itself, and `plan-login-br
       and whether a token request follows.
     - The log shows no body, so the client ID that agy sends to the token endpoint comes from
       agy's source.
-    - agy's sign-out sends no request (`google-evidence.md`), so "After the session" revokes this
-      sign-in at Google.
-17. kiro-cli's sign-in:
-    - Launch with `--egress-preset=aws --persistent-volume=measure-kiro-login bash`, sign in with
+    - agy's logout sends no request (`google-evidence.md`), so "After the session" revokes this
+      login at Google.
+17. kiro-cli's login:
+    - Launch with `--egress-preset=aws --persistent-volume=measure-kiro-login bash`, log in with
       `kiro-cli login --use-device-flow`, and run `kiro-cli chat --v3 --no-interactive "say ok"`.
       Without `--v3` the headless run starts the V2 engine, whose model host the preset refuses
       (README, "`kiro-cli`").
     - Record the files under `~/.local/share/kiro-cli` (`ls -la`), which of them holds the token,
       and its shape where it is JSON.
-    - Record the log's lines at the sign-in host: the device poll, `/refreshToken` at the token's
+    - Record the log's lines at the login host: the device poll, `/refreshToken` at the token's
       expiry, and `/logout` after `kiro-cli logout`.
-    - Repeat with each sign-in that the earlier measurement left out, where an account allows it:
+    - Repeat with each login that the earlier measurement left out, where an account allows it:
       Builder ID, Identity Center and GitHub (`aws-evidence.md`).
 
 ## After the session
 
-1. Sign out of each login that a volume still holds, so that the provider revokes it before the
+1. Log out of each login that a volume still holds, so that the provider revokes it before the
    volume goes: launch on the volume, and run `/logout` in `claude`, `codex logout` or
    `kiro-cli logout`. Items 6, 7, 12 and 17 end with one.
 2. From the measurement directory, run `<launcher> --reset`. It removes that workspace's
@@ -443,10 +443,10 @@ files record the production image's runs of brokering itself, and `plan-login-br
    ```
 
 6. Revoke what stays valid at the provider:
-   - a subscription login that a step left signed in: claude.ai's Account page lists each Claude
-     Code sign-in at the end of its logged-in places, with its last activity, and the entry's menu
+   - a subscription login that a step left logged in: claude.ai's Account page lists each Claude
+     Code login at the end of its logged-in places, with its last activity, and the entry's menu
      logs it out. Codex names no such page, and no page documents a revoke for Claude Code's
-     Console sign-in, so items 4, 5 and 11 restore each refused sign-out's file and sign out again;
+     Console login, so items 4, 5 and 11 restore each refused logout's file and log out again;
    - the `claude setup-token` token, which lasts a year. On 2026-12-16 no entry of that list could
      be told to be the token's, so revoke it by request: paste the token at `read`, which shows
      nothing.
@@ -463,8 +463,8 @@ files record the production image's runs of brokering itself, and `plan-login-br
      ```
 
      The answer to the request is 200, which alone proves nothing. The launch, from a directory
-     whose volume holds no sign-in, then fails with "OAuth token revoked" (2.1.346, 2026-12-16);
-   - Copilot's sign-in of item 15, among the account's authorized OAuth apps
+     whose volume holds no login, then fails with "OAuth token revoked" (2.1.346, 2026-12-16);
+   - Copilot's login of item 15, among the account's authorized OAuth apps
      (https://docs.github.com/en/apps/oauth-apps/using-oauth-apps/reviewing-your-authorized-oauth-apps),
-     and agy's sign-in of item 16, in the Google account's settings;
+     and agy's login of item 16, in the Google account's settings;
    - any key or token created only for the session.

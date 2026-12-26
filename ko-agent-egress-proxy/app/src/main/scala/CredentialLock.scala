@@ -18,7 +18,7 @@ case class LoginPlaceholder(login: Login, declared: Boolean, substitute: Substit
  * - `credentials` are the ones whose placeholder the host accepts: each selected entry's targets and each binding at
  *   the host. A placeholder counts only where its credential would be substituted. The host also accepts the
  *   placeholders of each login that the launch declares, which `check` gets with the request: the store holds it.
- * - `routesWithoutCredential` are the writes, by method and path, that pass without a credential: the host's sign-in
+ * - `routesWithoutCredential` are the writes, by method and path, that pass without a credential: the host's login
  *   requests, and the writes there that the selected entries and the declared logins list.
  * - `scopes` are the host's resolved scopes, which say where a Git fetch's `POST` is a read and where a refused
  *   WebSocket handshake is answered 426.
@@ -125,7 +125,7 @@ object CredentialLock:
         (kept, place) => if kept.exists(CredentialCatalog.samePlace(_, place)) then kept else kept :+ place
       val writes = (atHost.flatMap(_.entry).distinct.flatMap(_.writesWithoutCredential)
         ++ declared.flatMap(_.writesWithoutCredential)).filter(_.host == host)
-      val routes = (catalog.signInsAt(host) ++ writes).map(route => (route.method, route.path)).toSet
+      val routes = (catalog.loginRoutesAt(host) ++ writes).map(route => (route.method, route.path)).toSet
       host -> CredentialLock(host, forms, atHost, routes, scopesOf(host))
     .toMap
 

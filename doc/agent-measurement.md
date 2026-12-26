@@ -22,9 +22,9 @@ evidence file holds its agents' measurements ("The agents, in order").
    carries, and a client that meets such a failure stays a tunnel. "Measurement" says how each
    failure shows.
    - At `platform.claude.com` and `auth.openai.com`, the presets grant `read` at the root, and
-     the `method=` words only under the paths of the sign-in requests, such as `/v1/oauth/`, and
+     the `method=` words only under the paths of the login requests, such as `/v1/oauth/`, and
      `POST` at `platform.claude.com/docs/mcp` (`defaults/preset/anthropic`,
-     `defaults/preset/openai`). The proxy refuses a sign-in write that a release moves to another
+     `defaults/preset/openai`). The proxy refuses a login write that a release moves to another
      path there, until a measurement adds the path to the preset (`login-brokering-internals.md`,
      "The checks of a brokered login's traffic"). Do not restore the root grant.
    - The defaults grant `upgrade=websocket` at a path, never at a root, and only where a
@@ -38,7 +38,7 @@ evidence file holds its agents' measurements ("The agents, in order").
 Each new client release needs the measurement again ("Rules"), several times before CI repeats
 it (`TODO.md`, "Before the first release — continuous integration"). So a driver runs the parts
 that need no person, and a reader compares a run's log with the records. Both assume that the
-agents are signed in in the session's persistent volume. CI later adds the sign-in.
+session's persistent volume already holds the agents' logins. CI later adds the login.
 
 For a release:
 
@@ -60,7 +60,7 @@ For a release:
      own, and `--resume-id` with a shell call.
    - Copilot: `copilot -p` with a shell call and a subagent that makes its own, a resumed turn
      with a shell call, and a read through the built-in GitHub MCP server.
-   - OpenCode: `opencode run` on the ChatGPT sign-in with a shell call and a subagent that makes
+   - OpenCode: `opencode run` on the ChatGPT login with a shell call and a subagent that makes
      its own, and `--session` with a shell call. The subagent's calls are read from its session,
      which `opencode export` prints.
    - For each: a `curl` upload under a foreign key to the model host, whole, and chunked and cut
@@ -69,7 +69,7 @@ For a release:
      until the cut (`AgentEvents.scala`, held to recorded events by `AgentEventsTest`). After a
      failed mode, the driver keeps the turns' event files and prints their directory.
 1. In the same session, do the manual items that the driver lists: interactive turns, a
-   compaction, `/voice`, a sign-out and sign-in, and a token refresh.
+   compaction, `/voice`, a logout and login, and a token refresh.
 1. On the host, run the report command that the driver prints:
    `sbt "Test/runMain agentsandbox.launcher.MeasurementReport --since=<the first mode's start>"`.
    It reads the workspace's latest run, or the `proxy.log` it is given, and exits 1 when a line
@@ -97,7 +97,7 @@ For a release:
      the log's writes at those hosts for a method that the records do not name;
    - each `token-echo` line, which names a response that repeated a real token outside its field.
      The catalog then declares that field for the path;
-   - each `allow` line with `login=<name>:other-client` at the agent's own sign-in or refresh: the
+   - each `allow` line with `login=<name>:other-client` at the agent's own login or refresh: the
      proxy forwarded the request as another client's. Read the request's client ID from the
      release's source or binary, and whether the agent stored real tokens. A client ID that the
      release changed joins the login's in `defaults/login`;
@@ -114,7 +114,7 @@ The reader (`MeasurementReport.scala`):
 - A finding is a path on a recorded host that no record naming the host lists, or a `deny` or
   `error` line that no record accepts.
   - A record names the hosts of its `allow` and `path` lines. A host can belong to two records:
-    agy reads a repository on `github.com`, where the `github` record has Copilot's sign-in.
+    agy reads a repository on `github.com`, where the `github` record has Copilot's login.
   - A `refused` line accepts a refusal without naming its host. OpenCode is refused at
     `registry.npmjs.org`, where the packages that a session installs stay unjudged.
 - `curl`'s requests and `ko-sandbox-egress-check`'s `HEAD` are probes. The report lists each probe
@@ -168,7 +168,7 @@ Read from the log:
 - every write without `cred=` at a host that a catalog entry of the agent's preset or its brokered
   login names, compared with the entry's and the login's `write-without-credential` routes
   (`defaults/credential` and `defaults/login`, under
-  `ko-agent-egress-proxy/app/src/main/resources/`) and the host's `sign-in` requests. A
+  `ko-agent-egress-proxy/app/src/main/resources/`) and the host's `login` requests. A
   credential-locked host refuses a write that carries no credential elsewhere.
   - A new route is a lead for the source reading that the catalog requires, not evidence that the
     request carries no credential: `cred=` counts only the headers that the audit knows
@@ -220,23 +220,23 @@ documentation and reported issues say, and the agents' measurement records:
 - `kiro-cli`: [`aws-evidence.md`](../ko-agent-egress-proxy/doc/preset/aws-evidence.md)
 - `copilot`: [`github-evidence.md`](../ko-agent-egress-proxy/doc/preset/github-evidence.md)
 - `opencode`: [`openai-evidence.md`](../ko-agent-egress-proxy/doc/preset/openai-evidence.md),
-  and for its Copilot sign-in
+  and for its Copilot login
   [`github-evidence.md`](../ko-agent-egress-proxy/doc/preset/github-evidence.md)
 
 A report establishes a transport that differed in the named release on the named platform. A
 report does not establish the installed client's behavior.
 
-A login or token host is inspected once the measurement covers the agent's sign-in and a token
+A login or token host is inspected once the measurement covers the agent's login and a token
 refresh.
-- The log then shows every request to them by path, so a request that no sign-in makes stands out.
-- The proxy then holds the sign-in's codes and tokens in plaintext, refresh tokens included, which
+- The log then shows every request to them by path, so a request that no login makes stands out.
+- The proxy then holds the login's codes and tokens in plaintext, refresh tokens included, which
   outlive the access tokens it sees on the model hosts.
 - `auth.openai.com`, `platform.claude.com`, `oauth2.googleapis.com` and Kiro's
   `prod.us-east-1.auth.desktop.kiro.dev` are inspected. `claude.ai` and `accounts.google.com` are
   absent, since Claude Code and agy send them no request (`defaults/preset/anthropic` and
-  `google`). `cognito-identity.us-east-1.amazonaws.com` is absent too: Kiro's Google sign-in sent
+  `google`). `cognito-identity.us-east-1.amazonaws.com` is absent too: Kiro's Google login sent
   it nothing, and Kiro's turns complete with the host refused (`defaults/preset/aws`).
-- `oidc.us-east-1.amazonaws.com`, for Kiro's Builder ID and Identity Center sign-ins, is inspected
+- `oidc.us-east-1.amazonaws.com`, for Kiro's Builder ID and Identity Center logins, is inspected
   unmeasured, on the evidence of kiro-cli's AWS SDK at `management.us-east-1.kiro.dev`.
 
 ## References

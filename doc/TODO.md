@@ -67,17 +67,17 @@ FUSE backend's, the launcher's side included.
   hosts credential-locked in every launch ("Which launch accepts a login").
   - The image has no `gh`. The `GH_TOKEN@github` entry and `--egress-cred` give an installed `gh`
     a token that the host holds (`egress-proxy.md`, "Brokered credentials").
-  - Copilot CLI sends a signed-in `gh`'s token to `/copilot_internal/user` beside its own
+  - Copilot CLI sends a logged-in `gh`'s token to `/copilot_internal/user` beside its own
     (`plan-login-brokering.md`, "The other agents' logins"), so the measurement runs both clients
     on one volume.
 - [ ] Deferred until a user needs it: `--egress-login=<login>=org=<id>`, which accepts a login only
-  when its sign-in names that org, the catalog's `org` field: Anthropic's organization, or Codex's
+  when its login names that org, the catalog's `org` field: Anthropic's organization, or Codex's
   ChatGPT workspace.
   - It is an operational control, not a security one. `user=` already refuses an attacker's
     account, which cannot hold the user's ID, and `email=` refuses one while the provider keeps the
     address on the user's account (SECURITY.md, "Not defended").
   - It keeps a launch on the org that the work belongs to. One person's identity spans several
-    orgs: Claude's subscription and Console sign-ins named one `account.uuid` under two
+    orgs: Claude's subscription and Console logins named one `account.uuid` under two
     organizations (`ko-agent-egress-proxy/doc/preset/anthropic-evidence.md`, "account IDs and Remote
     Control"). So a launch in a company's repository can run on the person's personal plan,
     outside the company workspace's data handling, audit and contract terms.
@@ -163,7 +163,7 @@ read and the ideas still undecided.
     known clients.
   - [ ] AWS SigV4 re-signing at TLS-intercepted hosts, which answers 403 to a key ID that the
     profile does not name (`docs/cli/features/credential-injection.mdx`). design.md leaves
-    re-signing out.
+    re-logging out.
 - Docker Sandboxes (https://github.com/docker/sbx-releases): the releases and issues, the source of
   many failure reports that design.md cites. Not yet read as a pass. Its agent logins, brokered by
   answering the token endpoint (https://github.com/docker/sandbox-kit-spec, `credential@1.md`,
@@ -222,7 +222,7 @@ read and the ideas still undecided.
     - whether capture and playback run together for minutes (openai/codex#47370's code 37). Try
       `pipewire-alsa` if alsa-plugins' pulse PCM fails (`mic.md`, "Decisions");
     - whether the reply appears as transcript;
-    - whether the helper's feature gate opens for the sign-in.
+    - whether the helper's feature gate opens for the login.
 
 ## A FIFO in the workspace hangs the podman machine
 
@@ -1121,18 +1121,18 @@ binary identity, and the installed FUSE backend's mount self-test.
 - [ ] Keep the checks above in `--build`, and keep the FUSE backend's mounted suites in
   `--self-test`; CI does not prove the FUSE backend on a user's own host.
 - [ ] Repeat, on the image CI builds, the measurement of each agent whose model hosts the defaults
-  inspect (`agent-measurement.md`, "Measurement"), signed in to that agent with a test
+  inspect (`agent-measurement.md`, "Measurement"), logged in to that agent with a test
   account. The measurement suite runs it ("The measurement suite").
   - A run that passes at another client version is the evidence for recording that version in
     `ko-agent-egress-proxy/doc/preset/<name>-evidence.md`.
   - CI runs no `/voice`, which needs a microphone. `/voice` is measured by hand.
 - [ ] Update the suite's OpenCode mode to OpenCode 2, whose output it does not read. Its test skips
-  a volume that OpenCode 2 signed in, since it looks for the sign-in in 1.x's `auth.json`
+  a volume that OpenCode 2 logged in, since it looks for the login in 1.x's `auth.json`
   (`AgentMeasurementTest`).
   - In 2.5.1 the tools are `shell` and `subagent`, not `bash` and `task`, and the export is
     `opencode session export`. Record a run's events first, since `AgentEventsTest` holds
     `AgentEvents` to recorded ones.
-  - Read the sign-in from `opencode auth list --format json`, and require that the active
+  - Read the login from `opencode auth list --format json`, and require that the active
     connection is the OAuth one: the list is in resolution order, and an API key can come first.
   - Upload to `api.openai.com`, which "Sign in with ChatGPT" uses (`openai-evidence.md`), and keep
     the `chatgpt.com` upload in the Codex mode.
@@ -1169,11 +1169,11 @@ In that model:
   `--egress-preset-cred`. The gateway's volume keeps the placeholder
   (`design.md`, "The persistent volume's store"), and the value stays in the launch's
   proxy, so a restart or a rotated value keeps the placeholder.
-- The administrator signs in to an agent's account inside the gateway's own sandbox. The volume's
-  `store` keeps the real tokens. A new sign-in replaces the login's placeholders, and a revoke
+- The administrator logs in to an agent's account inside the gateway's own sandbox. The volume's
+  `store` keeps the real tokens. A new login replaces the stored login's placeholders, and a revoke
   retires them (`login-brokering-internals.md`, "Brokered agent logins" and "A brokered login in the
-  store"). Clients then take the credential file of the administrator's next sign-in.
-- Clients take a static credential's placeholder from the gateway's banner, and a signed-in
+  store"). Clients then take the credential file of the administrator's next login.
+- Clients take a static credential's placeholder from the gateway's banner, and a logged-in
   agent's credential file from the agent's directory under the volume's `home`, which holds
   placeholders alone. The `store` stays on the gateway.
 - Every client gets the gateway workspace's egress rules, and an agent in the gateway's own
@@ -1185,7 +1185,7 @@ The model needs these:
   subnet's side, and on no other interface. Today the launcher publishes no proxy port on the host,
   and the proxy listens on every address inside its container, which joins the run's internal and
   egress networks.
-- [ ] Refuse a sign-in request from a client, so that no client can replace a shared login with
+- [ ] Refuse a login request from a client, so that no client can replace a shared login with
   another account's.
   - Open: whether the proxy tells the clients' requests apart by a listener of their own, which
     only the published port reaches.

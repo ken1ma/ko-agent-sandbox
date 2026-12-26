@@ -56,7 +56,7 @@ final class CheckedRequest(decide: OriginExchange => ResponseOutcome):
 /**
  * The logins that a run brokers, with its volume's store.
  *
- * - Every decision reads the store under its lock, so a sign-in or a dropped login in another proxy applies to
+ * - Every decision reads the store under its lock, so a login or a dropped login in another proxy applies to
  *   this proxy's next request (LoginStore).
  * - `refreshMillis` bounds a refresh's exchange, which runs under the store's exclusive lock.
  * - `report` logs a LoginReport's line: at the proxy's start (reportLogins), and after each write that changes the
@@ -93,8 +93,8 @@ final class LoginBrokering(
   /** Logs the volume's logins, under the shared lock, so that no change lands between the read and the line. */
   def reportLogins(): Unit = storing(store.reading(logins => report(LoginReport.of(now(), logins).line)))
 
-  /** Logs the logins after a sign-in or a revoke that changes what a report shows. A refresh changes only the
-    * tokens, so it reports nothing. */
+  /** Writes the report of the logins to the log after a login or a revoke that changes what a report shows. A
+    * refresh changes only the tokens, so it reports nothing. */
   private def reportChange(before: Map[String, StoredLogin], after: Map[String, StoredLogin]): Unit =
     if LoginReport.of(java.time.Instant.EPOCH, before) != LoginReport.of(java.time.Instant.EPOCH, after) then
       report(LoginReport.of(now(), after).line)
@@ -137,7 +137,7 @@ final class LoginBrokering(
 
     /**
      * Refuses a request, as the sandbox sent it, that carries a placeholder of a login whose account is not the one
-     * that the launch declares: another launch on the volume can sign in to another account meanwhile.
+     * that the launch declares: another launch on the volume can log in to another account meanwhile.
      *
      * - The refusal's reason goes to the log, so it names no account. The advice names both.
      * - It applies at every API host, credential-locked or not.
@@ -231,7 +231,7 @@ final class LoginBrokering(
             LoginExchange.tokenRequest(login, types, head.values("Authorization"), bytes, held)
           Some(decided(stored.get(login.name)) match
             case RequestDecision.Refused(refusal)     => throw refusal
-            case RequestDecision.SignIn(_, grantType) => CheckedRequest(signIn(_, login, grantType, bytes))
+            case RequestDecision.LogIn(_, grantType) => CheckedRequest(logIn(_, login, grantType, bytes))
             case _: RequestDecision.Refresh           => CheckedRequest(refresh(_, login, decided))
             case _ =>
               val declared = LoginExchange.declaredAt(login, EndpointKind.Token)
@@ -266,9 +266,9 @@ final class LoginBrokering(
      *
      * - The exchange runs outside the store's lock: a poll for work waits at the provider. The answer is decided under
      *   the lock, on the login as it is then, so that two answers with one token share its placeholder.
-     * - The token joins only the login whose placeholder the request carried. Where a sign-in replaced that login
-     *   meanwhile, or a revoke or --reset-login dropped it, the answer is withheld, with or without a token: the
-     *   client's placeholders are retired. A refresh keeps the login and its placeholders.
+     * - The token joins only the login whose placeholder the request carried. Where logging in again replaced that
+     *   login meanwhile, or a revoke or --reset-login dropped it, the answer is withheld, with or without a token:
+     *   the client's placeholders are retired. A refresh keeps the login and its placeholders.
      */
     private def issued(exchange: OriginExchange, login: Login, issue: TokenIssue): ResponseOutcome =
       val asked = stored(login.name).access
@@ -289,17 +289,17 @@ final class LoginBrokering(
                 (logins, ResponseOutcome.Refuse(full, RefusalAdvice.loginIssuedFull(login.name)))
               else (after, decided.outcome)
 
-    /** A sign-in replaces the volume's login in one write, under the store's exclusive lock, before its response is
+    /** Logging in replaces the volume's login in one write, under the store's exclusive lock, before its response is
       * forwarded: the client then holds placeholders that the store resolves. */
-    private def signIn(
+    private def logIn(
       exchange: OriginExchange,
       login: Login,
       grantType: String,
       bytes: Array[Byte],
     ): ResponseOutcome =
-      val answered = exchange.run(Some(bytes), mark(login, "sign-in"))
+      val answered = exchange.run(Some(bytes), mark(login, "login"))
       val decided =
-        decision(Exchange.SignIn(login, grantType, stored.get(login.name), accounts.get(login.name)), answered)
+        decision(Exchange.LogIn(login, grantType, stored.get(login.name), accounts.get(login.name)), answered)
       decided.store.foreach(entry => storing(store.update(logins => (logins + entry, ()), reportChange)))
       decided.outcome
 
@@ -389,7 +389,7 @@ object LoginBrokering:
    *   leaves it for recovery;
    * - `accounts`, the launch's declarations, in a proxy that could not enforce them: one without a store, or one that
    *   inspects nothing while the ruleset inspects a host of a declared login, as an image that runs without a
-   *   certificate does. At a token host alone, a sign-in would then pass unread. A launch whose ruleset allows no such
+   *   certificate does. At a token host alone, a login would then pass unread. A launch whose ruleset allows no such
    *   host starts, as under `deny-all`.
    */
   def configured(

@@ -22,11 +22,11 @@
 # The other probes follow the operator in the Agents window: the script answers `createSession` for Copilot with
 # `AuthRequired`, and a started turn draws a client-contributed tool call and a URL-mode elicitation.
 #
-# A signed-out client that sends no `authenticate` looks the same as enforcement, so each token route also needs a
+# A logged-out client that sends no `authenticate` looks the same as enforcement, so each token route also needs a
 # run where VS Code holds a token.
 # - VS Code's `--enable-smoke-test-driver` flag with `chat.agentHost.unsafeTestToken` supplies a fake token on the
 #   connect-time push and on interactive resolution.
-# - The `auth/required` handler resolves a real session regardless, so that route's control needs a signed-in
+# - The `auth/required` handler resolves a real session regardless, so that route's control needs a logged-in
 #   account.
 # - The log timestamps every token received against the probes that ran; the log does not attribute a token to a
 #   route.
@@ -100,7 +100,7 @@ def root_state() -> dict[str, Any]:
     #
     # Claude carries a model and an SDK-ready status, published under the key that VS Code reads
     # (`vscode.agentSdkSetup.status.<agent>`); whether a turn needs that status is untested. Copilot keeps its
-    # required resource and no model, so its sign-in gate stays measurable. A session on a Local folder sends this
+    # required resource and no model, so its login gate stays measurable. A session on a Local folder sends this
     # host nothing; the routes need a session opened against this host from the Remote tab of the workspace dropdown.
     github_required = protected_resource("https://api.github.com", "GitHub Copilot", True)
     github_optional = protected_resource("https://api.github.com", "GitHub Copilot", False)
@@ -284,7 +284,7 @@ class Connection:
         provider = params.get("provider")
         channel = params.get("channel", "")
         # Route 2: AuthRequired on an ordinary command. The script refuses the provider that requires auth with
-        # -32007 and the resource in data; a signed-in client should then push a token and retry.
+        # -32007 and the resource in data; a logged-in client should then push a token and retry.
         if provider == "copilotcli":
             self._rec.event("probe-fire", probe="createSession-AuthRequired", provider=provider)
             await err(-32007, "Authentication required for GitHub Copilot",

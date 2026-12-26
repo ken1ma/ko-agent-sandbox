@@ -130,7 +130,7 @@ What to expect:
    - two plugins whose manifests have the same name;
    - on an SELinux-enforcing host, a directory the container cannot read.
 6. An organization's remote managed settings replace the image's managed files, the drop-in
-   included, when the session's sign-in receives them. The replacement holds under the default
+   included, when the session's login receives them. The replacement holds under the default
    `managedSourcesBehavior`, first-wins, and the plugins then do not load. `/status` names the
    sources in use.
    - Under `merge`, the organization has opted the image's files in, and each key combines by its

@@ -130,7 +130,7 @@ class LoginStoreTest extends munit.FunSuite:
       // A change that changes nothing writes nothing.
       assertEquals(logins.update(held => (held, held.size)), 0)
       assert(!Files.exists(directory.resolve(LoginStore.File)))
-      assertEquals(logins.update(held => (held + ("claude" -> Opaque), "signed in")), "signed in")
+      assertEquals(logins.update(held => (held + ("claude" -> Opaque), "logged in")), "logged in")
       assertEquals(logins.logins(), Map("claude" -> Opaque))
       assertEquals(
         Files.readString(directory.resolve(LoginStore.File), UTF_8), LoginStore.text(Map("claude" -> Opaque)),

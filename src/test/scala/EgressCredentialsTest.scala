@@ -329,7 +329,7 @@ class EgressCredentialsTest extends munit.FunSuite:
     val declaredAlone = brokeredParagraph(Vector.empty, Vector.empty, Vector("api.anthropic.com"), Vector(claude))
     val opening = "\nAt `api.anthropic.com`, which is\ncredential-locked, the proxy refuses"
     assert(declaredAlone.startsWith(opening), declaredAlone)
-    val sent = "send the token of the `claude` sign-in at `api.anthropic.com`, one per request"
+    val sent = "send the token of the `claude` login at `api.anthropic.com`, one per request"
     assert(declaredAlone.contains(sent), declaredAlone)
     assert(!declaredAlone.contains("placeholder"), declaredAlone)
     // Each login is named with its own host.
@@ -338,8 +338,8 @@ class EgressCredentialsTest extends munit.FunSuite:
     val several = brokeredParagraph(bindings, Vector(github), hosts, Vector(claude, codex))
     assert(
       several.contains(
-        "send one of these placeholders or the token of the `claude` sign-in at `api.anthropic.com` or " +
-          "the token of the `codex` sign-in at `chatgpt.com`, one per request",
+        "send one of these placeholders or the token of the `claude` login at `api.anthropic.com` or " +
+          "the token of the `codex` login at `chatgpt.com`, one per request",
       ),
       several,
     )

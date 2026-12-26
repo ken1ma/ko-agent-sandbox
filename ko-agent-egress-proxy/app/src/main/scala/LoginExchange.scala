@@ -5,7 +5,7 @@
 
 package agentsandbox.egress
 
-/** The random parts of the placeholders that a sign-in's login gets, which the caller draws: what follows an opaque
+/** The random parts of the placeholders that a login gets, which the caller draws: what follows an opaque
   * token's prefix, and a JWT's signature. */
 case class FreshSecrets(access: String, refresh: String, id: String)
 
@@ -19,8 +19,8 @@ enum RequestDecision:
   /** Refused before any byte reaches the provider. */
   case Refused(refusal: Refusal)
 
-  /** A sign-in, forwarded as sent. */
-  case SignIn(login: Login, grantType: String)
+  /** A login, forwarded as sent. */
+  case LogIn(login: Login, grantType: String)
 
   /** A refresh, forwarded as `body`, which holds the real refresh token. */
   case Refresh(login: Login, grantType: String, body: Array[Byte])
@@ -37,7 +37,7 @@ enum RequestDecision:
  */
 enum Exchange:
   /** `declared` is the account that the launch declares for the login. */
-  case SignIn(
+  case LogIn(
     login: Login, grantType: String, before: Option[StoredLogin], declared: Option[DeclaredAccount] = None,
   )
   case Refresh(login: Login, grantType: String, before: StoredLogin, earlier: Vector[StoredLogin] = Vector.empty)
@@ -94,7 +94,7 @@ object LoginExchange:
    *
    * - OpenAI's token endpoints read a client ID from a `Basic` header, and Anthropic's do not
    *   (ko-agent-egress-proxy/doc/preset/openai-evidence.md, anthropic-evidence.md). A proxy that read the body
-   *   only would forward a sign-in's exchange with the login's client ID in the header as another client's, and
+   *   only would forward a login's exchange with the login's client ID in the header as another client's, and
    *   its real tokens with it.
    * - A request that names two different IDs, or holds a `Basic` header that the proxy cannot decode, is refused:
    *   the proxy could not say which client the provider reads.
@@ -139,13 +139,13 @@ object LoginExchange:
    *
    * - A body that the proxy cannot read is refused: it could not tell whose request it is.
    * - Where the login names client IDs, a request that names another client ID is another client's, and so is one
-   *   that names none with a grant that starts no login, such as a workload identity's `jwt-bearer`. A sign-in's
+   *   that names none with a grant that starts no login, such as a workload identity's `jwt-bearer`. A login's
    *   grant that names no client ID is refused: both measured providers refuse it too, and one that stopped would
    *   answer it with the tokens of the login's client.
    * - The login's client sends only the grants that the login declares. Any other grant is refused, since the proxy
    *   could not tell whether its response starts a login or continues one.
    * - A refresh carries the volume's refresh placeholder. A real refresh token would keep a login from before
-   *   brokering alive outside the store, so it is refused, and the refusal says to sign in.
+   *   brokering alive outside the store, so it is refused, and the refusal says to log in.
    */
   def tokenRequest(
     login: Login,
@@ -164,10 +164,10 @@ object LoginExchange:
       case Left((problem, advice)) => refused(problem, advice)
       case Right((parsed, named)) =>
         val own = login.clientIds.isEmpty || named.exists(login.clientIds.contains)
-        val signIn = parsed.text(GrantType).flatMap(login.grant).contains(GrantKind.SignIn)
+        val logIn = parsed.text(GrantType).flatMap(login.grant).contains(GrantKind.LogIn)
         parsed.field(GrantType) match
-          case _ if !own && named.isEmpty && signIn =>
-            refused("a sign-in's exchange that names no client ID", RefusalAdvice.loginClient)
+          case _ if !own && named.isEmpty && logIn =>
+            refused("a login's exchange that names no client ID", RefusalAdvice.loginClient)
           case _ if !own => RequestDecision.AsSent(login, EndpointKind.Token)
           case Some(BodyValue.Text(grantType, _, _)) if login.grant(grantType).isDefined =>
             val shape = login.refusals
@@ -176,7 +176,7 @@ object LoginExchange:
               case Some(refusal) => refused(s"$grantType with ${refusal.field}", refusal.advice)
               case None =>
                 login.grant(grantType).get match
-                  case GrantKind.SignIn => RequestDecision.SignIn(login, grantType)
+                  case GrantKind.LogIn => RequestDecision.LogIn(login, grantType)
                   case GrantKind.Refresh =>
                     parsed.field(RefreshToken) match
                       case Some(sent: BodyValue.Text) =>
@@ -185,7 +185,7 @@ object LoginExchange:
                             RequestDecision.Refresh(login, grantType, parsed.replaced(Vector(sent -> real)))
                           case None =>
                             refused(
-                              "a refresh token that is not this volume's placeholder", RefusalAdvice.loginSignInAgain,
+                              "a refresh token that is not this volume's placeholder", RefusalAdvice.loginAgain,
                             )
                       case _ => refused(s"a refresh without $RefreshToken", RefusalAdvice.loginBody)
           case _ => refused(s"a grant that the ${login.name} login does not broker", RefusalAdvice.loginGrant)
@@ -230,12 +230,12 @@ object LoginExchange:
    *   token.
    * - A field named like a token (TokenBody.tokenLike) that the catalog does not declare for the path is refused, at
    *   any depth, a declared field beside it included.
-   * - A sign-in's response replaces the volume's login, behind new placeholders. A sign-in that is refused stores
+   * - The response to a login grant replaces the stored login, behind new placeholders. A refused login stores
    *   nothing: the client would not hold the new login's placeholders. So is one to another account than the launch
    *   declares, or to one that the response does not name.
    * - A refresh's tokens are stored before the checks that decide only whether to forward: the provider has replaced
    *   the refresh token by then. A refresh stores nothing unless it names the user, the org and the
-   *   project that the sign-in named, and scopes within the sign-in's. An answer that leaves one of them out is
+   *   project that the login named, and scopes within the login's. An answer that leaves one of them out is
    *   refused as one that names another is: the proxy could not tell whose tokens it holds.
    * - Each declared token becomes its placeholder, by its field. Any other string that holds a real token of the
    *   login becomes the placeholder too, so an echo, as in an error's description, shows the client what it sent.
@@ -262,9 +262,9 @@ object LoginExchange:
           else
             try
               exchange match
-                case signIn: Exchange.SignIn if successful   => signedIn(signIn, parsed, fresh)
+                case logIn: Exchange.LogIn if successful   => loggedIn(logIn, parsed, fresh)
                 case refresh: Exchange.Refresh if successful => refreshed(refresh, parsed)
-                case Exchange.SignIn(login, _, before, _) =>
+                case Exchange.LogIn(login, _, before, _) =>
                   other(parsed, login.tokens.map(_.field), before.toVector)
                 case Exchange.Refresh(login, _, before, earlier) =>
                   other(parsed, login.tokens.map(_.field), before +: earlier)
@@ -387,15 +387,15 @@ object LoginExchange:
   /** A response that stores nothing and is not forwarded. */
   private final class Unreadable(val reason: String) extends RuntimeException(reason, null, false, false)
 
-  /** A sign-in's response for another account than the launch declares. `reason` goes to the log, so it names no
+  /** A login's response for another account than the launch declares. `reason` goes to the log, so it names no
     * account; `advice` names both. */
   private final class OtherAccount(val advice: String) extends RuntimeException(null, null, false, false):
-    val reason = "a sign-in to another account than the launch declares"
+    val reason = "a login to another account than the launch declares"
 
   /** The token fields that the catalog declares for the response of `exchange`. */
   private def declaredFor(exchange: Exchange): Vector[String] =
     exchange match
-      case Exchange.SignIn(login, _, _, _) => login.tokens.map(_.field)
+      case Exchange.LogIn(login, _, _, _) => login.tokens.map(_.field)
       case Exchange.Refresh(login, _, _, _) => login.tokens.map(_.field)
       case Exchange.Revoke(login, _, _, _)  => login.echo.toVector
       case Exchange.Other(declared, _)   => declared
@@ -445,7 +445,7 @@ object LoginExchange:
   private def scopesOf(parsed: ParsedBody, login: Login): Option[Vector[String]] =
     named(parsed, login, AccountField.Scope).map(_.split(' ').toVector.filter(_.nonEmpty))
 
-  /** The account that a sign-in's response names. The address is recorded only where the login declares no
+  /** The account that a login's response names. The address is recorded only where the login declares no
     * verification field, or the response holds it `true`. */
   private def accountOf(parsed: ParsedBody, login: Login): StoredAccount =
     val verified = login.locator(AccountField.EmailVerified)
@@ -512,13 +512,13 @@ object LoginExchange:
       case Some(reason) => ResponseDecision(None, ResponseOutcome.Refuse(s"token response: $reason"))
       case None         => ResponseDecision(None, forwarded(parsed, Vector.empty, known.flatMap(pairs)))
 
-  private def signedIn(exchange: Exchange.SignIn, parsed: ParsedBody, fresh: FreshSecrets): ResponseDecision =
+  private def loggedIn(exchange: Exchange.LogIn, parsed: ParsedBody, fresh: FreshSecrets): ResponseDecision =
     val login = exchange.login
     undeclared(parsed, login.tokens.map(_.field)).foreach(reason => throw Unreadable(reason))
     def sent(kind: TokenKind): Option[(LoginToken, BodyValue.Text)] =
       login.token(kind).flatMap(token => tokenIn(parsed, token.field).map(token -> _))
     def required(kind: TokenKind): (LoginToken, BodyValue.Text) =
-      sent(kind).getOrElse(throw Unreadable(s"a sign-in's answer without its ${kind.spelled} token"))
+      sent(kind).getOrElse(throw Unreadable(s"a login's answer without its ${kind.spelled} token"))
     def placeholder(token: LoginToken, secret: String) = Placeholder(token.shape, token.prefix + secret)
     val (access, accessSent) = required(TokenKind.Access)
     val (refresh, refreshSent) = required(TokenKind.Refresh)
@@ -542,8 +542,8 @@ object LoginExchange:
       ++ exchange.before.toVector.flatMap(pairs)
     val stored = issued.copy(account = withoutTokens(issued.account, known.map(_(0))))
     exchange.declared.filterNot(_.matches(stored.account)).foreach: declared =>
-      throw OtherAccount(RefusalAdvice.loginOtherSignIn(login.name, declared, stored.account))
-    // A sign-in that the proxy does not forward stores nothing, whatever refuses it.
+      throw OtherAccount(RefusalAdvice.loginToOtherAccount(login.name, declared, stored.account))
+    // A login that the proxy does not forward stores nothing, whatever refuses it.
     forwarded(parsed, byField, known) match
       case refuse: ResponseOutcome.Refuse => ResponseDecision(None, refuse)
       case forward                        => ResponseDecision(Some(login.name -> stored), forward)
@@ -563,13 +563,13 @@ object LoginExchange:
       case (_, (named, recorded)) if named == recorded => ()
       case (what, (None, _)) => throw Unreadable(s"a refresh's answer does not name the login's $what")
       case (what, (_, None)) =>
-        throw Unreadable(s"a refresh's answer names a $what, and the login's sign-in named none")
+        throw Unreadable(s"a refresh's answer names a $what, and the stored login named none")
       case (what, _) => throw Unreadable(s"a refresh's answer names another $what than the login's")
     scopesOf(parsed, login) match
       case None if before.account.scopes.nonEmpty =>
         throw Unreadable("a refresh's answer does not name its scopes")
       case Some(scopes) if !scopes.forall(before.account.scopes.contains) =>
-        throw Unreadable("a refresh's answer names a scope that the login's sign-in did not grant")
+        throw Unreadable("a refresh's answer names a scope that the stored login did not grant")
       case _ => ()
     // A provider that returns no refresh token keeps the one it has (RFC 6749, section 6).
     val refresh = sent(TokenKind.Refresh)
@@ -589,7 +589,7 @@ object LoginExchange:
     val outcome = (undeclared(parsed, login.tokens.map(_.field)), standing) match
       case (Some(reason), _) => ResponseOutcome.Refuse(s"token response: $reason")
       case (None, None) =>
-        ResponseOutcome.Refuse("token response: a token of another shape than the login's placeholder; sign in again")
+        ResponseOutcome.Refuse("token response: a token of another shape than the login's placeholder; log in again")
       case (None, Some((accessStanding, refreshStanding, idStanding))) =>
         val byField = Vector(accessSent -> accessStanding) ++ refresh.map((_, sent) => sent -> refreshStanding)
           ++ id.map((_, idSent) => idSent -> idStanding.get)

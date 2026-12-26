@@ -94,22 +94,22 @@ class LoginExchangeTest extends munit.FunSuite:
     val opencode = LoginExchange.tokenRequest(
       OpenCode, Form, Vector.empty, "grant_type=authorization_code&client_id=oaiapp_any&code=c".getBytes(UTF_8), None,
     )
-    assertEquals(opencode, RequestDecision.SignIn(OpenCode, "authorization_code"))
+    assertEquals(opencode, RequestDecision.LogIn(OpenCode, "authorization_code"))
 
   test("a client ID in a Basic header selects the login as one in the body does"):
     // OpenAI's token endpoints read the client ID there.
     val exchange = "grant_type=authorization_code&code=c&code_verifier=v"
     Vector(basic(CodexClient), basic(CodexClient, "secret"), basic(CodexClient).replace("Basic", "basic"))
       .foreach: header =>
-        assertEquals(codexRequest(exchange, Vector(header)), RequestDecision.SignIn(Codex, "authorization_code"))
+        assertEquals(codexRequest(exchange, Vector(header)), RequestDecision.LogIn(Codex, "authorization_code"))
     assertEquals(
       codexRequest(s"$exchange&client_id=$CodexClient", Vector(basic(CodexClient))),
-      RequestDecision.SignIn(Codex, "authorization_code"),
+      RequestDecision.LogIn(Codex, "authorization_code"),
     )
     // The user of a Basic header is form-encoded (RFC 6749, section 2.3.1), and a provider may decode it or not.
     assertEquals(
       codexRequest(exchange, Vector(basic(CodexClient.replace("_", "%5F")))),
-      RequestDecision.SignIn(Codex, "authorization_code"),
+      RequestDecision.LogIn(Codex, "authorization_code"),
     )
     codexRequest("grant_type=refresh_token&refresh_token=REFRESHPH", Vector(basic(CodexClient))) match
       case RequestDecision.Refresh(_, _, body) =>
@@ -132,13 +132,13 @@ class LoginExchangeTest extends munit.FunSuite:
       codexRequest(exchange, Vector("Basic " + encoded(CodexClient))) ->
         "a Basic Authorization header without a user and a password",
       // An empty client ID names no client.
-      codexRequest(s"$exchange&client_id=") -> "a sign-in's exchange that names no client ID",
+      codexRequest(s"$exchange&client_id=") -> "a login's exchange that names no client ID",
       claudeRequest("""{"grant_type":"authorization_code","client_id":"","code":"c"}""") ->
-        "a sign-in's exchange that names no client ID",
-      // A sign-in's exchange names its client, in the body or in the header.
-      codexRequest(exchange) -> "a sign-in's exchange that names no client ID",
-      codexRequest(exchange, Vector(basic(""))) -> "a sign-in's exchange that names no client ID",
-      codexRequest(exchange, Vector("Bearer token")) -> "a sign-in's exchange that names no client ID",
+        "a login's exchange that names no client ID",
+      // A login's exchange names its client, in the body or in the header.
+      codexRequest(exchange) -> "a login's exchange that names no client ID",
+      codexRequest(exchange, Vector(basic(""))) -> "a login's exchange that names no client ID",
+      codexRequest(exchange, Vector("Bearer token")) -> "a login's exchange that names no client ID",
       claudeRequest(s"""{"client_id":["$ClaudeSubscription"],"grant_type":"authorization_code"}""") ->
         "a client_id that is not a string",
     ).foreach: (decision, problem) =>
@@ -158,16 +158,16 @@ class LoginExchangeTest extends munit.FunSuite:
       assert(refusal(decision).message.contains("login does not broker"), refusal(decision).message)
       assertEquals(refusal(decision).advice, RefusalAdvice.loginGrant)
 
-  test("a sign-in passes as sent, and claude setup-token's exchange is refused with its advice"):
-    val signIn = s"""{"grant_type":"authorization_code","code":"c","client_id":"$ClaudeSubscription","state":"s"}"""
-    assertEquals(claudeRequest(signIn), RequestDecision.SignIn(Claude, "authorization_code"))
-    assertEquals(claudeRequest(signIn, stored = None), RequestDecision.SignIn(Claude, "authorization_code"))
+  test("a login passes as sent, and claude setup-token's exchange is refused with its advice"):
+    val logIn = s"""{"grant_type":"authorization_code","code":"c","client_id":"$ClaudeSubscription","state":"s"}"""
+    assertEquals(claudeRequest(logIn), RequestDecision.LogIn(Claude, "authorization_code"))
+    assertEquals(claudeRequest(logIn, stored = None), RequestDecision.LogIn(Claude, "authorization_code"))
     // The client ID is found in any letter case, as a receiver may read it.
     assertEquals(
-      claudeRequest(signIn.replace("client_id", "Client_Id")), RequestDecision.SignIn(Claude, "authorization_code"),
+      claudeRequest(logIn.replace("client_id", "Client_Id")), RequestDecision.LogIn(Claude, "authorization_code"),
     )
     Vector("expires_in", "Expires_In").foreach: name =>
-      val setupToken = signIn.dropRight(1) + s""","$name":31536000}"""
+      val setupToken = logIn.dropRight(1) + s""","$name":31536000}"""
       assertEquals(refusal(claudeRequest(setupToken)).advice, SetupTokenAdvice)
       assert(refusal(claudeRequest(setupToken)).message.contains("authorization_code with expires_in"))
 
@@ -184,7 +184,7 @@ class LoginExchangeTest extends munit.FunSuite:
         assertEquals(text(body), form.replace("REFRESHPH", "sk-ant-ort01-realrefresh"))
       case other => fail(other.toString)
 
-  test("a refresh with anything but the volume's refresh placeholder is refused, and says to sign in again"):
+  test("a refresh with anything but the volume's refresh placeholder is refused, and says to log in again"):
     def refresh(token: String) =
       s"""{"grant_type":"refresh_token","refresh_token":"$token","client_id":"$ClaudeConsole"}"""
     Vector(
@@ -193,7 +193,7 @@ class LoginExchangeTest extends munit.FunSuite:
       claudeRequest(refresh("REFRESHPH"), stored = None),
     ).foreach: decision =>
       assert(refusal(decision).message.contains("not this volume's placeholder"), refusal(decision).message)
-      assertEquals(refusal(decision).advice, RefusalAdvice.loginSignInAgain)
+      assertEquals(refusal(decision).advice, RefusalAdvice.loginAgain)
     val missing = claudeRequest(s"""{"grant_type":"refresh_token","client_id":"$ClaudeConsole"}""")
     assert(refusal(missing).message.contains("a refresh without refresh_token"))
 
@@ -241,8 +241,8 @@ class LoginExchangeTest extends munit.FunSuite:
       case ResponseOutcome.Refuse(reason, _) => reason
       case ResponseOutcome.Forward(body, _)  => fail(s"forwarded: ${text(body)}")
 
-  private def claudeSignIn(before: Option[StoredLogin]) = Exchange.SignIn(Claude, "authorization_code", before)
-  private val ClaudeSignIn = claudeSignIn(None)
+  private def claudeLogIn(before: Option[StoredLogin]) = Exchange.LogIn(Claude, "authorization_code", before)
+  private val ClaudeLogIn = claudeLogIn(None)
   private val NewAccess = "sk-ant-oat01-newaccess"
   private val NewRefresh = "sk-ant-ort01-newrefresh"
 
@@ -252,9 +252,9 @@ class LoginExchangeTest extends munit.FunSuite:
       """"organization":{"uuid":"org-1","name":"Org é"},"account":{"uuid":"user-1",""" +
       """"email_address":"a@example.com"}}"""
 
-  test("a sign-in's answer becomes the volume's login behind new placeholders, and only its tokens change"):
+  test("a login's answer becomes the volume's login behind new placeholders, and only its tokens change"):
     val answer = claudeAnswer(NewAccess, NewRefresh)
-    val decision = respond(ClaudeSignIn, answer)
+    val decision = respond(ClaudeLogIn, answer)
     val expected = StoredLogin(
       Placeholder(TokenShape.Opaque, "sk-ant-oat01-FRESHACCESS"), "sk-ant-oat01-newaccess",
       Placeholder(TokenShape.Opaque, "FRESHREFRESH"), "sk-ant-ort01-newrefresh",
@@ -269,45 +269,45 @@ class LoginExchangeTest extends munit.FunSuite:
       forwarded(decision),
       (answer.replace(NewAccess, "sk-ant-oat01-FRESHACCESS").replace(NewRefresh, "FRESHREFRESH"), 0),
     )
-    // A sign-in replaces a login of another account, sign-in kind or scopes.
-    assertEquals(respond(claudeSignIn(Some(CodexLogin)), answer).store, decision.store)
+    // Logging in replaces a stored login of another account, login kind or scopes.
+    assertEquals(respond(claudeLogIn(Some(CodexLogin)), answer).store, decision.store)
 
-  test("a sign-in to another account than the declared one stores nothing, and only the advice names the accounts"):
+  test("a login to another account than the declared one stores nothing, and only the advice names the accounts"):
     val answer = claudeAnswer(NewAccess, NewRefresh)
-    def signIn(label: AccountLabel, value: String, body: String = answer) =
+    def logIn(label: AccountLabel, value: String, body: String = answer) =
       val declared = DeclaredAccount(label, value)
-      respond(Exchange.SignIn(Claude, "authorization_code", Some(ClaudeLogin), Some(declared)), body)
+      respond(Exchange.LogIn(Claude, "authorization_code", Some(ClaudeLogin), Some(declared)), body)
     Vector(AccountLabel.Email -> "a@example.com", AccountLabel.User -> "user-1").foreach: (label, value) =>
-      val (decision, undeclared) = (signIn(label, value), respond(claudeSignIn(Some(ClaudeLogin)), answer))
+      val (decision, undeclared) = (logIn(label, value), respond(claudeLogIn(Some(ClaudeLogin)), answer))
       assertEquals((decision.store, forwarded(decision)), (undeclared.store, forwarded(undeclared)))
     val withoutAddress = answer.replace(""","email_address":"a@example.com"""", "")
     Vector(
-      signIn(AccountLabel.Email, "b@example.com") -> Vector("\"a@example.com\"", "\"b@example.com\""),
-      signIn(AccountLabel.Email, "A@example.com") -> Vector("\"a@example.com\"", "\"A@example.com\""),
-      signIn(AccountLabel.User, "user-2") -> Vector("\"user-1\"", "\"user-2\""),
-      signIn(AccountLabel.Email, "a@example.com", withoutAddress) ->
+      logIn(AccountLabel.Email, "b@example.com") -> Vector("\"a@example.com\"", "\"b@example.com\""),
+      logIn(AccountLabel.Email, "A@example.com") -> Vector("\"a@example.com\"", "\"A@example.com\""),
+      logIn(AccountLabel.User, "user-2") -> Vector("\"user-1\"", "\"user-2\""),
+      logIn(AccountLabel.Email, "a@example.com", withoutAddress) ->
         Vector("an account without a verified email address", "\"a@example.com\""),
     ).foreach: (decision, named) =>
       assertEquals(decision.store, None)
       decision.outcome match
         case ResponseOutcome.Refuse(reason, advice) =>
-          assertEquals(reason, "token response: a sign-in to another account than the launch declares")
+          assertEquals(reason, "token response: a login to another account than the launch declares")
           named.foreach(name => assert(advice.contains(name), advice))
         case forward => fail(s"forwarded: $forward")
     // Two long addresses that differ only near their end both show whole.
     val (one, other) = (s"me@${"sub." * 60}example", s"me@${"sub." * 60}example2")
-    signIn(AccountLabel.Email, other, answer.replace("a@example.com", one)).outcome match
+    logIn(AccountLabel.Email, other, answer.replace("a@example.com", one)).outcome match
       case ResponseOutcome.Refuse(_, advice) => assert(advice.contains(s"\"$one\"") && advice.contains(other), advice)
       case forward                           => fail(s"forwarded: $forward")
     // The response chooses the account's name, so the advice shows a bounded part of it, on one line.
     val long = claudeAnswer(NewAccess, NewRefresh).replace("a@example.com", s"${"x" * 500}\\n@example.com")
-    signIn(AccountLabel.Email, "b@example.com", long).outcome match
+    logIn(AccountLabel.Email, "b@example.com", long).outcome match
       case ResponseOutcome.Refuse(_, advice) => assert(advice.length < 600 && !advice.contains('\n'), advice)
       case forward                           => fail(s"forwarded: $forward")
 
-  test("a sign-in whose ID for the user holds a token stores nothing: the proxy logs the ID"):
+  test("a login whose ID for the user holds a token stores nothing: the proxy logs the ID"):
     val answer = claudeAnswer(NewAccess, NewRefresh).replace("user-1", s"user-$NewAccess")
-    val decision = respond(ClaudeSignIn, answer)
+    val decision = respond(ClaudeLogIn, answer)
     assertEquals(decision.store, None)
     assertEquals(refused(decision), "token response: a token in the user's ID")
 
@@ -321,7 +321,7 @@ class LoginExchangeTest extends munit.FunSuite:
     def answer(verified: Boolean) =
       s"""{"access_token":"$access","id_token":"${id(verified)}","refresh_token":"realrefresh",""" +
         """"scope":"openid email"}"""
-    val decision = respond(Exchange.SignIn(Codex, "authorization_code", None), answer(verified = true))
+    val decision = respond(Exchange.LogIn(Codex, "authorization_code", None), answer(verified = true))
     val stored = decision.store.get(1)
     assertEquals(stored.access, Placeholder(TokenShape.Jwt, "FRESHACCESS"))
     assertEquals(stored.accessToken, access)
@@ -339,11 +339,11 @@ class LoginExchangeTest extends munit.FunSuite:
     )
     assert(!forwarded(decision)(0).contains("REALSIGNATURE"))
     // An address that the provider does not hold verified is not recorded.
-    val unverified = respond(Exchange.SignIn(Codex, "authorization_code", None), answer(verified = false))
+    val unverified = respond(Exchange.LogIn(Codex, "authorization_code", None), answer(verified = false))
     assertEquals(unverified.store.get(1).account.email, None)
     // A token that is no JWT where the login declares one stores nothing.
     val opaque = answer(verified = true).replace(access, "opaque")
-    val refusedOpaque = respond(Exchange.SignIn(Codex, "authorization_code", None), opaque)
+    val refusedOpaque = respond(Exchange.LogIn(Codex, "authorization_code", None), opaque)
     assertEquals(refusedOpaque.store, None)
     assert(refused(refusedOpaque).contains("the access token is not a JWT"))
 
@@ -361,23 +361,23 @@ class LoginExchangeTest extends munit.FunSuite:
     )
     unreadable.foreach: body =>
       Vector(
-        respond(Exchange.SignIn(Codex, "authorization_code", None), body),
+        respond(Exchange.LogIn(Codex, "authorization_code", None), body),
         respond(Exchange.Refresh(Codex, "refresh_token", CodexLogin), body),
       ).foreach: decision =>
         assertEquals(decision.store, None)
         assert(refused(decision).contains("the field 'id_token' holds a JWT's claims"), refused(decision))
     assert(respond(Exchange.Refresh(Codex, "refresh_token", CodexLogin), answer(s"{$claims}")).store.isDefined)
 
-  test("OpenCode's sign-in keeps its ID token, whose signature it verifies, and its refresh gets a placeholder"):
+  test("OpenCode's login keeps its ID token, whose signature it verifies, and its refresh gets a placeholder"):
     val access = jwt("""{"sub":"user-1","scope":"openid"}""")
     val id = jwt("""{"sub":"user-1","email":"a@example.com","email_verified":true}""")
     val answer = s"""{"access_token":"$access","id_token":"$id","refresh_token":"realrefresh","scope":"openid"}"""
-    val signIn = respond(Exchange.SignIn(OpenCode, "authorization_code", None), answer)
+    val logIn = respond(Exchange.LogIn(OpenCode, "authorization_code", None), answer)
     assertEquals(
-      forwarded(signIn)(0),
+      forwarded(logIn)(0),
       answer.replace(access, access.replace("REALSIGNATURE", "FRESHACCESS")).replace("realrefresh", "FRESHREFRESH"),
     )
-    val stored = signIn.store.get(1)
+    val stored = logIn.store.get(1)
     val refresh = respond(Exchange.Refresh(OpenCode, "refresh_token", stored), answer)
     assertEquals(
       forwarded(refresh)(0),
@@ -385,42 +385,42 @@ class LoginExchangeTest extends munit.FunSuite:
         .replace(id, id.replace("REALSIGNATURE", "FRESHID")).replace("realrefresh", "FRESHREFRESH"),
     )
 
-  test("a sign-in's answer that the proxy does not forward stores nothing"):
+  test("a login's answer that the proxy does not forward stores nothing"):
     val answer = claudeAnswer(NewAccess, NewRefresh)
     Vector(
-      respond(ClaudeSignIn, answer.dropRight(1) + ""","session_token":"s"}""") -> Undeclared,
-      respond(ClaudeSignIn, answer.dropRight(1) + ""","sessionToken":"s"}""") -> Undeclared,
-      respond(ClaudeSignIn, answer.replace(""""uuid":"user-1"""", """"uuid":"user-1","id_token":"x"""")) ->
+      respond(ClaudeLogIn, answer.dropRight(1) + ""","session_token":"s"}""") -> Undeclared,
+      respond(ClaudeLogIn, answer.dropRight(1) + ""","sessionToken":"s"}""") -> Undeclared,
+      respond(ClaudeLogIn, answer.replace(""""uuid":"user-1"""", """"uuid":"user-1","id_token":"x"""")) ->
         Undeclared,
-      respond(ClaudeSignIn, answer.replace(""""uuid":"user-1"""", """"access_token":"x"""")) ->
+      respond(ClaudeLogIn, answer.replace(""""uuid":"user-1"""", """"access_token":"x"""")) ->
         Undeclared,
-      respond(ClaudeSignIn, answer.replace(""""access_token":"sk-ant-oat01-newaccess",""", "")) ->
+      respond(ClaudeLogIn, answer.replace(""""access_token":"sk-ant-oat01-newaccess",""", "")) ->
         "without its access token",
-      respond(ClaudeSignIn, answer.replace(""""sk-ant-ort01-newrefresh"""", "null")) -> "without its refresh token",
-      respond(ClaudeSignIn, answer.replace(""""sk-ant-ort01-newrefresh"""", "7")) -> "is not a string",
-      respond(ClaudeSignIn, answer.replace("sk-ant-oat01-newaccess", "with space")) -> "outside visible ASCII",
+      respond(ClaudeLogIn, answer.replace(""""sk-ant-ort01-newrefresh"""", "null")) -> "without its refresh token",
+      respond(ClaudeLogIn, answer.replace(""""sk-ant-ort01-newrefresh"""", "7")) -> "is not a string",
+      respond(ClaudeLogIn, answer.replace("sk-ant-oat01-newaccess", "with space")) -> "outside visible ASCII",
       respond(
-        ClaudeSignIn, answer.replace("access_token", "\\u0061ccess_token").dropRight(1) + ""","access_token":"x"}""",
+        ClaudeLogIn, answer.replace("access_token", "\\u0061ccess_token").dropRight(1) + ""","access_token":"x"}""",
       ) -> "twice in one object",
-      respond(ClaudeSignIn, answer, types = Vector("text/html")) -> "neither JSON nor a form",
-      respond(ClaudeSignIn, answer + "x") -> "text after the JSON object",
-      respond(ClaudeSignIn, answer, status = 400) -> "a token field in an answer with status 400",
-      respond(ClaudeSignIn, """{"error":{"refresh_token":"x"}}""", status = 401) -> "in an answer with status 401",
+      respond(ClaudeLogIn, answer, types = Vector("text/html")) -> "neither JSON nor a form",
+      respond(ClaudeLogIn, answer + "x") -> "text after the JSON object",
+      respond(ClaudeLogIn, answer, status = 400) -> "a token field in an answer with status 400",
+      respond(ClaudeLogIn, """{"error":{"refresh_token":"x"}}""", status = 401) -> "in an answer with status 401",
     ).foreach: (decision, problem) =>
       assertEquals(decision.store, None, problem)
       assert(refused(decision).startsWith("token response: ") && refused(decision).contains(problem), refused(decision))
     // An empty body holds no token, and an error without a token field passes as sent.
-    assertEquals(forwarded(respond(ClaudeSignIn, "", status = 204, types = Vector.empty)), ("", 0))
+    assertEquals(forwarded(respond(ClaudeLogIn, "", status = 204, types = Vector.empty)), ("", 0))
     val error = """{"error":"invalid_grant","error_description":"Invalid code"}"""
-    assertEquals(forwarded(respond(ClaudeSignIn, error, status = 400)), (error, 0))
-    assertEquals(respond(ClaudeSignIn, error, status = 400).store, None)
+    assertEquals(forwarded(respond(ClaudeLogIn, error, status = 400)), (error, 0))
+    assertEquals(respond(ClaudeLogIn, error, status = 400).store, None)
 
   private def claudeRefresh(before: StoredLogin) = Exchange.Refresh(Claude, "refresh_token", before)
-  test("a sign-in's answer with a real token in a field's name is refused and stores nothing"):
+  test("a login's answer with a real token in a field's name is refused and stores nothing"):
     val answer = claudeAnswer(NewAccess, NewRefresh)
     Vector(
-      claudeSignIn(None) -> (answer.dropRight(1) + s""","$NewAccess":"x"}"""),
-      claudeSignIn(Some(ClaudeLogin)) -> (answer.dropRight(1) + ""","sk-ant-ort01-realrefresh":"x"}"""),
+      claudeLogIn(None) -> (answer.dropRight(1) + s""","$NewAccess":"x"}"""),
+      claudeLogIn(Some(ClaudeLogin)) -> (answer.dropRight(1) + ""","sk-ant-ort01-realrefresh":"x"}"""),
     ).foreach: (exchange, body) =>
       val decision = respond(exchange, body)
       assertEquals(decision.store, None)
@@ -433,22 +433,22 @@ class LoginExchangeTest extends munit.FunSuite:
       respond(ClaudeRefresh, s"""{"$real":"a","$real":"b"}"""),
       respond(ClaudeRefresh, answer.dropRight(1) + s""","${real}_token":"x"}"""),
       respond(ClaudeRefresh, s"""{"error":"e","${real}_token":"x"}""", status = 400),
-      respond(claudeSignIn(Some(ClaudeLogin)), answer.dropRight(1) + s""","${real}token":"x"}"""),
+      respond(claudeLogIn(Some(ClaudeLogin)), answer.dropRight(1) + s""","${real}token":"x"}"""),
     ).foreach: decision =>
       assert(!refused(decision).contains("sk-ant") && !refused(decision).contains("real"), refused(decision))
 
   test("an error's answer with a declared field is refused, whatever the field's name"):
     val keyed = LoginCatalog.parse(
       "test/login",
-      "endpoint k token h.example /o/token\nprefix k h.example /o/\ngrant k authorization_code sign-in\n" +
+      "endpoint k token h.example /o/token\nprefix k h.example /o/\ngrant k authorization_code login\n" +
         "token k access access_key opaque\ntoken k refresh refresh_key opaque\n",
     ).login("k").get
-    val signIn = Exchange.SignIn(keyed, "authorization_code", None)
+    val logIn = Exchange.LogIn(keyed, "authorization_code", None)
     val answer = """{"access_key":"issued-access-0123456789","refresh_key":"issued-refresh-0123456789"}"""
-    assert(respond(signIn, answer).store.isDefined)
+    assert(respond(logIn, answer).store.isDefined)
     Vector(
-      respond(signIn, answer, status = 400),
-      respond(signIn, """{"error":{"Access_Key":"issued-access-0123456789"}}""", status = 500),
+      respond(logIn, answer, status = 400),
+      respond(logIn, """{"error":{"Access_Key":"issued-access-0123456789"}}""", status = 500),
       respond(Exchange.Other(Vector("access_key"), Vector.empty), answer, status = 400),
     ).foreach: decision =>
       assertEquals(decision.store, None)
@@ -483,7 +483,7 @@ class LoginExchangeTest extends munit.FunSuite:
     )
     assert(refused(decision).contains(Undeclared))
 
-  test("a refresh stores nothing unless it names the sign-in's account, and scopes within the sign-in's"):
+  test("a refresh stores nothing unless it names the login's account, and scopes within the login's"):
     val answer = claudeAnswer(NewAccess, NewRefresh)
     Vector(
       answer.replace("user-1", "user-2") -> "names another user than the login's",
@@ -492,9 +492,9 @@ class LoginExchangeTest extends munit.FunSuite:
       answer.replace(""""uuid":"org-1",""", "") -> "does not name the login's organization",
       answer.replace(""""scope":"user:profile user:inference",""", "") -> "does not name its scopes",
       answer.dropRight(1) + ""","workspace":{"id":"w","name":"W"}}""" ->
-        "names a project, and the login's sign-in named none",
+        "names a project, and the stored login named none",
       claudeAnswer("sk-ant-oat01-newaccess", "r", scope = "user:inference org:admin") ->
-        "names a scope that the login's sign-in did not grant",
+        "names a scope that the stored login did not grant",
       """{"refresh_token":"sk-ant-ort01-newrefresh"}""" -> "without its access token",
     ).foreach: (body, problem) =>
       val decision = respond(ClaudeRefresh, body)
@@ -506,10 +506,10 @@ class LoginExchangeTest extends munit.FunSuite:
     assert(respond(inProject("w"), console).store.isDefined)
     assert(refused(respond(inProject("x"), console)).contains("names another project than the login's"))
     assert(refused(respond(inProject("w"), answer)).contains("does not name the login's project"))
-    // A login whose sign-in named no scope refreshes with an answer that names none.
+    // A stored login that named no scope refreshes with an answer that names none.
     val unscoped = claudeRefresh(ClaudeLogin.copy(account = ClaudeLogin.account.copy(scopes = Vector.empty)))
     assert(respond(unscoped, answer.replace(""""scope":"user:profile user:inference",""", "")).store.isDefined)
-    assert(refused(respond(unscoped, answer)).contains("names a scope that the login's sign-in did not grant"))
+    assert(refused(respond(unscoped, answer)).contains("names a scope that the stored login did not grant"))
 
   test("a real token that an answer repeats outside its field becomes its placeholder"):
     val described =
@@ -535,18 +535,18 @@ class LoginExchangeTest extends munit.FunSuite:
     val (body, echoes) = forwarded(respond(ClaudeRefresh, answer))
     assertEquals(echoes, 2)
     assert(!body.contains("real") && !body.contains("newaccess") && !body.contains("newrefresh"), body)
-    // A sign-in's answer that repeats a token of the login it replaces.
+    // A login's answer that repeats a token of the login it replaces.
     val replaced = claudeAnswer(NewAccess, NewRefresh).dropRight(1) +
       ""","previous":"sk-ant-oat01-realaccess"}"""
-    val signIn = forwarded(respond(claudeSignIn(Some(ClaudeLogin)), replaced))
-    assertEquals(signIn(1), 1)
-    assert(signIn(0).contains(""""previous":"sk-ant-oat01-ACCESSPH""""), signIn(0))
+    val logIn = forwarded(respond(claudeLogIn(Some(ClaudeLogin)), replaced))
+    assertEquals(logIn(1), 1)
+    assert(logIn(0).contains(""""previous":"sk-ant-oat01-ACCESSPH""""), logIn(0))
     // The address and the names, which the proxy logs and the banner shows, never hold a token of either login.
     for token <- Vector(NewAccess, NewRefresh, "sk-ant-ort01-realrefresh", "sk-ant-oat01-realaccess") do
       val naming = s"""{"access_token":"$NewAccess","refresh_token":"$NewRefresh","scope":"user:inference",""" +
         s""""account":{"uuid":"u","email_address":"$token@example.com"},""" +
         s""""organization":{"uuid":"o","name":"Org $token"},"workspace":{"id":"w","name":"W"}}"""
-      val stored = respond(claudeSignIn(Some(ClaudeLogin)), naming).store.get(1)
+      val stored = respond(claudeLogIn(Some(ClaudeLogin)), naming).store.get(1)
       assertEquals(
         (stored.account.email, stored.account.orgName, stored.account.projectName),
         (None, None, Some("W")),

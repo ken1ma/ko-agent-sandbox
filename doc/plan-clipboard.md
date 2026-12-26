@@ -107,7 +107,7 @@ Codex 0.157.1 (`codex-rs/tui/src/clipboard_paste.rs`, `clipboard_copy.rs`):
 - Codex 0.172.0's binary holds arboard 3.6.1 and wl-clipboard-rs 0.9.3, and names none of
   `wl-copy`, `wl-paste` and `xclip` (2026-11-29).
 
-agy 1.5.18 (read from the code of the image's binary, and measured signed in with logging
+agy 1.5.18 (read from the code of the image's binary, and measured logged in with logging
 stand-ins on 2026-11-29):
 
 - agy is a Go binary. Image paste is `ReadClipboardMedia`, which reads through commands. No

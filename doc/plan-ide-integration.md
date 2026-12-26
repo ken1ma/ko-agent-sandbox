@@ -59,7 +59,7 @@ VS Code and AHP:
 - VS Code pushes bearer tokens, and the Agent Host has three further ways to ask for one
   (`agentHostAuth.ts`, `remoteAgentHost.contribution.ts`):
   - The push: on every connection change, and when the default account changes, VS Code resolves its
-    existing sign-in sessions for each protected resource that the Agent Host's agents advertise. VS
+    existing login sessions for each protected resource that the Agent Host's agents advertise. VS
     Code pushes the tokens with `authenticate`.
   - An `AuthRequired` error, code `-32007`, which any command may return with the resources in its
     data.
@@ -176,7 +176,7 @@ What to run and record, on VS Code 1.138.0 or the release current at the time:
 - "Add Remote Agent Host..." against that endpoint, with the token.
 
 Until the filtering relay of step 2 stands between them, the VS Code that attaches runs with a fresh
-`--user-data-dir`, no account signed in and no extension installed.
+`--user-data-dir`, no account logged in and no extension installed.
 
 - Step 2's source pass finds no setting that stops a token push while keeping remote Agent Hosts. An
   attachment with an account before the relay is therefore the forwarding that the investigation
@@ -230,7 +230,7 @@ on the default egress profile.
     VS Code keeps the token in the profile's settings, under `chat.remoteAgentHosts`.
   - The published-port candidate is untried.
 - Attachment:
-  - The Agents window opened with a fresh `--user-data-dir` and `--extensions-dir`, signed out,
+  - The Agents window opened with a fresh `--user-data-dir` and `--extensions-dir`, logged out,
     with `chat.agentHost.allowSignedOutWhenUsable` set beforehand. Whether the window needs that
     setting is not measured.
   - The command is a Command Palette entry of the Agents window, listed as "Agents: Add Remote
@@ -249,7 +249,7 @@ on the default egress profile.
 - The Agent Host advertises `protectedResources` for both of its agents: GitHub, required for
   Copilot and optional for Claude.
 - The log holds no `authenticate` request, no `auth/required` notification and no `AuthRequired`
-  error: no bearer token crossed in this signed-out attachment.
+  error: no bearer token crossed in this logged-out attachment.
 - No message carries the workspace root's path, and no session exists.
 
 ## Step 2: enforcement outside the sandbox
@@ -268,7 +268,7 @@ what VS Code does by default, what a VS Code setting prevents, and what remains:
   - each of these again after a root-state update and after a reconnection, because the
     notification is not replayed and VS Code checks again on reconnect.
 
-  Each route needs a positive control, so that a signed-out client that sends nothing cannot pass
+  Each route needs a positive control, so that a logged-out client that sends nothing cannot pass
   as enforcement.
   - The decision rests on the connect-time route's control: the hostile Agent Host records the test
     token when nothing enforces.
@@ -298,7 +298,7 @@ hostile Agent Host:
 - serves the container's own files read-only, for the Remote tab's folder picker;
 - records every frame to a JSONL log.
 
-Measured on 2026-09-23: VS Code 1.138.0 on macOS attached to the hostile Agent Host, signed out
+Measured on 2026-09-23: VS Code 1.138.0 on macOS attached to the hostile Agent Host, logged out
 except where the test token is named. Sessions were opened from the workspace dropdown's Remote tab,
 on the container's `/home/nonroot`. Sessions on a Local folder sent the hostile Agent Host nothing.
 
@@ -313,7 +313,7 @@ on the container's `/home/nonroot`. Sessions on a Local folder sent the hostile 
   - The source says that Allow lasts "for the lifetime of the connection"; what that covers is
     unverified.
 - `createSession` for Copilot reached the Agent Host, which answered `AuthRequired`. No
-  `authenticate` and no second `createSession` followed, in the signed-out runs and in the
+  `authenticate` and no second `createSession` followed, in the logged-out runs and in the
   test-token runs.
   - The request followed `resolveSessionConfig`. The request carries the argument set of the
     sessions provider's eager creation (`baseAgentHostSessionsProvider.ts`), which logs a warning
@@ -329,7 +329,7 @@ on the container's `/home/nonroot`. Sessions on a Local folder sent the hostile 
   `chat/inputCompleted` with `decline`.
 - A client-contributed tool call naming `toolSearch` rendered as a card. VS Code ran nothing and
   returned no result. The Agent Host sent only the call's start and ready actions.
-- Signed out, no token crossed on the three token routes exercised: resources advertised at
+- Logged out, no token crossed on the three token routes exercised: resources advertised at
   connect, the `auth/required` notification, and `AuthRequired` on `createSession`.
 - With `--enable-smoke-test-driver` and `chat.agentHost.unsafeTestToken` set, VS Code pushed that
   token within 0.5s of each `initialize`, to both advertised resources, including the one marked
@@ -338,7 +338,7 @@ on the container's `/home/nonroot`. Sessions on a Local folder sent the hostile 
     hostile Agent Host refuses, then a fresh `initialize`.
   - VS Code pushed for a new resource 3ms after the Agent Host added the resource to its agent list
     (`root/agentsChanged`).
-  - That push is the driver's test-token path. That VS Code forwards a signed-in session's token the
+  - That push is the driver's test-token path. That VS Code forwards a logged-in session's token the
     same way is read from source (`agentHostAuth.ts`), not measured.
 
 Not measured, assigned by the evidence each item gives:
@@ -348,7 +348,7 @@ Not measured, assigned by the evidence each item gives:
   also takes the test token, since the connect-time route honors it:
   - a client tool call within a turn that the Agent Host completes;
   - a forwarded MCP server, with a tool call routed to it;
-  - the messages VS Code sends for an `authRequired` MCP server, up to the sign-in it asks for;
+  - the messages VS Code sends for an `authRequired` MCP server, up to the login it asks for;
   - whether Always Allow persists a grant into the profile, which is moot if the design refuses the
     reverse `resource*` requests;
   - a push after a `reconnect` that the Agent Host accepts.
@@ -361,7 +361,7 @@ Not measured, assigned by the evidence each item gives:
     (`AgentHostAuthTokenCache`). So a distinct push there needs a stage design of its own;
   - the `authRequired` MCP route's token: `resolveMcpServerAuthentication` takes the token from a
     real session, so the stage needs a throwaway account;
-  - a real signed-in session's token on the connect-time route, which needs a throwaway account.
+  - a real logged-in session's token on the connect-time route, which needs a throwaway account.
 
 VS Code settings that bear on these operations, read in the 1.138.0 source. A setting counts only if
 VS Code itself checks it. A hostile Agent Host ignores a setting that VS Code mirrors into the Agent
@@ -464,7 +464,7 @@ launch matrix:
 The token routes that step 2 leaves without a positive control get one stage each, on a fresh
 connection, with the credential that step 2 names for the route:
 
-- first, a connection made while a throwaway account is signed in, for the connect-time route;
+- first, a connection made while a throwaway account is logged in, for the connect-time route;
 - then one challenge per remaining route, fired alone, against a resource that the connection has
   not pushed, so that the relay's timestamped report of the `authenticate` it refused belongs to
   that challenge;
@@ -518,7 +518,7 @@ The launcher keeps no alias from an agent name to its ACP command line.
   preset.
 - An alias would be a second place to keep both.
 
-Sign-in stays a terminal launch: run the agent's documented sign-in from the README in an ordinary
+Login stays a terminal launch: run the agent's documented login from the README in an ordinary
 session, and the protocol session finds the credential in the shared volume.
 
 ### What protocol mode changes in the launcher
@@ -564,7 +564,7 @@ From the agent to the client:
 - `elicitation/create` with `mode: form`: forwarded. With `mode: url`: refused.
   - The client shows the full URL and asks consent. The browser, though, is a host program that
     opens a URL the agent composed, and the ruleset never sees that request.
-  - The sign-ins that need a browser have their terminal launch.
+  - The logins that need a browser have their terminal launch.
 - `fs/*`, `terminal/*`, underscore-prefixed and unknown requests: refused with a JSON-RPC error
   that names the relay, whatever the agent was told in `initialize`.
 - `session/update`: forwarded, with the paths in tool call `locations` and in diff content
@@ -649,7 +649,7 @@ The launch matrix through the relay:
 - `--workspace=read-only` and `live`; a protected `.git` entry and `.ko-agent-sandbox` refused as
   in a terminal session;
 - `--egress=deny-unless-selected` with the backend's presets named by `--egress-preset`;
-- a credential from a terminal-launch sign-in, found by the protocol launch;
+- a credential from a terminal-launch login, found by the protocol launch;
 - `--run-on-host` through the relay, with its provisioning offer declined without a terminal;
 - end of file on stdin ending the session, and the reaper removing the run;
 - the IDE process killed together with the launcher;

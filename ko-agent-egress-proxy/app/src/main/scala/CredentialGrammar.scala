@@ -102,7 +102,7 @@ object CredentialGrammar:
 
   /**
    * `prefix` and UnformattedPlaceholderLength random letters and digits, equal to none of `taken`. The launcher
-   * draws a credential's placeholder here, and the proxy the placeholders of a sign-in's login (LoginBrokering), so
+   * draws a credential's placeholder here, and the proxy the placeholders that a login gets (LoginBrokering), so
    * one generator makes every placeholder that takes no value's format.
    */
   def prefixedPlaceholder(prefix: String, taken: Set[String], source: SecureRandom): String =

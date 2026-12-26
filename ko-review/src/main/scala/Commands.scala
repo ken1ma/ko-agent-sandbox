@@ -612,9 +612,9 @@ final class Commands(ctx: CommandContext):
   private def preconditions(reviewer: Reviewer): Path =
     val program = ctx.find(reviewer.name)
       .getOrElse(throw reviewer.error("REVIEWER_FAILED", s"${reviewer.name} is not on PATH"))
-    val (signedIn, status) = reviewer.signedIn(ctx, program)
-    if !signedIn then
-      throw reviewer.error("REVIEWER_AUTH_FAILED", s"${reviewer.name} is not signed in: ${reviewer.signInAdvice}",
+    val (loggedIn, status) = reviewer.loggedIn(ctx, program)
+    if !loggedIn then
+      throw reviewer.error("REVIEWER_AUTH_FAILED", s"${reviewer.name} is not logged in: ${reviewer.logInAdvice}",
         "loginStatus" -> status.asJson)
     // Outside the sandbox there is no ruleset. Inside it, the ruleset that the launcher exports must allow one of the
     // reviewer's hosts.
@@ -740,7 +740,7 @@ object Failures:
         detail*)
     else if "not logged in|login required|unauthorized|401|refresh token|reauthenticate|/login".r
         .findFirstIn(lowered).isDefined then
-      reviewer.error("REVIEWER_AUTH_FAILED", s"${reviewer.name} is not signed in: ${reviewer.signInAdvice}", detail*)
+      reviewer.error("REVIEWER_AUTH_FAILED", s"${reviewer.name} is not logged in: ${reviewer.logInAdvice}", detail*)
     else if "403|proxy|connect tunnel|tls|network|dns|connection refused|timed out".r.findFirstIn(lowered).nonEmpty
     then
       reviewer.error("REVIEWER_EGRESS_DENIED",

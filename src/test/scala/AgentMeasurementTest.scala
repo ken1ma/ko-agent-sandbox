@@ -3,10 +3,10 @@
 //
 //     sbt "testWithPodman *AgentMeasurementTest"
 //
-// - The session is this workspace's own, so it has the workspace's persistent volume and the agents' sign-ins there.
+// - The session is this workspace's own, so it has the workspace's persistent volume and the agents' logins there.
 //   A scratch workspace would have a fresh volume, and --persistent-volume refuses the generated volume names.
-// - A test skips when its agent is not signed in in that volume. Sign in to the agent in a session of this workspace.
-// - The turns run on the signed-in accounts.
+// - A test skips when it cannot confirm its agent's login. Open a session in this workspace and log in first.
+// - The turns run on the logged-in accounts.
 // - Each test writes the driver's output and the report to log/measurement-report-<agent>.log.
 
 package agentsandbox.launcher
@@ -26,7 +26,7 @@ class AgentMeasurementTest extends munit.FunSuite:
   /** The driver's line for a mode's start: `measure: <mode> start <UTC time>`. */
   private val DriverStart = raw"measure: .* start (\S+)".r
 
-  private def measured(agent: String, signedIn: Session => Boolean, host: String): Unit =
+  private def measured(agent: String, loggedIn: Session => Boolean, host: String): Unit =
     requireTestWithPodman()
     val logs = Files.createTempDirectory("agent-measurement")
     val session = launchWith(
@@ -34,7 +34,10 @@ class AgentMeasurementTest extends munit.FunSuite:
       Vector("--egress=deny-unless-allowed", "--egress-preset=anthropic,openai,google,aws,github"),
     )
     try
-      assume(signedIn(session), s"$agent is not signed in in this workspace's volume; sign in in a session first")
+      assume(
+        loggedIn(session),
+        s"could not confirm the $agent login. Open a session in this workspace and log in to $agent first",
+      )
       // From the workspace's path inside the container, which differs from the host's on Windows. The command is the
       // one that the driver's header gives.
       val driver = execSh(
@@ -72,7 +75,7 @@ class AgentMeasurementTest extends munit.FunSuite:
   test("Claude Code's unattended modes leave only lines that its record accepts"):
     measured(
       "claude",
-      // The JSON's loggedIn decides, as in ko-review's ClaudeReviewer.signed_in.
+      // The JSON's loggedIn decides, as in ko-review's Claude.loggedIn.
       session =>
         exec(session, "claude", "auth", "status", "--json").text.matches("(?s).*\"loggedIn\":\\s*true.*"),
       "api.anthropic.com",
@@ -88,7 +91,7 @@ class AgentMeasurementTest extends munit.FunSuite:
   test("agy's unattended modes leave only lines that its record accepts"):
     measured(
       "agy",
-      // agy has no status command. Without a D-Bus session, its sign-in writes the token to this file.
+      // agy has no status command. Without a D-Bus session, its login writes the token to this file.
       session => execSh(session, "jq -e '.token.refresh_token' ~/.gemini/antigravity-cli/antigravity-oauth-token").ok,
       "daily-cloudcode-pa.googleapis.com",
     )
@@ -112,7 +115,7 @@ class AgentMeasurementTest extends munit.FunSuite:
   test("OpenCode's unattended modes leave only lines that its record accepts"):
     measured(
       "opencode",
-      // The driver measures the ChatGPT sign-in alone.
+      // The driver measures the ChatGPT login alone.
       session => execSh(session, "jq -e '.openai.type == \"oauth\"' ~/.local/share/opencode/auth.json").ok,
       "chatgpt.com",
     )

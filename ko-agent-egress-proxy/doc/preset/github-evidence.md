@@ -43,13 +43,13 @@ hosts. The "Documented" pages were read on 2026-09-28, and the issues under "Rep
 
 ## Measured with copilot 1.0.111 on 2026-11-14
 
-Signed in on an individual plan, under `deny-unless-allowed`.
+Logged in on an individual plan, under `deny-unless-allowed`.
 
 - Modes: `copilot -p` with a shell call and a subagent that makes its own shell call;
   `copilot --resume -p` with a shell call; `copilot -p` with a read through the built-in GitHub MCP
   server; the interactive TUI in this repository, with three turns and a compaction, then `/login`
   and a message; the TUI with a turn under `deny-unless-selected`.
-- Within each sign-in, every request to the plan host and `api.github.com` carried the same
+- Within each login, every request to the plan host and `api.github.com` carried the same
   credential index: the token that `api.github.com` accepts also reaches the model host. The token
   from `/login` shows as a new index. No mode called the token exchange that the defaults allow.
 - The TUI reads the repository's issues and pull requests, and its embeddings index, from
@@ -98,10 +98,10 @@ access, bound as `COPILOT_GITHUB_TOKEN@api.github.com`, which binds `Authorizati
 - The refusals and the `CONNECT` errors are those of the 2026-11-14 measurement, with one more
   `CONNECT` error at `api.githubcopilot.com`.
 
-## Measured with copilot 1.0.129 on 2026-12-20: the sign-in's bodies
+## Measured with copilot 1.0.129 on 2026-12-20: the login's bodies
 
 On a new volume, on an individual plan: `/login` in the TUI and a turn; then `/login` again and a
-turn, with a proxy built for the measurement replacing `access_token` in the sign-in's answer with a
+turn, with a proxy built for the measurement replacing `access_token` in the login's answer with a
 placeholder. The proxy recorded the shape and a hash, salted per run, of each body field and
 credential header.
 
@@ -115,11 +115,11 @@ credential header.
 - `access_token` is `gho_` and 36 characters. The answer names no account, states no lifetime and
   holds no refresh token.
 - `GET /copilot_internal/user` at `api.github.com` names the account, as `login` and a numeric `id`.
-- Copilot accepted a placeholder of the token's format, `gho_` and 36 random characters: the sign-in
-  and the turn completed. After the sign-in, each credential that it sent was the placeholder, in
+- Copilot accepted a placeholder of the token's format, `gho_` and 36 random characters: the login
+  and the turn completed. After the login, each credential that it sent was the placeholder, in
   `Authorization`, as `Bearer` or `bearer`, at `api.github.com` and
   `api.individual.githubcopilot.com`.
-  - The release check at `api.github.com`, sent before that sign-in, carried the earlier token under
+  - The release check at `api.github.com`, sent before that login, carried the earlier token under
     the scheme `token`.
 - No request went to `/copilot_internal/v2/token`.
 - Copilot stored the token in `~/.copilot/config.json`, under two keys of `authTokens`:
@@ -158,14 +158,14 @@ error api.githubcopilot.com tunnel: expected 5 bytes, got 0
 error api.githubcopilot.com relay: client: Broken pipe
 ```
 
-## OpenCode signed in to GitHub Copilot
+## OpenCode logged in to GitHub Copilot
 
-Observed with opencode 1.19.5 on 2026-11-14, after its device-code sign-in to GitHub Copilot on the
+Observed with opencode 1.19.5 on 2026-11-14, after its device-code login to GitHub Copilot on the
 account above. No OpenCode turn ran on Copilot: OpenCode lists only the models that `/models` marks
 for the model picker, and the account's answer marked none.
 [`openai-evidence.md`](openai-evidence.md) has OpenCode's documentation and its ChatGPT measurement.
 
-- The sign-in sent the device code requests that the defaults allow. OpenCode stores the GitHub
+- The login sent the device code requests that the defaults allow. OpenCode stores the GitHub
   token itself, and sends it to the generic host's `/models` at each start.
 - A launch that does not name github refuses that request, and OpenCode's turns on another
   provider complete.
@@ -181,11 +181,11 @@ refused api.githubcopilot.com CONNECT
 
 - An OAuth app's token can expire: "Both the web application flow and the device flow support
   expiring tokens". Then "The access token expires after eight hours", and the answer adds a
-  refresh token. A sign-in that requests `offline_access` gets "an expiring access token and a
+  refresh token. A login that requests `offline_access` gets "an expiring access token and a
   refresh token even if your app is not configured to use expiring tokens". From January 5, 2027,
   "newly registered GitHub Apps and OAuth apps on GitHub.com will only support expiring user access
   tokens" (https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps).
-  - The answer that copilot 1.0.129 got held no lifetime and no refresh token ("the sign-in's
+  - The answer that copilot 1.0.129 got held no lifetime and no refresh token ("the login's
     bodies").
 - Copilot CLI stores its token in the keychain "under the service name copilot-cli", and where no
   keychain is available it "prompts you to store the token in a plaintext configuration file, by
@@ -212,9 +212,9 @@ From https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-
   authorization request is pending and the user hasn't entered the user code yet", and
   `slow_down`: "When you receive the `slow_down` error, 5 extra seconds are added to the minimum
   `interval`." The page gives no status code; copilot 1.0.129's `authorization_pending` was a `200`
-  ("the sign-in's bodies").
+  ("the login's bodies").
 
-## Measured with copilot 1.0.129 on 2026-12-22: the scopes of the device sign-in
+## Measured with copilot 1.0.129 on 2026-12-22: the scopes of the device login
 
 `copilot login --device-code --host https://localhost:<port>`, against a local HTTPS server that
 recorded the request and answered `400`.
@@ -222,21 +222,21 @@ recorded the request and answered `400`.
 - `POST /login/device/code` sent `client_id` `Ov23ctDVkRmgkPke0Mmm` and `scope`
   `read:user,read:org,repo,gist,codespace,write:plugin_gateway_connections`. It asked for neither
   `offline_access` nor `user:email`.
-- Open: whether the app issues expiring tokens on its own; the 1.0.129 sign-in's answer named no
-  lifetime ("the sign-in's bodies").
+- Open: whether the app issues expiring tokens on its own; the 1.0.129 login's answer named no
+  lifetime ("the login's bodies").
 
 ## Measured with copilot 1.0.129 on 2026-12-22: the token against a synthetic server
 
 Copilot ran on Linux arm64, with an empty home, `autoUpdate` false and no D-Bus session.
 `HTTPS_PROXY` named a loopback server that terminated TLS under a one-day CA in
-`NODE_EXTRA_CA_CERTS` and forwarded nothing. It answered the device sign-in of two fictional
+`NODE_EXTRA_CA_CERTS` and forwarded nothing. It answered the device login of two fictional
 accounts, `/copilot_internal/user` and one model. The runs were `copilot login --device-code`,
 `copilot -p`, and the TUI with `/logout`. They show what Copilot sends and keeps, not what GitHub
 answers.
 
 - No run sent `/copilot_internal/v2/token`. Among the files of the package that the binary embeds,
   only its API schema and its SDK's types hold that path.
-- A sign-in whose answer held `expires_in` 1, `refresh_token` and `refresh_token_expires_in`
+- A login whose answer held `expires_in` 1, `refresh_token` and `refresh_token_expires_in`
   stored only `access_token`, and the turn two seconds later sent that token.
   - After 401s at `/chat/completions`, and at `/copilot_internal/user` too, Copilot sent no token
     request and kept the token. It printed "Authorization error. Your credentials may be expired or
@@ -259,12 +259,12 @@ answers.
     host named for the stored token, and MCP stayed off.
 - A TUI turn sent `POST /cmc_internal/api/agents/sessions` to `api.github.com` with the token.
   Answered `403`, the turn completed.
-- A second account's sign-in kept the first account's token: `authTokens` held both accounts' keys,
+- A second account's login kept the first account's token: `authTokens` held both accounts' keys,
   `loggedInUsers` listed both, and the next turn sent the second account's token.
 - `/logout` printed "Failed to remove token: Keychain error: Platform failure", also with
   `storeTokenPlaintext` set. It sent no request, the token stayed in `config.json`, and the next
   turn sent it.
-- `copilot login --device-code --host https://<name>.ghe.com` signed in at `<name>.ghe.com`. The
+- `copilot login --device-code --host https://<name>.ghe.com` logged in at `<name>.ghe.com`. The
   token went to `api.<name>.ghe.com` and to the host in `endpoints.api`, or without one to
   `api.githubcopilot.com`. The release check went to `api.github.com` without a credential.
 

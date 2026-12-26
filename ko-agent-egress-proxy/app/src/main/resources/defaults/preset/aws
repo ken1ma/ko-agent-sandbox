@@ -15,14 +15,14 @@ allow https://management.eu-central-1.kiro.dev/ read method=POST,PUT,PATCH,DELET
 # refusal names it. A V2 run needs --v3 in its place, or the workspace's own
 # `allow https://q.us-east-1.amazonaws.com/ read method=POST,PUT,PATCH,DELETE` line, under which V2's turns completed.
 
-# Sign-in, `kiro-cli login --use-device-flow`: the CLI prints the code, and the browser approves the code. The CLI
+# Login, `kiro-cli login --use-device-flow`: the CLI prints the code, and the browser approves the code. The CLI
 # then polls for the tokens and refreshes them at a host that depends on the account kind.
 # - Google and GitHub accounts use Kiro's own host. The page also lists Cognito federation for them, which the Google
-#   sign-in did not call, so cognito-identity.us-east-1.amazonaws.com has no line.
+#   login did not call, so cognito-identity.us-east-1.amazonaws.com has no line.
 # - Builder ID and IAM Identity Center use AWS SSO OIDC in the instance's region. Builder ID's region is us-east-1. It
 #   is inspected on the evidence of the same client's AWS SDK at management.
 # - An Identity Center in another region needs a workspace's own
-#   `allow https://oidc.<region>.amazonaws.com/ read method=POST,PUT,PATCH,DELETE` line. Without the line, the sign-in
+#   `allow https://oidc.<region>.amazonaws.com/ read method=POST,PUT,PATCH,DELETE` line. Without the line, the login
 #   fails with `error: dispatch failure`, and the proxy log names the refused host.
 allow https://prod.us-east-1.auth.desktop.kiro.dev/ read method=POST,PUT,PATCH,DELETE
 allow https://oidc.us-east-1.amazonaws.com/         read method=POST,PUT,PATCH,DELETE
@@ -31,7 +31,7 @@ allow https://oidc.us-east-1.amazonaws.com/         read method=POST,PUT,PATCH,D
 # - telemetry.<region>.kiro.dev, client-telemetry.<region>.amazonaws.com and prod.us-east-1.telemetry.desktop.kiro.dev
 #   receive telemetry. Each attempt leaves a refusal in the log, or none with `kiro-cli settings telemetry.enabled
 #   false`.
-# - app.kiro.dev serves the device sign-in page, which the browser on the host opens. V3 also reads its user settings
+# - app.kiro.dev serves the device login page, which the browser on the host opens. V3 also reads its user settings
 #   and a cloud configuration there at each start.
 # - prod.download.cli.kiro.dev and desktop-release.q.us-east-1.amazonaws.com serve updates and installer downloads,
 #   which the image turns off (app.disableAutoupdates). V2 also downloads its semantic-search model from

@@ -9,7 +9,7 @@ This file lists remaining work on ko-review, the review plugin that `design.md` 
   (`src/test/measurement/MeasureAgents.scala`). Still to measure before the helper can call it:
   - a final message that follows the result schema, and whether agy enforces a schema or only asks;
   - the conversation id in the event stream, as the helper reads Codex's and Claude's thread ids;
-  - a command that reports the sign-in without starting a session;
+  - a command that reports the login without starting a session;
   - the options for model and reasoning effort, and the catalog `defaults` would offer;
   - a mode that keeps the reviewer from writing, or else the check after each turn as for Codex;
   - agy's hosts, for `REVIEWER_EGRESS_DENIED`.

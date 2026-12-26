@@ -27,23 +27,23 @@ and `aiplatform` hosts. The "Documented" pages were read on 2026-09-28, and the 
   `daily-cloudcode-pa.googleapis.com`, as `POST /v1internal:<method>`.
 - The API-key and Business modes' hosts have no line, and a workspace adds them as tunnels (the
   defaults file). Still to measure: the GCP-licensed accounts on `cloudcode-pa`, the Business
-  sign-in, which waits for such an account, and where a `GEMINI_API_KEY` session sends the key,
+  login, which waits for such an account, and where a `GEMINI_API_KEY` session sends the key,
   which waits for a key. A key in the query, `?key=`, keeps `generativelanguage.googleapis.com` out
   of inspection (`doc/agent-measurement.md`, "Rules").
 
 ## Measured with agy 1.5.8 on 2026-11-14
 
-Signed in with a consumer account, under `deny-unless-allowed`.
+Logged in with a consumer account, under `deny-unless-allowed`.
 
 - Modes: `agy -p` with a shell call and a subagent that makes its own shell call;
   `agy --conversation -p` with a shell call; the interactive TUI in this repository, with two turns
-  and `/compact`, a sign-out, a sign-in and a message, then `/voice` under `--audio=mic`; a token
+  and `/compact`, a logout, a login and a message, then `/voice` under `--audio=mic`; a token
   refresh, forced by moving the token file's expiry into the past; the TUI with a turn under
   `deny-unless-selected`.
 - The client negotiated HTTP/1.1 and trusted the launch CA. The language server sends the model
-  requests as `antigravity/cli/1.5.8`; the sign-in, userinfo and picture requests are
+  requests as `antigravity/cli/1.5.8`; the login, userinfo and picture requests are
   `Go-http-client/1.1`.
-- Within each sign-in, the model host's requests and the userinfo read carried the same credential
+- Within each login, the model host's requests and the userinfo read carried the same credential
   index. The token endpoint's codes and tokens travel in bodies, so its lines carry no `cred=`.
 - `streamGenerateContent` bodies are chunked, with `?alt=sse` in the query; every other body
   declared a `Content-Length`. No query held a credential.
@@ -51,7 +51,7 @@ Signed in with a consumer account, under `deny-unless-allowed`.
 - In this repository, the TUI sent `github.com` a `HEAD` of the repository's own path, without a
   credential, after a turn. Under `deny-unless-selected`, which admits no catalog host, the proxy
   refused that `CONNECT`, and the turn completed.
-- The sign-out sent no request. The sign-in exchanged its code at `oauth2.googleapis.com/token`;
+- The logout sent no request. The login exchanged its code at `oauth2.googleapis.com/token`;
   without a D-Bus session, agy keeps the token in
   `~/.gemini/antigravity-cli/antigravity-oauth-token`.
 - Other Google clients in a session, such as gcloud, exchange their tokens at
@@ -66,7 +66,7 @@ Signed in with a consumer account, under `deny-unless-allowed`.
 - `/voice` and `fetchConfig` went through a tunnel to `aicode.googleapis.com`, which the
   measurement allowed. No mode or turn failed.
 - Unmeasured: the GCP-licensed accounts on `cloudcode-pa`, inspected on this client's evidence; the
-  Business sign-in; `GEMINI_API_KEY`, whose key may travel in the query.
+  Business login; `GEMINI_API_KEY`, whose key may travel in the query.
 
 ### The lines that MeasurementReport accepts
 
@@ -101,7 +101,7 @@ error daily-cloudcode-pa.googleapis.com tunnel: expected 5 bytes, got 0
 
 In a session, a stand-in `CONNECT` proxy read each ClientHello of agy and closed the connection.
 Under the image's setting, `AgentMeasurementTest`'s agy modes completed after one token refresh,
-and `MeasurementReport` accepted every line. In the TUI, `/logout` and a new sign-in succeeded.
+and `MeasurementReport` accepted every line. In the TUI, `/logout` and a new login succeeded.
 
 - The binary names its toolchain `go1.28-20261207`. Go 1.28 adds the `tlsechgrease` setting, under
   which crypto/tls sends a GREASE Encrypted ClientHello extension
@@ -112,10 +112,10 @@ and `MeasurementReport` accepted every line. In the TUI, `/logout` and a new sig
 - The proxy ignores the extension on an inspected host and refuses it on a `tunnel` host
   (`SECURITY.md`, "Egress proxy"). So without the setting, agy fails at a host that a workspace
   adds as a tunnel, such as `aicode.googleapis.com`.
-- During the sign-in the proxy refused one `CONNECT` to `businessaicode.googleapis.com`, and the
-  sign-in completed without the host.
-- The sign-in posted to `oauth2.googleapis.com/token` five times within four seconds, and the
-  requests after it carried four credential indexes, where each sign-in of 1.5.8 carried one.
+- During the login the proxy refused one `CONNECT` to `businessaicode.googleapis.com`, and the
+  login completed without the host.
+- The login posted to `oauth2.googleapis.com/token` five times within four seconds, and the
+  requests after it carried four credential indexes, where each login of 1.5.8 carried one.
 
 ## Read in Google's documentation on 2026-12-22: the account's identifiers
 
@@ -155,7 +155,7 @@ From https://developers.google.com/identity/gsi/web/guides/verify-google-id-toke
 - "The domain of the `email` claim is insufficient to ensure that the account is managed by a
   domain or organization."
 
-## Measured with agy 1.6.1 on 2026-12-22: the sign-in's clients and scopes
+## Measured with agy 1.6.1 on 2026-12-22: the login's clients and scopes
 
 `agy login --no-browser` with an empty home, which printed the authorization URL and stopped
 without a code; then the same with `AGY_UNIFIED_LOGIN=0`.
@@ -167,13 +167,13 @@ without a code; then the same with `AGY_UNIFIED_LOGIN=0`.
   `experimentsandconfigs`, `aicode` and `openid`.
 - The binary holds the string `openid https://www.googleapis.com/auth/userinfo.email`, a scope list
   that a token request can send.
-- The requests after agy 1.5.30's sign-in carried four credential indexes ("Measured with agy
-  1.5.30"), so agy uses several access tokens of one sign-in at once.
+- The requests after agy 1.5.30's login carried four credential indexes ("Measured with agy
+  1.5.30"), so agy uses several access tokens of one login at once.
 - Open: whether the code exchange answers an `id_token`, which would name the account by `sub` and
-  `email`. "The sign-in's tokens against a synthetic server" shows the refreshes and the
-  sign-out.
+  `email`. "The login's tokens against a synthetic server" shows the refreshes and the
+  logout.
 
-## Measured with agy 1.6.1 on 2026-12-22: the sign-in's tokens against a synthetic server
+## Measured with agy 1.6.1 on 2026-12-22: the login's tokens against a synthetic server
 
 `agy login --no-browser` with a code on standard input, `agy login --status`, `agy -p` and
 `agy logout`, each with an empty home and `AGY_UNIFIED_LOGIN=1`. `HTTPS_PROXY` named a loopback
@@ -183,14 +183,14 @@ the answers held. The server logged each request's host, path, body field names,
 scopes, and which issued token it carried. So these show what agy sends and keeps, not what Google
 answers.
 
-- The sign-in posted five times to `oauth2.googleapis.com/token`, form-encoded, each with
+- The login posted five times to `oauth2.googleapis.com/token`, form-encoded, each with
   `client_id` and `client_secret`:
   - the code exchange, with `code_verifier` and the scopes `openid` and `userinfo.email`;
   - a refresh with `openid`, `userinfo.email` and `userinfo.profile`;
   - a refresh with `cloud-platform`, `userinfo.email`, `userinfo.profile`, `cclog` and
     `experimentsandconfigs`;
   - two refreshes with those and `aicode`.
-- The sign-in sent each refresh's token to other requests: the first and the second to
+- The login sent each refresh's token to other requests: the first and the second to
   `/oauth2/v2/userinfo` at `www.googleapis.com`, the second to `businessaicode.googleapis.com`, and
   the third and the fourth to `daily-cloudcode-pa.googleapis.com`.
 - agy kept only the last access token, with the refresh token, in
@@ -199,12 +199,12 @@ answers.
   `expiry`, `refresh_token` and `token_type`. A turn sent that token alone, to
   `daily-cloudcode-pa`, `www.googleapis.com` and `play.googleapis.com/log`.
 - agy reads an ID token's `email`:
-  - with an ID token in the code exchange's answer, the sign-in printed and kept its address, and
+  - with an ID token in the code exchange's answer, the login printed and kept its address, and
     left out the refresh with `openid`;
-  - with an ID token only in the refreshes' answers, the sign-in printed userinfo's address, and
+  - with an ID token only in the refreshes' answers, the login printed userinfo's address, and
     `id_token_email` and `agy login --status` held the ID token's;
   - a malformed ID token changed nothing.
-- With access tokens shaped as JWTs whose `exp` had passed, the sign-in and the turn completed.
+- With access tokens shaped as JWTs whose `exp` had passed, the login and the turn completed.
 - `agy login --status` sent one refresh, with the `aicode` scopes. `agy logout` sent no request
   and deleted the file.
 - Open: whether Google's code exchange answers an `id_token` to these scopes.

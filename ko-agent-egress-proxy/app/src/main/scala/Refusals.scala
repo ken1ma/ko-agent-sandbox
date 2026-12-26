@@ -52,7 +52,7 @@ case class Refusal(
  *   step that is the user's says "outside the sandbox": a refused host command already runs on the host.
  * - A body holds fixed text plus what the request itself named, so a body never carries workspace data or a
  *   credential. A declared login's refusals also name two accounts, the launch's and the login's
- *   (loginOtherAccount, loginOtherSignIn), which no audit line has.
+ *   (loginOtherAccount, loginToOtherAccount), which no audit line has.
  * - This object is the whole table, with one member per refusal. The audit line keeps the short reason alone.
  */
 object RefusalAdvice:
@@ -137,13 +137,13 @@ object RefusalAdvice:
 
   val credentialForeign =
     "This host is credential-locked: send one credential, from the variable that the sandbox sets for the launch's " +
-      "--egress-preset-cred or --egress-cred, or the token of a sign-in to the account that --egress-login declares. " +
+      "--egress-preset-cred or --egress-cred, or the token of a login to the account that --egress-login declares. " +
       "For another key, ask the user to relaunch with " +
       "--egress-cred=<name>@<host>, adding :<header> for a key in another header than Authorization."
 
   val credentialMissing =
     "This host is credential-locked: a write here carries the credential from the variable that the sandbox sets " +
-      "for the launch's --egress-preset-cred, or the token of a sign-in to the account that --egress-login declares. " +
+      "for the launch's --egress-preset-cred, or the token of a login to the account that --egress-login declares. " +
       "Send it."
 
   /** The step names the option with a placeholder in the account's place (LoginSelection.declaringOption). */
@@ -152,7 +152,7 @@ object RefusalAdvice:
       "to relaunch" + LoginSelection.declaringOption(login).fold("")(option => s" with $option") +
       ", or without the option that locks the host."
 
-  /** How many characters of an account's name a refusal shows, since a sign-in's response chooses the name: the
+  /** How many characters of an account's name a refusal shows, since a login's response chooses the name: the
     * longest email address, whose path of at most 256 octets includes two angle brackets (RFC 5321, section
     * 4.5.3.1.3). So two addresses that differ read differently. */
   private val ShownAccountChars = 254
@@ -166,12 +166,12 @@ object RefusalAdvice:
 
   def loginOtherAccount(login: String, declared: DeclaredAccount, held: StoredAccount): String =
     s"The volume's $login login is ${shownAccount(declared, held)}, and this launch declares " +
-      s"${shownAccount(declared.value)}. Sign in to the declared account, or ask the user to relaunch with " +
+      s"${shownAccount(declared.value)}. Log in to the declared account, or ask the user to relaunch with " +
       s"${LoginSelection.OptionName}=$login=${declared.label.form}."
 
-  def loginOtherSignIn(login: String, declared: DeclaredAccount, signedIn: StoredAccount): String =
-    s"The $login sign-in is to ${shownAccount(declared, signedIn)}, and this launch declares " +
-      s"${shownAccount(declared.value)}. The proxy stored nothing. Sign in to the declared account, or ask the user " +
+  def loginToOtherAccount(login: String, declared: DeclaredAccount, loggedIn: StoredAccount): String =
+    s"The new $login login is to ${shownAccount(declared, loggedIn)}, and this launch declares " +
+      s"${shownAccount(declared.value)}. The proxy stored nothing. Log in to the declared account, or ask the user " +
       s"to relaunch with ${LoginSelection.OptionName}=$login=${declared.label.form}."
 
   val loginBody =
@@ -180,15 +180,15 @@ object RefusalAdvice:
 
   val loginClient =
     "A token request here names one client ID: in the body's client_id, or as the user of one Basic Authorization " +
-      "header. A sign-in's code exchange without a client ID is refused. Send the request as the login's client does."
+      "header. A login's code exchange without a client ID is refused. Send the request as the login's client does."
 
   val loginGrant =
-    "The proxy brokers only this login's sign-in and refresh, and forwards no other grant of its client. Sign in " +
+    "The proxy brokers only this client's logins and refreshes, and forwards no other grant of it. Log in " +
       "or refresh as the client does."
 
-  val loginSignInAgain =
+  val loginAgain =
     "The refresh token is not this volume's brokered login: the client holds credentials from before brokering, " +
-      "or of a login that a later sign-in or a sign-out replaced. Sign in again with the client."
+      "or of a login that a later one or a logout replaced. Log in again with the client."
 
   val loginRoute =
     "This request answers with a new credential, which would reach the sandbox outside the brokered login, so " +
@@ -201,16 +201,16 @@ object RefusalAdvice:
 
   val loginIssue =
     "The proxy keeps the token that answers this request with the volume's brokered login, so the request needs that " +
-      "login's current placeholder, and no other credential. Sign in with the client, then start the feature again."
+      "login's current placeholder, and no other credential. Log in with the client, then start the feature again."
 
   def loginIssuedFull(login: String): String =
-    "The volume's store has no room for another token. Sign in again with the client, which drops the tokens issued " +
+    "The volume's store has no room for another token. Log in again with the client, which drops the tokens issued " +
       s"under the $login login, or ask the user to run ${AgentEgressProxy.ResetLoginFlag}=$login on the host."
 
   val loginResponse =
     "The proxy reads an answer that can bring a login's token whole, and forwards none that its login catalog does " +
       "not describe. The provider has acted on the request, so do not send it again: tell the user, with the line " +
-      "above. A sign-in starts over."
+      "above. A login starts over."
 
   val originForm = "Send the path, not the absolute URL."
 

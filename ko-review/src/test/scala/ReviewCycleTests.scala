@@ -341,7 +341,7 @@ abstract class ReviewCycleTests extends HelperFixture:
     def startFailsWith(code: String): Unit =
       val failure = error("start", reviewer, "--message-file", message())
       assertEquals((failure.str("code"), failure.str("reviewer")), (code, reviewer), failure.toString)
-    environment = Map("FAKE_REVIEWER_SIGNED_OUT" -> "1")
+    environment = Map("FAKE_REVIEWER_LOGGED_OUT" -> "1")
     startFailsWith("REVIEWER_AUTH_FAILED")
     environment = Map.empty
     ruleset = s"egress profile: deny-unless-selected\nallow https://$otherHost/ tunnel\n"

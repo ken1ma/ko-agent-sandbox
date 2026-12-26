@@ -47,7 +47,7 @@ object LauncherState:
    * Why `name` may not serve as the shared agent-state volume, or None.
    * - `--reset-all` removes the generated volume pattern by name. Adopting a user-supplied name inside the pattern
    *   would hand that sweep a volume that the sweep must not own. Such a name could even be another workspace's real
-   *   volume, spelled out to alias its sign-ins.
+   *   volume, spelled out to alias its logins.
    * - The launch refuses the name, where the volume would be created and used, rather than the reset that deletes the
    *   volume discovering it.
    * - The one name inside the pattern that a launch adopts is the main worktree's (mainWorktreeVolume). The

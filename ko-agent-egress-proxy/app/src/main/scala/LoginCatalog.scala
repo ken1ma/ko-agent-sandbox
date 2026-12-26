@@ -16,7 +16,7 @@ object TokenShape:
   def named(spelled: String): Option[TokenShape] = TokenShape.values.find(_.spelled == spelled)
 
 enum GrantKind(val spelled: String):
-  case SignIn extends GrantKind("sign-in")
+  case LogIn extends GrantKind("login")
   case Refresh extends GrantKind("refresh")
 
 enum EndpointKind(val spelled: String):
@@ -184,7 +184,7 @@ object LoginCatalog:
 
   private val LineGrammar =
     "'endpoint <login> token|revoke <host> <path>', 'prefix <login> <host> <path>/', 'client <login> <client_id>', " +
-      "'grant <login> <grant_type> sign-in|refresh', 'refuse <login> <grant_type> <field> <advice>...', " +
+      "'grant <login> <grant_type> login|refresh', 'refuse <login> <grant_type> <field> <advice>...', " +
       "'token <login> access|refresh|id <field> opaque|jwt [<prefix>]', 'pass <login> <grant_type> <field>', " +
       "'echo <login> <field>', 'host <login> <host>[:<header>|?<param>]', " +
       s"'route <login> <host> <method> <path> [$PlaceholderOnly]', " +
@@ -205,7 +205,7 @@ object LoginCatalog:
    * - Every endpoint is under a prefix of its login, so the proxy reads its response whole, and belongs to one
    *   login, so a request selects one entry.
    * - A prefix is a tree below the root: a root prefix would hold every response of a model host back until its end.
-   * - A login with a token endpoint declares a sign-in grant and its access and refresh tokens, and a login with an
+   * - A login with a token endpoint declares a login grant and its access and refresh tokens, and a login with an
    *   `echo` line a revoke endpoint.
    * - A `pass` line names a declared grant and the ID token's field: an access or refresh token never passes.
    * - A `claim` locator names a declared token that is a JWT.
@@ -252,7 +252,7 @@ object LoginCatalog:
         if !prefixes.exists((host, prefix) => host == endpoint.host && RulePath.contains(prefix, endpoint.path)) then
           refuse(s"has the endpoint ${endpoint.host} ${endpoint.path} under none of its prefixes")
       if endpoints.exists(_.kind == EndpointKind.Token) then
-        if !grants.exists(_(1) == GrantKind.SignIn) then refuse("has a token endpoint and no sign-in grant")
+        if !grants.exists(_(1) == GrantKind.LogIn) then refuse("has a token endpoint and no login grant")
         Vector(TokenKind.Access, TokenKind.Refresh).foreach: kind =>
           if !tokens.exists(_.kind == kind) then refuse(s"has a token endpoint and no ${kind.spelled} token")
       if echoes.size > 1 then refuse("has two echo lines")

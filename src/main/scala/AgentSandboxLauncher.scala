@@ -2251,7 +2251,7 @@ object AgentSandboxLauncher:
     // -----------------------------------------------------------------------
     //
     // Separate volumes keep settings and MCP commands written by one workspace out of another workspace's sessions
-    // (SECURITY.md, "What the persistent volume holds"). The user therefore signs in separately for each workspace.
+    // (SECURITY.md, "What the persistent volume holds"). The user therefore logs in separately for each workspace.
     // - --persistent-volume opts into sharing that state across workspaces through the named volume. The launch says
     //   so on a line of its own, whichever source gave the option.
     // - A linked worktree may instead share its main worktree's volume. The reader agrees to that right here, under
@@ -2328,7 +2328,7 @@ object AgentSandboxLauncher:
     //
     // The identity names this workspace root and suffixes everything that podman holds for the workspace. The
     // directory name alone would collide, and two workspace roots called `app` must not share credentials or a
-    // ruleset, so the hash covers the whole path. Moving a workspace yields new resources and new sign-ins.
+    // ruleset, so the hash covers the whole path. Moving a workspace yields new resources and new logins.
     val workspaceSlug = slugOf(workspaceRoot.getFileName.toString)
     val workspaceId = workspaceIdOf(workspaceRoot, os)
     // -----------------------------------------------------------------------

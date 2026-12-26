@@ -13,7 +13,7 @@ allow https://api.enterprise.githubcopilot.com/ read method=POST,PUT,PATCH,DELET
 allow https://github.com/login/device/code             method=POST
 allow https://github.com/login/oauth/access_token      method=POST
 allow https://api.github.com/copilot_internal/v2/token read         # the Copilot token exchange
-# Copilot CLI reads the signed-in account and its organization's Copilot settings at every start, and refuses every
+# Copilot CLI reads the logged-in account and its organization's Copilot settings at every start, and refuses every
 # message when the first read fails. These name no repository.
 allow https://api.github.com/copilot_internal/user                read
 allow https://api.github.com/copilot_internal/managed_settings    read

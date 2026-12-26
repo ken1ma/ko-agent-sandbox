@@ -188,7 +188,7 @@ have none (measured on macOS). A bare `/voice` toggles: with voice on in the set
   order, these arguments, or what dictation's `rec` writes to: a socket or FIFO. The test drives
   `/voice` and a held space in the image's CLI, and records the recorders it runs with strace.
   - `SandboxMicTest` reports the test as skipped, with the reason, without strace or the test's
-    own claude.ai sign-in. Install strace with `ko-sandbox-apt-get install strace`. Sign in once
+    own claude.ai login. Install strace with `ko-sandbox-apt-get install strace`. Log in once
     per volume: `CLAUDE_CONFIG_DIR=~/.claude/ko-sandbox-mic-test claude`, then `/login`.
 - Recording through `arecord` would be `arecord -f S16_LE -r 16000 -c 1 -t raw -q -`, with no
   silence detection.
@@ -214,7 +214,7 @@ Read from the image's binaries on 2026-10-09.
     `/dev/snd/controlC%i`, and names `hw` and `plughw`. `[realtime] audio` takes device names.
   - openai/codex#47370 reports the same helper failing on WSLg through the ALSA PulseAudio plugin,
     on its playback stream.
-- agy 1.3.2: `/voice` dictates into the prompt, under a permission that the sign-in must carry.
+- agy 1.3.2: `/voice` dictates into the prompt, under a permission that the login must carry.
   - On Linux, agy records with `parec --raw` when `PULSE_SERVER` is set.
   - agy can instead read a microphone that `agy mic-serve` serves on another computer, at
     `127.0.0.1:4713`, through agy's own protocol over an SSH forward.
@@ -635,7 +635,7 @@ include the cable's buffer and are not a microphone's.
   playback endpoint. The host's own endpoints, active in the device store, are hidden from every
   program in that session. Windows App on macOS redirected no microphone to this server, although
   the server's capture policy allowed it.
-- The podman machine stops at sign-out; `podman machine start` brings it back.
+- The podman machine stops at logout; `podman machine start` brings it back.
 
 ## macOS, measured
 

@@ -32,34 +32,34 @@ case class PresetCredential(
 case class CredentialForm(host: String, place: CredentialPlace):
   def spelled: String = s"$host${place.spelled}"
 
-/** The parsed catalog. `signIns` holds the sign-in requests that the measurements show without a credential
+/** The parsed catalog. `loginRoutes` holds the login requests that the measurements show without a credential
   * header. */
-case class Catalog(entries: Vector[PresetCredential], forms: Vector[CredentialForm], signIns: Vector[CatalogRoute]):
+case class Catalog(entries: Vector[PresetCredential], forms: Vector[CredentialForm], loginRoutes: Vector[CatalogRoute]):
   def entry(spelled: String): Option[PresetCredential] = entries.find(_.spelled == spelled)
 
   def formsAt(host: String): Vector[CredentialPlace] = forms.filter(_.host == host).map(_.place)
 
-  def signInsAt(host: String): Vector[CatalogRoute] = signIns.filter(_.host == host)
+  def loginRoutesAt(host: String): Vector[CatalogRoute] = loginRoutes.filter(_.host == host)
 
   /**
    * The entries' hosts that are credential-locked under `scopesOf`: hosts where the scopes grant a write, a method or
-   * `upgrade=websocket`, beyond the sign-in requests (doc/design.md, "Refusing another credential at a
+   * `upgrade=websocket`, beyond the login requests (doc/design.md, "Refusing another credential at a
    * credential-locked host").
    *
-   * - A scope grants a sign-in request alone only at the request's exact path, with no grant but the request's
+   * - A scope grants a login request alone only at the request's exact path, with no grant but the request's
    *   methods among the writes. A tree's scope, such as `/login/`, grants more than the requests under it, even
-   *   when a sign-in request's path is spelled as the tree.
+   *   when a login request's path is spelled as the tree.
    * - A host that no scope covers is not locked: the proxy forwards nothing there.
    */
   def credentialLocked(scopesOf: String => Map[String, Set[String]]): Vector[String] =
     entries.flatMap(_.hosts).distinct.filter: host =>
-      val signInMethods = signInsAt(host).groupMap(_.path)(_.method)
+      val loginMethods = loginRoutesAt(host).groupMap(_.path)(_.method)
       scopesOf(host).exists: (path, grants) =>
         val writes = grants.filter(grant =>
           RulesetHelper.Grant.Methods.contains(grant) || grant == RulesetHelper.Grant.WebSocket,
         )
         writes.nonEmpty
-          && (path.endsWith("/") || !writes.subsetOf(signInMethods.getOrElse(path, Vector.empty).toSet))
+          && (path.endsWith("/") || !writes.subsetOf(loginMethods.getOrElse(path, Vector.empty).toSet))
 
 object CredentialCatalog:
 
@@ -71,12 +71,12 @@ object CredentialCatalog:
     case Prefix(text: String, name: String, preset: String, prefix: String)
     case WriteWithoutCredential(text: String, name: String, preset: String, route: CatalogRoute)
     case Form(text: String, form: CredentialForm)
-    case SignIn(text: String, route: CatalogRoute)
+    case LogIn(text: String, route: CatalogRoute)
 
   private val LineGrammar =
     "'credential <name>@<preset> <host>[:<header>|?<param>]', 'placeholder-prefix <name>@<preset> <prefix>', " +
       "'write-without-credential <name>@<preset> <host> <method> <path>', " +
-      "'accepts <host>[:<header>|?<param>]' or 'sign-in <host> <method> <path>'"
+      "'accepts <host>[:<header>|?<param>]' or 'login <host> <method> <path>'"
 
   /** The characters of a placeholder prefix: RFC 3986's unreserved characters, which read the same in a header and
     * in a query. */
@@ -91,7 +91,7 @@ object CredentialCatalog:
    * - A target names a host without a path: an entry's value goes to every path of its hosts.
    * - Each target's place is a form that its host accepts, so the refusal at a credential-locked host counts the
    *   place that the entry substitutes.
-   * - An `accepts` or `sign-in` line names a host of some entry, and a `write-without-credential` line a host of its
+   * - An `accepts` or `login` line names a host of some entry, and a `write-without-credential` line a host of its
    *   own entry: a line elsewhere would change nothing.
    */
   def parse(file: String, text: String): Catalog =
@@ -122,14 +122,14 @@ object CredentialCatalog:
 
     val entryHosts = entries.flatMap(_.hosts).toSet
     val forms = lines.collect { case CatalogLine.Form(text, form) => (text, form) }
-    val signIns = lines.collect { case CatalogLine.SignIn(text, route) => (text, route) }
-    (forms.map((text, form) => (text, form.host)) ++ signIns.map((text, route) => (text, route.host))).foreach:
+    val loginRoutes = lines.collect { case CatalogLine.LogIn(text, route) => (text, route) }
+    (forms.map((text, form) => (text, form.host)) ++ loginRoutes.map((text, route) => (text, route.host))).foreach:
       (text, host) => if !entryHosts(host) then refuse(text, s"names $host, which no credential line names")
     forms.zipWithIndex.foreach:
       case ((text, form), index) =>
         if forms.take(index).exists((_, earlier) => earlier.host == form.host && samePlace(earlier.place, form.place))
         then refuse(text, "repeats a form of the host")
-    repeated(signIns).foreach(refuse(_, "repeats a sign-in request"))
+    repeated(loginRoutes).foreach(refuse(_, "repeats a login request"))
     lines.foreach:
       case CatalogLine.Target(text, _, _, binding)
           if !forms.exists((_, form) => form.host == binding.host && samePlace(form.place, binding.place)) =>
@@ -138,7 +138,7 @@ object CredentialCatalog:
           s"substitutes in a place that no accepts line names; add 'accepts ${binding.host}${binding.place.spelled}'",
         )
       case _ => ()
-    Catalog(entries, forms.map(_(1)), signIns.map(_(1)))
+    Catalog(entries, forms.map(_(1)), loginRoutes.map(_(1)))
 
   /** The text of each line whose route an earlier line of `lines` names. */
   private def repeated(lines: Vector[(String, CatalogRoute)]): Vector[String] =
@@ -176,7 +176,7 @@ object CredentialCatalog:
           .fold(reason => refuse(s"names a form that --egress-cred refuses: $reason"), identity)
         if binding.prefix != RulePath.Root then refuse("names a path; a form names an exact host")
         CatalogLine.Form(text, CredentialForm(binding.host, binding.place))
-      case Vector("sign-in", host, method, path) => CatalogLine.SignIn(text, route(refuse, host, method, path))
+      case Vector("login", host, method, path) => CatalogLine.LogIn(text, route(refuse, host, method, path))
       case _ => refuse(s"is not $LineGrammar")
 
   /** A write by its host, method and path: a method that a rule grants, and a path in the spelling that a write's
@@ -218,7 +218,7 @@ object CredentialCatalog:
   val DigestLineHead = "credential catalog: "
 
   /** What --print-ruleset and the proxy's log name a catalog by: a digest of each entry with its targets, in order,
-    * its prefix and its writes without a credential, then each form and sign-in request, so a comment changes
+    * its prefix and its writes without a credential, then each form and login request, so a comment changes
     * nothing. The launcher compares the dry run's line with its own before it hands a preset credential to the image
     * (EgressRules.checkCredentialCatalog). */
   def digestLine(catalog: Catalog): String =
@@ -227,7 +227,7 @@ object CredentialCatalog:
         .mkString(" ") + s" prefix=${entry.placeholderPrefix}" +
         entry.writesWithoutCredential.map(route => s" write=${route.spelled}").mkString
     val hostLines = catalog.forms.map(form => s"accepts ${form.spelled}")
-      ++ catalog.signIns.map(route => s"sign-in ${route.spelled}")
+      ++ catalog.loginRoutes.map(route => s"login ${route.spelled}")
     s"$DigestLineHead${LogHelper.sha256Hex((canonical ++ hostLines).mkString("\n"))}"
 
   val DigestLine: String = digestLine(Image)

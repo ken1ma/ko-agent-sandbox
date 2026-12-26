@@ -572,7 +572,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     // /voice's aicode and the unmeasured modes' hosts are a workspace's own lines (defaults/preset/google).
     assertEquals(resolved.tunnelHosts, Set.empty)
 
-  test("deny-unless-selected for kiro-cli inspects V3's model hosts in both regions and the sign-in hosts"):
+  test("deny-unless-selected for kiro-cli inspects V3's model hosts in both regions and the login hosts"):
     val resolved = rulesetOf(profile = "deny-unless-selected", preset = "aws")
     assertEquals(
       resolved.inspectedScopes,
@@ -994,7 +994,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       lines.contains("allow https://runtime.us-east-1.kiro.dev/ read method=POST,PUT,PATCH,DELETE"),
       lines.toString,
     )
-    // At these two login hosts, the presets allow a write only under the paths of the sign-in requests, and at the
+    // At these two login hosts, the presets allow a write only under the paths of the login requests, and at the
     // documentation server's path.
     Vector(
       "allow https://platform.claude.com/ read",
@@ -3893,7 +3893,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       ),
       RefusalRow(
         "LoginBrokering.checkAccount", "api.anthropic.com",
-        "The volume's claude login is \"user-1\", and this launch declares \"user-2\". Sign in to the declared " +
+        "The volume's claude login is \"user-1\", and this launch declares \"user-2\". Log in to the declared " +
           "account, or ask the user to relaunch with --egress-login=claude=user=<id>.",
         () =>
           val directory = java.nio.file.Files.createTempDirectory("store")

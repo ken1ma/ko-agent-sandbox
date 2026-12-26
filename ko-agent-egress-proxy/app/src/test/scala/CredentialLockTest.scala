@@ -120,7 +120,7 @@ class CredentialLockTest extends munit.FunSuite:
           assertEquals(reasonOf(foreign), Some(CredentialLock.ForeignCredential), s"$host $name")
           assertEquals(reasonOf(foreign, "Authorization" -> "Bearer LOGINPH"), Some(CredentialLock.MoreThanOne))
         case parameter => fail(s"$host counts $parameter, which this test does not send")
-    // The client's measured write without a credential, and the sign-in requests, pass there.
+    // The client's measured write without a credential, and the login requests, pass there.
     val claude = locksUnder(Vector.empty, "anthropic", declared = Vector(Claude))
     Vector("/api/event_logging/v2/batch", "/v1/oauth/token", "/v1/oauth/token/revoke").foreach: path =>
       assertEquals(reason(claude, Api, request("POST", Api, path)), None, path)
@@ -251,7 +251,7 @@ class CredentialLockTest extends munit.FunSuite:
     assertEquals(reason(tokenOnly, Api, request("POST", Api, "/v1/messages", "x-api-key" -> "TOKENPH")),
       Some(CredentialLock.ForeignCredential))
 
-  test("a sign-in request passes without a credential at a locked host"):
+  test("a login request passes without a credential at a locked host"):
     val codex = locksUnder(selected("CODEX_ACCESS_TOKEN@openai", "at-PH"), "openai")
     val auth = "auth.openai.com"
     Vector(
@@ -299,7 +299,7 @@ class CredentialLockTest extends munit.FunSuite:
     )
     cases.foreach((head, expected) => assertEquals(reason(locks, api, head), expected, head.toString))
 
-  test("a workspace's write grant at github.com locks it, and Git's fetches and the device sign-in still pass"):
+  test("a workspace's write grant at github.com locks it, and Git's fetches and the device login still pass"):
     val host = "github.com"
     val locks = locksUnder(selected("GH_TOKEN@github", "ghp_GH"), "github", "allow https://github.com/ method=POST")
     val cases = Vector(

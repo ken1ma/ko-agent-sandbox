@@ -1,6 +1,6 @@
 // The logins of a persistent volume's store (doc/login-brokering-internals.md, "A brokered login in the store"): per
 // login of the catalog, the placeholders that the sandbox holds, the real tokens that they stand for, and the account
-// that the sign-in named. The store is a plaintext file that the sandbox cannot read (doc/design.md, "The persistent
+// that the login named. The store is a plaintext file that the sandbox cannot read (doc/design.md, "The persistent
 // volume's store").
 
 package agentsandbox.egress
@@ -26,7 +26,7 @@ case class Placeholder(shape: TokenShape, secret: String):
       case TokenShape.Opaque => sent == secret
       case TokenShape.Jwt    => TokenBody.jwtParts(sent).exists(_(2) == secret)
 
-/** The account that a sign-in's response named. `scopes` are the sign-in's, which bound every refresh. `email` is
+/** The account that a login's response named. `scopes` are the login's, which bound every refresh. `email` is
   * recorded only where the login's entry holds the address verified. */
 case class StoredAccount(
   user: Option[String] = None,
@@ -44,7 +44,7 @@ case class IssuedToken(placeholder: Placeholder, token: String, ends: Long):
   override def toString: String = s"IssuedToken($ends)"
 
 /** A volume's login. The store keeps no real ID token: its placeholder resolves nowhere. `issued` are inside the login
-  * that they were issued under, so a sign-in that replaces the login, a revoke and --reset-login retire them too. */
+  * that they were issued under, so a new login, a revoke and --reset-login retire them too. */
 case class StoredLogin(
   access: Placeholder,
   accessToken: String,
@@ -73,7 +73,7 @@ case class StoredLogin(
 
 /**
  * The logins of the store at `directory`, by the catalog's login names. Every decision that depends on a login
- * reads it here, under the lock, so a sign-in or a dropped login in one proxy applies to the next request in
+ * reads it here, under the lock, so a login or a dropped login in one proxy applies to the next request in
  * every other.
  */
 final class LoginStore(directory: Path, now: () => java.time.Instant = () => java.time.Instant.now()):
@@ -123,7 +123,7 @@ object LoginStore:
   /** The longest logins file that a proxy reads. A login holds two tokens of at most a request head's length. */
   val MaxBytes: Int = 1024 * 1024
 
-  /** The longest file that an issued token may leave. The rest is for the sign-ins and refreshes that follow: a proxy
+  /** The longest file that an issued token may leave. The rest is for the logins and refreshes that follow: a proxy
     * reads no file over MaxBytes, and a process in the sandbox can ask for issued tokens without a limit. */
   val MaxBytesIssuing: Int = MaxBytes / 2
 

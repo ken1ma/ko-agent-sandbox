@@ -88,6 +88,26 @@ on host".
   - Not yet checked: POSIX shared memory and semaphores (`ipc-posix-*`), pseudo-terminals,
     `file-ioctl`, and the Mach services beyond those that the profile grants.
 
+## The system git under a command's profile on macOS
+
+- [ ] Grant what `/usr/bin/git`, Xcode's shim, needs under a command's profile, as
+  `SeatbeltProfile.SystemPaths.txt` grants a system path that a build measurably needs. This
+  repository's suite needs it: under `ko-sandbox-run-on-host sbt koReview/test`, every test that
+  runs `git init` fails, 84 of them in CodexReviewTest, ClaudeReviewTest and PatchesTest, and the
+  root project's `Test / test` runs those tests.
+  - Each fails with "xcode-select: error: unable to read data link at '/var/select/developer_dir',
+    expected symbolic link (Operation not permitted)", although the file grants
+    `/private/var/select`.
+  - Open: which entries the shim needs. The failing suite reproduces the denial. On the host,
+    `src/probe/RunOnHostProfileIterate.scala paths "/usr/bin/git --version"` searches the candidate
+    entries; a likely one is the developer directory that the link names, such as
+    `/Library/Developer/CommandLineTools`, as executable.
+  - `ops` serves only where granting every candidate still fails. It rewrites the tracked
+    `src/probe/seatbelt-runtime-operations.txt`, which `paths` reads.
+  - Not chosen: Homebrew's git. A command's `PATH` holds the JDK and the system directories only
+    (`RunOnHostSandbox.scala`, `PATH`), the profile grants nothing under `/opt/homebrew`, and
+    Homebrew is on some Macs only, under `/usr/local` on Intel ones.
+
 ## Writable Git state under `--run-on-host`
 
 In the container, the agent writes the Git state that the workspace policy lists: refs, objects,

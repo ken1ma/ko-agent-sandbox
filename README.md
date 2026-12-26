@@ -148,11 +148,11 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
 
 #### `claude`
 
-1. Sign-in prints an authorization URL; open it in an external browser and paste the resulting
+1. Login prints an authorization URL; open it in an external browser and paste the resulting
    code back.
-1. The egress proxy brokers the sign-in: the persistent volume holds placeholders, and the real
+1. The egress proxy brokers the login: the persistent volume holds placeholders, and the real
    tokens stay in its store ([doc/egress-proxy.md](doc/egress-proxy.md#brokered-logins)).
-    1. When Claude Code reports `Failed to authenticate`, run `/login`: a sign-in from before
+    1. When Claude Code reports `Failed to authenticate`, run `/login`: a login from before
        brokering ends at its next refresh, or at once in a launch that declares the account (below).
     1. For a Console account, choose "Sign in with your Console account". "Create an API key
        (legacy)" fails with "Unable to create API key", because the proxy refuses the request that
@@ -162,7 +162,7 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
        tokens in the volume: the proxy refuses the enrollment of a device.
     1. Run `claude setup-token` outside the sandbox: the proxy refuses its exchange.
     1. Put your account in the [options file](#options-file), as
-       `--egress-login=claude=email=<your email>`: the proxy then refuses a sign-in to any other
+       `--egress-login=claude=email=<your email>`: the proxy then refuses a login to any other
        account, and at `api.anthropic.com` every key that you did not select. Without the
        declaration, a process in the session can send your files to an attacker's account
        ([SECURITY.md](SECURITY.md#not-defended)).
@@ -184,7 +184,7 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
      do not block approval. Claude brings you the suggestions that are yours to decide, and names
      the adopted ones that changed the design.
    - The review covers the uncommitted changes by default.
-   - Codex reviews under this workspace's Codex sign-in.
+   - Codex reviews under this workspace's Codex login.
    - Each turn's files, with a patch that rebuilds the files the reviewer read, stay 30 days in the
      workspace's persistent volume, for `ko-review diff` between turns
      ([ko-review/doc/design.md](ko-review/doc/design.md)).
@@ -198,11 +198,11 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
 
 #### `codex`
 
-1. Sign-in: on the ChatGPT website, "Settings" → "Security and login" → "Enable device code
+1. Login: on the ChatGPT website, "Settings" → "Security and login" → "Enable device code
    authorization for Codex", then choose "Sign in with Device Code" in the login UI.
-1. The egress proxy brokers the sign-in, as it does [Claude Code's](#claude); declare its account
+1. The egress proxy brokers the login, as it does [Claude Code's](#claude); declare its account
    with `--egress-login=codex=email=<your email>`.
-    1. A sign-in from before brokering stops working when its access token expires, within ten days,
+    1. A login from before brokering stops working when its access token expires, within ten days,
        or at once in a launch that declares the account: run `codex login --device-auth` again.
     1. Codex's remote control does not work: the proxy refuses its enrollment, and the WebSocket
        that it opens afterwards.
@@ -221,11 +221,11 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
 
 #### `agy`
 
-1. Sign in with the URL and pasted code, as for [`claude`](#claude).
+1. Log in with the URL and pasted code, as for [`claude`](#claude).
 1. `/voice` needs `--audio=mic` and the line `allow https://aicode.googleapis.com/ tunnel` in
    `.ko-agent-sandbox/egress/rule`: agy streams the recording over gRPC (HTTP/2), which the proxy
    carries only through a tunnel.
-1. A `GEMINI_API_KEY` session or a Business sign-in with a Gemini Enterprise license needs its
+1. A `GEMINI_API_KEY` session or a Business login with a Gemini Enterprise license needs its
    hosts as `tunnel` lines in `.ko-agent-sandbox/egress/rule`. The proxy image's
    `defaults/preset/google` lists them with Google's pages; no measurement covers those
    modes yet.
@@ -235,7 +235,7 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
 #### `kiro-cli`
 
 1. `kiro-cli login --use-device-flow` prints a URL and a one-time code to enter there, and exits
-   once signed in; run `kiro-cli` again to chat.
+   once logged in; run `kiro-cli` again to chat.
 1. Kiro's V2 engine, which `kiro-cli --v2` and a headless run without `--trust-all-tools` start,
    sends its model calls to `q.us-east-1.amazonaws.com`, which the defaults refuse. Pass `--v3`, or
    add `allow https://q.us-east-1.amazonaws.com/ read method=POST,PUT,PATCH,DELETE` to
@@ -245,10 +245,10 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
 
 1. Run `/login` and choose "Sign in with a device code"; open https://github.com/login/device
 
-    1. Unlike the other sign-ins, the stored token grants access to your private repositories
+    1. Unlike the other logins, the stored token grants access to your private repositories
        (SECURITY.md, "The web reached through the model provider").
     1. `/logout` fails in the sandbox. To switch accounts, run `/login`, which replaces the
-       sign-in.
+       login.
 
 1. Prompts for paths outside the workspace and for URLs remain unless you run `copilot --yolo`.
 1. `copilot`'s fullscreen TUI cannot be turned off, so use `/copy` to copy text out.
@@ -261,8 +261,8 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
 
 1. Launch with `--egress-preset=<names>` naming the presets of the providers you will connect.
 1. Run `/connect`, then `/models` to pick a model from the connected provider.
-    1. For a Claude plan, sign in with [`claude`](#claude) on the same persistent volume first, then
-       choose "Claude Agent": OpenCode runs the image's Claude Code under that sign-in, so
+    1. For a Claude plan, log in with [`claude`](#claude) on the same persistent volume first, then
+       choose "Claude Agent": OpenCode runs the image's Claude Code under that login, so
        `--egress-login=claude=…` declares the account for OpenCode too.
     1. Anthropic's API takes an API key. Where the launch declares the `claude` login, the proxy
        refuses a key typed into `/connect` at `api.anthropic.com`: launch with
@@ -275,12 +275,12 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
        `allow https://generativelanguage.googleapis.com/ tunnel` in
        `.ko-agent-sandbox/egress/rule`: the defaults have no line for the Gemini API.
     1. For a ChatGPT plan, choose "Sign in with ChatGPT", and paste back the `127.0.0.1` address
-       where the browser ends. The egress proxy brokers this sign-in, as it does
+       where the browser ends. The egress proxy brokers this login, as it does
        [Claude Code's](#claude); declare its account with
-       `--egress-login=opencode=email=<your email>`. The `opencode` login is this sign-in alone,
-       not OpenCode's other providers. A second account signs the first one out.
+       `--egress-login=opencode=email=<your email>`. The `opencode` login is this method alone,
+       not OpenCode's other providers. A second account logs the first one out.
     1. The methods marked "Codex … (legacy)" share Codex's login: on one persistent volume, legacy
-       OpenCode and Codex sign each other out. To use both, choose "Sign in with ChatGPT", or give
+       OpenCode and Codex log each other out. To use both, choose "Sign in with ChatGPT", or give
        each its own volume with `--persistent-volume=<name>`.
     1. GitHub Copilot prints a device code, and the token it stores has the `read:user` scope,
        not `repo`. `/models` lists only the models that Copilot marks for its model picker, and
@@ -288,10 +288,10 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
 1. The default model, `opencode/big-pickle`, posts to `opencode.ai`, where the proxy allows only
    reads, so its requests are refused.
 
-#### Sign-in
+#### Login
 
-Use the device-code or pasted-code methods above. Sign-in methods that redirect the browser to
-127.0.0.1 cannot reach the agent in the sandbox. [doc/design.md](doc/design.md#sign-in)
+Use the device-code or pasted-code methods above. Login methods that redirect the browser to
+127.0.0.1 cannot reach the agent in the sandbox. [doc/design.md](doc/design.md#login)
 explains why.
 
 #### Cloud credentials
@@ -508,7 +508,7 @@ restore permission prompts and set the Claude Code status line.
                          puts its value where the proxy image's catalog says that
                          <preset>'s services take it, on each host the catalog names.
                          At the hosts that the banner names as credential-locked, where the
-                         session's rules grant writes beyond the catalog's sign-in requests,
+                         session's rules grant writes beyond the catalog's login requests,
                          the proxy refuses any other credential. The sandbox and
                          --run-on-host commands see <name> set to a placeholder, which the
                          persistent volume keeps across launches.
@@ -521,15 +521,15 @@ restore permission prompts and set the Claude Code status line.
                          volume's store keeps the real tokens and the agent keeps
                          placeholders.
                          email= and user= each declare the one account that the launch
-                         trusts. The proxy then refuses a sign-in to any other account. At
+                         trusts. The proxy then refuses a login to any other account. At
                          the login's API hosts where the session's rules grant writes, it also
                          refuses every credential but that account's and the ones that the
-                         launch selects. <email> is the address that you sign in with, letter
+                         launch selects. <email> is the address that you log in with, letter
                          case included; <id> is the user ID that the banner shows, which
                          opencode does not take.
-                         no-broker stops the brokering: a sign-in writes real tokens that
-                         every session on the volume can read, and an agent signed in under
-                         brokering must sign in again.
+                         no-broker stops the brokering: a login writes real tokens that
+                         every session on the volume can read, and an agent logged in under
+                         brokering must log in again.
                          Refused when the session's rules make one of a brokered login's hosts
                          a tunnel. Repeatable, each login once; the logins are claude, codex
                          and opencode. See doc/login-brokering.md
@@ -594,7 +594,7 @@ restore permission prompts and set the Claude Code status line.
                          clear this workspace's host build caches; keep its sessions
                          and other state
       --reset [<id>...]  in addition to --reset-run-on-host, remove this workspace's
-                         containers (ending any live session), volume (signing its
+                         containers (ending any live session), volume (logging its
                          agents out), networks, TLS inspection CA, cached ruleset
                          resolution, logs and FUSE backend mount;
                          images and any shared volume are left untouched. From a
@@ -606,7 +606,7 @@ restore permission prompts and set the Claude Code status line.
                          drop one agent login, or every login, from the store of the volume
                          that a launch here would mount, --persistent-volume's or this
                          directory's own; a running session's next request finds no login.
-                         Signs the agent out where its own sign-out sent no request. For a
+                         Logs the agent out where its own logout sent no request. For a
                          linked worktree that shares the main worktree's volume, run it in the
                          main worktree. See doc/login-brokering.md
       --reset-all        the same as --reset, for every workspace

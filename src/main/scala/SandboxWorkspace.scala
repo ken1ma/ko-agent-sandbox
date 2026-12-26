@@ -393,7 +393,7 @@ object SandboxWorkspace:
    *
    * The fold uses Locale.ROOT, because the host's locale must not decide identity. The Turkish
    * fold of I to dotless ı would hash the same path differently, and a locale change would orphan
-   * every workspace's volume and the sign-ins it holds.
+   * every workspace's volume and the logins it holds.
    */
   def workspaceHash(absolutePath: String, os: Os): String =
     val canonical =

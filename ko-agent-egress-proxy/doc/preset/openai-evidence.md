@@ -1,7 +1,7 @@
 # Evidence for preset/openai
 
 [The defaults file](../../app/src/main/resources/defaults/preset/openai) inspects
-the hosts of Codex, and of OpenCode signed in with ChatGPT, on this evidence.
+the hosts of Codex, and of OpenCode logged in with ChatGPT, on this evidence.
 [`doc/agent-measurement.md`](../../../doc/agent-measurement.md) says how a client is measured,
 and how much a report establishes.
 
@@ -55,7 +55,7 @@ state as of that day.
 ## Measured with codex 0.169.0 on 2026-11-13
 
 - Modes: the interactive TUI, with two turns and two compactions; `codex exec` with tool calls,
-  `codex exec resume` and a turn that spawns a subagent. Signed in with ChatGPT, and `codex exec`
+  `codex exec resume` and a turn that spawns a subagent. Logged in with ChatGPT, and `codex exec`
   also with an API key. `codex logout`, `codex login --device-auth`, and a token refresh that a
   rejected access token forced.
 - Under an API key, `codex exec` also fetches `/backend-api/codex/models` from `chatgpt.com`,
@@ -78,7 +78,7 @@ state as of that day.
     names");
   - `ab.chatgpt.com`, which the defaults file names as absent;
   - `sdmntpr<region>.oaiusercontent.com`, five CONNECTs at each `codex exec` start under a ChatGPT
-    sign-in.
+    login.
 - Other hosts: `raw.githubusercontent.com`, the TUI's `/openai/codex/main/announcement_tip.toml`.
 - On 2026-11-14, `codex exec` as ko-review's reviewer sent `/backend-api/codex/alpha/search` three
   times. Codex's standalone web search posts each `web.run` operation there with the conversation's
@@ -99,7 +99,7 @@ An API key bound as `CODEX_API_KEY@api.openai.com`, which binds `Authorization`,
   fallback; `ab.chatgpt.com` was refused.
 - `git` fetched `github.com/openai/plugins.git` twice, without a credential.
 
-## Measured with codex 0.169.0 on 2026-11-21: a sign-in, a forced refresh and a sign-out
+## Measured with codex 0.169.0 on 2026-11-21: a login, a forced refresh and a logout
 
 On a new persistent volume with `--egress-preset=openai`.
 
@@ -120,7 +120,7 @@ On a new persistent volume with `--egress-preset=openai`.
   `POST /oauth/token` from `codex_exec/0.169.0`, and the turn completed under `cred=2`.
   - Five requests after the refresh still carried `cred=1`.
   - Codex also logged two MCP transport errors in that run, `HTTP 451: no_biscuit_no_service`.
-- A copy of the sign-in under another `CODEX_HOME`, with the ID token's signature replaced by
+- A copy of the login under another `CODEX_HOME`, with the ID token's signature replaced by
   `c2lnbmF0dXJl`, completed a turn without a refresh. So did a copy whose ID token also had the
   empty payload `e30`. The volume's own login worked afterwards.
 - With a workspace line `deny https://auth.openai.com/ method=POST`, the proxy refused
@@ -129,11 +129,11 @@ On a new persistent volume with `--egress-preset=openai`.
 
 ## Measured with codex 0.171.0 on 2026-11-22: the TUI with a synthetic ID token
 
-On a new volume: `codex login --device-auth`; then a copy of the sign-in under another
+On a new volume: `codex login --device-auth`; then a copy of the login under another
 `CODEX_HOME`, with the ID token's signature replaced by `c2lnbmF0dXJl`, and the TUI with a turn
 and `/status`; then the same with the empty payload `e30` as well.
 
-- Both turns completed, every request with a credential carried the sign-in's `cred=1`, and
+- Both turns completed, every request with a credential carried the login's `cred=1`, and
   neither run sent `POST /oauth/token`.
 - With the claims kept, `/status` showed the account's email address and plan. With the empty
   payload, it showed the account as "Unknown" and no plan, and still showed the ChatGPT
@@ -141,11 +141,11 @@ and `/status`; then the same with the empty payload `e30` as well.
 - The TUI's WebSocket upgrades at `/backend-api/codex/responses` were refused, and each turn went
   through the HTTP fallback.
 
-## Measured with codex 0.177.4 on 2026-12-15: the sign-ins' bodies
+## Measured with codex 0.177.4 on 2026-12-15: the logins' bodies
 
 On a new volume: `codex login --device-auth`, a refresh forced by setting `tokens.access_token` to
-`invalid`, and `codex logout`; a device sign-in and a sign-out again; then the browser sign-in,
-whose redirect `curl` delivered inside the session, and a sign-out. A proxy built for the
+`invalid`, and `codex logout`; a device login and a logout again; then the browser login,
+whose redirect `curl` delivered inside the session, and a logout. A proxy built for the
 measurement sent each request with `Accept-Encoding: identity` and recorded the bodies' field names.
 Every answer was `application/json` without a `Content-Encoding`.
 
@@ -154,7 +154,7 @@ Every answer was `application/json` without a `Content-Encoding`.
   `redirect_uri` and `code_verifier`. The refresh is JSON, with `client_id`, `grant_type`,
   `refresh_reason` and `refresh_token`.
 - The one `codex exec` sent two refreshes within a second, both answered 200. The second request was
-  15 bytes longer, as the first response was than the sign-in's, which fits its sending the new
+  15 bytes longer, as the first response was than the login's, which fits its sending the new
   refresh token.
 - Every token response holds `access_token`, `id_token`, `refresh_token`, `token_type`,
   `expires_in` (864000), `scope` and `earliest_refresh_at`. The access token is a JWT, as the ID
@@ -163,9 +163,9 @@ Every answer was `application/json` without a `Content-Encoding`.
     under `https://api.openai.com/profile`.
   - The account is in `chatgpt_account_id`, `chatgpt_user_id` and `user_id` under
     `https://api.openai.com/auth`, in both tokens, and `sub` is in both.
-- The device sign-in's scopes are `openid profile email offline_access`, and a refresh returned the
-  same. The browser sign-in's add `api.connectors.read` and `api.connectors.invoke`.
-- The browser sign-in then sent the token exchange, with `requested_token` `openai-api-key` and the
+- The device login's scopes are `openid profile email offline_access`, and a refresh returned the
+  same. The browser login's add `api.connectors.read` and `api.connectors.invoke`.
+- The browser login then sent the token exchange, with `requested_token` `openai-api-key` and the
   ID token as `subject_token`. It was answered 401 with an `error` object, and Codex printed
   "Successfully logged in".
 - The device poll answers 403 with an `error` object until approval, then 200 with
@@ -272,23 +272,23 @@ openai/codex at `96316fb`, after `rust-v0.179.0`, under `codex-rs/`.
 openai/codex at `50c90d2` (`rust-v0.177.4`), under `codex-rs/`.
 
 - A refresh waits 45 seconds for its answer (`login/src/auth/manager.rs`, the request's
-  `timeout`). The code exchange of a sign-in has no response timeout: "A response timeout could
+  `timeout`). The code exchange of a login has no response timeout: "A response timeout could
   mean the one-time code was consumed" (`login/src/server.rs`).
 - Codex takes a refresh's failure as permanent for a 401, for a 400 whose body names
   `invalid_grant`, and for a body's `refresh_token_expired`, `refresh_token_reused` or
   `refresh_token_invalidated` under any status. It takes every other failure as transient: a 403,
   a 5xx, a transport error and a timeout (`manager.rs`, `classify_refresh_token_failure` and its
   caller).
-  - No refresh failure deletes the stored tokens: the stores are cleared on a sign-out and on a
+  - No refresh failure deletes the stored tokens: the stores are cleared on a logout and on a
     login restriction alone (`logout_all_stores`).
   - A permanent failure is kept in memory for the credentials that it answered, so later
     refreshes of them fail without a request until the stored login changes
     (`permanent_refresh_failure`).
   - After a transient failure, the request goes on with the token that it has, and the next
     request tries the refresh again.
-- A code exchange that is not answered 2xx ends the sign-in with the status in its message,
+- A code exchange that is not answered 2xx ends the login with the status in its message,
   whatever the status (`login/src/server.rs`, `login/src/device_code_auth.rs`).
-- A revoke request waits 10 seconds, and a sign-out deletes the stored tokens whether or not the
+- A revoke request waits 10 seconds, and a logout deletes the stored tokens whether or not the
   revoke succeeded (`login/src/auth/revoke.rs`, `REVOKE_HTTP_TIMEOUT`).
 
 ## Read in the codex source on 2026-12-19: credentials
@@ -314,20 +314,20 @@ openai/codex at `80ff018`, under `codex-rs/`.
 - An "account" there is what a ChatGPT user sees as a workspace, and the person is a "user":
   - `chatgpt_account_id` is the "Organization/workspace identifier", and `chatgpt_user_id` the
     "ChatGPT user identifier" (`login/src/token_data.rs`);
-  - the check that restricts a sign-in to a workspace compares `chatgpt_account_id`, under the
+  - the check that restricts a login to a workspace compares `chatgpt_account_id`, under the
     comment "workspace is the external identifier for account id" (`login/src/auth/manager.rs`).
-- A sign-in saves the `chatgpt_account_id` claim as `account_id` in `auth.json`
+- A login saves the `chatgpt_account_id` claim as `account_id` in `auth.json`
   (`login/src/server.rs`). So `--egress-login=codex=user=<id>`, which takes the user's `sub`,
   does not take that value.
 - Open: why the word is "account". It may mean the customer account that holds the plan, as a
   company's account with a supplier does, of which one person can have several, such as a personal
   one and an employer's.
 
-## Measured with codex 0.179.0 on 2026-12-19: brokered sign-ins
+## Measured with codex 0.179.0 on 2026-12-19: brokered logins
 
 On a new volume in the production image, with the `codex` login brokered: `codex login
 --device-auth`, `codex exec`, a refresh forced by setting `tokens.access_token` to `invalid`, the
-TUI, and a sign-out; then the browser sign-in, whose redirect `curl` delivered inside the session,
+TUI, and a logout; then the browser login, whose redirect `curl` delivered inside the session,
 the same turns and refresh, the TUI with a turn, and `codex logout`.
 
 - Every turn completed. In `~/.codex/auth.json`, both JWTs had a signature of 22 characters and the
@@ -336,8 +336,8 @@ the same turns and refresh, the TUI with a turn, and `codex logout`.
   The model requests carried `inject=login:codex`, and those under `invalid` did not. No
   `token-echo` line and no `error` line at `chatgpt.com` or `auth.openai.com` appeared.
   - The first forced refresh sent two refreshes a second apart, and both succeeded.
-- The browser sign-in's token exchange for an API key was refused, and Codex completed the sign-in.
-- Each sign-out left the store without a login. After it, a request with the retired placeholder
+- The browser login's token exchange for an API key was refused, and Codex completed the login.
+- Each logout left the store without a login. After it, a request with the retired placeholder
   carried no `inject=`.
 
 ## OpenCode
@@ -348,7 +348,7 @@ The "Documented" page was read on 2026-09-28.
 
 - Documented: `HTTPS_PROXY`, `NO_PROXY`, and a custom CA through `NODE_EXTRA_CA_CERTS`, which
   the launcher sets (https://opencode.ai/docs/network/).
-- The measurement below covers the ChatGPT sign-in. The GitHub Copilot sign-in passed, but no turn
+- The measurement below covers the ChatGPT login. The GitHub Copilot login passed, but no turn
   ran: [`github-evidence.md`](github-evidence.md) records why.
 - Still to measure: a Copilot turn, which waits for an account whose answer marks a model, and
   the Anthropic and Google API keys, which wait for keys. OpenCode's Google provider posts to
@@ -356,16 +356,16 @@ The "Documented" page was read on 2026-09-28.
 
 ## Measured with opencode 1.19.5 on 2026-11-14
 
-Signed in with "ChatGPT Pro/Plus (headless)", on `openai/gpt-6-astra`, under
+Logged in with "ChatGPT Pro/Plus (headless)", on `openai/gpt-6-astra`, under
 `deny-unless-allowed`.
 
 - Modes: `opencode run` with a shell call and a subagent that makes its own shell call;
   `opencode run --session` with a shell call; the TUI in this repository, with two turns,
-  `/compact` and a message; the sign-in; a turn after a token refresh, forced by moving
+  `/compact` and a message; the login; a turn after a token refresh, forced by moving
   `openai.expires` in `~/.local/share/opencode/auth.json` into the past; the TUI with a turn under
   `deny-unless-selected`.
 - Every request went to a path that Codex's `path` lines list, as `opencode/1.19.5`: model calls to
-  `/backend-api/codex/responses`, and the sign-in and the refresh to `auth.openai.com`. OpenCode
+  `/backend-api/codex/responses`, and the login and the refresh to `auth.openai.com`. OpenCode
   tried no WebSocket.
 - Every body declared a `Content-Length`. Every request to `chatgpt.com` carried a credential; the
   refreshed token shows as a new index.
@@ -383,32 +383,32 @@ Signed in with "ChatGPT Pro/Plus (headless)", on `openai/gpt-6-astra`, under
 ## Measured with opencode 2.5.1 on 2026-12-15: "Sign in with ChatGPT"
 
 On a new volume, with a paid ChatGPT plan: `opencode auth login openai` with the redirect address
-pasted back, `opencode run`, and `opencode auth logout openai`; then the sign-in again, and a turn
-and a sign-out on a copy of the credential whose `expires` was `1`. The proxy recorded the bodies'
+pasted back, `opencode run`, and `opencode auth logout openai`; then the login again, and a turn
+and a logout on a copy of the credential whose `expires` was `1`. The proxy recorded the bodies'
 field names, as for Codex above.
 
-- The sign-in and both turns completed. The proxy refused nothing at OpenAI's hosts.
+- The login and both turns completed. The proxy refused nothing at OpenAI's hosts.
 - The code exchange and the refresh go to `auth.openai.com` `/api/accounts/oauth/token`, as
   `opencode/latest/2.5.1/cli`, form-encoded.
   - The exchange holds `grant_type`, `client_id`, `code`, `code_verifier`, `redirect_uri` and
     `resource`. The refresh holds `grant_type`, `client_id`, `refresh_token` and `resource`.
-  - The two sign-ins' `client_id`s differed, so OpenAI issues one per sign-in of a signed-out
+  - The two logins' `client_id`s differed, so OpenAI issues one per login of a logged-out
     OpenCode.
 - Both responses hold `access_token` and `id_token`, each a JWT, `refresh_token`, `token_type`,
-  `expires_in` (3600), `scope` and `earliest_refresh_at`. The refresh returned the sign-in's scopes.
+  `expires_in` (3600), `scope` and `earliest_refresh_at`. The refresh returned the login's scopes.
   - The ID token names the account by `sub`, `email` and `email_verified`, which was true, in the
-    refresh too. The sign-in's also holds the request's `nonce`.
+    refresh too. The login's also holds the request's `nonce`.
   - The access token holds `sub`, `client_id` and `scope`, and no email address.
-- After the sign-in, OpenCode read `/.well-known/jwks.json` at `auth.openai.com`, for its check of
+- After the login, OpenCode read `/.well-known/jwks.json` at `auth.openai.com`, for its check of
   the ID token's signature. It did not read it after the refresh.
 - OpenCode sent the access token to `api.openai.com`, at `GET /v1/models` and `POST /v1/responses`,
   and nothing to `chatgpt.com`. The refreshed token showed as a new `cred=` index.
 - OpenCode reset three connections during `/v1/responses` answers, and two to `models.opencode.ai`
   before the answer's head. The turns completed.
-- None of the sign-outs sent a request: the log has no allowed and no refused one, and OpenCode's
+- None of the logouts sent a request: the log has no allowed and no refused one, and OpenCode's
   own log has no warning of a failed revoke. OpenCode 2.5.1 defines a revoke request at
   `/api/accounts/oauth/revoke` (`packages/core/src/plugin/provider/chatgpt.ts`), so the tokens of a
-  login that the command line signed out stay valid. ChatGPT's settings disconnect the app, under
+  login that the command line logged out stay valid. ChatGPT's settings disconnect the app, under
   "Security and login", "Login connections", "Sign in with ChatGPT"
   (https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites).
   - anomalyco/opencode at `4b74ebca`, read on 2026-12-19, loads its plugins before
@@ -425,25 +425,25 @@ In the production image, with the `opencode` login brokered: `opencode auth logi
 `opencode run`, a refresh forced by setting the credential's `expires` to `1`, `opencode run`, one
 request of a script, and `opencode auth logout openai`.
 
-- OpenCode accepted its placeholders: the sign-in and both turns completed, and the stored access
+- OpenCode accepted its placeholders: the login and both turns completed, and the stored access
   and refresh tokens had the placeholders' lengths.
 - The audit lines ended in `login=opencode:sign-in`, `login=opencode:refresh` and
   `login=opencode:revoke`. `/v1/responses` carried `inject=login:opencode`.
 - `opencode auth logout` sent `POST /api/accounts/oauth/revoke`, whose line carries no `cred=`, and
   the store then held no login.
 - `POST /v1/realtime/client_secrets` at `api.openai.com` under the placeholder answered 200 with
-  `value`, `expires_at` and `session`. So the sign-in's token gets a short-lived real key there.
+  `value`, `expires_at` and `session`. So the login's token gets a short-lived real key there.
   - The catalog then refused that route under the placeholder. On the rebuilt image, the proxy
     answered the same request with 403.
-- On the rebuilt image, "Codex browser (legacy)" signed in beside "Sign in with ChatGPT", and the
+- On the rebuilt image, "Codex browser (legacy)" logged in beside "Sign in with ChatGPT", and the
   store then held both logins. Its lines ended in `login=codex:sign-in` and `login=codex:refresh`.
   Both turns completed at `chatgpt.com` under `inject=login:codex`, one after a forced refresh.
 
 ## Measured with codex 0.179.0 and opencode 2.6.4 on 2026-12-20: account IDs
 
-One person signed in with `codex login --device-auth`, then with `opencode auth login openai`, both
+One person logged in with `codex login --device-auth`, then with `opencode auth login openai`, both
 brokered, on a new volume. A proxy built for the measurement recorded the shape and a hash, salted
-per run, of each body field and credential header. Which ChatGPT workspace each sign-in used was not
+per run, of each body field and credential header. Which ChatGPT workspace each login used was not
 compared.
 
 - The two ID tokens named the same `email`, with `email_verified`.
@@ -454,7 +454,7 @@ compared.
 
 ## Read on 2026-12-21: the issuer and the workspace in Codex's tokens
 
-In a sandbox's `~/.codex/auth.json`, written by codex 0.179.0 after a ChatGPT sign-in under the
+In a sandbox's `~/.codex/auth.json`, written by codex 0.179.0 after a ChatGPT login under the
 client ID `app_EMoamEEZ73f0CkXaXp7hrann` and last refreshed on 2026-12-19:
 
 - The ID token's and the access token's `iss` was `https://auth.openai.com`, as was
@@ -468,8 +468,8 @@ client ID `app_EMoamEEZ73f0CkXaXp7hrann` and last refreshed on 2026-12-19:
     are. OpenAI's API takes an organization ID in `OpenAI-Organization`
     (https://developers.openai.com/api/reference/overview.md), and no document read so far ties
     the claim to it, Codex's authentication page included.
-- Codex's documentation names a "ChatGPT workspace" for a ChatGPT sign-in and an "API organization"
-  for an API key. Its `forced_chatgpt_workspace_id`, a UUID, restricts a sign-in to one workspace
+- Codex's documentation names a "ChatGPT workspace" for a ChatGPT login and an "API organization"
+  for an API key. Its `forced_chatgpt_workspace_id`, a UUID, restricts a login to one workspace
   (https://learn.chatgpt.com/docs/auth.md, "Enforce a login method or workspace"), and Codex
   compares that setting with `chatgpt_account_id` ("Read in the codex source on 2026-12-20").
 - OpenCode's `iss` is not recorded.
@@ -477,7 +477,7 @@ client ID `app_EMoamEEZ73f0CkXaXp7hrann` and last refreshed on 2026-12-19:
 ## Read in OpenAI's documentation on 2026-12-22: the key of a user
 
 - The discovery document names the issuer `https://auth.openai.com`, the token endpoint
-  `/api/accounts/oauth/token`, which OpenCode's sign-in uses, and `"subject_types_supported":
+  `/api/accounts/oauth/token`, which OpenCode's login uses, and `"subject_types_supported":
   ["public"]` (https://auth.openai.com/.well-known/openid-configuration).
 - OpenAI's guides for "Sign in with ChatGPT" key a user by the issuer, the client ID and `sub`:
   - "Use the verified OpenAI `sub` as the stable external identity. Include the issuer and client
@@ -489,7 +489,7 @@ client ID `app_EMoamEEZ73f0CkXaXp7hrann` and last refreshed on 2026-12-19:
     when two registrations have the same email address"
     (https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions.md).
 - So one person's `sub` can differ between two clients, as Codex's and OpenCode's did in "account
-  IDs", whatever the discovery document lists. OpenCode gets a client ID per sign-in.
+  IDs", whatever the discovery document lists. OpenCode gets a client ID per login.
 
 ## Read in OpenAI's documentation on 2026-12-23: Sign in with ChatGPT for open-source clients
 
@@ -521,7 +521,7 @@ From https://developers.openai.com/siwc/token-sharing-open-source/sign-in.md, se
 - So Codex's evidence about workspace changes covers `chatgpt_user_id`, not the `sub` that the
   catalog's `user` field reads.
 
-## Measured with codex 0.179.0 and opencode 2.6.5 on 2026-12-20: declared sign-ins
+## Measured with codex 0.179.0 and opencode 2.6.5 on 2026-12-20: declared logins
 
 In the production image on macOS, on one new volume, each login declared by `email=`.
 
@@ -543,7 +543,7 @@ In the production image on macOS, on one new volume, each login declared by `ema
 
 ## Measured with opencode 2.6.5 on 2026-12-20: Claude's providers
 
-In this repository's session, with Claude Code 2.1.353 signed in to a Claude plan through its
+In this repository's session, with Claude Code 2.1.353 logged in to a Claude plan through its
 brokered login.
 
 - `opencode auth login claude-agent` connected "Claude Agent" without a question. The credential
@@ -552,7 +552,7 @@ brokered login.
   `opencode run --standalone -m claude-agent/haiku` completed a turn. OpenCode's documentation says
   that it runs the `claude` on the `PATH` (https://opencode.ai/docs/claude-agent/).
 - With `ANTHROPIC_API_KEY` set to an invalid key, the same `claude-agent/haiku` run failed with
-  "Invalid API key", without a question, though Claude Code was signed in to the plan. Without the
+  "Invalid API key", without a question, though Claude Code was logged in to the plan. Without the
   variable, it completed. So "Claude Agent" prefers the key to the plan. OpenCode passes its own
   environment to `claude` (anomalyco/opencode `v2.6.5`,
   `packages/core/src/plugin/provider/claude-agent/claude/query-options.ts`, `base`).
@@ -618,32 +618,32 @@ refused registry.npmjs.org CONNECT
 anomalyco/opencode at `d98c6c18` (`v2.5.1`), under `packages/core/src/`.
 
 - A refresh waits 30 seconds (`credential.ts`, `Effect.timeout("30 seconds")`), and a revoke 5
-  seconds (`plugin/provider/chatgpt.ts`). The code exchange has no timeout of its own: the sign-in
+  seconds (`plugin/provider/chatgpt.ts`). The code exchange has no timeout of its own: the login
   attempt ends after 10 minutes (`integration.ts`, `attemptLifetime`).
 - "Sign in with ChatGPT" takes a refresh's failure as permanent only when a response that is not
   2xx holds `invalid_grant` in a JSON body. Every other failure is "Request failed: <status>",
-  whatever the status (`chatgpt.ts`, `request`). The legacy Codex sign-ins tell no failure from
+  whatever the status (`chatgpt.ts`, `request`). The legacy Codex logins tell no failure from
   another (`plugin/provider/openai.ts`).
 - No refresh failure removes the stored credential, which is written after a successful refresh
   alone (`credential.ts`).
 
-## Read in the opencode source on 2026-12-19: the sign-in's tokens
+## Read in the opencode source on 2026-12-19: the login's tokens
 
 anomalyco/opencode at `a448ad5c` (`v2.6.4`), under `packages/core/src/`.
 
-- "Sign in with ChatGPT" checks the signature of the sign-in's ID token alone. It sends the access
+- "Sign in with ChatGPT" checks the signature of the login's ID token alone. It sends the access
   token as a bearer and the refresh token in the refresh and the revoke, and reads nothing from
   either (`plugin/provider/chatgpt.ts`).
-- The legacy Codex sign-ins read the account from the claims of the ID token, then of the access
+- The legacy Codex logins read the account from the claims of the ID token, then of the access
   token, and check no signature (`plugin/provider/openai.ts`, `extractAccountID`).
 - `opencode auth logout` sends the revoke request of a "Sign in with ChatGPT" credential, and then
   removes the credential whether or not the revoke succeeded (`integration.ts`, `remove`). The
-  legacy Codex sign-ins define no revoke.
+  legacy Codex logins define no revoke.
 - A credential within five minutes of `expires` is refreshed before its use, and a failed refresh
   fails that use (`integration.ts`, `resolve`).
 - With an OpenAI API key, OpenCode's voice sends `POST /v1/realtime/client_secrets` at
   `api.openai.com`, whose answer holds a short-lived key
-  (`packages/ai/src/experimental/realtime.ts`). It starts no voice session on a ChatGPT sign-in
+  (`packages/ai/src/experimental/realtime.ts`). It starts no voice session on a ChatGPT login
   (`voice.ts`, `missingLiveKeyMessage`).
 
 ## References

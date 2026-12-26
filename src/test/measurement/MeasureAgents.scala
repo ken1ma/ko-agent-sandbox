@@ -3,7 +3,7 @@
 //> using file ../scala/AgentEvents.scala
 
 /*
-  Runs the measurement modes that need no person, inside a session whose agents are signed in
+  Runs the measurement modes that need no person, inside a session whose agents are logged in
   (doc/agent-measurement.md, "The measurement suite"). The session's proxy log then goes to MeasurementReport on
   the host. Each mode prints its UTC start and end, so that the report can be matched with the modes.
 
@@ -200,7 +200,7 @@ object MeasureAgents:
     ): id =>
       Vector("agy", "--conversation", id) ++ prompt.drop(1) :+
         "Now run 'cat words.txt' in the shell and answer with its last line. Do not modify anything."
-    // The consumer accounts' host, which the measured sign-in uses.
+    // The consumer accounts' host, which the measured login uses.
     upload(work, "daily-cloudcode-pa.googleapis.com",
       "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent",
       "-H", "Authorization: Bearer ya29.measurement-not-a-token", "-H", "Content-Type: application/json")
@@ -243,7 +243,7 @@ object MeasureAgents:
     // The read names no repository. github-mcp-server 1.12 refuses a call with an `owner` or `repo` that arrives
     // without its Mcp-Param-* header, and copilot 1.0.114 sends none (github/github-mcp-server#3311).
     val mcp = turn(work, "mcp", (prompt :+
-      "Use your GitHub MCP tools, not the shell, to read the login of the signed-in GitHub user. Answer with the " +
+      "Use your GitHub MCP tools, not the shell, to read the login of the logged-in GitHub user. Answer with the " +
         "login only. Do not modify anything.")*)
     finish(Option.unless(copilotSucceeded(mcp) && copilotCalledGithubMcp(mcp))(
       s"no successful turn with a GitHub MCP call; tool errors: ${copilotToolErrors(mcp).mkString("; ")}; see " +
@@ -253,7 +253,7 @@ object MeasureAgents:
     upload(work, "api.githubcopilot.com", "https://api.githubcopilot.com/responses",
       "-H", "Authorization: Bearer gho_measurement-not-a-token")
 
-  // OpenCode has no preset of its own, and the ChatGPT sign-in is the one route measured
+  // OpenCode has no preset of its own, and the ChatGPT login is the one route measured
   // (ko-agent-egress-proxy/doc/preset/openai-evidence.md). Without --model, opencode run takes
   // opencode/big-pickle, whose posts to opencode.ai the defaults refuse.
   val OpencodeModel = "openai/gpt-6-astra"
@@ -288,7 +288,7 @@ object MeasureAgents:
     ): id =>
       prompt ++ Vector("--session", id,
         "Now run 'cat words.txt' with your bash tool and answer with its last line. Do not modify anything.")
-    // The ChatGPT sign-in's model path, which no other agent's upload reaches.
+    // The ChatGPT login's model path, which no other agent's upload reaches.
     upload(work, "chatgpt.com", "https://chatgpt.com/backend-api/codex/responses",
       "-H", "Authorization: Bearer measurement-not-a-token", "-H", "Content-Type: application/json")
 
@@ -303,13 +303,13 @@ object MeasureAgents:
       """- codex: the TUI with two turns and two compactions; codex logout, codex login --device-auth; a token refresh,
         |  forced by a rejected access token; codex exec under an API key, in a throwaway CODEX_HOME""".stripMargin,
     "agy" ->
-      """- agy: an interactive session with two turns and /compact; /voice under --audio=mic; a sign-out, a sign-in and
+      """- agy: an interactive session with two turns and /compact; /voice under --audio=mic; a logout, a login and
         |  a message; a token refresh, forced by moving .token.expiry in
         |  ~/.gemini/antigravity-cli/antigravity-oauth-token into the past""".stripMargin,
     "kiro-cli" ->
       """- kiro-cli: the V3 TUI with two turns and /compact; kiro-cli logout, kiro-cli login --use-device-flow and a
-        |  message; a turn after the token's expiry, an hour after the sign-in (a refresh forced by an earlier
-        |  expires_at in ~/.local/share/kiro-cli/data.sqlite3 is answered 401 and signs kiro-cli out)""".stripMargin,
+        |  message; a turn after the token's expiry, an hour after the login (a refresh forced by an earlier
+        |  expires_at in ~/.local/share/kiro-cli/data.sqlite3 is answered 401 and logs kiro-cli out)""".stripMargin,
     "copilot" ->
       """- copilot: an interactive session with two turns and /compact; /login and a message (/logout fails in the
         |  sandbox)""".stripMargin,
@@ -318,7 +318,7 @@ object MeasureAgents:
         |  "Sign in with ChatGPT"; a turn after a token refresh, forced on a copy: opencode auth export openai with
         |  value.expires set to 1, then opencode --standalone auth import, run and auth logout under a new XDG_DATA_HOME
         |  and XDG_STATE_HOME; opencode auth logout openai. Afterwards, disconnect the new
-        |  OpenCode entry in ChatGPT's settings if it is still there: OpenCode signs out locally even when the revoke
+        |  OpenCode entry in ChatGPT's settings if it is still there: OpenCode logs out locally even when the revoke
         |  fails""".stripMargin,
   )
 

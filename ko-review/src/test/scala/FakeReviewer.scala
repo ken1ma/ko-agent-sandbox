@@ -6,7 +6,7 @@ import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files, Path, StandardOpenOption}
 
 /** A fake `codex` and `claude`, installed under both names by `bin/<name>` scripts that pass the name first
-  * (HelperSuite.installFakeReviewer). The scripts answer `--version` and the sign-in and catalog commands themselves;
+  * (HelperSuite.installFakeReviewer). The scripts answer `--version` and the login and catalog commands themselves;
   * a reviewer turn runs here.
   *
   * Each turn takes one step from the JSON array in the file that FAKE_REVIEWER_SCRIPT names, and appends its argv,

@@ -52,8 +52,8 @@ Who starts a review, and how:
 - A base commit or branch in the skill's argument becomes `--base` (below).
   - `/ko-review HEAD~1` reviews the last commit and whatever is uncommitted.
   - `/ko-review main` reviews whatever differs from `main`.
-- A reviewer of the coordinator's product uses the sign-in of the coordinator's session. A reviewer
-  of the other product needs its own sign-in in this workspace's sandbox (`REVIEWER_AUTH_FAILED`,
+- A reviewer of the coordinator's product uses the login of the coordinator's session. A reviewer
+  of the other product needs its own login in this workspace's sandbox (`REVIEWER_AUTH_FAILED`,
   below).
 - The skill asks the user for the reviewer, the model and the effort, offered from
   `ko-review defaults REVIEWER`, unless the argument names them.
@@ -323,8 +323,8 @@ working-tree edits like any other, and the user commits them when and as they ch
     - On a macOS host, the helper kills only the group, and such a holder holds the turn until the
       holder exits.
   - Every reviewer error's `error` carries `reviewer`, the name that the message uses:
-    - `REVIEWER_AUTH_FAILED`: `codex login status` or `claude auth status` reports no sign-in,
-      whichever credential store the CLI uses. Sign in to that CLI in this workspace's sandbox.
+    - `REVIEWER_AUTH_FAILED`: `codex login status` or `claude auth status` reports no login,
+      whichever credential store the CLI uses. Log in to that CLI in this workspace's sandbox.
     - `REVIEWER_EGRESS_DENIED`: the ruleset in `KO_AGENT_SANDBOX_EGRESS_RULESET` allows none of
       the reviewer's hosts, as when the launch admitted the coordinator's preset alone. Relaunch
       with `--egress-preset` naming both agents' presets, such as
@@ -606,7 +606,7 @@ For Codex:
 - `recommended` holds the configured model, else the catalog's first, which Codex takes as its
   default. `recommended.effort` is the configured effort, else that model's default in the
   catalog.
-  - With an API key rather than a ChatGPT sign-in, Codex also leaves out the models that are not
+  - With an API key rather than a ChatGPT login, Codex also leaves out the models that are not
     `supported_in_api`, and the catalog keeps them. In the catalog measured with codex-cli 0.156.1,
     every model is supported.
 - The skill offers `recommended.model` first, and `recommended.effort` first when the configuration
@@ -727,8 +727,8 @@ event's `structured_output`. The helper keeps that result in the turn's `outcome
 Codex's final message.
 
 - The helper does not pass `--bare`, because `--bare` accepts only an API key, and the sandbox's
-  sign-in is a claude.ai login. So the session runs under the managed settings, the image's
-  plugins and the project's CLAUDE.md, with these options:
+  Claude Code is logged in with claude.ai. So the session runs under the managed settings, the
+  image's plugins and the project's CLAUDE.md, with these options:
   - `--setting-sources ""`: no user, project or local settings file;
   - `--disable-slash-commands`;
   - `--strict-mcp-config`: no MCP server, so no connector that a `claude.ai` login would otherwise
@@ -749,11 +749,11 @@ Codex's final message.
   every resumed turn.
   - A managed `env` block would replace the variable. So `start` refuses an effort other than the
     one such a block sets, with `REVIEWER_CHOICE_REFUSED`.
-- The reviewer session counts against the usage of this workspace's Claude Code sign-in, as a
+- The reviewer session counts against the usage of this workspace's Claude Code login, as a
   Claude coordinator does.
 - The reviewer's transcript is written to `~/.claude/projects/` like any session's, where
   `claude --resume` can open it.
-- Measured with Claude Code 2.1.283 in a session of the image, with a claude.ai sign-in:
+- Measured with Claude Code 2.1.283 in a session of the image, with a claude.ai login:
   - a nested `claude -p` runs from Claude Code's Bash tool;
   - `--resume` of the print-mode session answers from the earlier turn's context and returns the
     same `session_id`;

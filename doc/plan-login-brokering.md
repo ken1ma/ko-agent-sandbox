@@ -65,12 +65,12 @@ accepts a login, the other agents' logins, and the checks that no test makes yet
     `sub` differs between workspaces, `user=` refuses the other one, which fails closed.
   - Whether a Claude Enterprise member that SCIM recreates after an email change gets a new
     `account.uuid` (`anthropic-evidence.md`, "a member's email change"). With a new one, `user=`
-    refuses the user's own sign-in after the change.
+    refuses the user's own login after the change.
   - Whether one person's ID is the same in two workspaces, of ChatGPT or of one Anthropic
-    organization, which needs an account with two. The measured sign-ins used one Console
+    organization, which needs an account with two. The measured logins used one Console
     workspace, and did not compare ChatGPT's.
     With one ID, `user=` accepts both workspaces, as `email=` does; with two, it refuses the
-    sign-in to the other workspace, and the refusal names both IDs.
+    login to the other workspace, and the refusal names both IDs.
   - In Codex's tokens, `chatgpt_account_id` names the "Organization/workspace", and
     `chatgpt_user_id` the "ChatGPT user" (`codex-rs/login/src/token_data.rs`). OpenAI's guide
     for open-source clients says "Email and `sub` are not workspace identifiers; retain the issued
@@ -80,19 +80,19 @@ accepts a login, the other agents' logins, and the checks that no test makes yet
   - One email address can hold a Claude account and a Console account, and "These two accounts will
     operate independently"
     (https://support.claude.com/en/articles/8987223-can-i-have-a-claude-account-and-a-console-account).
-    One person's `account.uuid` was nevertheless the same in both sign-ins and in `ant`'s, and so
+    One person's `account.uuid` was nevertheless the same in both logins and in `ant`'s, and so
     was the address, while the organizations differed (`anthropic-evidence.md`, "account IDs and
     Remote Control"). So neither the address nor this ID tells the two accounts apart.
 - Whether Google answers agy's code exchange with an ID token (`google-evidence.md`, "the
-  sign-in's tokens against a synthetic server"). With one, the entry reads the account from the ID
-  token; without, from `/oauth2/v2/userinfo`. A sign-in through a recording proxy shows it, and
+  login's tokens against a synthetic server"). With one, the entry reads the account from the ID
+  token; without, from `/oauth2/v2/userinfo`. A login through a recording proxy shows it, and
   also which scopes and which user each answer names, a refresh's included, which decides whether
   the proxy stores agy's refreshes ("The other agents' logins"). The recording proxy records no
   Google host yet.
 - What accepts the ID token of OpenCode's "Sign in with ChatGPT", which the sandbox sees real
   (`openai-evidence.md`; the catalog's `pass` line).
-  - A sign-in accepts it as `id_token_hint`: "The hint may be expired; it identifies the account,
-    not a valid authenticated session" (OpenAI's guide above). That use signs nobody in.
+  - A login accepts it as `id_token_hint`: "The hint may be expired; it identifies the account,
+    not a valid authenticated session" (OpenAI's guide above). That use logs nobody in.
   - It authorizes no inference: "A valid ID token alone does not authorize ChatGPT plan usage",
     which needs the `chatgpt.tokens.use.direct` scope (`openai-evidence.md`, "Sign in with ChatGPT
     for open-source clients").
@@ -125,7 +125,7 @@ accepts a login, the other agents' logins, and the checks that no test makes yet
   - Claude: "It's not possible to change the email address associated with your Claude account at
     this time"
     (https://support.claude.com/en/articles/8452276-how-do-i-change-the-email-address-associated-with-my-account).
-    A sign-in with an address sends "an email with the subject line 'Secure link to log in to
+    A login with an address sends "an email with the subject line 'Secure link to log in to
     Claude.ai' and a login link", and the other ways are Google and Apple
     (https://support.claude.com/en/articles/13189465-log-in-to-your-claude-account). The Console
     sends such a link too
@@ -134,8 +134,8 @@ accepts a login, the other agents' logins, and the checks that no test makes yet
       "Domain verification proves that you own your company's domain"
       (https://support.claude.com/en/articles/13132885-set-up-single-sign-on-sso). Open: whether
       Claude refuses an address outside the verified domains that the identity provider names. The
-      page does not say. If it does not refuse one, an attacker's organization could sign in under
-      the declared address, and `user=` is what refuses that sign-in.
+      page does not say. If it does not refuse one, an attacker's organization could log in under
+      the declared address, and `user=` is what refuses that login.
   - OpenAI: a user who changes the address must reach the current and the new inbox, the new
     address "must not already belong to another OpenAI account", and the previous one "stays
     reserved for your account"
@@ -160,9 +160,7 @@ accepts a login, the other agents' logins, and the checks that no test makes yet
 A launch that declares no account accepts a login to any account, and a process in its session can
 then send the workspace's files to an attacker's account (SECURITY.md, "Not defended"). A host is
 credential-locked only where the launch selects a preset entry or declares a login, and a binding
-alone locks nothing (`CredentialLock.locks`), so an attacker's key passes elsewhere. This section
-uses "login" for the act as well, and "log in" as the verb; "Using one word for a login" below
-renames the rest.
+alone locks nothing (`CredentialLock.locks`), so an attacker's key passes elsewhere.
 
 Each brokered login is in one of four states in a launch:
 
@@ -231,22 +229,13 @@ The commit that does this rewrites README's "Put your account in the options fil
 once under `--login-any`, answers `y`, and launches as usual afterwards. It also rewrites
 `login-brokering.md`, `login-brokering-internals.md` and SECURITY.md, "Not defended".
 
-### Using one word for a login
-
-"Login" names the act as well as what the store keeps, and "log in" is the verb. The clients'
-commands use `login`: `claude auth login`, `ant auth login`, `codex login`, `opencode auth login`,
-`copilot login`, `agy login` and `kiro-cli login`. The rename replaces "sign-in" and "sign in" in
-the documents, about 530 occurrences in 24 Markdown files, in the code's `SignIn` and `signIn`
-names, and in the credential catalog's `sign-in` lines, as a commit of its own. A sentence that
-names the act and the stored login together names the second "the stored login".
-
 ## Measuring a login
 
-A login is brokered after a measurement of its sign-in, refresh and sign-out, each sign-out with
-its revoke request succeeding and failing, with its hosts inspected
+A login is brokered after a measurement of how its client logs in, refreshes and logs out, each
+logout with its revoke request succeeding and failing, with its hosts inspected
 (`plan-credential-measurement.md` has the runs). The measurement records:
 
-- the endpoints, the headers at the API hosts, and the account that each sign-in names;
+- the endpoints, the headers at the API hosts, and the account that each login names;
 - where each token endpoint reads the client ID: the body, a `Basic` header or the query;
 - which other spellings of each catalog path each host that takes writes at its root routes;
 - whether the client accepts each placeholder.
@@ -270,7 +259,7 @@ What the result decides:
 - A login whose email address no response holds, or whose provider's evidence does not show that
   only the mailbox's controller or an identity provider that its domain authorizes can get the
   address verified, cannot be declared by `email=`.
-- A login whose sign-ins are not shown to name one user ID cannot be declared by `user=`.
+- A login whose answers are not shown to name one user ID cannot be declared by `user=`.
 
 ## The other agents' logins
 
@@ -280,7 +269,7 @@ forge token rates above a model token (`design.md`, "Credential brokering at the
   plaintext under `~/.copilot` (SECURITY.md, "The web reached through the model provider").
   - The commit that brokers it rewrites `design.md`, "Credential brokering at the egress proxy",
     where "Left out" lists this login.
-  - The device sign-in polls `github.com` `/login/oauth/access_token`. The token goes to
+  - The device login polls `github.com` `/login/oauth/access_token`. The token goes to
     `api.github.com` and to the plan host that `/copilot_internal/user` names in
     `endpoints.api` (`github-evidence.md`, "the token against a synthetic server"). Which host
     GitHub names to a business or an enterprise account is unmeasured.
@@ -288,27 +277,27 @@ forge token rates above a model token (`design.md`, "Credential brokering at the
     and its response carries a Copilot token. A read's response passes as it arrives, so the
     entry refuses or brokers that exchange before this login is brokered. No run of copilot
     1.0.129 sent it, also against a synthetic server (the same section).
-  - copilot 1.0.129's sign-in was answered a `gho_` token with no lifetime and no refresh
+  - copilot 1.0.129's login was answered a `gho_` token with no lifetime and no refresh
     token, and Copilot accepted a placeholder of its format (`github-evidence.md`, "the
-    sign-in's bodies"). `GET /user` names the account by `login` and `id` ("tokens and
+    login's bodies"). `GET /user` names the account by `login` and `id` ("tokens and
     accounts").
-  - The sign-in's answer names no account. `/copilot_internal/user` names it in the answer to a
+  - The login's answer names no account. `/copilot_internal/user` names it in the answer to a
     request with the login's placeholder, and another account in the answer for another
-    credential, such as a signed-in `gh`'s ("the token against a synthetic server").
+    credential, such as a logged-in `gh`'s ("the token against a synthetic server").
   - Copilot keeps only `access_token` from an answer that also holds a refresh token, and sends
-    no refresh ("the token against a synthetic server"). The proxy refuses a sign-in answer
+    no refresh ("the token against a synthetic server"). The proxy refuses a login answer
     whose `refresh_token` the entry does not declare (`defaults/login`, `prefix`).
   - The entry needs two changes to the proxy:
-    - The catalog requires a refresh token of every login with a token endpoint, and a sign-in
-      stores nothing without one (`LoginCatalog.scala`, `LoginExchange.scala`, `signedIn`).
+    - The catalog requires a refresh token of every login with a token endpoint, and a login
+      stores nothing without one (`LoginCatalog.scala`, `LoginExchange.scala`, `loggedIn`).
       Copilot's answer holds an access token alone.
     - A device poll's error answer, such as `authorization_pending` or `slow_down`, is a `200`
-      (`github-evidence.md`, "the sign-in's bodies", "identity checks and device-flow errors"),
+      (`github-evidence.md`, "the login's bodies", "identity checks and device-flow errors"),
       and the proxy takes
-      every `2xx` sign-in answer for a token answer. An answer with `error` and no credential
+      every `2xx` login answer for a token answer. An answer with `error` and no credential
       field must pass and leave the login as it is. One with `error` beside a credential field is
       refused, as an error status with a token field is (`LoginExchange.response`).
-  - A declared launch checks the account before it stores a sign-in, from the token answer
+  - A declared launch checks the account before it stores a login, from the token answer
     (`LoginExchange.scala`), and Copilot's names none. So the proxy itself sends `GET /user` with
     the new token before it stores the login, as GitHub advises: "Every time you receive an access
     token, you should use the token to revalidate the user's identity" (`github-evidence.md`,
@@ -334,39 +323,39 @@ forge token rates above a model token (`design.md`, "Credential brokering at the
     - `username=` needs a warning where `--egress-login` is documented: after a username change,
       "your old username becomes available for anyone else to claim", while the `id` "will never
       change for the user" (the same section). So `user=` is the declaration to recommend.
-  - A signed-in `gh`'s token goes to `/copilot_internal/user` beside Copilot's own. Answered
+  - A logged-in `gh`'s token goes to `/copilot_internal/user` beside Copilot's own. Answered
     `403` there, Copilot went on with its own token ("the token against a synthetic server").
     A declared launch refuses `gh`'s token there only where a workspace rule grants a write at
     `api.github.com`, which locks the host (`design.md`, "Refusing another credential at a
     credential-locked host").
   - A TUI turn sends `POST /cmc_internal/api/agents/sessions` to `api.github.com`, which no
     default rule grants. Answered `403`, the turn completed (the same section).
-  - A second account's sign-in keeps the first account's token in `config.json`, but replaces
+  - A second account's login keeps the first account's token in `config.json`, but replaces
     the volume's login, which retires the first account's placeholder
     (`login-brokering-internals.md`, "Brokered agent logins").
   - `/logout` fails in the sandbox before any request, and leaves the token even in plaintext
-    (`github-evidence.md`), so `--reset-login` is this login's sign-out.
-- agy's Google sign-in, which exchanges its code and refreshes at `oauth2.googleapis.com`
+    (`github-evidence.md`), so `--reset-login` is this login's logout.
+- agy's Google login, which exchanges its code and refreshes at `oauth2.googleapis.com`
   `/token` and keeps the token in `~/.gemini/antigravity-cli/antigravity-oauth-token-unified`
   (`google-evidence.md`).
   - Other Google clients in a session, such as gcloud, exchange their tokens at the same
-    endpoint, so the entry's client IDs tell agy's requests apart. agy's sign-out sent no
+    endpoint, so the entry's client IDs tell agy's requests apart. agy's logout sent no
     request.
-  - agy 1.6.1 signs in under two client IDs, by default with the one scope `flexible-api`
-    (`google-evidence.md`, "the sign-in's clients and scopes"). Each refresh asks for the
+  - agy 1.6.1 logs in under two client IDs, by default with the one scope `flexible-api`
+    (`google-evidence.md`, "the login's clients and scopes"). Each refresh asks for the
     earlier refresh's scopes but `openid`, and agy sent no token again once a later one dropped
-    a scope of it ("the sign-in's tokens against a synthetic server"). So one access
-    placeholder that resolves to the newest token serves the measured sign-in, though agy sent
+    a scope of it ("the login's tokens against a synthetic server"). So one access
+    placeholder that resolves to the newest token serves the measured login, though agy sent
     the second refresh's token after the third refresh's arrived, if Google accepts the newer
     token for the earlier one's requests.
-  - The proxy stores a refresh only when its answer names the user that the sign-in named
+  - The proxy stores a refresh only when its answer names the user that the login named
     (`LoginExchange.response`). The refreshes after the first ask for no `openid`, and Google may
     answer a refresh without an ID token (`google-evidence.md`, "the account's identifiers"). If
-    the sign-in names the user by its ID token and a refresh's answer names none, the proxy stores
+    the login names the user by its ID token and a refresh's answer names none, the proxy stores
     no refresh. Open: what each refresh's answer names.
   - The refreshes ask for `cloud-platform`, `aicode` and other scopes beside the one scope of
     the authorization URL, `flexible-api`, and the proxy stores a refresh only with scopes
-    within the sign-in's (the same method). Open: whether the code exchange's answer names them
+    within the login's (the same method). Open: whether the code exchange's answer names them
     (Open questions).
   - The entry takes `user=` if the code exchange answers an ID token: Google never
     reuses or changes a `sub` (`google-evidence.md`, "the account's identifiers").
@@ -379,28 +368,28 @@ forge token rates above a model token (`design.md`, "Credential brokering at the
       mailbox, which the rule for `email=` ("Measuring a login") excludes.
     - A Workspace address's administrator can give it to another account. That is a documented
       limit of `email=`, as it is at OpenAI.
-- kiro-cli's sign-ins (`aws-evidence.md`). A GitHub or Google sign-in refreshes at
-  `/refreshToken` and signs out at `/logout`; Builder ID and Identity Center refresh at AWS's
+- kiro-cli's logins (`aws-evidence.md`). A GitHub or Google login refreshes at
+  `/refreshToken` and logs out at `/logout`; Builder ID and Identity Center refresh at AWS's
   `/token`, and an external identity provider at its own token endpoint; these send no
-  sign-out request.
+  logout request.
   - A refresh forced 50 minutes early was answered 401, and kiro-cli deleted the token.
-  - The device sign-in of each of the five kinds is measured against a synthetic server
-    (`aws-evidence.md`, "the sign-ins against a synthetic server"); the browser sign-in is not.
+  - The device login of each of the five kinds is measured against a synthetic server
+    (`aws-evidence.md`, "the logins against a synthetic server"); the browser login is not.
     Open: what Kiro and AWS answer, among them whether `GetUsageLimits` with
-    `isEmailRequired` `false`, as each sign-in sends it, names the user.
+    `isEmailRequired` `false`, as each login sends it, names the user.
 
 ## Verification
 
 No test covers these checks yet.
 
-- Two launches sharing one volume both keep working through a sign-in and a refresh in either, in
+- Two launches sharing one volume both keep working through a login and a refresh in either, in
   both orders. After one proxy is killed between a test provider's refresh answer and the store's
   write, the next refresh sends the old refresh token once: the login continues where the test
   provider accepts it, and ends with a refused refresh where it does not.
-- Two launches that sign in at once to different accounts leave one login whole in the store, the
-  later write's. Where the other sign-in's client saves its credentials last, its requests fail,
-  and the next sign-in works.
-- A keyless Console sign-in on a volume that holds Claude Code's subscription login replaces it.
+- Two launches that log in at once to different accounts leave one login whole in the store, the
+  later write's. Where the other login's client saves its credentials last, its requests fail,
+  and the next login works.
+- A keyless Console login on a volume that holds Claude Code's subscription login replaces it.
 - A revoke while a refresh holds the lock leaves no login afterwards. A refresh exchange that its
   time bound ends is not retried.
 - After `--reset-login` while a proxy on the volume runs, that proxy's next request finds the
@@ -415,10 +404,10 @@ No test covers these checks yet.
 - A proxy killed at each point of a store write leaves the old state or the new one, whole.
 - Codex's device poll answers leave the store unchanged.
 - `create_api_key` is refused at the volume's placeholder and at any other credential. A keyless
-  Console sign-in survives the next launch.
+  Console login survives the next launch.
 - Remote Control's session bridge, `/v1/code/sessions/<id>/bridge`, is refused without the login's
   placeholder, and with the placeholder beside another credential, in either order.
-- An `ant auth login` replaces the volume's Claude Code login, as a Console sign-in does; Claude
+- An `ant auth login` replaces the volume's Claude Code login, as a Console login does; Claude
   Code then uses that profile, and a refresh by either client changes only that login's store
   entries.
 - A write at a brokered login's host whose path holds a backslash or a character outside printable
@@ -435,10 +424,10 @@ No test covers these checks yet.
 - After a refresh response that is refused for an undeclared token field, the next request under
   the same placeholders reaches the provider with the new access token.
 - On one volume, Codex and OpenCode's "Sign in with ChatGPT" each complete a turn and refresh,
-  whichever signs in last. A launch that gives `no-broker` for `opencode` still refuses to start on
+  whichever logs in last. A launch that gives `no-broker` for `opencode` still refuses to start on
   a tunnel to `auth.openai.com`.
-- OpenCode's legacy device code sign-in completes a turn and refreshes on Codex's placeholders. On
-  one volume it signs Codex out, and a later Codex sign-in signs it out.
+- OpenCode's legacy device code login completes a turn and refreshes on Codex's placeholders. On
+  one volume it logs Codex out, and a later Codex login logs it out.
 - Of two running launches that declare different addresses, each refuses the placeholder while the
   store's login names the other's address.
 - A running session's refusal does not change when another launch on the volume selects a preset
@@ -447,27 +436,27 @@ No test covers these checks yet.
   and the binding's placeholder passes there as the login's does; a foreign token is refused.
 - No workspace file declares a login or gives `no-broker`.
 - `--egress-effective` prints the `declared login:` line that the banner prints.
-- After a sign-in whose proxy died before reporting it, the next launch's banner names the new
+- After a login whose proxy died before reporting it, the next launch's banner names the new
   address where that launch's proxy reported before the banner printed, and the old one where it
   had not; the launch after names the new one in both orders.
 - After `--reset-login`, a running launch that declares the login still passes the placeholder of
   a preset entry that it selected at the login's API host.
 - Under `no-broker`, the login's checked prefixes' responses pass unchecked, its
   credential-creating routes pass, and its placeholders reach the provider as sent. Another
-  login's brokering in the same launch is unchanged. The banner says that a client signed in under
-  brokering must sign in again.
-- After a sign-in in a linked worktree that shares the main worktree's volume, `--reset` in the
+  login's brokering in the same launch is unchanged. The banner says that a client logged in under
+  brokering must log in again.
+- After a login in a linked worktree that shares the main worktree's volume, `--reset` in the
   main worktree, and a launch of the linked worktree, the banner names no login of the removed
   volume; nor does a launch after an interrupted `--reset-all`.
-- Two running launches on one volume, one with `no-broker` for a login and one without: a sign-in
-  in the first writes real tokens, the second's refresh of them is refused and names a sign-in,
-  and after that sign-in the first's requests carry placeholders that resolve nothing there.
-  Until the second's sign-in, the store keeps the brokered login that predates the first, which
-  that sign-in then replaces. Where the `no-broker` sign-in wrote another Anthropic profile, or
-  another OpenCode account, its real tokens stay in that record after the brokered sign-in, and
-  the banner's note on the active account covers the difference.
-- A brokered login, then a `no-broker` launch with a tunnel and a sign-in, completes a request; a
-  later brokered launch, on a ruleset without the tunnel, refuses its refresh, and a sign-in
+- Two running launches on one volume, one with `no-broker` for a login and one without: logging in
+  under the first writes real tokens, the second's refresh of them is refused and says to log in,
+  and once the client logs in under the second, the first's requests carry placeholders that resolve
+  nothing there. Until then, the store keeps the brokered login that predates the first launch's,
+  which the new login replaces. Where the `no-broker` login wrote another Anthropic profile, or
+  another OpenCode account, its real tokens stay in that record after the brokered login, and the
+  banner's note on the active account covers the difference.
+- A brokered login, then a `no-broker` launch with a tunnel and a login, completes a request; a
+  later brokered launch, on a ruleset without the tunnel, refuses its refresh, and a login
   brokers it again.
 - A chunked refresh request arrives at the provider with a `Content-Length`.
 - A token response whose rewrite changes its length reaches the client with a matching
@@ -476,9 +465,9 @@ No test covers these checks yet.
   token. Codex refreshes before the access token's `exp` without a 401.
 - `--reset-all` keeps a user-named volume's login.
 - A revoke request that a workspace rule refuses leaves the login until `--reset-login` drops it.
-- Once a sign-in is brokered, no real access or refresh token of it reaches the sandbox's
+- Once a login is brokered, no real access or refresh token of it reaches the sandbox's
   environment or persistent volume (`ProxyContainerTest`). Neither does a real ID token, but in the
-  answer to OpenCode's sign-in, which OpenCode does not store.
+  answer to OpenCode's login, which OpenCode does not store.
 - Removing the volume removes its store, and a placeholder copied out of the session authenticates
   nothing elsewhere.
 - A `--login-any` launch mounts no workspace. Its undeclared login is stored only after `y`, `n`

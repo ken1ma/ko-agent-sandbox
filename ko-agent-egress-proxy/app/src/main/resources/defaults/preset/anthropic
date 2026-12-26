@@ -5,16 +5,16 @@ allow https://api.anthropic.com/api/ws/speech_to_text/voice_stream upgrade=webso
 # endpoint that a release moves to another path of the host. The proxy reads the responses to the writes under that
 # prefix (doc/login-brokering-internals.md, "The checks of a brokered login's traffic").
 # - /docs/mcp is Anthropic's documentation search, which a built-in plugin of Claude Code calls at each start. Claude
-#   Code reports the proxy's 403 there as "needs authentication", though the server answers without a sign-in.
-# - The server also offers a sign-in. These lines refuse its dynamic registration at /docs/mcp/register. A client with
-#   an ID of its own could still sign in: its token exchange at api.anthropic.com passes as another client's.
-allow https://platform.claude.com/          read                          # the sign-in's reads, and the documentation
+#   Code reports the proxy's 403 there as "needs authentication", though the server answers without a login.
+# - The server also offers a login. These lines refuse its dynamic registration at /docs/mcp/register. A client with
+#   an ID of its own could still log in: its token exchange at api.anthropic.com passes as another client's.
+allow https://platform.claude.com/          read                          # the login's reads, and the documentation
 allow https://platform.claude.com/v1/oauth/ method=POST,PUT,PATCH,DELETE  # token exchange, refresh and revocation
 allow https://platform.claude.com/docs/mcp  method=POST                   # search and read the documentation
 
 # These hosts of Claude Code's own list are absent (code.claude.com/docs/en/network-config):
-# - claude.ai serves the sign-in pages, which open in the host's browser. No measured mode sent a request there.
-# - mcp-proxy.anthropic.com serves the claude.ai connectors, which a claude.ai sign-in turns on by default.
+# - claude.ai serves the login pages, which open in the host's browser. No measured mode sent a request there.
+# - mcp-proxy.anthropic.com serves the claude.ai connectors, which a claude.ai login turns on by default.
 #   - The host would open a write path to third-party services through an opaque tunnel. SECURITY.md prices the
 #     same trade for Copilot's MCP.
 #   - ENABLE_CLAUDEAI_MCP_SERVERS=false silences the fetch.

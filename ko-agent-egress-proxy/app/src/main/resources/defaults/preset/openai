@@ -1,4 +1,4 @@
-# Codex, and OpenCode signed in with ChatGPT.
+# Codex, and OpenCode logged in with ChatGPT.
 allow https://chatgpt.com/     read method=POST,PUT,PATCH,DELETE  # model traffic for a ChatGPT plan
 allow https://api.openai.com/  read method=POST,PUT,PATCH,DELETE  # API-key use
 # At auth.openai.com these lines allow a write only under the three prefixes below, so the proxy refuses a token

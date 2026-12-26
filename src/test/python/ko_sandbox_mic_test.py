@@ -715,7 +715,7 @@ class DaemonTest(ReapingTest):
 
 
 CLAUDE = Path("/usr/bin/claude")
-# The test's own claude.ai sign-in, in the persistent volume. The session's sign-in would serve as well, but a refresh
+# The test's own claude.ai login, in the persistent volume. The session's login would serve as well, but a refresh
 # that the test's CLI makes, after a 401 for one, rotates the refresh token that the session holds.
 RECORDER_CONFIG = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude")) / "ko-sandbox-mic-test"
 # The arguments with which `/voice` records through SoX: raw signed 16-bit mono at 16 kHz from the default device, in
@@ -739,7 +739,7 @@ def is_recording(argv):
 
 
 # The variables that would make the test's CLI a child of the session's, or select a provider or credential other
-# than the test's own claude.ai sign-in. Every other variable, the proxy and the user's network opt-outs among them,
+# than the test's own claude.ai login. Every other variable, the proxy and the user's network opt-outs among them,
 # reaches the CLI.
 SESSION_VARIABLES = {"CLAUDECODE", "CLAUDE_PID", "AI_AGENT", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH"}
 SESSION_PREFIXES = ("CLAUDE_CODE_SESSION", "CLAUDE_CODE_CHILD", "CLAUDE_CODE_MESSAGING")
@@ -812,7 +812,7 @@ class ClaudeCodeRecorderContractTest(unittest.TestCase):
       every exec's arguments. Dictation's `rec` lives, and the stand-in records what its stdout is.
     - Stand-ins on PATH answer `--version`: `arecord` fails, so the CLI turns to SoX as where `arecord` is absent,
       and `sox` and `rec` succeed without a daemon.
-    - `/voice` needs a claude.ai sign-in, which the test keeps in a configuration directory of its own. A lock on that
+    - `/voice` needs a claude.ai login, which the test keeps in a configuration directory of its own. A lock on that
       directory keeps a second run from toggling voice mode or rewriting its state meanwhile.
     - `SandboxMicTest` runs this class on its own, and reads a skip's reason from KO_SANDBOX_MIC_SKIP_FILE: a passing
       Python run does not tell sbt what it skipped."""
@@ -831,28 +831,28 @@ class ClaudeCodeRecorderContractTest(unittest.TestCase):
             cls.skip("needs the image")
         if not shutil.which("strace"):
             cls.skip("needs strace: run `ko-sandbox-apt-get update && ko-sandbox-apt-get install strace`")
-        sign_in = (
-            "needs a claude.ai sign-in of its own: "
+        login = (
+            "needs a claude.ai login of its own: "
             f"run `CLAUDE_CONFIG_DIR={shlex.quote(str(RECORDER_CONFIG))} claude`, then /login"
         )
         if not RECORDER_CONFIG.is_dir():
-            cls.skip(sign_in)
+            cls.skip(login)
         lock = os.open(RECORDER_CONFIG, os.O_RDONLY | os.O_DIRECTORY)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            status = cls.sign_in_status()
+            status = cls.login_status()
             if status != ("claude.ai", "firstParty"):
-                reported = "no sign-in" if status is None else "authMethod {}, apiProvider {}".format(*status)
-                cls.skip(f"{sign_in} (`claude auth status` reports {reported})")
+                reported = "no login" if status is None else "authMethod {}, apiProvider {}".format(*status)
+                cls.skip(f"{login} (`claude auth status` reports {reported})")
             with tempfile.TemporaryDirectory(prefix="ko-sandbox-mic-claude-") as root:
                 cls.check_execs, cls.dictation_execs, cls.dictations = cls.recorders_run(Path(root))
         finally:
             os.close(lock)
 
     @staticmethod
-    def sign_in_status():
+    def login_status():
         """The authentication method and API provider of the test's configuration, as the CLI reports them in the
-        environment the test runs it with, or None when it reports no sign-in."""
+        environment the test runs it with, or None when it reports no login."""
         result = subprocess.run(
             [str(CLAUDE), "auth", "status"], capture_output=True, text=True, timeout=60,
             env=recorder_environment(os.environ, Path("/nonexistent"), Path("/nonexistent")),

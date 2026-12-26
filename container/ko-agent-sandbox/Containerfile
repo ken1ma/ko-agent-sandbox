@@ -599,7 +599,7 @@ RUN --mount=type=bind,target=/mnt/context \
     #   dies with the session like every cache.
     # - kiro-cli splits its state the same way, so both of its directories are linked: settings, agents and
     #   steering under ~/.kiro, and the logins and the rest of its data under ~/.local/share/kiro-cli.
-    # - Claude Code keeps a Console sign-in without an API key as an Anthropic profile in ~/.config/anthropic, outside
+    # - Claude Code keeps a Console login without an API key as an Anthropic profile in ~/.config/anthropic, outside
     #   ~/.claude (https://code.claude.com/docs/en/authentication, "Sign in without an API key"), so that directory
     #   is linked too.
     #

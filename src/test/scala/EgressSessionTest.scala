@@ -307,11 +307,11 @@ class EgressSessionTest extends munit.FunSuite:
         "no deny line records the refused PUT",
       )
 
-  test("a deny defaults lockdown removes the defaults and still signs in"):
+  test("a deny defaults lockdown removes the defaults and still logs in"):
     requireTestWithPodman()
 
     withSession(Some("deny defaults\nallow preset anthropic\n")): session =>
-      // Any status means that the preset answered, which is what "still signs in" means. Both hosts are inspected,
+      // Any status means that the preset answered, which is what "still logs in" means. Both hosts are inspected,
       // so curl trusted the leaf of each.
       Vector("https://platform.claude.com/", "https://api.anthropic.com/").foreach: url =>
         assert(curl(session, "-o", "/dev/null", url).ok, s"$url is unreachable under the lockdown")

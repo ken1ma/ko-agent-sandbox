@@ -48,7 +48,7 @@ sandbox creates first.
    precedence over Auto mode.
 1. `agy -p --mode auto` stays in the default mode and warns `--mode auto is not available for this
    account`. The interactive `agy` of the same account offers Auto. The log line
-   `--mode auto is unavailable (rollout flag off)` appears before print mode signs in and loads its
+   `--mode auto is unavailable (rollout flag off)` appears before print mode logs in and loads its
    experiments.
 
 ## Chromium under Playwright

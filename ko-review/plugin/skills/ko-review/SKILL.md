@@ -44,7 +44,7 @@ questions and their numbered options.
        offer no entry.
    - Ask for the reviewer, unless the argument names one and you offer no entry. Offer those
      entries first, as "continue REVIEW_ID (REVIEWER, MODEL, EFFORT): it approved N of the M paths
-     in scope", then `codex` and `claude`, each under its own sign-in and usage limit in this
+     in scope", then `codex` and `claude`, each under its own login and usage limit in this
      workspace.
      - Choosing an entry skips step 2.
 2. Run `ko-review defaults REVIEWER`. Unless the argument names them, ask for the model and the

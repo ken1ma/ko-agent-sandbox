@@ -31,9 +31,9 @@ allow https://pkg-containers.githubusercontent.com/ read  # ghcr.io's blob CDN
 allow https://code.claude.com/        read  # claude
 allow https://claude.com/             read  # claude: product docs, such as connectors
 allow https://www.anthropic.com/      read  # articles such as research/how-we-contain-claude
-allow https://support.claude.com/     read  # claude: account, plan and sign-in help articles
+allow https://support.claude.com/     read  # claude: account, plan and login help articles
 allow https://developers.openai.com/  read  # codex
-allow https://help.openai.com/        read  # codex: account, plan and sign-in help articles
+allow https://help.openai.com/        read  # codex: account, plan and login help articles
 allow https://learn.chatgpt.com/      read  # codex: 2026-09: developers.openai.com/codex redirects here
 allow https://antigravity.google/     read  # agy
 allow https://www.antigravity.google/ read  # agy: 2026-08: agy docs alias
@@ -43,7 +43,7 @@ allow https://docs.github.com/        read  # copilot
 
 # opencode: the docs, and the model catalog. opencode starts from a copy of the catalog built into its binary and
 # refreshes the catalog hourly.
-# opencode.ai also serves the Zen model API and the console sign-in. Both are writes, which `read` refuses. Default
+# opencode.ai also serves the Zen model API and the console login. Both are writes, which `read` refuses. Default
 # rules that tunnel Zen's host would have to remove this inspected grant.
 allow https://opencode.ai/            read
 allow https://models.opencode.ai/     read
@@ -198,7 +198,7 @@ allow https://docs.docker.com/          read
 allow https://docs.aws.amazon.com/   read  # AWS
 allow https://cloud.google.com/      read  # GCP
 allow https://docs.cloud.google.com/ read  # GCP docs; cloud.google.com/.../docs redirects here
-allow https://developers.google.com/ read  # Google APIs and sign-in: OAuth 2.0, OpenID Connect
+allow https://developers.google.com/ read  # Google APIs and login: OAuth 2.0, OpenID Connect
 allow https://learn.microsoft.com/   read  # Azure
 
 # infrastructure as code: the docs

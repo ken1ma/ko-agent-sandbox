@@ -99,16 +99,16 @@ class LoginReportsTest extends munit.FunSuite:
     Vector("email=b@example.com", "user=user-2").foreach: setting =>
       assert(
         declaring(setting).endsWith(s"; not the account that this launch declares, $setting: the proxy refuses the " +
-          "login's requests until a sign-in to that account"),
+          "login's requests until the client logs in to that account"),
         declaring(setting),
       )
     val off = LoginSelection.parse("claude=no-broker", LoginCatalog.Image).toOption.get
     assert(LoginReports.bannerLines(Some(saved), off, Set.empty)(1).endsWith("; not brokered in this launch"))
-    // An empty store does not say that no client is signed in.
+    // An empty store does not say that no client is logged in.
     assertEquals(
       LoginReports.bannerLines(Some(LoginReport(at, Map.empty)), off, Set.empty),
       Vector(
-        "logins in the persistent volume's store: none, as last reported; a client can hold a sign-in that is not " +
+        "logins in the persistent volume's store: none, as last reported; a client can hold a login that is not " +
           "brokered",
       ),
     )

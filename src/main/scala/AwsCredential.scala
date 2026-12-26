@@ -100,7 +100,7 @@ object AwsCredential:
       expiration <- lines.get(ExpirationName).toRight(
         s"error: ${request.spelled}; aws configure export-credentials --profile $profile printed no $ExpirationName, " +
           "so the launcher cannot tell when the credentials end; the option forwards only credentials that state " +
-          "their expiration. Use a profile that signs in through IAM Identity Center or assumes a role, or forward " +
+          "their expiration. Use a profile that logs in through IAM Identity Center or assumes a role, or forward " +
           "the values with --env=<name>.",
       )
       _ <- expiry(expiration).filter(!_.isAfter(now)).toLeft(()).left.map(expiredMessage(request.spelled, profile, _))

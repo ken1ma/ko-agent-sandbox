@@ -279,11 +279,11 @@ The user then adds the `allow` line to `.ko-agent-sandbox/egress/rule` on the ho
 - https://github.com/google-gemini/gemini-cli/issues/23875 — network off by default read as
   "sandbox unusable"
 
-### Sign-in
+### Login
 
 A browser callback to 127.0.0.1 reaches the host, while the agent listens inside the container.
-The supported device-code and pasted-code sign-ins need no callback listener exposed to the
-host. [README.md](../README.md#running-command) gives each agent’s sign-in steps.
+The supported device-code and pasted-code logins need no callback listener exposed to the
+host. [README.md](../README.md#running-command) gives each agent’s login steps.
 
 ### A workspace can replace what the image says about how to work
 
@@ -709,7 +709,7 @@ with which it answers `Expect: 100-continue` at a login's token or revoke endpoi
     `403` whatever its type, and `ko-sandbox-egress-check` exits 1 on that `403`.
   - A checked response that the proxy does not forward is a `502`, with the type
     `http_response_body_size`, `http_response_content_coding` or `http_protocol_error`. A `403`
-    reads to a client as a rejected credential, and `ant`'s SDK then says to sign in again, while
+    reads to a client as a rejected credential, and `ant`'s SDK then says to log in again, while
     the provider has already acted on the request and the store may hold its tokens.
     `login-brokering-internals.md`, "The checks of a brokered login's traffic", gives each client's
     handling. RFC 9209 registers no
@@ -988,9 +988,9 @@ The selection:
 
 Left open:
 
-- A session that signs in interactively gets no refusal unless the launch declares the login's
+- A session that logs in interactively gets no refusal unless the launch declares the login's
   account (`login-brokering-internals.md`, "Brokered agent logins"): a brokered login's placeholder
-  is the volume's, which any sign-in on the volume can point at another account. `copilot login` and
+  is the volume's, which any login on the volume can point at another account. `copilot login` and
   agy cannot be declared: the proxy does not broker them.
   - A ChatGPT Plus or Pro user has no static token to select instead: only Business and
     Enterprise workspaces issue Codex access tokens.
@@ -1028,9 +1028,9 @@ Two lists belong to a host, whichever entry names it:
   - The forms describe the service, not a client: a launch that selects only
     `CLAUDE_CODE_OAUTH_TOKEN@anthropic` still counts a foreign key in `x-api-key`. Forms listed
     per entry would make that count depend on which entry a launch selects.
-- the sign-in requests by method and path, as the measurements list them, whose grants lock no
+- the login requests by method and path, as the measurements list them, whose grants lock no
   host, and which a credential-locked host forwards without a credential.
-  - The two request lists differ in what they prove. A sign-in request never carries a credential
+  - The two request lists differ in what they prove. A login request never carries a credential
     header. A write of the entry's list was seen without one and may carry one in another run, as
     Claude Code's `/api/event_logging/v2/batch` does (`anthropic-evidence.md`), so its grant locks
     the host.
@@ -1044,7 +1044,7 @@ The catalog's parser and tests require:
 - every host in the entry's preset or in the inspected catalog (`defaults/host`);
 - each target's place among its host's forms, so the refusal counts the place that the entry
   substitutes;
-- a form or a sign-in request only at a host that an entry names, and an entry's write without a
+- a form or a login request only at a host that an entry names, and an entry's write without a
   credential only at one of the entry's hosts.
 
 A workspace or a third-party kit cannot add an entry. A host-owned format for custom entries needs
@@ -1073,7 +1073,7 @@ says otherwise:
   - Claude Code 2.1.326 sends the token in `Authorization`, and accepts a placeholder without the
     token's `sk-ant-oat01-` prefix.
   - Claude Code 2.1.330 refused to start Remote Control under this token, which it calls
-    inference-only, on a volume without a sign-in. A `/login` token beside it would be foreign to
+    inference-only, on a volume without a login. A `/login` token beside it would be foreign to
     the refusal, so Remote Control does not run under this entry.
 - `CODEX_API_KEY@openai` at `api.openai.com` and `chatgpt.com`, where Codex fetches its model list
   with the key. Codex 0.169.0 sends the key in `Authorization` to `api.openai.com`, and the same
@@ -1084,7 +1084,7 @@ says otherwise:
   - With the built-in OpenAI provider's default settings, Codex sends `OPENAI_API_KEY` as a
     credential only as its realtime conversation's fallback key
     (`codex-rs/core/src/realtime_conversation.rs`). A custom provider can send it through
-    `env_key` or `env_http_headers`. Codex's sign-in screen fills in the key from the variable,
+    `env_key` or `env_http_headers`. Codex's login screen fills in the key from the variable,
     and its telemetry and `codex doctor` report whether the variable is set.
   - An `OPENAI_API_KEY@openai` entry for another client, such as pi or OpenCode, waits for that
     client's measurement.
@@ -1097,7 +1097,7 @@ says otherwise:
     creator chose under the workspace owner's limit, and an older dialog offers no expiry
     (https://learn.chatgpt.com/codex/enterprise/access-tokens).
   - `load_auth` reads the variable whether or not the mode reads `CODEX_API_KEY`, the TUI
-    included, ahead of a stored sign-in. The token's auth holds no refresh: Codex sends the token
+    included, ahead of a stored login. The token's auth holds no refresh: Codex sends the token
     as `Bearer` to `auth.openai.com`'s `/api/accounts/v1/user-auth-credential/whoami` at start,
     then as the bearer of its ChatGPT requests (`codex-rs/login/src/auth/manager.rs`, `load_auth`;
     `codex-rs/login/src/auth/personal_access_token.rs`).
@@ -1106,9 +1106,9 @@ says otherwise:
     `classify_codex_access_token`). So the placeholder is `at-` followed by 22 random letters and
     digits, whatever the token's length: the catalog's `placeholder-prefix` line.
   - `auth.openai.com` is credential-locked, since the `openai` preset grants writes there beyond
-    the sign-in requests. Codex's whoami `GET` carries the placeholder. The measured sign-in
+    the login requests. Codex's whoami `GET` carries the placeholder. The measured login
     requests there carry their codes and tokens in bodies, with no credential header
-    (`openai-evidence.md`), so the lock forwards them as the catalog's sign-in requests.
+    (`openai-evidence.md`), so the lock forwards them as the catalog's login requests.
 - `COPILOT_GITHUB_TOKEN@github` at the four `githubcopilot.com` hosts and `api.github.com`.
   - The variable holds a fine-grained personal access token with the "Copilot Requests" permission
     (https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli).
@@ -1120,11 +1120,11 @@ says otherwise:
 - `GH_TOKEN@github` at `api.github.com` and `github.com`, both in the default place, so that `gh`
   and a Git credential helper returning `$GH_TOKEN` share one placeholder. Under the defaults the
   entry has no credential-locked host: the defaults grant neither host a write beyond
-  `github.com`'s device-sign-in `POST`s, which the catalog lists as `github.com`'s sign-in
+  `github.com`'s device-login `POST`s, which the catalog lists as `github.com`'s login
   requests, and a Git fetch of a public repository sends no credential.
-- agy has no entry: its sign-in is OAuth with a refresh exchange, and a `GEMINI_API_KEY` session may
+- agy has no entry: its login is OAuth with a refresh exchange, and a `GEMINI_API_KEY` session may
   send the key in the query (`ko-agent-egress-proxy/doc/preset/google-evidence.md`).
-  kiro-cli has none either: its sign-in token is refreshed at expiry
+  kiro-cli has none either: its login token is refreshed at expiry
   (`ko-agent-egress-proxy/doc/preset/aws-evidence.md`). `plan-login-brokering.md` brokers both
   logins ("The other agents' logins").
 
@@ -1132,8 +1132,8 @@ says otherwise:
 
 An entry's credential-locked hosts are its hosts where the proxy's resolved rules grant a write:
 a `method=` or an `upgrade=websocket` grant, whichever file gave it. A host whose only write grants
-are the sign-in requests that the catalog lists, by method and path, is not credential-locked,
-such as `github.com` with its device-sign-in `POST`s. Any other write grant at a sign-in path,
+are the login requests that the catalog lists, by method and path, is not credential-locked,
+such as `github.com` with its device-login `POST`s. Any other write grant at a login path,
 or a write grant at a tree that holds one, such as `/login/`, locks it
 (`Catalog.credentialLocked`). The same rule locks the API hosts of a login whose account the launch
 declares (`login-brokering-internals.md`, "Brokered agent logins").
@@ -1141,7 +1141,7 @@ declares (`login-brokering-internals.md`, "Brokered agent logins").
 - The rule decides by what the rules grant, not by what the service stores, and rests on two
   assumptions that the proxy does not check:
   - a `GET` or `HEAD` stores no request data that the credential's owner can retrieve later;
-  - a measured sign-in request carries its codes and tokens in its body, not in a credential
+  - a measured login request carries its codes and tokens in its body, not in a credential
     header (`github-evidence.md`, `openai-evidence.md`).
 - `git-fetch` grants a `POST` to `git-upload-pack` for fetching alone, and is no write grant here.
 - `api.github.com`, where the defaults grant reads alone, gets substitution only, so `gh`'s own
@@ -1168,7 +1168,7 @@ declares (`login-brokering-internals.md`, "Brokered agent logins").
     (https://developers.openai.com/api/reference/resources/files/methods/content).
 - At `chatgpt.com` and the `githubcopilot.com` hosts, no such storage is known. Refusing there is
   a precaution. It costs every other credential sent there in that session: a workspace's own key,
-  unless the launch binds it with `--egress-cred`, and a client's own sign-in whose account the
+  unless the launch binds it with `--egress-cred`, and a client's own login whose account the
   launch does not declare, such as Codex's at `chatgpt.com`.
 
 The rule, which `CredentialLock` applies to the request head as sent, before the substitution:
@@ -1204,10 +1204,10 @@ The rule, which `CredentialLock` applies to the request head as sent, before the
     "Brokered credentials"), and a public clone none at all, so both pass at a `github.com` that a
     workspace's write grant locked.
 - A write without a credential in a declared form is forwarded only at a method and path that the
-  entry or the declared login lists, or at one of the host's sign-in requests.
-  - A sign-in request carries no credential header, so it uploads nothing under a foreign key. A
-    token that the attacker's approval of a device sign-in yields is foreign at every
-    credential-locked host. So `copilot login` still signs in at a `github.com` that a workspace's
+  entry or the declared login lists, or at one of the host's login requests.
+  - A login request carries no credential header, so it uploads nothing under a foreign key. A
+    token that the attacker's approval of a device login yields is foreign at every
+    credential-locked host. So `copilot login` still logs in at a `github.com` that a workspace's
     `POST` grant locked.
   - A route qualifies when its audit line has no `cred=` and the client's source or documentation
     shows the request carrying no cookie, query parameter or header that the service accepts as a
@@ -1522,7 +1522,7 @@ HEAD without a fresh approval or a recorded escalation from a `ko-review` skill
   edits, from a one-line change the user asked for, or from a turn that answered a question. The
   hook would block each stop until the reviewer reviews, spending quota the user did not intend to
   spend.
-- Under an egress profile that refuses the reviewer's provider, or before the reviewer is signed
+- Under an egress profile that refuses the reviewer's provider, or before the reviewer is logged
   in, the only way past the block is to record an escalation. That makes the gate a formality.
   Letting the hook pass when the reviewer is unreachable reopens the loophole the hook exists to
   close.

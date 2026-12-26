@@ -554,7 +554,7 @@ a `find -type s` over the container:
 
 `codex exec` answers while the policy refuses the socket of Codex's app-server daemon beneath the
 persistent volume ("The hooks", `file_receive`). The run is by hand, in a `live,bpf` session with
-Codex signed in, outside the suites by the user's decision of 2026-11-09: a Codex release and the
+Codex logged in, outside the suites by the user's decision of 2026-11-09: a Codex release and the
 policy's socket rule decide its answer, not the Launcher suite's sources. Repeat it after a Codex
 release that changes where the daemon binds, or after a change of the socket rule. In the session:
 

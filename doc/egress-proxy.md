@@ -36,16 +36,16 @@ named sets of default rules under `defaults/preset/`, with the reason beside eac
   provider, the provider's model, authentication and control-plane endpoints:
   - `api.anthropic.com`, `platform.claude.com`, `chatgpt.com`, `api.openai.com`,
     `auth.openai.com`, agy's two `cloudcode-pa.googleapis.com` hosts, `oauth2.googleapis.com`,
-    Kiro's `runtime` and `management` hosts in both regions and its two sign-in hosts, and
+    Kiro's `runtime` and `management` hosts in both regions and its two login hosts, and
     Copilot's four `githubcopilot.com` hosts inspected, with every method, and a WebSocket at Claude
     Code's `/voice` path. At `platform.claude.com` and `auth.openai.com`, the presets allow a write
-    only under the paths of the sign-in requests, such as `/v1/oauth/`, and a `POST` at
+    only under the paths of the login requests, such as `/v1/oauth/`, and a `POST` at
     `platform.claude.com/docs/mcp`, where Claude Code searches Anthropic's documentation.
     Each file records, beside the lines, the measurement that cleared its hosts;
   - no tunnel: a host that inspection breaks, such as agy's `/voice` host, is a workspace's own
     `tunnel` line, which the file names;
   - GitHub's two inspected login `POST`s, its token read and three account reads, and Google's two
-    inspected reads of the signed-in account;
+    inspected reads of the logged-in account;
 - inspected documentation, package-registry and forge hosts, with `read` on every line and
   `git-fetch` on the three forges.
 
@@ -591,7 +591,7 @@ Selecting a credential:
   credential-locked hosts. None shows the value.
 
 An entry's host is credential-locked where the session's rules grant a write there: a `method=`
-or `upgrade=websocket` grant, from any rule file, beyond the sign-in requests that the catalog
+or `upgrade=websocket` grant, from any rule file, beyond the login requests that the catalog
 lists. A `git-fetch` grant is no write grant.
 
 - Under the defaults, the credential-locked hosts are `api.anthropic.com`, `api.openai.com`,
@@ -608,7 +608,7 @@ host or of a login whose account the launch declares, in a place where the proxy
 forwards a request without a credential when the request is one of these:
 
 - a `GET` or `HEAD` that opens no WebSocket, or a Git fetch where the rules grant `git-fetch`;
-- a sign-in request that the catalog lists, such as Copilot's device sign-in at `github.com`;
+- a login request that the catalog lists, such as Copilot's device login at `github.com`;
 - a write that the entry's or the declared login's client sends without a credential, such as
   Claude Code's `POST /api/event_logging/v2/batch`.
 
@@ -625,7 +625,7 @@ the placeholder is refused.
 - `gh` with its own token stops working at an `api.github.com` that a workspace's write grant
   locks: select `GH_TOKEN@github` or bind the token.
 - A login whose account the launch does not declare is refused at a credential-locked host, such as
-  Codex's at `chatgpt.com` under `CODEX_API_KEY@openai`. Its sign-in completes and replaces the
+  Codex's at `chatgpt.com` under `CODEX_API_KEY@openai`. Its login completes and replaces the
   volume's login, and the client's requests to that host are then refused. To use both there,
   declare the login's account.
 - A client release that sends a new write without a credential meets a refusal until the catalog

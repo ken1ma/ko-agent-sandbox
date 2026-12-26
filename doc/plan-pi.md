@@ -89,7 +89,7 @@ Besides model traffic, pi contacts these hosts. Each item names what stops the c
 - An `HTTP-Referer: https://pi.dev` header on provider requests, and install and update telemetry,
   whose host is not read yet. `PI_TELEMETRY=0` or `enableInstallTelemetry: false` stops both
   (`core/provider-attribution.ts`, `core/telemetry.ts`).
-- `/share`: a POST of a gist to `api.github.com`, or to `radius.pi.dev` when the user is signed in
+- `/share`: a POST of a gist to `api.github.com`, or to `radius.pi.dev` when the user is logged in
   to Radius. No switch stops it.
   - The host catalog grants `read` of `api.github.com` and nothing of `radius.pi.dev`, so the proxy
     refuses both.
@@ -112,13 +112,13 @@ Each item gives a pi provider id and its hosts, from `packages/ai/src/providers/
   `api.anthropic.com` and `platform.claude.com`; `claude.ai` is absent from it.
 - `openai`: `api.openai.com` with an API key. `openai-codex`: `chatgpt.com/backend-api`, with
   OAuth at `auth.openai.com`. The `openai` selection allows all three.
-  - pi 1.10.0 signs in to Anthropic with Claude Code's client ID and to `openai-codex` with Codex's,
+  - pi 1.10.0 logs in to Anthropic with Claude Code's client ID and to `openai-codex` with Codex's,
     and its OAuth code sets no `User-Agent` (`auth/oauth/anthropic.js`, `openai-codex.js` in the npm
     package `@earendil-works/pi-ai`). Under brokering (`login-brokering.md`), such
-    a sign-in replaces the volume's Claude Code or Codex login. Its `openai-chatgpt` sign-in uses
+    a login replaces the volume's Claude Code or Codex login. Its `openai-chatgpt` login uses
     the token endpoint of OpenCode's entry (`openai-chatgpt.js`), and would replace OpenCode's
     login.
-  - Open: how the proxy tells pi's sign-ins apart, which pi's support needs once brokering is on.
+  - Open: how the proxy tells pi's logins apart, which pi's support needs once brokering is on.
 - `google`: `generativelanguage.googleapis.com` with an API key, and pi has no Google OAuth. The
   `google` selection has no line for it, since agy's API-key mode is unmeasured.
 - `google-vertex`: `aiplatform.googleapis.com`, and `oauth2.googleapis.com` for the credential
@@ -136,7 +136,7 @@ Each item gives a pi provider id and its hosts, from `packages/ai/src/providers/
 
 pi's OAuth flows start a localhost callback server, and also accept the redirect URL or the code
 pasted back (`/docs/latest/providers`, `auth/oauth/callback-server.ts`). xAI and Copilot use
-device codes. README's "Sign-in" section describes the paste-back path.
+device codes. README's "Login" section describes the paste-back path.
 
 ## Steps
 

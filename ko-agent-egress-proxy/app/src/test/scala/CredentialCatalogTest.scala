@@ -49,7 +49,7 @@ class CredentialCatalogTest extends munit.FunSuite:
       CredentialCatalog.Image.formsAt("api.anthropic.com").map(_.shown), Vector("x-api-key", "Authorization"),
     )
     assertEquals(
-      CredentialCatalog.Image.signInsAt("github.com").map(_.spelled),
+      CredentialCatalog.Image.loginRoutesAt("github.com").map(_.spelled),
       Vector("github.com POST /login/device/code", "github.com POST /login/oauth/access_token"),
     )
 
@@ -59,7 +59,7 @@ class CredentialCatalogTest extends munit.FunSuite:
     val resolved = RulesetHelper.resolveRuleset(None, Some(presets), Some(ruleText))
     CredentialCatalog.Image.credentialLocked(resolved.scopesOf)
 
-  test("under the defaults, a host is credential-locked where its preset grants writes beyond the sign-ins"):
+  test("under the defaults, a host is credential-locked where its preset grants writes beyond the logins"):
     assertEquals(
       lockedUnder("anthropic,openai,github"),
       Vector(
@@ -68,7 +68,7 @@ class CredentialCatalogTest extends munit.FunSuite:
       ),
     )
 
-  test("a workspace's write grant at an entry's host locks it, and a grant of the sign-in requests alone does not"):
+  test("a workspace's write grant at an entry's host locks it, and a grant of the login requests alone does not"):
     val github = Vector(
       "allow https://api.github.com/ method=POST" -> Vector("api.github.com"),
       "allow https://api.github.com/gists upgrade=websocket" -> Vector("api.github.com"),
@@ -83,11 +83,11 @@ class CredentialCatalogTest extends munit.FunSuite:
       val locked = lockedUnder("github", line).filter(host => host == "github.com" || host == "api.github.com")
       assertEquals(locked, expected, line)
 
-  test("a write grant at a tree locks the host, even where a sign-in request's path is spelled as the tree"):
+  test("a write grant at a tree locks the host, even where a login request's path is spelled as the tree"):
     val catalog = CredentialCatalog.parse(
       TestFile,
-      "credential T@github github.com\naccepts github.com\nsign-in github.com POST /login/\n" +
-        "sign-in github.com POST /login/device/code",
+      "credential T@github github.com\naccepts github.com\nlogin github.com POST /login/\n" +
+        "login github.com POST /login/device/code",
     )
     val cases = Vector(
       Map("/login/" -> Set("POST")) -> Vector("github.com"),
@@ -132,7 +132,7 @@ class CredentialCatalogTest extends munit.FunSuite:
       "credential K@anthropic api.anthropic.com:x-api-key\ncredential K@anthropic api.anthropic.com\n" +
         "write-without-credential K@anthropic api.anthropic.com POST /a",
       "credential K@anthropic api.anthropic.com:x-api-key\ncredential K@anthropic api.anthropic.com\n" +
-        "sign-in api.anthropic.com POST /a",
+        "login api.anthropic.com POST /a",
       "credential K@anthropic api.anthropic.com:x-api-key\ncredential K@anthropic api.anthropic.com\n" +
         "accepts api.anthropic.com?key",
     )
@@ -161,7 +161,7 @@ class CredentialCatalogTest extends munit.FunSuite:
         ("'credential K@anthropic' is not 'credential <name>@<preset> <host>[:<header>|?<param>]', " +
           "'placeholder-prefix <name>@<preset> <prefix>', " +
           "'write-without-credential <name>@<preset> <host> <method> <path>', " +
-          "'accepts <host>[:<header>|?<param>]' or 'sign-in <host> <method> <path>'"),
+          "'accepts <host>[:<header>|?<param>]' or 'login <host> <method> <path>'"),
       "credential K@anthropic api.anthropic.com\ncredential K@anthropic api.anthropic.com:authorization" ->
         "'credential K@anthropic api.anthropic.com:authorization' repeats a target of the entry",
       "credential K@anthropic api.anthropic.com:x-api-key\ncredential K@anthropic api.anthropic.com:X-Api-Key" ->
@@ -183,8 +183,8 @@ class CredentialCatalogTest extends munit.FunSuite:
           "'accepts api.anthropic.com:Authorization'"),
       s"$key\naccepts api.github.com" ->
         "'accepts api.github.com' names api.github.com, which no credential line names",
-      s"$key\nsign-in api.github.com POST /a" ->
-        "'sign-in api.github.com POST /a' names api.github.com, which no credential line names",
+      s"$key\nlogin api.github.com POST /a" ->
+        "'login api.github.com POST /a' names api.github.com, which no credential line names",
       s"$key\naccepts api.anthropic.com:X-Api-Key\naccepts api.anthropic.com:x-api-key" ->
         "'accepts api.anthropic.com:x-api-key' repeats a form of the host",
       s"$key\naccepts api.anthropic.com/v1/" ->
@@ -192,20 +192,20 @@ class CredentialCatalogTest extends munit.FunSuite:
       s"$key\naccepts api.anthropic.com:Host" ->
         ("'accepts api.anthropic.com:Host' names a form that --egress-cred refuses: the proxy reads or removes Host; " +
           "bind the header the service authenticates with"),
-      s"$key\nsign-in api.anthropic.com POST /a\nsign-in api.anthropic.com POST /a" ->
-        "'sign-in api.anthropic.com POST /a' repeats a sign-in request",
-      s"$key\nsign-in api.anthropic.com GET /a" ->
-        "'sign-in api.anthropic.com GET /a' names the method 'GET'; the methods are POST, PUT, PATCH, DELETE",
-      s"$key\nsign-in api.anthropic.com POST a" ->
-        "'sign-in api.anthropic.com POST a' names a path that is not an absolute path without a query or %",
-      s"$key\nsign-in api.anthropic.com POST /a?b" ->
-        "'sign-in api.anthropic.com POST /a?b' names a path that is not an absolute path without a query or %",
-      s"$key\nsign-in api.anthropic.com POST /a%C3%A9" ->
-        "'sign-in api.anthropic.com POST /a%C3%A9' names a path that is not an absolute path without a query or %",
-      s"$key\nsign-in api.anthropic.com POST /a//b" ->
-        "'sign-in api.anthropic.com POST /a//b' names a path with an empty segment",
-      s"$key\nsign-in API.anthropic.com POST /a" ->
-        "'sign-in API.anthropic.com POST /a' names API.anthropic.com, which is not written as api.anthropic.com",
+      s"$key\nlogin api.anthropic.com POST /a\nlogin api.anthropic.com POST /a" ->
+        "'login api.anthropic.com POST /a' repeats a login request",
+      s"$key\nlogin api.anthropic.com GET /a" ->
+        "'login api.anthropic.com GET /a' names the method 'GET'; the methods are POST, PUT, PATCH, DELETE",
+      s"$key\nlogin api.anthropic.com POST a" ->
+        "'login api.anthropic.com POST a' names a path that is not an absolute path without a query or %",
+      s"$key\nlogin api.anthropic.com POST /a?b" ->
+        "'login api.anthropic.com POST /a?b' names a path that is not an absolute path without a query or %",
+      s"$key\nlogin api.anthropic.com POST /a%C3%A9" ->
+        "'login api.anthropic.com POST /a%C3%A9' names a path that is not an absolute path without a query or %",
+      s"$key\nlogin api.anthropic.com POST /a//b" ->
+        "'login api.anthropic.com POST /a//b' names a path with an empty segment",
+      s"$key\nlogin API.anthropic.com POST /a" ->
+        "'login API.anthropic.com POST /a' names API.anthropic.com, which is not written as api.anthropic.com",
       s"$key\nwrite-without-credential K@anthropic api.github.com POST /a" ->
         ("'write-without-credential K@anthropic api.github.com POST /a' names api.github.com, which is not a host " +
           "of K@anthropic"),

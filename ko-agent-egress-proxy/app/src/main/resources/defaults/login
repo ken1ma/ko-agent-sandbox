@@ -11,10 +11,10 @@
 #   An OAuth client ID that the login's client sends in a token request: in the body's client_id, or as the user of
 #   a Basic header (RFC 6749, section 2.3.1). Where a login names any, the proxy forwards a token request that names
 #   another client ID as sent, as another client's, and so one that names no client ID, unless its grant is a
-#   sign-in, which the proxy then refuses. A login that names none brokers every request at its token endpoints.
-# grant <login> <grant_type> sign-in|refresh
-#   A grant that the login's client sends to a token endpoint. A sign-in's response replaces the volume's login. A
-#   refresh sends the refresh token in `refresh_token` (RFC 6749, section 6). The proxy refuses every other grant of
+#   login, which the proxy then refuses. A login that names none brokers every request at its token endpoints.
+# grant <login> <grant_type> login|refresh
+#   A grant that the login's client sends to a token endpoint. The response to a login grant replaces the stored login.
+#   A refresh sends the refresh token in `refresh_token` (RFC 6749, section 6). The proxy refuses every other grant of
 #   the login's client.
 # refuse <login> <grant_type> <field> <advice>...
 #   The proxy refuses that grant's request when its body holds <field>, and answers with the advice.
@@ -50,15 +50,15 @@
 # account <login> <what> claim <field> <name>...
 #   Where a token response names the account: at the body's members <name>..., or at those claims of the JWT in
 #   <field>. <what> is one of:
-#   - user: the user's ID at the provider, not an org's or a project's. A refresh must name the sign-in's.
-#   - org: the organization that the token acts for. A refresh must name the sign-in's.
+#   - user: the user's ID at the provider, not an org's or a project's. A refresh must name the login's.
+#   - org: the organization that the token acts for. A refresh must name the login's.
 #   - project: a unit inside the org that scopes API keys and usage. Anthropic calls it a workspace: "Workspaces
 #     provide a way to organize your API usage within an organization"
 #     (https://platform.claude.com/docs/en/manage-claude/workspaces.md). OpenAI calls it a project: "Projects organize
 #     work within an API organization"
 #     (https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform).
-#     A refresh must name the sign-in's.
-#   - scope: the granted scopes, a list of words separated by spaces. A refresh's scopes must be among the sign-in's.
+#     A refresh must name the login's.
+#   - scope: the granted scopes, a list of words separated by spaces. A refresh's scopes must be among the login's.
 #   - email: the user's address. The store records it only where email-verified is `true`, for a login that declares
 #     email-verified.
 #   - email-verified: whether the provider verified the address.
@@ -67,26 +67,26 @@
 #   table of labels the `declare` lines: a change to either updates its table.
 # declare <login> email|user
 #   A launch can declare the login's account, by its email address or by the user's ID (--egress-login). The proxy then
-#   refuses a sign-in to any other account, and locks the login's API hosts (doc/login-brokering.md, "Declaring your
+#   refuses a login to any other account, and locks the login's API hosts (doc/login-brokering.md, "Declaring your
 #   account"). `email` compares what the `account <login> email` line locates, and `user` what the
 #   `account <login> user` line does.
 # write-without-credential <login> <host> <method> <path>
 #   The login's client sends this write without a credential to an API host, which a host that a declaration locks
-#   forwards. The sign-in requests there are the `sign-in` lines of defaults/credential.
+#   forwards. The login requests there are the `login` lines of defaults/credential.
 #
 # Before adding a line, cite the measurement or the client's source that shows the endpoint, the field or the route.
 # The preset's evidence file under ko-agent-egress-proxy/doc/preset/ holds each measurement. Before adding a `declare`
 # line, cite the provider's evidence: for an address, that no one gets it verified without controlling its mailbox or an
-# identity provider that its domain authorizes; for an ID, that each sign-in of the login's client names the same one
+# identity provider that its domain authorizes; for an ID, that the login's client names the same one at each login
 # under one issuer, since the proxy compares the ID alone (doc/plan-login-brokering.md, "Open questions", holds what the
 # evidence leaves open).
 
-# Claude Code, whose subscription and Console sign-ins and `ant auth login` share one login. Each line comes from
+# Claude Code, whose subscription and Console logins and `ant auth login` share one login. Each line comes from
 # ko-agent-egress-proxy/doc/preset/anthropic-evidence.md:
-# - the endpoints, from "a sign-in and a forced refresh", "the Console sign-in without a key" and "the sign-ins'
-#   bodies": the sign-ins and revokes at platform.claude.com, the Console refresh and `ant`'s exchange and revokes
+# - the endpoints, from "a login and a forced refresh", "the Console login without a key" and "the logins'
+#   bodies": the logins and revokes at platform.claude.com, the Console refresh and `ant`'s exchange and revokes
 #   at api.anthropic.com;
-# - the client IDs, the grants, the token fields and the account fields, from "the sign-ins' bodies";
+# - the client IDs, the grants, the token fields and the account fields, from "the logins' bodies";
 # - `setup-token`'s refusal by `expires_in`, from "`claude setup-token` and its token";
 # - the routes: create_api_key from "Read in the claude 2.1.326 binary", the trusted-device
 #   enrollment from "Read in the claude 2.1.330 binary", and the organization memory's token from "Read in the claude
@@ -95,12 +95,12 @@
 #   "Remote Control's renewals". Only a request with the login's placeholder counts, because a self-hosted
 #   environment's worker polls the same path with a key of the user's own
 #   (https://platform.claude.com/docs/en/api/beta/environments/work/poll);
-# - the write without a credential, which Claude Code sends before a sign-in and after a sign-out, from "a sign-in and
-#   a forced refresh" and "the Console sign-in without a key".
-# The declarations: Claude signs an address in by a link that it mails there, and does not change an account's address
-# (https://support.claude.com/en/articles/13189465-log-in-to-your-claude-account,
+# - the write without a credential, which Claude Code sends before a login and after a logout, from "a login and
+#   a forced refresh" and "the Console login without a key".
+# The declarations: Claude logs a user in by a link that it mails to the address, and does not change an account's
+# address (https://support.claude.com/en/articles/13189465-log-in-to-your-claude-account,
 # https://support.claude.com/en/articles/8452276-how-do-i-change-the-email-address-associated-with-my-account). The
-# subscription, Console and `ant` sign-ins name one account.uuid ("account IDs and Remote Control").
+# subscription, Console and `ant` logins name one account.uuid ("account IDs and Remote Control").
 endpoint claude token platform.claude.com /v1/oauth/token
 endpoint claude token api.anthropic.com /v1/oauth/token
 endpoint claude revoke platform.claude.com /v1/oauth/token/revoke
@@ -109,7 +109,7 @@ prefix claude platform.claude.com /v1/oauth/
 prefix claude api.anthropic.com /v1/oauth/
 client claude 9d1c250a-e61b-44d9-88ed-5944d1962f5e
 client claude 41077d10-94b8-4194-be48-d251e9eb21b4
-grant claude authorization_code sign-in
+grant claude authorization_code login
 grant claude refresh_token refresh
 refuse claude authorization_code expires_in Run `claude setup-token` outside the sandbox.
 token claude access access_token opaque sk-ant-oat01-
@@ -135,10 +135,10 @@ declare claude email
 declare claude user
 write-without-credential claude api.anthropic.com POST /api/event_logging/v2/batch
 
-# Codex signed in with ChatGPT. OpenCode's two "(legacy)" ChatGPT sign-ins send Codex's client ID to Codex's
+# Codex logged in with ChatGPT. OpenCode's two "(legacy)" ChatGPT logins send Codex's client ID to Codex's
 # endpoints, so they share this login. Each line comes from ko-agent-egress-proxy/doc/preset/openai-evidence.md:
 # - the endpoints, the client ID, the grants, the token fields, the revoke's `token` and the account claims, from
-#   "Measured with codex 0.177.4 on 2026-12-15: the sign-ins' bodies";
+#   "Measured with codex 0.177.4 on 2026-12-15: the logins' bodies";
 # - the checked prefix of the device code and its poll, whose answer holds an authorization code and no token, from
 #   the same section;
 # - the routes, from "Read in the codex source on 2026-12-18": the workspace switch, and the two remote control
@@ -146,7 +146,7 @@ write-without-credential claude api.anthropic.com POST /api/event_logging/v2/bat
 # The entry declares no token-exchange grant, so the proxy refuses the exchange of the ID token for an API key.
 # The declarations: the ID token says whether OpenAI verified the address, and a user who changes it must reach the new
 # inbox (https://help.openai.com/en/articles/4936827-how-to-change-your-email-address). Codex
-# signs in under one client ID, its tokens name one issuer, and an issuer's `sub` is one per user and client, never
+# logs in under one client ID, its tokens name one issuer, and an issuer's `sub` is one per user and client, never
 # reassigned (OpenID Connect Core, sections 2 and 8).
 # The org is `chatgpt_account_id`, the ChatGPT workspace that Codex's `forced_chatgpt_workspace_id` restricts, which
 # Codex's source calls the "Organization/workspace identifier" ("Read in the codex source on 2026-12-20"). The same ID
@@ -157,7 +157,7 @@ endpoint codex revoke auth.openai.com /oauth/revoke
 prefix codex auth.openai.com /oauth/
 prefix codex auth.openai.com /api/accounts/deviceauth/
 client codex app_EMoamEEZ73f0CkXaXp7hrann
-grant codex authorization_code sign-in
+grant codex authorization_code login
 grant codex refresh_token refresh
 token codex access access_token jwt
 token codex refresh refresh_token opaque
@@ -177,17 +177,17 @@ declare codex user
 
 # OpenCode's "Sign in with ChatGPT". Each line comes from openai-evidence.md, "Measured with opencode 2.5.1 on
 # 2026-12-15", but the revoke endpoint, which comes from OpenCode's source (the same section).
-# - OpenAI issues a client ID per sign-in of a signed-out OpenCode, so the entry names none. Its token endpoint serves
+# - OpenAI issues a client ID per login of a logged-out OpenCode, so the entry names none. Its token endpoint serves
 #   no Codex request.
-# - OpenCode checks the signature of a sign-in's ID token, so that token passes as sent. It checks none at a refresh.
+# - OpenCode checks the signature of a login's ID token, so that token passes as sent. It checks none at a refresh.
 # - The routes answer with a short-lived key, from "Measured with opencode 2.6.4 on 2026-12-19" and "Read in OpenAI's
 #   API specification on 2026-12-19". A user's own API key passes there, as OpenCode's voice sends it.
 # - The address declares the account, as Codex's does. No `user`: OpenAI keys a user by the issuer, the client ID
-#   and `sub`, and OpenCode gets a client ID per sign-in (openai-evidence.md, "the key of a user").
+#   and `sub`, and OpenCode gets a client ID per login (openai-evidence.md, "the key of a user").
 endpoint opencode token auth.openai.com /api/accounts/oauth/token
 endpoint opencode revoke auth.openai.com /api/accounts/oauth/revoke
 prefix opencode auth.openai.com /api/accounts/oauth/
-grant opencode authorization_code sign-in
+grant opencode authorization_code login
 grant opencode refresh_token refresh
 token opencode access access_token jwt
 token opencode refresh refresh_token opaque

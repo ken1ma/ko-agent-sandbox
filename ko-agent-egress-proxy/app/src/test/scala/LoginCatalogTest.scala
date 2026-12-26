@@ -29,7 +29,7 @@ class LoginCatalogTest extends munit.FunSuite:
       EndpointKind.Revoke -> "platform.claude.com", EndpointKind.Revoke -> "api.anthropic.com",
     ))
     assertEquals(Claude.clientIds, Vector(ClaudeSubscription, ClaudeConsole))
-    assertEquals(Claude.grant("authorization_code"), Some(GrantKind.SignIn))
+    assertEquals(Claude.grant("authorization_code"), Some(GrantKind.LogIn))
     assertEquals(Claude.grant("refresh_token"), Some(GrantKind.Refresh))
     assertEquals(Claude.grant("urn:ietf:params:oauth:grant-type:token-exchange"), None)
     assertEquals(Claude.refusals, Vector(RequestRefusal("authorization_code", "expires_in", SetupTokenAdvice)))
@@ -138,7 +138,7 @@ class LoginCatalogTest extends munit.FunSuite:
   test("a malformed catalog is refused, naming the file and the line or the login"):
     val token = "endpoint a token a.example /t\nprefix a a.example /\n"
     val base =
-      "endpoint a token h.example /o/token\nprefix a h.example /o/\ngrant a authorization_code sign-in\n" +
+      "endpoint a token h.example /o/token\nprefix a h.example /o/\ngrant a authorization_code login\n" +
         "token a access access_token opaque\ntoken a refresh refresh_token opaque\n"
     Vector(
       "endpoint" -> "is not 'endpoint <login>",
@@ -182,8 +182,8 @@ class LoginCatalogTest extends munit.FunSuite:
       "write-without-credential a h.example POST /x\nhost a i.example" ->
         "names a write without a credential at h.example, which no host line of it names",
       "endpoint a token h.example /t" -> "the login a has the endpoint h.example /t under none of its prefixes",
-      "endpoint a token h.example /o/t\nprefix a h.example /o/" -> "has a token endpoint and no sign-in grant",
-      "endpoint a token h.example /o/t\nprefix a h.example /o/\ngrant a g sign-in" ->
+      "endpoint a token h.example /o/t\nprefix a h.example /o/" -> "has a token endpoint and no login grant",
+      "endpoint a token h.example /o/t\nprefix a h.example /o/\ngrant a g login" ->
         "has a token endpoint and no access token",
       s"$base\ngrant a authorization_code refresh" -> "names a grant type twice: authorization_code",
       s"$base\ntoken a id access_token jwt" -> "names a token's field twice",

@@ -27,7 +27,7 @@ were read on 2026-09-28.
 
 - Modes: an interactive session with tool calls, a subagent, a compaction, WebFetch and `/voice`
   under `--audio=mic`; `claude -p`, as ko-review runs it. 2.1.323 repeated all but the subagent and
-  WebFetch, and added `/logout`, a sign-in, and a token refresh forced by moving the token's expiry
+  WebFetch, and added `/logout`, a login, and a token refresh forced by moving the token's expiry
   into the past.
 - The refusals are of hosts that the defaults file names as absent. The errors: Claude Code reset
   three connections, two before the response head reached it and one mid-upload;
@@ -37,7 +37,7 @@ were read on 2026-09-28.
   after `/logout`; every request to `platform.claude.com`, whose codes and tokens travel in bodies.
 - The WebSocket at `/api/ws/speech_to_text/voice_stream` opens once per recording.
 - Every request body declared a `Content-Length`. Within each launch, every request that carried a
-  credential showed one index per token: the sign-in's and the refreshed token each as a new index.
+  credential showed one index per token: the login's and the refreshed token each as a new index.
 - A `/v1/messages` body names the previous response that it continues, and holds only the messages
   after it. The client sends the whole transcript when the server's thread is gone or idle, so a
   request's size is not the conversation's.
@@ -70,7 +70,7 @@ Two sessions, each on a new persistent volume, with `--egress-preset=anthropic`.
 - The only request without a credential was `GET` `/api/directory/server-urls`; every
   `/api/event_logging/v2/batch` `POST` carried the token.
 
-## Measured with claude 2.1.326 on 2026-11-21: a sign-in and a forced refresh
+## Measured with claude 2.1.326 on 2026-11-21: a login and a forced refresh
 
 `/login` with a Claude subscription account on a new persistent volume, then
 `claudeAiOauth.expiresAt` set to `0` and `claude -p "say ok"`.
@@ -81,7 +81,7 @@ Two sessions, each on a new persistent volume, with `--egress-preset=anthropic`.
   `organizationUuid`.
 - `oauthAccount` in `~/.claude/.claude.json` names the account by `accountUuid`, `emailAddress`
   and `organizationUuid`. Its other fields describe the plan, the profile and the organization.
-- The sign-in sent one `POST /v1/oauth/token` to `platform.claude.com`, from `axios/1.15.2` and
+- The login sent one `POST /v1/oauth/token` to `platform.claude.com`, from `axios/1.15.2` and
   without a credential. The next request carried `cred=1`.
 - The `-p` run sent two `POST /v1/oauth/token` requests, at 20:32:09 and 20:32:10 UTC, and each
   was followed by a new index, `cred=2` and then `cred=3`.
@@ -89,13 +89,13 @@ Two sessions, each on a new persistent volume, with `--egress-preset=anthropic`.
     `cred=3`.
   - The log does not show which refresh token the second request sent.
 - Requests without a credential: at `api.anthropic.com`, `GET` `/api/hello` and
-  `/api/directory/server-urls`, and three `POST` `/api/event_logging/v2/batch` before the sign-in
+  `/api/directory/server-urls`, and three `POST` `/api/event_logging/v2/batch` before the login
   completed; at `platform.claude.com`, `GET` `/v1/oauth/hello` and each `POST /v1/oauth/token`.
 
-## Measured with claude 2.1.326 on 2026-11-21: a sign-out whose revocation fails
+## Measured with claude 2.1.326 on 2026-11-21: a logout whose revocation fails
 
-On the sign-in's volume: `/logout` under a workspace line
-`deny https://platform.claude.com/ method=POST`, then, without the line, a sign-in and a second
+On the login's volume: `/logout` under a workspace line
+`deny https://platform.claude.com/ method=POST`, then, without the line, a login and a second
 `/logout`.
 
 - The proxy refused `POST /v1/oauth/token/revoke`. Claude Code printed "Logged out on this
@@ -108,13 +108,13 @@ On the sign-in's volume: `/logout` under a workspace line
 - After each `/logout`, one `POST /api/event_logging/v2/batch` went to `api.anthropic.com` without
   a credential.
 
-## Measured with claude 2.1.330 on 2026-11-22: the Console sign-in without a key
+## Measured with claude 2.1.330 on 2026-11-22: the Console login without a key
 
 On a new volume: `/login`, "Anthropic Console account", "Sign in with your Console account
 (recommended)"; then `claude -p "say ok"` after each change to the profile below; then `/logout`,
-a sign-in, and `/logout` under a workspace line `deny https://platform.claude.com/ method=POST`.
+a login, and `/logout` under a workspace line `deny https://platform.claude.com/ method=POST`.
 
-- The sign-in sent one `POST /v1/oauth/token` to `platform.claude.com`, from `axios/1.15.2`,
+- The login sent one `POST /v1/oauth/token` to `platform.claude.com`, from `axios/1.15.2`,
   `content-length=325`, without a credential, and no `/api/oauth/claude_cli/create_api_key`. The
   next requests, `/api/oauth/profile` and `/api/oauth/claude_cli/roles` among them, carried
   `cred=1`.
@@ -139,9 +139,9 @@ a sign-in, and `/logout` under a workspace line `deny https://platform.claude.co
   `~/.config/anthropic/credentials/` was empty, and `configs/default.json` remained.
 - Requests without a credential: at `api.anthropic.com`, `GET` `/api/hello` and
   `/api/directory/server-urls`, each `POST /v1/oauth/token`, and `POST`
-  `/api/event_logging/v2/batch` before the sign-in and after each `/logout`; at
+  `/api/event_logging/v2/batch` before the login and after each `/logout`; at
   `platform.claude.com`, `GET` `/v1/oauth/hello` and each `POST`.
-- Before the sign-in, `axios/1.15.2` fetched
+- Before the login, `axios/1.15.2` fetched
   `raw.githubusercontent.com` `/anthropics/claude-code/refs/heads/main/CHANGELOG.md`.
 
 ## Measured with claude 2.1.330 on 2026-11-22: a refresh replaces the refresh token
@@ -149,13 +149,13 @@ a sign-in, and `/logout` under a workspace line `deny https://platform.claude.co
 On a new volume: `/login` with a Claude subscription account; then four runs of
 `claude -p "say ok"`, each after setting `claudeAiOauth.expiresAt` to `0`:
 
-1. about six hours after the sign-in;
+1. about six hours after the login;
 2. a few minutes later, after saving the credentials file as A;
 3. 17 seconds later, with A put back;
 4. 15 seconds later, with the file that the second run left put back.
 
 - Each run sent one `POST /v1/oauth/token` to `platform.claude.com`, from `axios/1.15.2`,
-  `content-length=347`, without a credential. The sign-in's had `content-length=325`.
+  `content-length=347`, without a credential. The login's had `content-length=325`.
 - The first and second runs each changed the SHA-256 hash of `claudeAiOauth.refreshToken`, so each
   refresh returned a new refresh token, and Claude Code stored it. Each turn completed.
 - After the first refresh, four requests still carried the old access token, `cred=1`, and the next
@@ -167,7 +167,7 @@ On a new volume: `/login` with a Claude subscription account; then four runs of
 
 ## Measured with claude 2.1.330 on 2026-11-22: `claude setup-token` and its token
 
-`claude setup-token` in a launch whose volume held a sign-in; then the printed token bound as
+`claude setup-token` in a launch whose volume held a login; then the printed token bound as
 `CLAUDE_CODE_OAUTH_TOKEN@api.anthropic.com` and an interactive turn in `claude`.
 
 - `setup-token` printed a `claude.ai` authorize URL and read the code pasted back. It sent one
@@ -177,7 +177,7 @@ On a new volume: `/login` with a Claude subscription account; then four runs of
     `expires_in` added.
   - The next requests, `/api/oauth/profile`, `/api/claude_code/policy_limits`,
     `/api/claude_code/settings` and `POST /api/eval/sdk-<key>`, carried a new index, `cred=2`. The
-    next `/api/event_logging/v2/batch` carried the sign-in's `cred=1`.
+    next `/api/event_logging/v2/batch` carried the login's `cred=1`.
 - With the token bound, `claude` asked for no approval, and the turn completed. Every request with
   a credential carried `inject=CLAUDE_CODE_OAUTH_TOKEN`, `GET /api/model_selector/cc` included.
 - Requests without a credential: `GET /api/directory/server-urls`, and the
@@ -185,11 +185,11 @@ On a new volume: `/login` with a Claude subscription account; then four runs of
 
 ## Measured with claude 2.1.330 on 2026-11-22: Remote Control
 
-`claude remote-control` in a launch whose volume held a `/login` sign-in, a turn sent from
+`claude remote-control` in a launch whose volume held a `/login` login, a turn sent from
 claude.ai, and a stop; then `claude remote-control` with `CLAUDE_CODE_OAUTH_TOKEN` bound, on a new
 volume. `<id>` stands for an environment or a session identifier.
 
-- Under the sign-in, Remote Control connected, and `/v1/messages` requests and worker events
+- Under the login, Remote Control connected, and `/v1/messages` requests and worker events
   followed the turn sent from claude.ai. Its requests carried three credentials:
   - the OAuth token, `cred=1`: `POST /v1/environments/bridge`, `POST`
     `/v1/environments/<id>/bridge/reconnect`, `POST /api/oauth/validate`,
@@ -207,7 +207,7 @@ volume. `<id>` stands for an environment or a session identifier.
   token. Long-lived tokens (from `claude setup-token` or CLAUDE_CODE_OAUTH_TOKEN) are limited to
   inference-only for security reasons." and exited.
 
-## Measured with claude 2.1.346 and ant 2.20.0 on 2026-12-15: the sign-ins' bodies
+## Measured with claude 2.1.346 and ant 2.20.0 on 2026-12-15: the logins' bodies
 
 On a new volume: `/login` with a Claude subscription account, a forced refresh, `claude setup-token`
 and `/logout`; `/login` with "Sign in with your Console account (recommended)", a forced refresh and
@@ -220,8 +220,8 @@ in `application/json` without a `Content-Encoding`.
   `api.anthropic.com` `/v1/oauth/token` and sent two requests to `/v1/oauth/token/revoke` there, for
   the refresh token and then for the access token.
 - Claude Code's requests and `ant`'s revokes are JSON. `ant`'s code exchange is form-encoded.
-- `client_id` is `9d1c250a-e61b-44d9-88ed-5944d1962f5e` for the subscription sign-in and
-  `setup-token`, and `41077d10-94b8-4194-be48-d251e9eb21b4` for the Console sign-in and `ant`. Every
+- `client_id` is `9d1c250a-e61b-44d9-88ed-5944d1962f5e` for the subscription login and
+  `setup-token`, and `41077d10-94b8-4194-be48-d251e9eb21b4` for the Console login and `ant`. Every
   request carried one, the revokes included.
 - A code exchange holds `grant_type`, `code`, `redirect_uri`, `client_id`, `code_verifier` and
   `state`. `setup-token`'s adds `expires_in`, 31536000, which no other request sent.
@@ -230,13 +230,13 @@ in `application/json` without a `Content-Encoding`.
   without fields.
 - Every token response, a refresh's included, holds `token_type`, `access_token`, `expires_in`,
   `refresh_token`, `refresh_token_expires_in`, `scope`, `token_uuid`, `organization.uuid`,
-  `organization.name`, `account.uuid` and `account.email_address`. The Console sign-in's and `ant`'s
+  `organization.name`, `account.uuid` and `account.email_address`. The Console login's and `ant`'s
   add `workspace.id` and `workspace.name`. None says whether the address is verified.
   - `setup-token`'s response holds a `refresh_token` too.
-- Each refresh returned the scopes of its sign-in. The Console sign-in's are `user:inference` and
+- Each refresh returned the scopes of its login. The Console login's are `user:inference` and
   `user:profile`, and `ant`'s add `user:developer`.
 - The largest request is 376 bytes, `ant`'s code exchange, and the largest response 757 bytes.
-- The Console sign-in's profile holds `account_uuid` besides the fields that 2.1.330 wrote.
+- The Console login's profile holds `account_uuid` besides the fields that 2.1.330 wrote.
 - anthropics/anthropic-cli at `f7fa7d7`, read on 2026-12-18, builds each revoke request with
   `Content-Type` as its one header, and sends it through a client that adds none
   (`pkg/cmd/cmd_auth_revoke.go`, `revokeToken`; anthropic-sdk-go `config/https.go`,
@@ -344,19 +344,19 @@ anthropic-cli's `go.mod` names.
   `ant auth logout` also bounds a profile's two revoke requests at 5 seconds together
   (anthropic-cli `pkg/cmd/cmd_auth_revoke.go`, `revokeTimeout`).
   - A failed refresh in `print-credentials` prints a warning and the stored token. A code
-    exchange that is not answered 200 ends the sign-in before any file is written
+    exchange that is not answered 200 ends the login before any file is written
     (`pkg/cmd/cmd_auth.go`).
 - The claude 2.1.348 binary holds its code compiled, without source text. Among its strings,
   `tengu_oauth_refresh_token_marked_dead_invalid_grant` and `known_dead_refresh_token` name a
   body's `invalid_grant` as what marks a refresh token dead. Which statuses it retries, and how
   long it waits for a refresh, are unread.
 
-## Measured with claude 2.1.353 on 2026-12-19: a brokered subscription sign-in
+## Measured with claude 2.1.353 on 2026-12-19: a brokered subscription login
 
 In the production image on macOS, on a new volume, with the login catalog's `claude` entry: `/login`
 with a Claude subscription account and a turn; `claudeAiOauth.expiresAt` set to `0` and
 `claude -p "say ok"`; the same command in a second launch; `--reset-login=all` on the host; and, in
-a third launch, `claude -p "say ok"`, `/login`, a turn and `/logout`. The Console sign-in is below;
+a third launch, `claude -p "say ok"`, `/login`, a turn and `/logout`. The Console login is below;
 `ant` was not run.
 
 - Claude Code accepted both placeholders. `.credentials.json` held an access token of 35 characters
@@ -366,7 +366,7 @@ a third launch, `claude -p "say ok"`, `/login`, a turn and `/logout`. The Consol
   `token-echo` line appeared.
 - After `--reset-login=all`, the proxy refused the refresh with a `403`. `claude -p` sent it three
   times in three seconds, then printed "Failed to authenticate. API Error: 401 OAuth access token is
-  invalid.", without the refusal's text. `/login` then signed in.
+  invalid.", without the refusal's text. `/login` then logged in.
 - Of the writes at `api.anthropic.com` that carried the login, one has a path that no record lists:
   `POST /v1/privacy-consents/check`, with 65 bytes. Its answer holds no credential ("account IDs
   and Remote Control", below).
@@ -376,7 +376,7 @@ a third launch, `claude -p "say ok"`, `/login`, a turn and `/logout`. The Consol
   the preset granted writes there only under `/v1/oauth/`. The TUI said "1 MCP server needs
   authentication", and its turns completed.
 
-## Measured with claude 2.1.353 on 2026-12-19: a brokered Console sign-in
+## Measured with claude 2.1.353 on 2026-12-19: a brokered Console login
 
 In the production image on macOS, on a new volume: `/login`, "Anthropic Console account", "Sign in
 with your Console account (recommended)"; a turn; `expires_at` set to `0` in the profile and
@@ -393,10 +393,10 @@ with your Console account (recommended)"; a turn; `expires_at` set to `0` in the
 On a new volume, under `--egress-login=claude=no-broker`: `/login` with a Claude subscription
 account; `claude remote-control` with a turn sent from claude.ai, twice; `/logout`; `/login` with
 "Sign in with your Console account (recommended)" and `/logout`; then `ant auth login --no-browser`
-and `ant auth logout`. One person signed in each time. A proxy built for the measurement recorded
+and `ant auth logout`. One person logged in each time. A proxy built for the measurement recorded
 the shape and a hash, salted per run, of each body field and credential header.
 
-- The three sign-ins' responses named the same `account.uuid` and the same `account.email_address`.
+- The three logins' responses named the same `account.uuid` and the same `account.email_address`.
   The subscription's `organization.uuid` differed from that of the Console and `ant`, which named
   the same organization and the same `workspace.id`. So one `account.uuid` spans two organizations.
 - `ant auth logout` sent two `POST /v1/oauth/token/revoke` to `api.anthropic.com`. Neither audit
@@ -444,7 +444,7 @@ credential listed there ("Remote Control", above). `/v1/code/sessions` and
   authorizes anything without the session token.
 - No request went to `/v1/code/sessions/<id>/bridge` or `/api/auth/trusted_devices`.
 
-In another launch on the volume, `/remote-control` ran in the TUI after a subscription sign-in, with
+In another launch on the volume, `/remote-control` ran in the TUI after a subscription login, with
 a turn, twice, with the proxy replacing tokens in the second run:
 
 - It registered no environment and polled for no work. `POST /v1/code/sessions` created the session,
@@ -462,10 +462,10 @@ a turn, twice, with the proxy replacing tokens in the second run:
 - No request renewed `worker_jwt`; each run lasted less than a minute. No request went to
   `/api/auth/trusted_devices`.
 
-## Measured with claude 2.1.353 on 2026-12-20: a declared subscription sign-in
+## Measured with claude 2.1.353 on 2026-12-20: a declared subscription login
 
 In the production image on macOS, on a new volume, under `--egress-login=claude=email=<email>`: a
-sign-in with a Claude subscription account and a turn; then, in a second launch,
+login with a Claude subscription account and a turn; then, in a second launch,
 `claudeAiOauth.expiresAt` set to `0`, `claude -p "say ok"`, the TUI and `/logout`.
 
 - Both turns completed, and `expiresAt` moved forward.
@@ -480,7 +480,7 @@ sign-in with a Claude subscription account and a turn; then, in a second launch,
 
 ## Measured with claude 2.1.353 on 2026-12-20: Remote Control's renewals
 
-On a new volume, under `--egress-login=claude=no-broker`: a subscription sign-in; `/remote-control`
+On a new volume, under `--egress-login=claude=no-broker`: a subscription login; `/remote-control`
 in the TUI for 63 minutes, with three turns; `claude remote-control` for 58 minutes, with two
 sessions and turns sent from claude.ai after 3, 13 and 58 minutes; a new TUI; `/logout`. A proxy
 built for the measurement replaced `environment_secret`, `session_ingress_token` and `worker_jwt`
@@ -513,7 +513,7 @@ a token near its end.
 ## Measured with claude 2.1.353 on 2026-12-20: a brokered Remote Control
 
 In the production image on macOS, in a directory whose Git remote is on GitHub, under a brokered
-subscription sign-in that the launches did not declare: `/remote-control` in the TUI with a turn
+subscription login that the launches did not declare: `/remote-control` in the TUI with a turn
 sent from claude.ai, and in another launch `claude remote-control` for half a minute, with two
 sessions.
 
@@ -604,20 +604,20 @@ Pro, Max and Ultra in interactive terminal sessions
 - Claude Code 2.1.353 reported an MCP server that answered each `POST` with a plain 403 as "Needs
   authentication", and one that answered 404 as "Failed to connect" (`claude mcp list`, against a
   local server). So the proxy's refusal alone produces the notice.
-- The server's metadata names an optional sign-in: its registration is at `/docs/mcp/register`, its
+- The server's metadata names an optional login: its registration is at `/docs/mcp/register`, its
   token endpoint is `api.anthropic.com` `/v1/oauth/token`, and its scope is
   `user:console_flags:read` (`/.well-known/oauth-authorization-server/docs/mcp`).
 
-## Read in the claude 2.1.326 binary, recorded on 2026-11-23: the Console sign-ins
+## Read in the claude 2.1.326 binary, recorded on 2026-11-23: the Console logins
 
-- The legacy Console sign-in, "Create an API key", sends `POST` `api.anthropic.com`
+- The legacy Console login, "Create an API key", sends `POST` `api.anthropic.com`
   `/api/oauth/claude_cli/create_api_key` with the access token, and stores the response's
-  `raw_key`, a real API key. A subscription sign-in, whose token has the `user:inference` scope,
+  `raw_key`, a real API key. A subscription login, whose token has the `user:inference` scope,
   skips that request.
 - The authorize request asks for the `org:create_api_key` scope beside the claude.ai scopes.
-- The subscription sign-in sends Claude Code's `CLIENT_ID`. The keyless Console sign-in sends the
+- The subscription login sends Claude Code's `CLIENT_ID`. The keyless Console login sends the
   Anthropic profile client, and writes it into the profile. Claude Code takes a profile of that
-  client as its own sign-in, and refuses a profile of any other client. `ant auth login` uses the
+  client as its own login, and refuses a profile of any other client. `ant auth login` uses the
   profile client too (anthropic-cli `pkg/cmd/cmd_auth.go`, `oauthClientIDProd`).
 
 ## Read in the claude 2.1.330 binary on 2026-12-18: Remote Control, connectors and token hosts

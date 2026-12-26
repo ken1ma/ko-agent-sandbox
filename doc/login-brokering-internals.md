@@ -24,14 +24,14 @@ what is not chosen. The table names the document or code that specifies or enfor
 
 Considered: leaving the agents' own logins in the persistent volume, where any process in the
 session reads their refresh tokens and can send them out. Chosen instead: the proxy brokers each
-login that its catalog names (`defaults/login`). An agent signs in inside the sandbox as before; the
+login that its catalog names (`defaults/login`). An agent logs in inside the sandbox as before; the
 volume's store keeps the real tokens, and the agent's credentials hold placeholders, which resolve
 only through this volume's proxies, at the catalog's hosts (`login-brokering.md`).
 
 The proxy never builds a token request or writes a credentials file, unlike Docker Sandboxes,
 which answers the token endpoint itself and gives the sandbox fixed sentinels in a credentials file
 that the host renders (docker/sandbox-kit-spec, `credential@1.md`, `oauth`). The client keeps its
-own sign-in, expiry and refresh, and the proxy rewrites the tokens that pass, as nono does
+own login, expiry and refresh, and the proxy rewrites the tokens that pass, as nono does
 (`docs/cli/features/sandboxed-oauth-logins.mdx`).
 
 - Not chosen: Codex's app-server mode `chatgptAuthTokens`, in which the app-server's client holds
@@ -47,7 +47,7 @@ Why the reasons for leaving the logins out no longer hold:
   follows each release's token endpoints and token field names, as the presets follow each
   release's hosts (`agent-measurement.md`). A moved endpoint fails closed, within the limits that
   "The checks of a brokered login's traffic" states.
-- "A host-side OAuth flow needs a public-client registration": the client signs in and refreshes
+- "A host-side OAuth flow needs a public-client registration": the client logs in and refreshes
   under its own client identity.
 - "Hiding the model token does not pay", since a stolen model token is "a nuisance to the account
   holder": a token copied out of the volume works from anywhere until its owner revokes it, and
@@ -83,7 +83,7 @@ Why the reasons for leaving the logins out no longer hold:
   that the provider has already acted on (`design.md`, "Proxy-Status on the proxy's own responses").
 
 A host's treatment stays the ruleset's alone (`design.md`, "Model hosts inspected by default"). A
-login host that a workspace made a tunnel would let a sign-in's real tokens into the volume, and an
+login host that a workspace made a tunnel would let a login's real tokens into the volume, and an
 API host would pass foreign credentials. So a launch that brokers a login refuses to start on such
 a ruleset, and names the tunnel and `--egress-login=<login>=no-broker`.
 
@@ -110,7 +110,7 @@ could otherwise bring real tokens into the volume.
   reads no pipe, and the values hold no secret.
 - A placeholder in a launch without brokering fails closed: the provider refuses it as a token it
   never issued. So that launch's proxy reads no store for the login, and the banner says that a
-  client signed in under brokering must sign in again. Not chosen: a `403` from the proxy for such a
+  client logged in under brokering must log in again. Not chosen: a `403` from the proxy for such a
   placeholder, which would need a store read for each request at the login's hosts, waiting up to a
   refresh's 50 seconds.
 - No launch both declares a login's account and turns its brokering off: the option takes one
@@ -118,11 +118,11 @@ could otherwise bring real tokens into the volume.
   tell from a foreign one.
 
 A client that holds real tokens, from before brokering or from a `no-broker` launch, gets a
-brokered login at its next sign-in, which its refused refresh asks for (`LoginExchange`).
+brokered login when it next logs in, which its refused refresh asks for (`LoginExchange`).
 
 - Not chosen: capturing the login at such a refresh. Every measured refresh response names the
   account, but the capture would be a second way to start a login, for a migration that the forced
-  sign-in completes at the first refresh.
+  login completes at the first refresh.
 - Not chosen: importing the tokens at launch. The launcher would read and write each client's
   credentials file, which brokering leaves to the client.
 
@@ -142,10 +142,10 @@ placeholder that resolves where the access placeholder does.
     `x-ccr-ticket-session`, which the client keeps only beside the `Authorization` value that it
     came with. An earlier placeholder would send the earlier token's ticket beside the later token,
     a pair that no measurement covers.
-- The store keeps these tokens inside the login whose placeholder asked for them, so a sign-in that
-  replaces the login, a revoke and `--reset-login` retire them with it. An answer that arrives after
-  its login ended is withheld, and its token stored nowhere. The proxy decides on the answer under
-  the store's lock, and runs the exchange outside it: a poll waits at the provider.
+- The store keeps these tokens inside the login whose placeholder asked for them, so a new login
+  that replaces the stored one, a revoke and `--reset-login` retire them with it. An answer that
+  arrives after its login ended is withheld, and its token stored nowhere. The proxy decides on the
+  answer under the store's lock, and runs the exchange outside it: a poll waits at the provider.
 - Each change to the store drops every login's tokens that ended a day before. Until then an expired
   token still resolves, so the client gets the provider's own answer to it, as after a computer's
   sleep. At a credential-locked host, a placeholder that resolves to nothing gets the proxy's `403`
@@ -187,23 +187,23 @@ placeholder that resolves where the access placeholder does.
 
 The login's account:
 
-- A sign-in replaces the volume's login for its client, whatever account, sign-in kind or scopes the
-  store's login has. So a volume holds one login per client, and changing the account takes a
-  sign-in and nothing else.
+- Logging in replaces the volume's login for the client, whatever account, login kind or scopes
+  the store's login has. So a volume holds one login per client, and changing the account takes a
+  login and nothing else.
   - The proxy replaces the login under the store's exclusive lock, in one write, so of two launches
-    that sign in at once the later write is the login, whole. Where the earlier sign-in's client
-    saves its credentials last, they hold retired placeholders, and the user signs in again.
+    that log in at once the later write is the login, whole. Where the earlier login's client
+    saves its credentials last, they hold retired placeholders, and the user logs in again.
 - The store keeps the provider's user ID beside the email address: OpenID Connect lets a provider
   move an address to another subject (Core, section 5.7).
-- `--reset-login=<login>` drops a login on the host, for a sign-out that sent no revoke request,
+- `--reset-login=<login>` drops a login on the host, for a logout that sent no revoke request,
   such as `opencode auth logout` of OpenCode 2.5.1 (`openai-evidence.md`).
-  - It is one of the `--reset` family. `--reset` signs a workspace's agents out by removing its own
+  - It is one of the `--reset` family. `--reset` logs a workspace's agents out by removing its own
     volume, and leaves a user-named volume and a main worktree's, where `--reset-login` still drops
     one login.
   - It reads `--persistent-volume` from the options file, as `--reset` does, so that it acts on the
     volume that a launch would use.
   - `--reset-login=all` drops every login, also those that the image's catalog no longer names: for
-    a foreign sign-in whose agent is unknown. The catalog refuses a login named `all`.
+    a foreign login whose agent is unknown. The catalog refuses a login named `all`.
   - `--egress-login` takes no `all`: turning brokering off for every login brings each one's real
     tokens into the volume, so a launch names each login.
 
@@ -211,7 +211,7 @@ Declaring a login's account:
 
 - `--egress-login=<login>=email=<email>` or `=user=<id>` names the account that the launch
   trusts. The refusal of other credentials needs a value that the user chose at launch, and a
-  login's placeholder is no such value: any process can sign in to its own account, whose token then
+  login's placeholder is no such value: any process can log in to its own account, whose token then
   stands behind it. `login-brokering.md`, "Declaring your account", gives each rule.
 - The setting follows the login after `=`, as a value follows its key in `--env=<name>=<value>`.
   `--egress-cred` keeps `:` for a header.
@@ -222,7 +222,7 @@ Declaring a login's account:
   (`openai-evidence.md`, "Read in the codex source on 2026-12-20"), so `account-id=` would invite
   that value. `login-brokering.md`, "Declaring your account", still warns about it.
 - The lock's accepted set is the launch's alone: the placeholder of each declared login, beside
-  those of its entries and bindings. Which account the login has can change at any sign-in on the
+  those of its entries and bindings. Which account the login has can change at any login on the
   volume, so the proxy compares the account in a step of its own, with the token's read of the store
   (`LoginBrokering.Request.checkAccount`).
   - That step applies at a login's API host that is not credential-locked too, so the session never
@@ -240,7 +240,7 @@ Declaring a login's account:
 - The proxy refuses to start on a declaration that it could not enforce, without the store or
   without inspection.
 - Not chosen: the banner's option with the store's address filled in. A user who copied it on a
-  volume where an attacker's account signed in would declare that account.
+  volume where an attacker's account logged in would declare that account.
   - `login-brokering.md`, "Declaring your account", gives `email=` first for the same reason: a user
     who looks the ID up on such a volume declares the attacker's account. The ID serves a user whose
     address can pass to another person, and a login whose answers name no verified address.
@@ -258,7 +258,7 @@ What the declaration rests on, per label:
     address.
 - `user=` rests on the provider's giving an ID to one user alone, under the one issuer of the
   entry's tokens: the proxy compares the ID alone. OpenCode's entry does not take it: OpenAI keys a
-  user by the client ID too, and OpenCode gets a client ID per sign-in.
+  user by the client ID too, and OpenCode gets a client ID per login.
 
 Where each login's answers name the account, per field of the catalog's `account` lines:
 
@@ -294,7 +294,7 @@ Where each login's answers name the account, per field of the catalog's `account
 - (3) Which scopes each answer names is open (`plan-login-brokering.md`, "Open questions").
 
 The launcher reaches the store only through a proxy container. A proxy logs a report of the
-volume's logins, under the store's lock, at its start and after each sign-in or revoke that changes
+volume's logins, under the store's lock, at its start and after each login or revoke that changes
 the report. On macOS and Linux no launcher runs after the handover, which replaces it with podman,
 so a launch saves the latest report that this workspace's earlier runs on the volume logged, and
 its own proxy's start report; the launcher keeps one saved report per volume, and the banner prints
@@ -315,7 +315,7 @@ it as last reported.
 
 - Not chosen: a report file that the proxy writes on a host mount. A writable mount from the proxy
   into the host is a boundary to keep secure for as long as it exists.
-- Not chosen: reading every workspace's runs. A sign-in in another workspace on a shared volume
+- Not chosen: reading every workspace's runs. A login in another workspace on a shared volume
   reaches this banner once any launch on the volume has saved a later report, and the wider read
   would close only that window, at the cost of scanning each workspace's runs before every banner.
 
@@ -333,7 +333,7 @@ Client IDs:
   says which account the launch trusts.
 - Not chosen: refusing every token request that is not the login's client's. It would close the two
   cases below, but refuse a workload identity's `jwt-bearer` grant, which names no client ID
-  (anthropic-sdk-go `config/federation.go`), and every other client's sign-in at an endpoint that
+  (anthropic-sdk-go `config/federation.go`), and every other client's login at an endpoint that
   many clients share, such as Google's.
 - Not chosen: refusing an `Authorization` header or a query at a token endpoint. Reading the header
   loses no client, and no measured endpoint reads the query.
@@ -342,7 +342,7 @@ Client IDs:
   shows the audit line's `other-client` (`agent-measurement.md`, "The measurement suite"). A
   provider that starts to read the client ID in another place is found only by repeating the probe
   in each login's measurement.
-- OpenCode's two "(legacy)" ChatGPT sign-ins send Codex's client ID, so the proxy brokers them as
+- OpenCode's two "(legacy)" ChatGPT logins send Codex's client ID, so the proxy brokers them as
   Codex's login. They work on Codex's placeholders: OpenCode reads the account from the tokens'
   claims and checks no signature in them (`packages/core/src/plugin/provider/openai.ts`,
   `extractAccountID`).
@@ -362,13 +362,13 @@ Bodies:
   `resource` in a token request (RFC 8707, section 2.2). A repeat could let the proxy read one value
   and the provider or the client another. The cost is a client that repeats a name, also one whose
   request the proxy would otherwise forward as another client's.
-- Where the sign-in named scopes, a refresh response without a scope field stores nothing, though
+- Where the login named scopes, a refresh response without a scope field stores nothing, though
   RFC 6749 lets a provider leave an unchanged scope out (section 5.1); a response that names fewer
   scopes is stored. Each measured refresh response names its scopes. If a provider starts to leave
   the field out, each refresh ends the login until the catalog follows, and `no-broker` is the way
   back.
 - A refresh response that stores nothing ends a login whose provider no longer accepts the old
-  refresh token: the next refresh fails, and the user signs in again.
+  refresh token: the next refresh fails, and the user logs in again.
 - The check of fields named like a token, which nono's proxy makes too
   (`docs/cli/features/sandboxed-oauth-logins.mdx`, "token_endpoints"), fails closed for an error
   response, a new token field and a token endpoint that a release moves within a checked prefix. It
@@ -376,11 +376,11 @@ Bodies:
   - a token under a name that does not end in `token`;
   - a token response that a release moves out of a checked prefix at a host that takes writes at its
     root, such as out of `/v1/oauth/` at `api.anthropic.com`. A refresh moved there still fails,
-    since the refresh placeholder resolves only at a token endpoint, but a sign-in's exchange moved
+    since the refresh placeholder resolves only at a token endpoint, but a login's exchange moved
     there brings real tokens into the volume until a measurement lists the path.
 - A provider can add a token field without a client release, which no release's measurement sees.
   Until the catalog declares the field, each refresh reaches the store while the client reads it as
-  failed, and each sign-in is refused. `no-broker` is the way back.
+  failed, and each login is refused. `no-broker` is the way back.
 - Codex and OpenCode take the proxy's `502` for a withheld response as they take a `403`, as a
   failure to retry, and neither drops its login on either. Claude Code's handling is unread: its
   binary names a body's `invalid_grant` alone as what marks a refresh token dead
@@ -392,7 +392,7 @@ The writes that answer with a new credential:
   for the `org:create_api_key` scope beside the claude.ai scopes, so a subscription token may carry
   it.
 - Codex's workspace switch is refused: its answer holds the real access token of another
-  workspace. Another workspace is another account, which a sign-in brings in.
+  workspace. Another workspace is another account, which a login brings in.
 - Codex's `POST /cloud/environment/<id>/connect` answers with `harness_key_authorization`, and the
   catalog does not refuse it: the user's own variables name its host and its bearer, with no
   default, and it never carries the login (`openai-evidence.md`).
@@ -422,7 +422,7 @@ as OpenShell's "opaque, identity-stable handle" does (ai-openshell/openshell #27
   costs nothing.
 - A refresh keeps the login's access and refresh placeholders in every launch on the volume, so no
   proxy loses the mapping of a placeholder still in use, as nono's proxies did (nolabs-ai/nono
-  #2087). A sign-in retires the earlier placeholders on purpose. Under
+  #2087). A login retires the earlier placeholders on purpose. Under
   OpenShell, a long-running process failed after a refresh, because its placeholder named the
   expired token (ai-openshell/openshell #2777).
 - The store needs no expiry or cap for a login's own tokens: it holds one entry set per login.
@@ -444,14 +444,14 @@ The placeholder's form:
   checking the signature (`codex-rs/login/src/token_data.rs`, `decode_jwt_payload`). `codex exec`
   0.169.0 and the TUI 0.171.0 completed turns with a replaced signature (`openai-evidence.md`).
   - The ID token's placeholder resolves nowhere. Codex sends the raw ID token in two places alone:
-    the exchange for an API key, which the catalog refuses, and its sign-in's local success page,
+    the exchange for an API key, which the catalog refuses, and its login's local success page,
     which never passes the proxy (`codex-rs/login/src/success_page.rs`).
 
 Two exchanges are refused rather than brokered, since the catalog captures a token by its path and
 field:
 
 - Codex's exchange of the ID token for an API key answers in `access_token`, so the key would
-  replace the real access token behind the access placeholder. Codex completes its sign-in without
+  replace the real access token behind the access placeholder. Codex completes its login without
   the key (`codex-rs/login/src/server.rs`, `obtain_api_key`).
 - `claude setup-token`'s exchange would make its one-year token the volume's login, and
   `setup-token` would print the placeholder in its place.
@@ -476,9 +476,9 @@ in the store, and the next refresh sends it.
   account (openai/codex #10332), so the login continues when the next refresh comes within that
   time.
 - Claude Code's provider refused a subscription login's old refresh token 17 seconds after the
-  refresh (`anthropic-evidence.md`), so that login ends, and the agent signs in again.
+  refresh (`anthropic-evidence.md`), so that login ends, and the agent logs in again.
 - The proxy retries no exchange whose outcome it does not know, as OpenShell's gateway does, which
-  requires a new sign-in after "an uncertain rotating-token exchange"
+  requires a new login after "an uncertain rotating-token exchange"
   (https://docs.nvidia.com/openshell/latest/how-it-works/providers/overview.md).
 
 A revoke retires the login once the proxy has resolved its placeholder, whatever the provider

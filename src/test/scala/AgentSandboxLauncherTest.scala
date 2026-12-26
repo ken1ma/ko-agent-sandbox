@@ -564,7 +564,7 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     )
     assert(clipboardLine("paste", source, color = false).startsWith(s"clipboard: paste$source; "))
     val unbrokered = unbrokeredLoginLine("claude", source, color = false)
-    assert(unbrokered.startsWith(s"login not brokered: claude$source; a sign-in leaves real tokens"), unbrokered)
+    assert(unbrokered.startsWith(s"login not brokered: claude$source; a login leaves real tokens"), unbrokered)
     assert(micLine(source, color = false).startsWith(s"audio: mic$source; "))
     assertEquals(
       runOnHostLines(Seq("mvn"), "live", source, color = false),

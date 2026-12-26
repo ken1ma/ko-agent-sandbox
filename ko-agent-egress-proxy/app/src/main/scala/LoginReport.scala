@@ -22,7 +22,7 @@ case class LoginReport(at: Instant, logins: Map[String, ReportedLogin]):
   /**
    * The log line: `logins reported: <instant> <JSON object>`.
    *
-   * - The ID and the names come from a body, which an attacker's sign-in chooses. JSON's escapes keep every character
+   * - The ID and the names come from a body, which an attacker's login chooses. JSON's escapes keep every character
    *   outside printable ASCII out of the line, so a name adds no line and no control character to the log.
    * - The stamp of the log's lines has whole seconds, and two proxies on a volume can report within one second. The
    *   line's own instant orders the reports: every proxy on a volume runs on one kernel, and logs its report under
