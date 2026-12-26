@@ -167,12 +167,12 @@ object RefusalAdvice:
   def loginOtherAccount(login: String, declared: DeclaredAccount, held: StoredAccount): String =
     s"The volume's $login login is ${shownAccount(declared, held)}, and this launch declares " +
       s"${shownAccount(declared.value)}. Log in to the declared account, or ask the user to relaunch with " +
-      s"${LoginSelection.OptionName}=$login=${declared.label.form}."
+      s"${LoginSelection.OptionName} $login:${declared.label.form}."
 
   def loginToOtherAccount(login: String, declared: DeclaredAccount, loggedIn: StoredAccount): String =
     s"The new $login login is to ${shownAccount(declared, loggedIn)}, and this launch declares " +
       s"${shownAccount(declared.value)}. The proxy stored nothing. Log in to the declared account, or ask the user " +
-      s"to relaunch with ${LoginSelection.OptionName}=$login=${declared.label.form}."
+      s"to relaunch with ${LoginSelection.OptionName} $login:${declared.label.form}."
 
   val loginBody =
     "A request to this endpoint is one JSON object or one form that names each field once, in any letter case. " +

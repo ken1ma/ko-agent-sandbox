@@ -148,7 +148,7 @@ class CredentialLockTest extends munit.FunSuite:
     assertEquals(foreign.map(_(0)), Some(CredentialLock.ForeignCredential))
     val undeclared = outcome(anthropicLocks, declared = false, login).get
     assertEquals(undeclared(0), CredentialLock.UndeclaredLogin)
-    assert(undeclared(1).contains("--egress-login=claude=email=<email>"), undeclared(1))
+    assert(undeclared(1).contains("--egress-login claude:email=<email>"), undeclared(1))
     // The placeholder counts only in the place where the login sends it.
     assertEquals(
       outcome(shared, declared = true, "x-api-key" -> "LOGINPH").map(_(0)), Some(CredentialLock.ForeignCredential),

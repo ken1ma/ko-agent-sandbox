@@ -57,9 +57,9 @@ The login catalog, `ko-agent-egress-proxy/app/src/main/resources/defaults/login`
   refused, for the same reason. To use another workspace, log in again and choose it.
   - `no-broker` does not bring the remote control back: the `openai` preset grants no WebSocket at
     `chatgpt.com`, where Codex connects after the enrollment.
-- Declare your account with `--egress-login=<login>=email=<email>` (below, "Declaring your
+- Declare your account with `--egress-login <login>:email=<email>` (below, "Declaring your
   account").
-- `--egress-login=<login>=no-broker` turns brokering off for one login in one launch, such as when a
+- `--egress-login <login>:no-broker` turns brokering off for one login in one launch, such as when a
   client release fails under brokering.
   - Without brokering, the client's login and refresh pass with real tokens, which every session on
     the volume can read, and the proxy refuses none of the login's routes.
@@ -87,11 +87,11 @@ lines):
 | `user=` | your user ID at the provider | `claude`, `codex` |
 | `username=` (to be implemented) | your GitHub username, which can change | `copilot` |
 
-- Put `--egress-login=<login>=email=<email>` in the [options file](../README.md#options-file), one
+- Put `--egress-login <login>:email=<email>` in the [options file](../README.md#options-file), one
   line per login, with the address that you log in with. It then holds in every workspace and on
   every volume. The option never comes from a repository file.
   - For another account in one launch, give that launch's command line its own
-    `--egress-login=<login>=email=<email>`, which replaces the file's. Add `--persistent-volume` to
+    `--egress-login <login>:email=<email>`, which replaces the file's. Add `--persistent-volume` to
     keep the two accounts logged in, each on its own volume.
 - In a launch with the declaration, the proxy refuses:
   - a login to any other account, and under `email=` one whose address the provider did not
@@ -106,7 +106,7 @@ lines):
 - The email address is compared exactly, letter case included. A mistyped one costs one relaunch:
   the refusal's body names the declared address and the login's. The log's `deny` line names
   neither.
-- `--egress-login=<login>=user=<id>` declares the account by your user ID at the provider
+- `--egress-login <login>:user=<id>` declares the account by your user ID at the provider
   instead. Use it where your email address could pass to another person, or where an organization's
   identity provider vouches for it (`login-brokering-internals.md`, "Brokered agent logins").
   - Take the ID from the banner's line of the login, after you log in yourself. Check the email
@@ -121,7 +121,7 @@ lines):
 ## What the launch checks and shows
 
 - The launch refuses a ruleset that makes a host of a brokered login a tunnel, and names the tunnel
-  and `--egress-login=<login>=no-broker`; the proxy refuses to start on the same ruleset.
+  and `--egress-login <login>:no-broker`; the proxy refuses to start on the same ruleset.
   `--egress-effective` prints the same refusal.
 - The launch refuses a proxy image whose login catalog differs from the launcher's: rebuild it with
   `--build`, or drop `--proxy-image`.

@@ -4,35 +4,36 @@ class LoginSelectionTest extends munit.FunSuite:
   import LoginFixtures.*
 
   test("EGRESS_LOGIN names a setting per login of the catalog, and the others stay brokered"):
-    val selection = LoginSelection.parse(" claude=no-broker  codex=no-broker ", Catalog).toOption.get
+    val selection = LoginSelection.parse(" claude:no-broker  codex:no-broker ", Catalog).toOption.get
     assertEquals(selection.brokered(Catalog).logins.map(_.name), Vector("opencode"))
-    assertEquals(selection.spelled, "claude=no-broker codex=no-broker")
+    assertEquals(selection.spelled, "claude:no-broker codex:no-broker")
     assertEquals(LoginSelection.parse(selection.spelled, Catalog), Right(selection))
     assertEquals(LoginSelection.parse("", Catalog).map(_.brokered(Catalog)), Right(Catalog))
     assertEquals(LoginSelection.configured(Catalog, _ => None).brokered(Catalog), Catalog)
 
   test("a value that names no login, another setting or one login twice is refused, with the forms"):
     def refused(text: String) = LoginSelection.parse(text, Catalog).swap.toOption.get
-    assertEquals(refused("pi=no-broker"), "'pi' names no login of the catalog; the logins are claude, codex, opencode")
-    val forms = "<login>=email=<email>|user=<id>|no-broker"
+    assertEquals(refused("pi:no-broker"), "'pi' names no login of the catalog; the logins are claude, codex, opencode")
+    val forms = "<login>:email=<email>|user=<id>|no-broker"
     Vector(
       "broker", "email", "email:me@x.example", "Email=me@x.example", "account=me@x.example", "no-broker=x", "",
     ).foreach: setting =>
-      assertEquals(refused(s"codex=$setting"), s"'$setting' is no setting of a login; the form is $forms")
-    assertEquals(refused("codex"), s"'codex' is not $forms")
+      assertEquals(refused(s"codex:$setting"), s"'$setting' is no setting of a login; the form is $forms")
+    Vector("codex", "codex=no-broker", "codex=email=me@example.com").foreach: value =>
+      assertEquals(refused(value), s"'$value' is not $forms")
     assertEquals(
-      refused("codex=no-broker codex=no-broker"),
+      refused("codex:no-broker codex:no-broker"),
       "the login codex is named twice; give one setting per login",
     )
     assertEquals(
-      LoginSelection.parse("claude=no-broker", LoginCatalog(Vector.empty)),
+      LoginSelection.parse("claude:no-broker", LoginCatalog(Vector.empty)),
       Left("'claude' names no login: the proxy image's catalog names none"),
     )
     val thrown = intercept[IllegalArgumentException](LoginSelection.configured(Catalog, _ => Some("codex"))).getMessage
     assertEquals(thrown, s"EGRESS_LOGIN is 'codex'; 'codex' is not $forms")
 
   test("a declaration names one account by its address or its ID, exactly, and brokers the login"):
-    val text = "claude=user=user=1 codex=email=me@example.com opencode=no-broker"
+    val text = "claude:user=user=1 codex:email=me@example.com opencode:no-broker"
     val selection = LoginSelection.parse(text, Catalog).toOption.get
     assertEquals(selection.spelled, text)
     assertEquals(selection.brokered(Catalog).logins.map(_.name), Vector("claude", "codex"))
@@ -52,20 +53,20 @@ class LoginSelectionTest extends munit.FunSuite:
     assert(id.matches(StoredAccount(user = Some("u"))))
     assert(!id.matches(StoredAccount(email = Some("u"))))
     // The banner's option holds a word where the user's own account goes.
-    assertEquals(LoginSelection.declaringOption(Codex), Some("--egress-login=codex=email=<email>"))
+    assertEquals(LoginSelection.declaringOption(Codex), Some("--egress-login codex:email=<email>"))
 
   test("a declaration without an account, with another kind of name or by a label that the login lacks is refused"):
     def refused(text: String) = LoginSelection.parseValue(text, Catalog).swap.toOption.get
-    assertEquals(refused("codex=email="), "the value of email= is empty")
-    assertEquals(refused("codex=email=user-1"), "'user-1' is no email address; a user ID goes after user=")
-    assertEquals(refused("opencode=email=user-1"), "'user-1' is no email address")
-    assert(refused("codex=email=me @x.example").startsWith("the value of email= "))
+    assertEquals(refused("codex:email="), "the value of email= is empty")
+    assertEquals(refused("codex:email=user-1"), "'user-1' is no email address; a user ID goes after user=")
+    assertEquals(refused("opencode:email=user-1"), "'user-1' is no email address")
+    assert(refused("codex:email=me @x.example").startsWith("the value of email= "))
     assertEquals(
-      refused("opencode=user=user-1"),
+      refused("opencode:user=user-1"),
       "the opencode login takes no user=; declare it as email=<email>",
     )
     assertEquals(
-      LoginSelection.parse("codex=email=me@example.com codex=no-broker", Catalog),
+      LoginSelection.parse("codex:email=me@example.com codex:no-broker", Catalog),
       Left("the login codex is named twice; give one setting per login"),
     )
 
@@ -75,14 +76,14 @@ class LoginSelectionTest extends munit.FunSuite:
       LoginSelection.tunnelProblem(Catalog, Set("api.anthropic.com")),
       Some(
         "the ruleset makes api.anthropic.com an opaque tunnel, where the proxy cannot broker the claude login; " +
-          "remove the tunnel rule for api.anthropic.com, or launch with --egress-login=claude=no-broker",
+          "remove the tunnel rule for api.anthropic.com, or launch with --egress-login claude:no-broker",
       ),
     )
     // codex and opencode share auth.openai.com, so the tunnel needs both off.
     val shared = LoginSelection.tunnelProblem(Catalog, Set("auth.openai.com")).get
     assert(shared.endsWith("broker the codex and opencode logins; remove the tunnel rule for auth.openai.com, or " +
-      "launch with --egress-login=codex=no-broker and --egress-login=opencode=no-broker"), shared)
-    val codexOff = LoginSelection.parse("codex=no-broker", Catalog).toOption.get.brokered(Catalog)
+      "launch with --egress-login codex:no-broker and --egress-login opencode:no-broker"), shared)
+    val codexOff = LoginSelection.parse("codex:no-broker", Catalog).toOption.get.brokered(Catalog)
     assert(LoginSelection.tunnelProblem(codexOff, Set("auth.openai.com")).get.contains("the opencode login;"))
     assertEquals(LoginSelection.tunnelProblem(codexOff, Set("chatgpt.com")), None)
     val line = LoginSelection.tunnelRefusal(shared)

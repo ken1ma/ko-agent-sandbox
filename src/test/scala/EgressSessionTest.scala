@@ -359,13 +359,13 @@ class EgressSessionTest extends munit.FunSuite:
       ruleFile(refused, Some(tunnelRule))
       val options = Vector("--egress=deny-unless-allowed", s"--egress-preset=$presets")
       val problem = "the ruleset makes api.anthropic.com an opaque tunnel, where the proxy cannot broker the claude " +
-        "login; remove the tunnel rule for api.anthropic.com, or launch with --egress-login=claude=no-broker"
+        "login; remove the tunnel rule for api.anthropic.com, or launch with --egress-login claude:no-broker"
       val (exit, output) = launchOutcome(refused, refused.resolve("refused.log"), options)
       assert(exit != 0 && output.contains(s"error: $problem"), output)
       val (effectiveOk, effective) = egressEffective(refused, options)
       assert(!effectiveOk && effective.contains(s"error: $problem"), effective)
     finally discard(refused)
-    launched(Some(tunnelRule), Vector("--egress-login=claude=no-broker")): session =>
+    launched(Some(tunnelRule), Vector("--egress-login=claude:no-broker")): session =>
       assertNotEquals(
         reachedIssuer(session, "api.anthropic.com"), caSubject(session), "api.anthropic.com is still inspected",
       )

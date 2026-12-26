@@ -158,11 +158,11 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
        (legacy)" fails with "Unable to create API key", because the proxy refuses the request that
        creates the key.
     1. Remote Control runs with placeholders too. Where you or your organization turned on "Require
-       trusted devices", launch with `--egress-login=claude=no-broker` to run it, which keeps real
+       trusted devices", launch with `--egress-login claude:no-broker` to run it, which keeps real
        tokens in the volume: the proxy refuses the enrollment of a device.
     1. Run `claude setup-token` outside the sandbox: the proxy refuses its exchange.
     1. Put your account in the [options file](#options-file), as
-       `--egress-login=claude=email=<your email>`: the proxy then refuses a login to any other
+       `--egress-login claude:email=<your email>`: the proxy then refuses a login to any other
        account, and at `api.anthropic.com` every key that you did not select. Without the
        declaration, a process in the session can send your files to an attacker's account
        ([SECURITY.md](SECURITY.md#not-defended)).
@@ -173,7 +173,7 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
    stays declined on that volume until `/config`'s "Use custom API key" toggle turns it on
    (anthropics/claude-code #74858). `claude -p` uses the key without asking.
 1. The image keeps Claude Code's conversation in the terminal's scrollback, where you can select
-   and copy it. For the fullscreen renderer, launch with `--env=CLAUDE_CODE_NO_FLICKER=1`: the
+   and copy it. For the fullscreen renderer, launch with `--env CLAUDE_CODE_NO_FLICKER=1`: the
    image's managed setting overrides `/tui fullscreen`.
 1. `/ko-review`, the skill of the image's `ko-review` plugin, reviews the working tree.
    Choose Codex or a separate Claude Code session as the reviewer. Claude fixes or disputes each
@@ -201,7 +201,7 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
 1. Login: on the ChatGPT website, "Settings" → "Security and login" → "Enable device code
    authorization for Codex", then choose "Sign in with Device Code" in the login UI.
 1. The egress proxy brokers the login, as it does [Claude Code's](#claude); declare its account
-   with `--egress-login=codex=email=<your email>`.
+   with `--egress-login codex:email=<your email>`.
     1. A login from before brokering stops working when its access token expires, within ten days,
        or at once in a launch that declares the account: run `codex login --device-auth` again.
     1. Codex's remote control does not work: the proxy refuses its enrollment, and the WebSocket
@@ -263,7 +263,7 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
 1. Run `/connect`, then `/models` to pick a model from the connected provider.
     1. For a Claude plan, log in with [`claude`](#claude) on the same persistent volume first, then
        choose "Claude Agent": OpenCode runs the image's Claude Code under that login, so
-       `--egress-login=claude=…` declares the account for OpenCode too.
+       `--egress-login claude:…` declares the account for OpenCode too.
     1. Anthropic's API takes an API key. Where the launch declares the `claude` login, the proxy
        refuses a key typed into `/connect` at `api.anthropic.com`: launch with
        `--egress-preset-cred=ANTHROPIC_API_KEY@anthropic` instead, and choose an `anthropic/` model.
@@ -277,7 +277,7 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
     1. For a ChatGPT plan, choose "Sign in with ChatGPT", and paste back the `127.0.0.1` address
        where the browser ends. The egress proxy brokers this login, as it does
        [Claude Code's](#claude); declare its account with
-       `--egress-login=opencode=email=<your email>`. The `opencode` login is this method alone,
+       `--egress-login opencode:email=<your email>`. The `opencode` login is this method alone,
        not OpenCode's other providers. A second account logs the first one out.
     1. The methods marked "Codex … (legacy)" share Codex's login: on one persistent volume, legacy
        OpenCode and Codex log each other out. To use both, choose "Sign in with ChatGPT", or give
@@ -379,8 +379,10 @@ restore permission prompts and set the Claude Code status line.
     Use -- before a command whose name looks like a launcher option.
 
     Session options, selected on every launch and never persisted, on the command line or in the
-    options file below. An empty value, as in --memory=, returns an option to its default; a closed
-    choice such as --clipboard names its default instead:
+    options file below. A value follows an = or a space. An empty value, as in --memory=, returns an
+    option to its default; a closed choice such as --clipboard names its default instead. In a
+    script, write --memory="$SIZE", which works in bash and PowerShell when $SIZE is empty: after a
+    space, Windows PowerShell 5.1 drops the empty argument, and the next word becomes the value.
       --workspace=read-only|live
                          read-only makes the workspace read-only to the
                          sandbox's processes; live (default) lets the agent
@@ -476,7 +478,7 @@ restore permission prompts and set the Claude Code status line.
                          Windows needs a different design to enforce the filesystem restrictions.
                          See SECURITY.md "Run on host" and doc/run-on-host.md
                          "Program prerequisites".
-      --env=<name>[=<value>]
+      --env <name>[=<value>]
                          set an environment variable in the sandbox and --run-on-host
                          commands.
                          An explicit <value> needs no export on the host.
@@ -490,7 +492,8 @@ restore permission prompts and set the Claude Code status line.
                          resolves for <profile>, else for AWS_PROFILE, as
                          AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_SESSION_TOKEN,
                          by name as --env does, with the profile's region as AWS_REGION;
-                         prints when they expire.
+                         prints when they expire. <profile> needs the =: a word after a
+                         space is the command.
                          Fails without a profile or aws on PATH, on an expired login,
                          and on a static key. See doc/cloud-credentials.md
       --egress-cred=<name>@<host>[/<prefix>/][:<header>|?<param>]
@@ -515,7 +518,7 @@ restore permission prompts and set the Claude Code status line.
                          The session's rules must inspect every host of the entry.
                          Repeatable, each name once; an unknown entry's refusal lists the
                          catalog's entries. See doc/egress-proxy.md "Preset credentials"
-      --egress-login=<login>=email=<email>|user=<id>|no-broker
+      --egress-login <login>:email=<email>|user=<id>|no-broker
                          how the egress proxy treats an agent's own login in this launch. By
                          default, for each login of the proxy image's catalog, the persistent
                          volume's store keeps the real tokens and the agent keeps
@@ -533,7 +536,7 @@ restore permission prompts and set the Claude Code status line.
                          Refused when the session's rules make one of a brokered login's hosts
                          a tunnel. Repeatable, each login once; the logins are claude, codex
                          and opencode. See doc/login-brokering.md
-      --cache-overlay=<kind>[=<directory>]
+      --cache-overlay=<kind>[:<directory>]
                          let the session read a host cache through a podman overlay. Its
                          writes there go to a private layer that podman discards with the
                          container, so the host cache never changes. Without the option, each
@@ -678,10 +681,10 @@ Put the options you give every launch in the options file, one per line, spelled
 command line:
 
     --egress-preset=anthropic,openai
-    --egress-login=claude=email=me@example.com
+    --egress-login claude:email=me@example.com
     --memory=8g
     --clipboard=paste
-    --env=GH_TOKEN          # forwards the host's value, read at each launch
+    --env GH_TOKEN          # forwards the host's value, read at each launch
 
 1. The file is `$XDG_CONFIG_HOME/ko-agent-sandbox/options`, by default
    `~/.config/ko-agent-sandbox/options`; on Windows, `%APPDATA%\ko-agent-sandbox\options`. An
@@ -714,8 +717,8 @@ command line:
        would enforce.
     1. `--egress-check` reads the same options except `--egress-cred`, `--egress-preset-cred` and
        `--egress-login`, because it sends no credential and brokers no login.
-1. Forward a secret as `--env=<name>`, with the value in the launcher's environment. A value in the
-   file, as `--env=<name>=<value>` or `--env=<name>=${SECRET}`, ends up in podman's arguments
+1. Forward a secret as `--env <name>`, with the value in the launcher's environment. A value in the
+   file, as `--env <name>=<value>` or `--env <name>=${SECRET}`, ends up in podman's arguments
    and in the create command that podman records for the container.
 
 The file's format:

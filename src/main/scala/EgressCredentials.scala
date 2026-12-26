@@ -22,8 +22,6 @@ import HostCommands.{chosen, colorStderr}
 
 object EgressCredentials:
 
-  val OptionPrefix = "--egress-cred="
-
   val PresetCredentialOption = "--egress-preset-cred"
 
   /** Token prefixes that programs check for. A value that starts with one of them gets a placeholder in
@@ -184,7 +182,7 @@ object EgressCredentials:
       else if sessionTunnels(host) then
         Some(
           s"error: --egress-cred=${binding.spelled}; $host is an opaque tunnel, where nothing can be substituted; " +
-            s"bind to an inspected host or forward the value itself with --env=${binding.name}",
+            s"bind to an inspected host or forward the value itself with --env ${binding.name}",
         )
       else
         val line = s"`${RulesetHelper.hostReadLine(host)}`"

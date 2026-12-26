@@ -807,7 +807,6 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     Vector("", "on", "true", "1", "read", "copy", "both", "PASTE", " paste ").foreach: value =>
       assert(parseCommandLine(List(s"--clipboard=$value")).isLeft, s"'$value' was not refused")
     assert(parseCommandLine(List("--clipboard=paste", "--clipboard=off")).swap.exists(_.contains("twice")))
-    assert(parseCommandLine(List("--clipboard", "paste")).swap.exists(_.contains("--clipboard=<mode>")))
     // After the command, `--clipboard` is an argument of the command.
     assertEquals(parseCommandLine(List("claude", "--clipboard=paste")).map(_.clipboard), Right(None))
 
@@ -823,7 +822,6 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
         Left(s"error: --audio=$value; the values are off (default), or mic separated by commas"),
       )
     assert(parseCommandLine(List("--audio=mic", "--audio=off")).swap.exists(_.contains("twice")))
-    assert(parseCommandLine(List("--audio", "mic")).swap.exists(_.contains("--audio=off|<devices>")))
     assert(parseCommandLine(List("--mic")).swap.exists(_.contains("unknown option --mic")))
     assertEquals(parseCommandLine(List("claude", "--audio=mic")).map(_.mic), Right(false))
 
@@ -2625,16 +2623,44 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       parseCommandLine(List("--workspace=unix-socket", "--workspace=fuse")).swap.map(_.takeWhile(_ != ';')),
       Right("error: --workspace=fuse,unix-socket"),
     )
-    // An option that takes a value, spelled without its =, is refused with its own spelling.
-    assertEquals(
-      parseCommandLine(List("--workspace", "live")),
-      Left(s"error: --workspace takes its value after an =; spell it --workspace=${ValuedOptions("--workspace")}"),
-    )
-    assertEquals(
-      parseCommandLine(List("--env", "FOO")),
-      Left("error: --env takes its value after an =; spell it --env=<name>[=<value>]"),
-    )
     assert(parseCommandLine(List("--frobnicate")).swap.exists(_.contains("unknown option")))
+
+  test("a required value follows a space or an =; a missing one refuses, and the optional one needs its ="):
+    // Each option and action that requires a value reads both spellings alike, a value that it refuses included.
+    for
+      option <- ValuedOptions.keys ++ ValuedActions.keys
+      value <- Vector("", "live", "off", "claude:no-broker", "coursier", "X@a.example")
+    do
+      assertEquals(
+        parseArguments(List(option, value, "claude", "--memory", "8g")),
+        parseArguments(List(s"$option=$value", "claude", "--memory", "8g")),
+        s"$option $value",
+      )
+    val launch = parseCommandLine(List("--memory", "8g", "--env", "A=b=c", "claude", "--env", "X"))
+    assertEquals(launch.map(_.memory), Right(Some("8g")))
+    assertEquals(launch.map(_.env), Right(Vector(EnvForward("A", Some("b=c")))))
+    assertEquals(launch.map(_.command), Right(List("claude", "--env", "X")))
+    (ValuedOptions ++ ValuedActions).foreach: (option, form) =>
+      val spelled = optionText(option, form)
+      assertEquals(parseArguments(List(option)), Left(s"error: $option needs a value; spell it $spelled"))
+      assertEquals(
+        parseArguments(List(option, "--env=TOKEN=hunter2")),
+        Left(s"error: $option needs a value, and the text after it starts with --; spell it $spelled"),
+      )
+      assert(parseArguments(List(option, "--", "claude")).isLeft, option)
+    assertEquals(parseCommandLine(List("--memory=--x")).map(_.memory), Right(Some("--x")))
+    val aws = parseCommandLine(List(AwsCredential.OptionName, "claude"))
+    assertEquals(aws.map(_.command), Right(List("claude")))
+    assertEquals(aws.map(_.awsCredential), Right(Some(AwsCredential.Request(None))))
+
+  test("a message spells an option as the parser reads it back: a space where the value's form has an =, else an ="):
+    Vector(
+      ("--memory", "8g", "--memory=8g"), ("--memory", "", "--memory="), ("--image", "--x", "--image=--x"),
+      (AwsCredential.OptionName, "team", "--env-aws-cred=team"), ("--env", "A=b", "--env A=b"), ("--env", "", "--env="),
+      (agentsandbox.egress.LoginSelection.OptionName, "claude:no-broker", "--egress-login claude:no-broker"),
+    ).foreach: (option, value, text) =>
+      assertEquals(optionText(option, value), text)
+      assertEquals(parseArguments(text.split(" ").toList), parseArguments(List(s"$option=$value")), text)
 
   test("option parsing: --workspace states any of its parts, in any order, once each, and says one spelling"):
     def settings(value: String) = parseWorkspace(value).map(_.settings)
@@ -2692,7 +2718,6 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     for twice <- Vector(Vector("--egress-preset=aws", "--egress-preset=aws"), Vector("--egress-preset=aws,aws")) do
       assert(presets(twice*).swap.exists(_.contains("--egress-preset=aws is given twice")), twice)
     assert(presets("--egress-preset=aws,,github").swap.exists(_.contains("separated by commas")))
-    assert(presets("--egress-preset", "aws").swap.exists(_.contains("--egress-preset=<names>")))
 
   test("option parsing: --run-on-host names programs from a closed set, each once, selected once"):
     assertEquals(
@@ -2720,9 +2745,6 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       parseCommandLine(List("--run-on-host=sbt", "--run-on-host=mill")).swap
         .exists(_.contains("twice")),
     )
-    assert(
-      parseCommandLine(List("--run-on-host", "sbt")).swap.exists(_.contains("--run-on-host=<programs>")),
-    )
     // After the command, `--run-on-host` is an argument of the command.
     assertEquals(parseCommandLine(List("claude", "--run-on-host=sbt")).map(_.runOnHost), Right(None))
 
@@ -2743,7 +2765,6 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       parseCommandLine(List("--env=A", "--env=", "--env=A=x")).map(_.env),
       Right(Vector(EnvForward("A", Some("x")))),
     )
-    assert(parseCommandLine(List("--env", "SBT_OPTS")).swap.exists(_.contains("--env=<name>")))
     // After the command, `--env` is an argument of the command.
     assertEquals(parseCommandLine(List("claude", "--env=X")).map(_.env), Right(Vector.empty))
 
@@ -2759,7 +2780,6 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
         .map(_.claudePlugins),
       Right(Vector("b")),
     )
-    assert(parseCommandLine(List("--claude-plugin-dir", "x")).swap.exists(_.contains("--claude-plugin-dir=<dir>")))
     assertEquals(
       parseCommandLine(List("--claude-plugin-dir=/a", "--claude-plugin-dir=/a")),
       Left("error: --claude-plugin-dir=/a is given twice"),
@@ -2782,7 +2802,7 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     Vector("PATH", "Path").foreach: name =>
       assertEquals(
         forwardedEnvironment(Vector(EnvForward(name, None)), Map(name -> "/usr/bin").get),
-        Left(s"error: --env=$name; the host's PATH names host directories; give --env=$name=<value>"),
+        Left(s"error: --env $name; the host's PATH names host directories; give --env $name=<value>"),
       )
     // An explicit value never consults the host, so it need not be exported there.
     assertEquals(
@@ -2928,11 +2948,6 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     assertEquals(
       parseCommandLine(List("--egress-check=pypi.org", "claude")),
       Right(ParsedCommandLine(None, None, Some(("--egress-check", List("pypi.org", "claude"))), Nil)),
-    )
-    // The action is known without its =, so the refusal says how to spell it rather than calling it unknown.
-    assertEquals(
-      parseCommandLine(List("--egress-check", "pypi.org")),
-      Left("error: --egress-check takes its host after an =; spell it --egress-check=<host>"),
     )
     assertEquals(
       parseCommandLine(List("--self-test", "--no-bpf")),

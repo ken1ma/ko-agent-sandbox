@@ -214,7 +214,7 @@ selects: the `host` lines of `defaults/login`, `api.anthropic.com`, `chatgpt.com
   selected preset entries and the declared logins. `no-broker` removes only that login's
   addition, since its client sends real tokens there: a host that a selected entry or another
   login locks stays locked, as `ANTHROPIC_API_KEY@anthropic` keeps `api.anthropic.com` locked
-  beside `claude=no-broker`.
+  beside `claude:no-broker`.
 - No other option lifts the lock: a user's own key goes in through `--egress-cred` or
   `--egress-preset-cred`.
 - The locked set grows with each login that the proxy brokers ("The other agents' logins").
@@ -481,4 +481,4 @@ No test covers these checks yet.
   that the launch gives no option for. A declared launch on an empty store starts, and its client
   logs in to the declared account.
 - A launch that selects nothing refuses an API key at `api.anthropic.com`; under
-  `--egress-login=claude=no-broker` it passes.
+  `--egress-login claude:no-broker` it passes.

@@ -88,7 +88,7 @@ class CacheOverlayLifecycleTest extends munit.FunSuite:
       deleteRecursively(cache)
 
   private def overlay(cache: Path): Vector[String] =
-    Vector("--egress=deny-unless-allowed", s"${CacheOverlay.OptionName}=coursier=$cache")
+    Vector("--egress=deny-unless-allowed", s"${CacheOverlay.OptionName}=coursier:$cache")
 
   /** The volumes mounted into the session's container, such as its home and the workspace's persistent volume. The
     * checks below read these names alone, so a container of another program does not change their outcome.

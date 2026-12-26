@@ -85,7 +85,7 @@ Why the reasons for leaving the logins out no longer hold:
 A host's treatment stays the ruleset's alone (`design.md`, "Model hosts inspected by default"). A
 login host that a workspace made a tunnel would let a login's real tokens into the volume, and an
 API host would pass foreign credentials. So a launch that brokers a login refuses to start on such
-a ruleset, and names the tunnel and `--egress-login=<login>=no-broker`.
+a ruleset, and names the tunnel and `--egress-login <login>:no-broker`.
 
 - A workspace that tunnels a login's host then needs `no-broker` for that login at every launch,
   also for a client that the user does not run there. Tunnels at those hosts serve a client release
@@ -98,14 +98,14 @@ a ruleset, and names the tunnel and `--egress-login=<login>=no-broker`.
   line. No line of the file could follow them, and the grammar has no "denial that no later line
   can undo" (the same section).
 
-`--egress-login=<login>=no-broker` is the way back for a client release that fails under
+`--egress-login <login>:no-broker` is the way back for a client release that fails under
 brokering, as a workspace's `tunnel` line is for one that fails under inspection. Each launch
 decides for itself, and the store keeps no setting. The option comes from the command line or the
 options file, never from a repository file, as `--egress-preset-cred` does: a workspace's file
 could otherwise bring real tokens into the volume.
 
-- The launcher passes the merged values to the proxy in `EGRESS_LOGIN`, spelled as after the
-  option's `=`. The dry run gets the variable too, so one check refuses the tunnel for a launch,
+- The launcher passes the option's merged values to the proxy in `EGRESS_LOGIN`, separated by
+  spaces. The dry run gets the variable too, so one check refuses the tunnel for a launch,
   `--egress-effective` and the serving proxy. Not the pipe that carries the credentials: the dry run
   reads no pipe, and the values hold no secret.
 - A placeholder in a launch without brokering fails closed: the provider refuses it as a token it
@@ -204,17 +204,17 @@ The login's account:
     volume that a launch would use.
   - `--reset-login=all` drops every login, also those that the image's catalog no longer names: for
     a foreign login whose agent is unknown. The catalog refuses a login named `all`.
-  - `--egress-login` takes no `all`: turning brokering off for every login brings each one's real
-    tokens into the volume, so a launch names each login.
+  - `--egress-login` takes no `all`: `no-broker` is for a client release whose login flow brokering
+    does not yet support, and naming that login is enough.
 
 Declaring a login's account:
 
-- `--egress-login=<login>=email=<email>` or `=user=<id>` names the account that the launch
+- `--egress-login <login>:email=<email>` or `:user=<id>` names the account that the launch
   trusts. The refusal of other credentials needs a value that the user chose at launch, and a
   login's placeholder is no such value: any process can log in to its own account, whose token then
   stands behind it. `login-brokering.md`, "Declaring your account", gives each rule.
-- The setting follows the login after `=`, as a value follows its key in `--env=<name>=<value>`.
-  `--egress-cred` keeps `:` for a header.
+- The user chose `:` between the login and its setting, over an `=`: the setting is not the login's
+  value, and `<login>=email=<email>` would hold two `=` with different meanings.
 - The option comes from the command line or the options file, never from a repository file: a
   workspace's declaration could name an attacker's account.
 - The user chose `user=`, the name of the field that it compares, over `account-id=`. Codex calls

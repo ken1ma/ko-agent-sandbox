@@ -22,23 +22,24 @@ class CacheOverlayTest extends munit.FunSuite:
   /** `posix` as an absolute path of the JVM's own: on drive C: under a Windows JVM. */
   private def native(posix: String): String = if windowsJvm then "C:" + posix.replace('/', '\\') else posix
 
-  test("the option names a kind, alone or with an absolute directory split at the first '='"):
+  test("the option names a kind, alone or with an absolute directory split at the first ':'"):
     assertEquals(parsed("--cache-overlay=coursier").map(_.cacheOverlays), Right(Vector(Request(Kind.Coursier, None))))
     val directory = native("/var/cache/coursier=a,b/v1")
     assertEquals(
-      parsed(s"--cache-overlay=coursier=$directory").map(_.cacheOverlays),
+      parsed(s"--cache-overlay=coursier:$directory").map(_.cacheOverlays),
       Right(Vector(Request(Kind.Coursier, Some(directory)))),
     )
-    assertEquals(Request(Kind.Coursier, Some("/c/v1")).spelled, "--cache-overlay=coursier=/c/v1")
+    assertEquals(Request(Kind.Coursier, Some("/c/v1")).spelled, "--cache-overlay=coursier:/c/v1")
 
-  test("an absent or unknown kind, an empty or relative directory, a repeated kind and a separated value refuse"):
+  test("an absent or unknown kind, an empty or relative directory, and a repeated kind refuse"):
     def refusal(args: String*): String = parsed(args*).swap.getOrElse(fail(s"${args.mkString(" ")} was accepted"))
-    assert(refusal("--cache-overlay=ivy").contains("--cache-overlay=ivy; the kind is coursier"))
-    assert(refusal("--cache-overlay==/c/v1").contains("--cache-overlay==/c/v1; the kind is coursier"))
-    assert(refusal("--cache-overlay=coursier=").contains("name the cache's directory after '='"))
-    assert(refusal("--cache-overlay=coursier=cache/v1").contains("must be an absolute path"))
-    assert(refusal("--cache-overlay=coursier", s"--cache-overlay=coursier=${native("/c/v1")}").contains("given twice"))
-    assert(refusal("--cache-overlay", "coursier").contains("--cache-overlay=<kind>[=<directory>]"))
+    val form = "the value is <kind>[:<directory>], where the kind is coursier"
+    assert(refusal("--cache-overlay=ivy").contains(s"--cache-overlay=ivy; $form"))
+    assert(refusal("--cache-overlay=coursier=/c/v1").contains(s"--cache-overlay=coursier=/c/v1; $form"))
+    assert(refusal("--cache-overlay=:/c/v1").contains(s"--cache-overlay=:/c/v1; $form"))
+    assert(refusal("--cache-overlay=coursier:").contains("name the cache's directory after ':'"))
+    assert(refusal("--cache-overlay=coursier:cache/v1").contains("must be an absolute path"))
+    assert(refusal("--cache-overlay=coursier", s"--cache-overlay=coursier:${native("/c/v1")}").contains("given twice"))
 
   test("the empty value drops earlier entries, and after the command a same-spelled token is the command's"):
     assertEquals(parsed("--cache-overlay=coursier", "--cache-overlay=").map(_.cacheOverlays), Right(Vector.empty))
@@ -199,7 +200,7 @@ class CacheOverlayTest extends munit.FunSuite:
       assertEquals(resolved(Request(Kind.Coursier, Some(link.toString))), Right(Resolved(Kind.Coursier, cache)))
       val missing = resolved(Request(Kind.Coursier, Some(root.resolve("absent").toString)))
       assert(missing.swap.exists(_.contains("the launcher creates no cache")), missing)
-      assert(missing.swap.exists(_.contains("--cache-overlay=coursier=<directory>")), missing)
+      assert(missing.swap.exists(_.contains("--cache-overlay=coursier:<directory>")), missing)
       val file = Files.writeString(root.resolve("file"), "")
       assert(resolved(Request(Kind.Coursier, Some(file.toString))).swap.exists(_.contains("is not a directory")))
       // The suggested command quotes the path, so a pasted command relabels the cache alone.

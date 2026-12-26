@@ -6,7 +6,7 @@ login caches there. To use the credentials a login produced, take the same steps
 1. Log in on the host, never in the sandbox. The login's token obtains credentials for every account
    and role you hold, and inside the sandbox every program in the session could read the token.
 1. Export into the launching shell the short-lived credentials the login resolves, then forward
-   each name with `--env=<name>`. For AWS, `--env-aws-cred` does this step ("AWS", below).
+   each name with `--env <name>`. For AWS, `--env-aws-cred` does this step ("AWS", below).
 1. Grant each endpoint the session calls, one host per service and region, with the methods its
    SDK sends. Use `read` and the `method=` writes, which the proxy inspects and logs, or a `tunnel`
    where inspection fails.
@@ -19,7 +19,7 @@ login caches there. To use the credentials a login produced, take the same steps
 
 `aws login` and `aws sso login` cache their tokens under `~/.aws`. Either login resolves to a set
 of three values. `--env-aws-cred[=<profile>]` exports that set on the host and forwards each name,
-as `--env=<name>` does. The option reads the profile it names, else `AWS_PROFILE`. Exporting fixes
+as `--env <name>` does. The option reads the profile it names, else `AWS_PROFILE`. Exporting fixes
 the set, which the CLI would otherwise refresh:
 
 - `aws sso login` resolves role credentials valid for the role's session duration, up to twelve
@@ -41,9 +41,9 @@ The launch prints the three names and the time left. What `--env-aws-cred` does 
 - The option runs `aws configure export-credentials --profile <profile>`.
 - The option refuses a profile that resolves a static key. A key without an expiry is not a login's
   credential, and forwarding one gives the session an authority that no relaunch ends. Forward a
-  static key with its own `--env=<name>`.
+  static key with its own `--env <name>`.
 - The option forwards the profile's `region` as `AWS_REGION`, since the sandbox has no
-  `~/.aws/config`. The option forwards no region when `--env=AWS_REGION` names one or the profile
+  `~/.aws/config`. The option forwards no region when `--env AWS_REGION` names one or the profile
   has none.
 
 Under `egress-rule-example`:
@@ -57,7 +57,7 @@ Under `egress-rule-example`:
   that a Google Cloud access token and an Azure service principal travel in.
 
 A Bedrock API key is not one of the three values. The key is a bearer token: forward it as
-`--env=AWS_BEARER_TOKEN_BEDROCK`, the variable the Bedrock SDKs read. No default rule names a
+`--env AWS_BEARER_TOKEN_BEDROCK`, the variable the Bedrock SDKs read. No default rule names a
 Bedrock host, so grant the region's `bedrock-runtime` host with a `tunnel` line in the workspace's
 `.ko-agent-sandbox/egress/rule`:
 

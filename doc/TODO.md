@@ -70,7 +70,7 @@ FUSE backend's, the launcher's side included.
   - Copilot CLI sends a logged-in `gh`'s token to `/copilot_internal/user` beside its own
     (`plan-login-brokering.md`, "The other agents' logins"), so the measurement runs both clients
     on one volume.
-- [ ] Deferred until a user needs it: `--egress-login=<login>=org=<id>`, which accepts a login only
+- [ ] Deferred until a user needs it: `--egress-login <login>:org=<id>`, which accepts a login only
   when its login names that org, the catalog's `org` field: Anthropic's organization, or Codex's
   ChatGPT workspace.
   - It is an operational control, not a security one. `user=` already refuses an attacker's

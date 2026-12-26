@@ -147,7 +147,7 @@ object CredentialGrammar:
   def parseBinding(spelled: String): Either[String, CredentialBinding] =
     spelled.indexOf('@') match
       case -1 =>
-        Left("a credential needs a host; to set the value itself in the sandbox, use --env=<name>")
+        Left("a credential needs a host; to set the value itself in the sandbox, use --env <name>")
       case at =>
         val name = spelled.take(at)
         if name.contains('=') then

@@ -390,7 +390,7 @@ with your Console account (recommended)"; a turn; `expires_at` set to `0` in the
 
 ## Measured with claude 2.1.353 and ant 2.22.0 on 2026-12-20: account IDs and Remote Control
 
-On a new volume, under `--egress-login=claude=no-broker`: `/login` with a Claude subscription
+On a new volume, under `--egress-login claude:no-broker`: `/login` with a Claude subscription
 account; `claude remote-control` with a turn sent from claude.ai, twice; `/logout`; `/login` with
 "Sign in with your Console account (recommended)" and `/logout`; then `ant auth login --no-browser`
 and `ant auth logout`. One person logged in each time. A proxy built for the measurement recorded
@@ -464,7 +464,7 @@ a turn, twice, with the proxy replacing tokens in the second run:
 
 ## Measured with claude 2.1.353 on 2026-12-20: a declared subscription login
 
-In the production image on macOS, on a new volume, under `--egress-login=claude=email=<email>`: a
+In the production image on macOS, on a new volume, under `--egress-login claude:email=<email>`: a
 login with a Claude subscription account and a turn; then, in a second launch,
 `claudeAiOauth.expiresAt` set to `0`, `claude -p "say ok"`, the TUI and `/logout`.
 
@@ -480,7 +480,7 @@ login with a Claude subscription account and a turn; then, in a second launch,
 
 ## Measured with claude 2.1.353 on 2026-12-20: Remote Control's renewals
 
-On a new volume, under `--egress-login=claude=no-broker`: a subscription login; `/remote-control`
+On a new volume, under `--egress-login claude:no-broker`: a subscription login; `/remote-control`
 in the TUI for 63 minutes, with three turns; `claude remote-control` for 58 minutes, with two
 sessions and turns sent from claude.ai after 3, 13 and 58 minutes; a new TUI; `/logout`. A proxy
 built for the measurement replaced `environment_secret`, `session_ingress_token` and `worker_jwt`
@@ -525,7 +525,7 @@ sessions.
 
 ## Measured with claude 2.1.353 on 2026-12-21: Remote Control beyond its session tokens' 13 hours
 
-In the production image on macOS, under `--egress-login=claude=email=<email>`: `/remote-control` in
+In the production image on macOS, under `--egress-login claude:email=<email>`: `/remote-control` in
 the TUI and, in another launch, `claude remote-control` with two sessions, for 14 hours each. In
 each mode a turn sent from claude.ai completed at the start and at the end.
 

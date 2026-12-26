@@ -58,7 +58,7 @@ class CredentialTest extends munit.FunSuite:
 
   test("each refusal of a malformed binding says what is wrong"):
     val cases = Vector(
-      "GH_TOKEN" -> "a credential needs a host; to set the value itself in the sandbox, use --env=<name>",
+      "GH_TOKEN" -> "a credential needs a host; to set the value itself in the sandbox, use --env <name>",
       "GH_TOKEN=ghp_x@api.github.com" ->
         "a credential's value is not given on the command line; set the variable for the launch and pass <name>@<host>",
       "1X@api.github.com" -> "'1X' is not an environment variable name: a letter or _, then letters, digits and _",

@@ -115,7 +115,7 @@ object LaunchMessages:
     source: String = "",
     color: Boolean = colorStderr,
   ): String =
-    s"declared login: ${chosen(s"${login.name}=${declared.spelled}", color, source.nonEmpty)}" +
+    s"declared login: ${chosen(s"${login.name}:${declared.spelled}", color, source.nonEmpty)}" +
       EgressCredentials.lockedClause(login.apiHosts.map(_.host).distinct, locked) + source
 
   def clipboardLine(mode: String, source: String = "", color: Boolean = colorStderr): String =

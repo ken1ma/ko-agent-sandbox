@@ -48,7 +48,7 @@ The sections below describe the limits and costs of each.
     view. The sandbox holds placeholders, which work only through this volume's proxies, at the
     catalog's hosts. "Who holds a brokered value" has the limits, such as the real ID token that
     OpenCode's login receives.
-  - A launch with `--egress-login=<login>=no-broker` lets that login's client write real tokens
+  - A launch with `--egress-login <login>:no-broker` lets that login's client write real tokens
     into the volume, where every later session on it reads them until the client replaces them.
 - The guarantee covers automatic forwarding only:
   - A credential placed in the workspace is accessible like any other workspace file.
@@ -66,7 +66,7 @@ The sections below describe the limits and costs of each.
     - the value is in no podman argument, and not in the create command that podman records for the
       container;
     - `podman inspect` shows the value in the container's environment, as it shows every variable;
-    - an explicit `--env=<name>=<value>` reaches podman's arguments and the recorded create command,
+    - an explicit `--env <name>=<value>` reaches podman's arguments and the recorded create command,
       including when supplied by the options file.
   - `--env-aws-cred` forwards the three values that the AWS CLI resolves on the host in the same
     way. The launcher sets each value by name in the create command's own environment, passes it in
@@ -462,7 +462,7 @@ defense.
     - At an entry's host where the rules grant reads alone, the proxy forwards a foreign key. That
       rests on an assumption that the proxy does not check: a read stores nothing that the key's
       owner retrieves later.
-  - `--egress-login=<login>=email=<email>` or `=user=<id>` declares the account of a
+  - `--egress-login <login>:email=<email>` or `:user=<id>` declares the account of a
     brokered login. At the login's API hosts where the rules grant writes, the proxy then refuses
     any credential but the login's and those that the launch selected, as above, and it refuses a
     login to another account (`doc/login-brokering.md`). The limits above on the
@@ -1848,7 +1848,7 @@ has these properties:
 
 ## Cache overlay
 
-`--cache-overlay=<kind>[=<directory>]` is off by default. The option lets the session read one host
+`--cache-overlay=<kind>[:<directory>]` is off by default. The option lets the session read one host
 cache through podman's `:O` overlay, and the launch prints the cache (`CacheOverlay`; `design.md`,
 "A cold Coursier cache, and the host's as an opt-in overlay", has the decision). The one kind is
 `coursier`, Coursier's `v1` download cache.

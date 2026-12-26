@@ -121,7 +121,8 @@ object OptionsFile:
       Some(s"$NoOptionsFileOption belongs on the command line, where it skips this file")
     else
       parseArguments(List(argument)).toOption.flatMap: parsed =>
-        if parsed.action.isDefined then Some(s"$argument is a management action; give it on the command line")
+        if parsed.action.isDefined then
+          Some(s"${argument.takeWhile(_ != '=')} is a management action; give it on the command line")
         else Option.when(parsed.command.nonEmpty)(s"$argument is not an option; give a command on the command line")
 
   /** The file's lines with their numbers, each decoded as UTF-8 or the reason it is not. */
@@ -143,7 +144,7 @@ object OptionsFile:
 
   /**
    * One line as the argument it holds, or None for a blank line or a comment. The argument is an option alone, or
-   * `<option>=<value>`, such as `--memory=8g`:
+   * `<option>=<value>`, whether the line has an `=` or a space before the value:
    * - the whitespace around the line, the option and the value is removed;
    * - `#` outside double quotes starts a comment;
    * - each `${NAME}` in the value, unquoted or quoted, is expanded from `env`.
@@ -160,15 +161,21 @@ object OptionsFile:
         afterName.headOption match
           case None | Some('#') => Right(Some(name))
           case Some('=') =>
-            val spelled = afterName.drop(1).dropWhile(isBlank)
-            val value = if spelled.startsWith("\"") then quoted(spelled.drop(1), env) else unquoted(spelled, env)
-            value.map(expanded => Some(s"$name=$expanded"))
-          case Some(_) => Left(s"$name is followed by text with no =; spell the option $name=<value>")
+            valueOf(afterName.drop(1).dropWhile(isBlank), env).map(value => Some(s"$name=$value"))
+          case Some(_) if ValuedOptions.contains(name) || ValuedActions.contains(name) =>
+            valueOf(afterName, env).flatMap(value => separateValue(name, Some(value)))
+              .map(value => Some(s"$name=$value"))
+          case Some(_) if name == AwsCredential.OptionName =>
+            Left(s"$name takes its value only after an =; spell it $name=<profile>")
+          case Some(_) => Left(s"$name takes no value, and text follows it; give each line one option")
+
+  private def valueOf(spelled: String, env: String => Option[String]): Either[String, String] =
+    if spelled.startsWith("\"") then quoted(spelled.drop(1), env) else unquoted(spelled, env)
 
   private def unquoted(spelled: String, env: String => Option[String]): Either[String, String] =
     val raw = spelled.takeWhile(_ != '#').reverse.dropWhile(isBlank).reverse
     if raw.contains('"') then
-      Left("the unquoted value holds a \"; enclose the whole value in quotes, as in --env=\"<name>=a b\"")
+      Left("the unquoted value holds a \"; enclose the whole value in quotes, as in --env \"<name>=a b\"")
     else expanded(raw, env)
 
   /** Expands each `${NAME}` in `raw`. `raw` holds no escape, because `raw` is an unquoted value, where every
@@ -252,7 +259,7 @@ case class OptionsInForce(
 
   /** The values that the file supplied for `option`: every value, for a repeatable option. */
   def fileValues(option: String): Vector[String] =
-    supplied.filter(_.option == option).map(_.spelled.stripPrefix(option + "="))
+    supplied.filter(_.option == option).flatMap(_.value)
 
   /** Who supplied a `--workspace` part in force. The merged value lists the parts a source stated, and the file's
     * parts among them are `supplied`; a part in neither is the default (CommandLine.WorkspaceValue.settings). */
@@ -287,7 +294,6 @@ case class OptionsInForce(
   ): Vector[String] =
     file.toVector.flatMap: path =>
       supplied.filterNot(entry => covered(entry.option)).map: entry =>
-        val (name, value) = entry.spelled.span(_ != '=')
-        val tinted =
-          if value.isEmpty then name else s"$name=${HostCommands.chosen(value.drop(1), color, fromFile = true)}"
-        tinted + OptionsFile.fromFile(path, os, color)
+        val shown = entry.value.fold(entry.option): value =>
+          s"${entry.option}${valueSeparator(entry.option, value)}${HostCommands.chosen(value, color, fromFile = true)}"
+        shown + OptionsFile.fromFile(path, os, color)

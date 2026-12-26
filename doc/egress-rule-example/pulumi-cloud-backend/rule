@@ -11,13 +11,13 @@
 # - Each credential comes in by --env. The launcher forwards nothing from ~/.aws, ~/.config/gcloud
 #   or ~/.azure, so the CLIs' own logins stay on the host. doc/cloud-credentials.md gives the steps
 #   and what forwarding costs.
-#   - Pulumi Cloud: --env=PULUMI_ACCESS_TOKEN, an access token from app.pulumi.com/account/tokens.
+#   - Pulumi Cloud: --env PULUMI_ACCESS_TOKEN, an access token from app.pulumi.com/account/tokens.
 #   - AWS: --env-aws-cred[=<profile>], a login's temporary credentials.
-#   - Google Cloud: --env=GOOGLE_OAUTH_ACCESS_TOKEN --env=GOOGLE_PROJECT --env=GOOGLE_REGION. The
+#   - Google Cloud: --env GOOGLE_OAUTH_ACCESS_TOKEN --env GOOGLE_PROJECT --env GOOGLE_REGION. The
 #     token from `gcloud auth print-access-token` on the host lasts 3600 seconds by default. After
 #     that, relaunch the session with a fresh token.
-#   - Azure: --env=ARM_CLIENT_ID --env=ARM_CLIENT_SECRET --env=ARM_TENANT_ID
-#     --env=ARM_SUBSCRIPTION_ID, a service principal; azure-native's default, the Azure CLI's
+#   - Azure: --env ARM_CLIENT_ID --env ARM_CLIENT_SECRET --env ARM_TENANT_ID
+#     --env ARM_SUBSCRIPTION_ID, a service principal; azure-native's default, the Azure CLI's
 #     login, is not in the sandbox.
 # - For a preview, forward a read-only AWS role's profile, Google account and Azure principal. Give
 #   the Azure principal the Reader role, since its secret is long-lived.

@@ -26,24 +26,26 @@ object CacheOverlay:
       * the host OS, so they stay session-local. */
     case Coursier extends Kind("coursier", s"$ContainerHome/.cache/coursier/v1")
 
-  /** `--cache-overlay=<kind>`, which discovers the host cache, or `--cache-overlay=<kind>=<directory>`. */
+  /** `--cache-overlay=<kind>`, which discovers the host cache, or `--cache-overlay=<kind>:<directory>`. */
   case class Request(kind: Kind, directory: Option[String]):
-    def spelled: String = s"$OptionName=${kind.name}${directory.fold("")("=" + _)}"
+    def value: String = s"${kind.name}${directory.fold("")(":" + _)}"
+    def spelled: String = s"$OptionName=$value"
 
   /**
-   * One value of the option. The value splits at its first `=` alone, so a Windows drive's `:` and any `=` or `,` in
-   * the directory stay part of the directory, for `refusal` to judge.
+   * One value of the option. The value splits at its first `:` alone, so a Windows drive's `:` and any `,` in the
+   * directory stay part of the directory, for `refusal` to judge.
    */
   def parse(value: String): Either[String, Request] =
-    val (name, rest) = value.span(_ != '=')
+    val (name, rest) = value.span(_ != ':')
     Kind.values.find(_.name == name) match
       case None =>
-        Left(s"error: $OptionName=$value; the kind ${CommandLine.isOneOf(Kind.values.map(_.name).toSeq)}")
+        val kinds = CommandLine.isOneOf(Kind.values.map(_.name).toSeq)
+        Left(s"error: $OptionName=$value; the value is <kind>[:<directory>], where the kind $kinds")
       case Some(kind) if rest.isEmpty => Right(Request(kind, None))
       case Some(kind) =>
         val directory = rest.drop(1)
         if directory.isEmpty then
-          Left(s"error: $OptionName=$value; name the cache's directory after '=', or drop '=' to find the cache")
+          Left(s"error: $OptionName=$value; name the cache's directory after ':', or drop ':' to find the cache")
         else
           RunOnHostPrereqs.absolute("the directory", directory) match
             case Left(_)  => Left(s"error: $OptionName=$value; the directory must be an absolute path")
@@ -221,7 +223,7 @@ object CacheOverlay:
     mounts: Vector[Mount],
   ): Either[String, Resolved] =
     def refuse(reason: String): Left[String, Nothing] = Left(s"error: ${request.spelled}; $reason")
-    val nameIt = s"name the cache instead: $OptionName=${request.kind.name}=<directory>"
+    val nameIt = s"name the cache instead: $OptionName=${request.kind.name}:<directory>"
     val located = request.directory match
       case Some(spelled) => Right(Path.of(spelled))
       case None =>

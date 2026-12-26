@@ -3067,7 +3067,7 @@ object AgentSandboxLauncher:
       val source = options.from(ClaudePlugins.OptionName, os)
       val sourceOf = (plugin: ClaudePlugins.Plugin) => if fromFile(plugin.directory) then source else ""
       System.err.println(ClaudePlugins.bannerLine(workspace.claudePlugins, sourceOf))
-    val loginsFromFile = options.fileValues(LoginSelection.OptionName).map(_.takeWhile(_ != '=')).toSet
+    val loginsFromFile = options.fileValues(LoginSelection.OptionName).map(_.takeWhile(_ != ':')).toSet
     val loginSource = (login: String) =>
       if loginsFromFile(login) then options.from(LoginSelection.OptionName, os) else ""
     LoginCatalog.Image.logins.map(_.name).filterNot(parsed.loginSelection.brokers).foreach: login =>
@@ -3090,7 +3090,7 @@ object AgentSandboxLauncher:
       System.err.println(s"note: ${EgressCredentials.SubstitutionNote}")
     // The line is loud as a loosening: the session reads a host directory outside the workspace.
     cacheOverlays.foreach: overlay =>
-      val fromFile = options.fileValues(CacheOverlay.OptionName).exists(_.takeWhile(_ != '=') == overlay.kind.name)
+      val fromFile = options.fileValues(CacheOverlay.OptionName).exists(_.takeWhile(_ != ':') == overlay.kind.name)
       val source = if fromFile then options.from(CacheOverlay.OptionName, os) else ""
       System.err.println(CacheOverlay.line(overlay, source, os))
 

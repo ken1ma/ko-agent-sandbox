@@ -42,8 +42,8 @@ class AwsCredentialTest extends munit.FunSuite:
     assertEquals(
       parseCommandLine(List("--env-aws-cred", "--env=AWS_SESSION_TOKEN")),
       Left(
-        "error: --env=AWS_SESSION_TOKEN and --env-aws-cred; --env-aws-cred forwards AWS_SESSION_TOKEN itself, so " +
-          "remove --env=AWS_SESSION_TOKEN",
+        "error: --env AWS_SESSION_TOKEN and --env-aws-cred; --env-aws-cred forwards AWS_SESSION_TOKEN itself, so " +
+          "remove --env AWS_SESSION_TOKEN",
       ),
     )
     assert(
@@ -95,7 +95,7 @@ class AwsCredentialTest extends munit.FunSuite:
       Right("other"),
     )
 
-  test("a profile without a region forwards none, and --env=AWS_REGION keeps the region command from running"):
+  test("a profile without a region forwards none, and --env AWS_REGION keeps the region command from running"):
     val none = resolve(Request(Some("team")), Map.empty, _ => Some(aws), host(0, output, region = None), now)
     assertEquals(none.map(_.region), Right(None))
     assertEquals(none.map(_.names), Right(Names))
@@ -126,7 +126,7 @@ class AwsCredentialTest extends munit.FunSuite:
       host(0, "AWS_ACCESS_KEY_ID=AKIAEXAMPLE\nAWS_SECRET_ACCESS_KEY=secret\n"),
     )
     assert(static.contains("printed no AWS_CREDENTIAL_EXPIRATION, so the launcher cannot tell"), static)
-    assert(static.contains("--env=<name>"), static)
+    assert(static.contains("--env <name>"), static)
     val past = refusal(
       Request(Some("team")), Map.empty, _ => Some(aws),
       host(0, output.replace("2026-10-08T21:58:30+00:00", "2026-10-08T09:59:00+00:00")),

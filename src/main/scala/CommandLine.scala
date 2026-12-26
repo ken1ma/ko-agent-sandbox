@@ -237,7 +237,7 @@ object CommandLine:
       case None if names.distinct != names => Left(s"error: --run-on-host=$value names a program twice")
       case None                            => Right(names)
 
-  /** `--env=<name>`, whose value is the host's, read at launch, or `--env=<name>=<value>`. */
+  /** `--env <name>`, whose value is the host's, read at launch, or `--env <name>=<value>`. */
   case class EnvForward(name: String, value: Option[String])
 
   /**
@@ -273,12 +273,12 @@ object CommandLine:
   ): Either[String, Vector[String]] =
     forwards.map(_.name).find(_.startsWith(RefusedForwardPrefix)) match
       case Some(name) =>
-        Left(s"error: --env=$name; the launcher sets $RefusedForwardPrefix* itself, and a forward would replace it")
+        Left(s"error: --env $name; the launcher sets $RefusedForwardPrefix* itself, and a forward would replace it")
       case None =>
         forwards.find(forward => forward.value.isEmpty && forward.name.equalsIgnoreCase("PATH")) match
           case Some(forward) =>
             val name = forward.name
-            Left(s"error: --env=$name; the host's PATH names host directories; give --env=$name=<value>")
+            Left(s"error: --env $name; the host's PATH names host directories; give --env $name=<value>")
           case None => resolve(forwards, hostEnv)
 
   private def resolve(forwards: Vector[EnvForward], hostEnv: String => Option[String]): Either[String, Vector[String]] =
@@ -290,7 +290,7 @@ object CommandLine:
             if value.isEmpty then s"--env=${forward.name}=" else s"--env=${forward.name}"
     resolved.collectFirst { case Left(name) => name } match
       case Some(name) =>
-        Left(s"error: --env=$name; the variable is not set on the host, so there is nothing to forward")
+        Left(s"error: --env $name; the variable is not set on the host, so there is nothing to forward")
       case None => Right(resolved.collect { case Right(arg) => arg })
 
   /**
@@ -310,7 +310,7 @@ object CommandLine:
     runOnHost: Option[Vector[String]] = None,
     credentialBindings: Vector[CredentialBinding] = Vector.empty,
     presetCredentials: Vector[PresetCredential] = Vector.empty,
-    /** `--egress-login=<login>=<setting>`, by login. */
+    /** `--egress-login <login>:<setting>`, by login. */
     loginSettings: Vector[(String, LoginSetting)] = Vector.empty,
     /** `--env-aws-cred=`, as one source gives it, is `Request(Some(""))`. */
     awsCredential: Option[AwsCredential.Request] = None,
@@ -339,8 +339,17 @@ object CommandLine:
     def mic: Boolean = audio.exists(_.contains("mic"))
     def loginSelection: LoginSelection = LoginSelection(loginSettings)
 
-  /** An option that the options file supplied to a launch or an action, as the startup line spells the option. */
-  case class FileSupplied(option: String, spelled: String)
+  /** An option that the options file supplied to a launch or an action, with its value as the startup line shows it. */
+  case class FileSupplied(option: String, value: Option[String])
+
+  /** An option with its value, as a message spells it for a user who may type it back. */
+  def optionText(option: String, value: String): String = s"$option${valueSeparator(option, value)}$value"
+
+  /** What messages and documents show between an option and its value: a space where the value has a form with its own
+    * `=`, and an `=` elsewhere (doc/design.md, "Host resources are granted by launch options, not variables"). An
+    * empty value always gets the `=`. */
+  def valueSeparator(option: String, value: String): String =
+    if value.nonEmpty && (option == "--env" || option == LoginSelection.OptionName) then " " else "="
 
   /**
    * A single-valued option: one value per source.
@@ -353,7 +362,7 @@ object CommandLine:
     name: String,
     get: ParsedCommandLine => Option[A],
     set: (ParsedCommandLine, Option[A]) => ParsedCommandLine,
-    spelled: A => String,
+    value: A => Option[String],
     empty: Option[A] = None,
     over: (A, A) => A = (stated: A, _: A) => stated,
     leftOf: (A, A) => Option[A] = (_: A, _: A) => None,
@@ -369,7 +378,7 @@ object CommandLine:
       val fromFile = (get(commandLine), get(file)) match
         case (Some(stated), Some(value)) => leftOf(stated, value)
         case (stated, value)             => value.filter(_ => stated.isEmpty)
-      fromFile.map(value => FileSupplied(name, spelled(value))).toVector
+      fromFile.map(chosen => FileSupplied(name, value(chosen))).toVector
 
   /** A repeatable option, merged by `key`. The command line's entry replaces the file's entry of the same key, and the
     * command line's empty value drops the file's entries. */
@@ -378,7 +387,7 @@ object CommandLine:
     get: ParsedCommandLine => Vector[A],
     set: (ParsedCommandLine, Vector[A]) => ParsedCommandLine,
     key: A => String,
-    spelled: A => String,
+    value: A => String,
   ):
     def isGiven(parsed: ParsedCommandLine): Boolean = get(parsed).nonEmpty || parsed.dropped(name)
     def cleared(parsed: ParsedCommandLine): ParsedCommandLine = set(parsed, Vector.empty)
@@ -388,65 +397,65 @@ object CommandLine:
     def merged(file: ParsedCommandLine, commandLine: ParsedCommandLine, into: ParsedCommandLine): ParsedCommandLine =
       set(into, kept(file, commandLine) ++ get(commandLine))
     def supplied(file: ParsedCommandLine, commandLine: ParsedCommandLine): Vector[FileSupplied] =
-      kept(file, commandLine).map(entry => FileSupplied(name, spelled(entry)))
+      kept(file, commandLine).map(entry => FileSupplied(name, Some(value(entry))))
 
   private val Singles: Vector[Single[?]] = Vector(
     Single[WorkspaceValue](
-      "--workspace", _.workspace, (p, v) => p.copy(workspace = v), v => s"--workspace=${v.spelled}",
+      "--workspace", _.workspace, (p, v) => p.copy(workspace = v), v => Some(v.spelled),
       over = _.over(_), leftOf = _.leftOf(_),
     ),
-    Single[String]("--egress", _.egress, (p, v) => p.copy(egress = v), v => s"--egress=$v"),
-    Single[String]("--clipboard", _.clipboard, (p, v) => p.copy(clipboard = v), v => s"--clipboard=$v"),
+    Single[String]("--egress", _.egress, (p, v) => p.copy(egress = v), Some(_)),
+    Single[String]("--clipboard", _.clipboard, (p, v) => p.copy(clipboard = v), Some(_)),
     Single[Vector[String]](
       AudioOption, _.audio, (p, v) => p.copy(audio = v),
-      v => s"$AudioOption=${if v.isEmpty then "off" else v.mkString(",")}",
+      v => Some(if v.isEmpty then "off" else v.mkString(",")),
     ),
-    Single[String]("--nesting", _.nesting, (p, v) => p.copy(nesting = v), v => s"--nesting=$v"),
-    Single[String]("--session-start", _.sessionStart, (p, v) => p.copy(sessionStart = v), v => s"--session-start=$v"),
-    Single[String]("--memory", _.memory, (p, v) => p.copy(memory = v), v => s"--memory=$v", Some("")),
+    Single[String]("--nesting", _.nesting, (p, v) => p.copy(nesting = v), Some(_)),
+    Single[String]("--session-start", _.sessionStart, (p, v) => p.copy(sessionStart = v), Some(_)),
+    Single[String]("--memory", _.memory, (p, v) => p.copy(memory = v), Some(_), Some("")),
     Single[String](
       PersistentVolumeOption, _.persistentVolume, (p, v) => p.copy(persistentVolume = v),
-      v => s"$PersistentVolumeOption=$v", Some(""),
+      Some(_), Some(""),
     ),
-    Single[String]("--image", _.image, (p, v) => p.copy(image = v), v => s"--image=$v", Some("")),
+    Single[String]("--image", _.image, (p, v) => p.copy(image = v), Some(_), Some("")),
     Single[String](
-      ProxyImageOption, _.proxyImage, (p, v) => p.copy(proxyImage = v), v => s"$ProxyImageOption=$v", Some(""),
+      ProxyImageOption, _.proxyImage, (p, v) => p.copy(proxyImage = v), Some(_), Some(""),
     ),
     Single[Vector[String]](
-      "--run-on-host", _.runOnHost, (p, v) => p.copy(runOnHost = v), v => s"--run-on-host=${v.mkString(",")}",
+      "--run-on-host", _.runOnHost, (p, v) => p.copy(runOnHost = v), v => Some(v.mkString(",")),
       Some(Vector.empty),
     ),
     Single[AwsCredential.Request](
-      AwsCredential.OptionName, _.awsCredential, (p, v) => p.copy(awsCredential = v), _.spelled,
+      AwsCredential.OptionName, _.awsCredential, (p, v) => p.copy(awsCredential = v), _.profile,
       Some(AwsCredential.Request(Some(""))),
     ),
   )
 
   private val Repeateds: Vector[Repeated[?]] = Vector(
-    // The startup line spells the name alone, because a value may be a secret (forwardedEnvironment).
-    Repeated[EnvForward]("--env", _.env, (p, v) => p.copy(env = v), _.name, forward => s"--env=${forward.name}"),
+    // The startup line shows the name alone, because a value may be a secret (forwardedEnvironment).
+    Repeated[EnvForward]("--env", _.env, (p, v) => p.copy(env = v), _.name, _.name),
     Repeated[CredentialBinding](
       "--egress-cred", _.credentialBindings, (p, v) => p.copy(credentialBindings = v), _.name,
-      binding => s"--egress-cred=${binding.spelled}",
+      _.spelled,
     ),
     Repeated[PresetCredential](
       EgressCredentials.PresetCredentialOption, _.presetCredentials, (p, v) => p.copy(presetCredentials = v), _.name,
-      entry => s"${EgressCredentials.PresetCredentialOption}=${entry.spelled}",
+      _.spelled,
     ),
     Repeated[(String, LoginSetting)](
       LoginSelection.OptionName, _.loginSettings, (p, v) => p.copy(loginSettings = v), _(0),
-      (name, setting) => s"${LoginSelection.OptionName}=$name=${setting.spelled}",
+      LoginSelection.spelled(_, _),
     ),
     Repeated[String](
       ClaudePlugins.OptionName, _.claudePlugins, (p, v) => p.copy(claudePlugins = v), identity,
-      directory => s"${ClaudePlugins.OptionName}=$directory",
+      identity,
     ),
     Repeated[String](
       PresetOption, _.presets, (p, v) => p.copy(presets = v), identity,
-      name => s"$PresetOption=$name",
+      identity,
     ),
     Repeated[CacheOverlay.Request](
-      CacheOverlay.OptionName, _.cacheOverlays, (p, v) => p.copy(cacheOverlays = v), _.kind.name, _.spelled,
+      CacheOverlay.OptionName, _.cacheOverlays, (p, v) => p.copy(cacheOverlays = v), _.kind.name, _.value,
     ),
   )
 
@@ -491,13 +500,13 @@ object CommandLine:
 
   /**
    * Refuses a name that two of `--env`, `--egress-cred` and `--egress-preset-cred` pass, or that `--env-aws-cred`
-   * forwards itself. `--env=<name>` would forward the real value that a brokered credential keeps out of the sandbox.
+   * forwards itself. `--env <name>` would forward the real value that a brokered credential keeps out of the sandbox.
    */
   private def checkedAcross(parsed: ParsedCommandLine): Either[String, ParsedCommandLine] =
     val bindings = parsed.credentialBindings
     val entries = parsed.presetCredentials
     val awsNames = parsed.awsCredential.map(_ => AwsCredential.Names).getOrElse(Vector.empty)
-    val named = parsed.env.map(forward => s"--env=${forward.name}" -> forward.name)
+    val named = parsed.env.map(forward => s"--env ${forward.name}" -> forward.name)
       ++ bindings.map(binding => s"--egress-cred=${binding.spelled}" -> binding.name)
       ++ entries.map(entry => s"${EgressCredentials.PresetCredentialOption}=${entry.spelled}" -> entry.name)
     val twice = named.zipWithIndex.collectFirst(Function.unlift((option, index) =>
@@ -520,8 +529,7 @@ object CommandLine:
             )
           case None => Right(parsed)
 
-  /** Drops one login from the volume's store (doc/login-brokering-internals.md, "Brokered agent logins"). It takes its
-    * login after `=`, as --egress-check takes its host. */
+  /** Drops one login from the volume's store (doc/login-brokering-internals.md, "Brokered agent logins"). */
   val ResetLoginAction = "--reset-login"
 
   val ManagementActions: Set[String] =
@@ -530,7 +538,7 @@ object CommandLine:
       "--egress-log", "--egress-effective", "--self-test",
     )
 
-  /** The options that take a value, with what the value is. Each option is refused when spelled without its `=`. */
+  /** The options that require a value, with what the value is. `--env-aws-cred`'s value is optional. */
   val ValuedOptions: Map[String, String] = Map(
     "--workspace" -> "read-only|live|bpf|fuse|unix-socket|no-unix-socket[,...]", "--egress" -> "<profile>",
     PresetOption -> "<names>",
@@ -540,11 +548,27 @@ object CommandLine:
     "--egress-cred" -> "<name>@<host>", EgressCredentials.PresetCredentialOption -> "<name>@<preset>",
     LoginSelection.OptionName -> LoginSelection.Forms,
     "--run-on-host" -> "<programs>", ClaudePlugins.OptionName -> "<dir>",
-    CacheOverlay.OptionName -> "<kind>[=<directory>]",
+    CacheOverlay.OptionName -> "<kind>[:<directory>]",
   )
+
+  /** The management actions that require a value, with what the value is. */
+  val ValuedActions: Map[String, String] =
+    Map("--egress-check" -> "<host>", ResetLoginAction -> s"<login>|${LoginCatalog.AllLogins}")
+
+  /** The value of `option`, a key of ValuedOptions or ValuedActions, from `next`, the argument after it, or the
+    * refusal. An argument that starts with `--` is no value, so an option whose value was forgotten does not take the
+    * option after it as the value. The refusal does not show that argument, which may hold a secret. */
+  def separateValue(option: String, next: Option[String]): Either[String, String] =
+    val form = optionText(option, (ValuedOptions ++ ValuedActions)(option))
+    next match
+      case Some(value) if value.startsWith("--") =>
+        Left(s"error: $option needs a value, and the text after it starts with --; spell it $form")
+      case Some(value) => Right(value)
+      case None        => Left(s"error: $option needs a value; spell it $form")
 
   /**
    * One source's arguments, as given.
+   * - An option that requires a value takes it after an `=` or as the next argument (separateValue).
    * - Outside a management action's documented operands, the first non-option is the command and ends launcher
    *   parsing. Everything after the command is passed verbatim, and no launcher option is parsed there.
    * - `--` is an optional escape for a command that could look like a launcher option.
@@ -650,10 +674,10 @@ object CommandLine:
             case "" => drop(LoginSelection.OptionName)(_.copy(loginSettings = Vector.empty))
             case value =>
               LoginSelection.parseValue(value, LoginCatalog.Image)
-                .left.map(problem => s"error: ${LoginSelection.OptionName}=$value; $problem")
+                .left.map(problem => s"error: ${optionText(LoginSelection.OptionName, value)}; $problem")
                 .flatMap: setting =>
                   LoginSelection.combined(parsed.loginSettings :+ setting)
-                    .left.map(problem => s"error: ${LoginSelection.OptionName}=$value; $problem")
+                    .left.map(problem => s"error: ${optionText(LoginSelection.OptionName, value)}; $problem")
                     .flatMap(selection => update(parsed.copy(loginSettings = selection.settings)))
           },
         // The parser keeps the paths as spelled. ClaudePlugins.resolve reads the paths against the host at launch.
@@ -693,8 +717,9 @@ object CommandLine:
             case spelled =>
               val (name, value) = spelled.span(_ != '=')
               if !CredentialGrammar.environmentName(name) then
-                Left(s"error: --env=$name; a variable name is ${CredentialGrammar.EnvironmentNameForm}")
-              else if parsed.env.exists(_.name == name) then Left(s"error: --env=$name is given twice")
+                val form = CredentialGrammar.EnvironmentNameForm
+                Left(s"error: ${optionText("--env", name)}; a variable name is $form")
+              else if parsed.env.exists(_.name == name) then Left(s"error: --env $name is given twice")
               else update(parsed.copy(env = parsed.env :+ EnvForward(name, Option.when(value.nonEmpty)(value.drop(1)))))
           },
         () =>
@@ -709,14 +734,12 @@ object CommandLine:
       rest match
         case Nil             => Right(parsed)
         case "--" :: command => Right(parsed.copy(command = command))
-        case arg :: _ if ValuedOptions.contains(arg) =>
-          Left(s"error: $arg takes its value after an =; spell it $arg=${ValuedOptions(arg)}")
-        case "--egress-check" :: _ =>
-          Left("error: --egress-check takes its host after an =; spell it --egress-check=<host>")
+        case arg :: tail if ValuedOptions.contains(arg) || ValuedActions.contains(arg) =>
+          separateValue(arg, tail.headOption) match
+            case Left(refusal) => Left(refusal)
+            case Right(value)  => loop(s"$arg=$value" :: tail.drop(1))
         case arg :: tail if arg.startsWith("--egress-check=") =>
           Right(parsed.copy(action = Some(("--egress-check", arg.stripPrefix("--egress-check=") :: tail))))
-        case ResetLoginAction :: _ =>
-          Left(s"error: $ResetLoginAction takes its login after an =; spell it $ResetLoginAction=<login>")
         case arg :: tail if arg.startsWith(s"$ResetLoginAction=") =>
           Right(parsed.copy(action = Some((ResetLoginAction, arg.stripPrefix(s"$ResetLoginAction=") :: tail))))
         case action :: tail if ManagementActions(action) => Right(parsed.copy(action = Some((action, tail))))

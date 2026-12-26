@@ -205,7 +205,7 @@ allow https://learn.microsoft.com/   read  # Azure
 # doc/egress-rule-example/pulumi-*/rule show what `pulumi up` needs on each backend and region.
 allow https://www.pulumi.com/          read
 # the CLI sends its update check before every command, whatever the backend;
-# --env=PULUMI_SKIP_UPDATE_CHECK=true stops the request instead
+# --env PULUMI_SKIP_UPDATE_CHECK=true stops the request instead
 allow https://api.pulumi.com/api/cli/version read
 # provider docs / registry metadata; provider downloads are not in the defaults
 allow https://registry.terraform.io/   read

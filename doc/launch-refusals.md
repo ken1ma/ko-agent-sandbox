@@ -42,15 +42,16 @@ a failure of the host or of a step has no reason beyond its message.
   - `--session-start=<value>; the value is one of pause (default) or immediate`
   - `--audio=<value>; the values are off (default), or mic separated by commas`
   - `--run-on-host=<program>; each program is one of sbt, mill, gradle or mvn`
-  - `--cache-overlay=<value>; the kind is coursier`
+  - `--cache-overlay=<value>; the value is <kind>[:<directory>], where the kind is coursier`
   - `--egress-preset=<value>; the value is preset names separated by commas`
-  - `--env=<name>; a variable name is a letter or _, then letters, digits and _`
+  - `--env <name>; a variable name is a letter or _, then letters, digits and _`
   - `<option> is given twice`
   - `--audio=<value> names a device twice`
   - `--run-on-host=<value> names a program twice`
   - `--workspace=<value>; an earlier --workspace already states <parts>`
   - `--no-options-file=<value>; --no-options-file takes no value`
-  - `<option> takes its value after an =`
+  - `<option> needs a value; spell it <form>`
+  - `<option> needs a value, and the text after it starts with --`
   - `unknown option <option>`
 - `the launcher does not read <variable>; <option>=<value> replaces it`: unset the variable and pass
   the option it names
@@ -97,14 +98,14 @@ a failure of the host or of a step has no reason beyond its message.
   ([egress-proxy.md](egress-proxy.md#brokered-credentials)).
 - `--egress-cred=<binding>; Windows children always get SystemRoot`: export the value under
   another name; the message gives the reason.
-- `--env=<name> and --egress-cred=<binding>`: forward or bind the variable, not both
+- `--env <name> and --egress-cred=<binding>`: forward or bind the variable, not both
   ([egress-proxy.md](egress-proxy.md#brokered-credentials)).
-- `--env=<name>; the launcher sets KO_AGENT_SANDBOX_* itself, and a forward would replace it`:
+- `--env <name>; the launcher sets KO_AGENT_SANDBOX_* itself, and a forward would replace it`:
   forward another name ([README.md](../README.md#reference), `--env`).
-- `--env=PATH; the host's PATH names host directories`: give the session's value as
-  `--env=PATH=<value>`; the message gives the reason.
-- `--env=<name>; the variable is not set on the host, so there is nothing to forward`: set it, or
-  give `--env=<name>=<value>`.
+- `--env PATH; the host's PATH names host directories`: give the session's value as
+  `--env PATH=<value>`; the message gives the reason.
+- `--env <name>; the variable is not set on the host, so there is nothing to forward`: set it, or
+  give `--env <name>=<value>`.
 - A refusal of `--env-aws-cred`: follow the message
   ([cloud-credentials.md](cloud-credentials.md#aws)).
   - `<option> and --env-aws-cred; --env-aws-cred forwards <name> itself`

@@ -872,7 +872,7 @@ Left out:
     origin answers `SignatureDoesNotMatch`.
   - `doc/cloud-credentials.md` describes what a session forwards instead.
 - A keychain or secret-manager resolver on the host (Docker's `gh auth token`, 1Password). The
-  binding reads the host environment as `--env=<name>` does, and a resolver is a shell pipeline in
+  binding reads the host environment as `--env <name>` does, and a resolver is a shell pipeline in
   front of it.
   - AWS is the exception, `--env-aws-cred` (`AwsCredential.scala`). The pipeline it replaces is
     retyped at every login, and the launcher checks what the pipeline cannot: that the set expires.
@@ -968,7 +968,7 @@ The selection:
   tunnel at a credential-locked host would pass the foreign key that the entry refuses, and
   "Credential brokering at the egress proxy" says why brokering never terminates a tunnel host. A
   credential never adds a host, and selecting one does not select its preset.
-- The launch refuses a `<name>` that `--env` also names: `--env=<name>` would forward the real
+- The launch refuses a `<name>` that `--env` also names: `--env <name>` would forward the real
   value that the selection keeps out.
 - The launch refuses a proxy image whose `--print-ruleset` names another catalog digest than the
   launcher's own (`EgressRules.checkCredentialCatalog`). The launch checks and shows the hosts of
@@ -1567,6 +1567,19 @@ Every launch prints each grant and each option the file supplies.
     - `KO_AGENT_SANDBOX_HOST_OS` is `linux`, `macos` or `windows`.
     - `KO_AGENT_SANDBOX_EGRESS_CRED` holds the `--egress-cred` bindings, one per line, without
       their values. A launch with no binding leaves it unset.
+- An option's value follows an `=` or a space. The documents, `--help` and the messages show the
+  `=`, except for an option whose value has a form with its own `=`: `--env <name>=<value>` and
+  `--egress-login <login>:email=<email>` show the space (`CommandLine.valueSeparator`).
+  - The launcher's options stand before another command. In `--egress-preset openai claude`, the
+    reader has to work out which word is the value and which the command.
+  - A second `=` in one word, as in `--env=<name>=<value>`, is hard to read.
+  - After a space, a forgotten value makes the command the value: `--persistent-volume claude`
+    starts `bash` on a volume named `claude`. The start prompt shows the volume first. A following
+    option is refused as a value (`CommandLine.separateValue`).
+  - After a space, an empty value can be lost: Windows PowerShell 5.1.26100 passed
+    `--memory "" claude` to Java as `--memory claude`, and `--memory= claude` unchanged.
+  - `--env-aws-cred` takes its value only after the `=`: the value is optional, so in
+    `--env-aws-cred claude` the word could be the profile or the command.
 - Every option the file can hold has a value that returns it to its default for one launch.
   - A closed choice names its default, and keeps refusing an empty value.
   - A script's unset variable produces an empty value: `--workspace=$MODE` would otherwise launch

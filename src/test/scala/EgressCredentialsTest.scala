@@ -34,14 +34,14 @@ class EgressCredentialsTest extends munit.FunSuite:
     val refusals = Vector(
       List("--egress-cred=GH_TOKEN") ->
         ("error: --egress-cred=GH_TOKEN; a credential needs a host; to set the value itself in the sandbox, " +
-          "use --env=<name>"),
+          "use --env <name>"),
       List("--egress-cred=GH_TOKEN@a.example", "--egress-cred=GH_TOKEN@b.example") ->
         ("error: --egress-cred=GH_TOKEN@b.example:Authorization; GH_TOKEN is bound twice; bind each variable to " +
           "one host"),
       List("--egress-cred=GH_TOKEN@a.example", "--env=GH_TOKEN") ->
-        "error: --env=GH_TOKEN and --egress-cred=GH_TOKEN@a.example:Authorization; pass GH_TOKEN to one of them",
+        "error: --env GH_TOKEN and --egress-cred=GH_TOKEN@a.example:Authorization; pass GH_TOKEN to one of them",
       List("--env=GH_TOKEN=x", "--egress-cred=GH_TOKEN@a.example") ->
-        "error: --env=GH_TOKEN and --egress-cred=GH_TOKEN@a.example:Authorization; pass GH_TOKEN to one of them",
+        "error: --env GH_TOKEN and --egress-cred=GH_TOKEN@a.example:Authorization; pass GH_TOKEN to one of them",
       List("--egress-cred=KO_AGENT_SANDBOX_X@a.example") ->
         "error: --egress-cred=KO_AGENT_SANDBOX_X@a.example; the launcher sets KO_AGENT_SANDBOX_* itself",
       List("--egress-cred=X@a.example:Host") ->
@@ -54,8 +54,6 @@ class EgressCredentialsTest extends munit.FunSuite:
         "error: --egress-cred=X@a.example?a&b; 'a&b' is not a query parameter name: visible ASCII without &, =, # or +",
       List.tabulate(CredentialGrammar.MaxBindings + 1)(index => s"--egress-cred=X$index@a.example") ->
         "error: 257 --egress-cred and --egress-preset-cred options; a launch takes at most 256",
-      List("--egress-cred", "X@a.example") ->
-        "error: --egress-cred takes its value after an =; spell it --egress-cred=<name>@<host>",
     )
     refusals.foreach: (args, refusal) =>
       assertEquals(parseCommandLine(args), Left(refusal), args.take(2).mkString(" "))
@@ -114,15 +112,13 @@ class EgressCredentialsTest extends munit.FunSuite:
       List("--egress-preset-cred=GH_TOKEN@github", "--egress-preset-cred=GH_TOKEN@github") ->
         "error: --egress-preset-cred=GH_TOKEN@github; GH_TOKEN is selected twice",
       List("--env=GH_TOKEN", "--egress-preset-cred=GH_TOKEN@github") ->
-        "error: --env=GH_TOKEN and --egress-preset-cred=GH_TOKEN@github; pass GH_TOKEN to one of them",
+        "error: --env GH_TOKEN and --egress-preset-cred=GH_TOKEN@github; pass GH_TOKEN to one of them",
       List("--egress-preset-cred=GH_TOKEN@github", "--egress-cred=GH_TOKEN@api.github.com") ->
         ("error: --egress-cred=GH_TOKEN@api.github.com:Authorization and --egress-preset-cred=GH_TOKEN@github; " +
           "pass GH_TOKEN to one of them"),
       (List.tabulate(CredentialGrammar.MaxBindings)(index => s"--egress-cred=X$index@a.example")
         :+ "--egress-preset-cred=GH_TOKEN@github") ->
         "error: 257 --egress-cred and --egress-preset-cred options; a launch takes at most 256",
-      List("--egress-preset-cred", "GH_TOKEN@github") ->
-        "error: --egress-preset-cred takes its value after an =; spell it --egress-preset-cred=<name>@<preset>",
     )
     refusals.foreach: (args, refusal) =>
       assertEquals(parseCommandLine(args), Left(refusal), args.take(2).mkString(" "))
@@ -346,11 +342,11 @@ class EgressCredentialsTest extends munit.FunSuite:
     val account = agentsandbox.egress.DeclaredAccount(agentsandbox.egress.AccountLabel.Email, "me@example.com")
     assertEquals(
       LaunchMessages.declaredLoginLine(claude, account, dryRunLocked, " (from F)", color = false),
-      "declared login: claude=email=me@example.com; credential-locked at api.anthropic.com (from F)",
+      "declared login: claude:email=me@example.com; credential-locked at api.anthropic.com (from F)",
     )
     assertEquals(
       LaunchMessages.declaredLoginLine(claude, account, Set.empty, color = false),
-      "declared login: claude=email=me@example.com",
+      "declared login: claude:email=me@example.com",
     )
     assert(brokeredParagraph(Vector.empty, Vector(github)).contains("`GH_TOKEN` (`GH_TOKEN@github`: "))
     // A run-on-host proxy is given the targets that its program allows, and the pipe carries the entry once.
@@ -452,7 +448,7 @@ class EgressCredentialsTest extends munit.FunSuite:
       Left(
         "error: --egress-cred=Q_TOKEN@q.us-east-1.amazonaws.com:Authorization; q.us-east-1.amazonaws.com is an " +
           "opaque tunnel, where nothing can be substituted; bind to an inspected host or forward the value itself " +
-          "with --env=Q_TOKEN",
+          "with --env Q_TOKEN",
       ),
     )
     assertEquals(

@@ -214,7 +214,7 @@ device codes. README's "Login" section describes the paste-back path.
     elsewhere. The proxy's refusal names the host.
   - `aws` stays Kiro's.
   - The credentials come from the host through `--env-aws-cred` or
-    `--env=AWS_BEARER_TOKEN_BEDROCK` (`doc/cloud-credentials.md`). pi reads the same variables as
+    `--env AWS_BEARER_TOKEN_BEDROCK` (`doc/cloud-credentials.md`). pi reads the same variables as
     the AWS SDK.
   - The name joins the README's lists, the usage text and `doc/egress-proxy.md`.
   - The "No default names a Bedrock host" paragraph of `doc/cloud-credentials.md` names the

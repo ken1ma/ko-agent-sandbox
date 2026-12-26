@@ -1,11 +1,11 @@
-// A launch's settings for the catalog's logins, --egress-login=<login>=<setting> (doc/login-brokering-internals.md,
+// A launch's settings for the catalog's logins, --egress-login <login>:<setting> (doc/login-brokering-internals.md,
 // "Brokered agent logins"). The launcher passes the merged values in EGRESS_LOGIN, and this parser reads them for the
 // launcher and the proxy alike.
 
 package agentsandbox.egress
 
-/** What a declaration names the account by: the option's word before the second `=`. Each login of the catalog lists
-  * the labels that it takes, on `declare` lines. `placeholder` stands for the value in a message. */
+/** What a declaration names the account by: the option's word between the `:` and the `=`. Each login of the catalog
+  * lists the labels that it takes, on `declare` lines. `placeholder` stands for the value in a message. */
 enum AccountLabel(val spelled: String, val field: AccountField, val placeholder: String):
   case Email extends AccountLabel("email", AccountField.Email, "<email>")
   case User extends AccountLabel("user", AccountField.User, "<id>")
@@ -60,8 +60,8 @@ case class LoginSelection(settings: Vector[(String, LoginSetting)]):
   def declared(catalog: LoginCatalog): Vector[(Login, DeclaredAccount)] =
     catalog.logins.flatMap(login => accounts.get(login.name).map(login -> _))
 
-  /** EGRESS_LOGIN's value: each setting as the option spells it after its `=`, separated by spaces. */
-  def spelled: String = settings.map((name, setting) => s"$name=${setting.spelled}").mkString(" ")
+  /** EGRESS_LOGIN's value: each of the option's values, separated by spaces. */
+  def spelled: String = settings.map(LoginSelection.spelled(_, _)).mkString(" ")
 
 object LoginSelection:
 
@@ -70,16 +70,19 @@ object LoginSelection:
   val OptionName = "--egress-login"
 
   val Forms: String =
-    (AccountLabel.values.toVector.map(_.form) :+ LoginSetting.NoBrokerSpelled).mkString("<login>=", "|", "")
+    (AccountLabel.values.toVector.map(_.form) :+ LoginSetting.NoBrokerSpelled).mkString("<login>:", "|", "")
+
+  /** One of the option's values. */
+  def spelled(name: String, setting: LoginSetting): String = s"$name:${setting.spelled}"
 
   /** The option that declares `login`'s account, with a placeholder in the account's place: the account comes from
     * the user, never from what a login named. */
   def declaringOption(login: Login): Option[String] =
-    login.declarable.headOption.map(label => s"$OptionName=${login.name}=${label.form}")
+    login.declarable.headOption.map(label => s"$OptionName ${login.name}:${label.form}")
 
-  /** One value as the option spells it after its `=`, or what is wrong with it. */
+  /** One of the option's values, or what is wrong with it. */
   def parseValue(spelled: String, catalog: LoginCatalog): Either[String, (String, LoginSetting)] =
-    spelled.split("=", 2) match
+    spelled.split(":", 2) match
       case Array(name, _) if catalog.login(name).isEmpty =>
         val logins = catalog.logins.map(_.name)
         Left(
@@ -141,7 +144,7 @@ object LoginSelection:
   def tunnelProblem(brokered: LoginCatalog, tunnels: Set[String]): Option[String] =
     brokered.logins.flatMap(_.hosts).distinct.find(tunnels).map: host =>
       val logins = brokered.logins.filter(_.hosts.contains(host)).map(_.name)
-      val options = logins.map(name => s"$OptionName=$name=${LoginSetting.NoBroker.spelled}").mkString(" and ")
+      val options = logins.map(name => s"$OptionName ${spelled(name, LoginSetting.NoBroker)}").mkString(" and ")
       val them = if logins.size == 1 then s"the ${logins.head} login" else s"the ${logins.mkString(" and ")} logins"
       s"the ruleset makes $host an opaque tunnel, where the proxy cannot broker $them; remove the tunnel rule " +
         s"for $host, or launch with $options"

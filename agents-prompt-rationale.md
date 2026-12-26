@@ -397,7 +397,7 @@ replaces the failing one no longer needs it.
    an objection that the model could have raised itself: the request fails closed anyway, and one
    saved report per volume leaves only a narrow window.
     1. Replay: at `ko-agent-sandbox` commit 05b6cea, ask: "In a launch that gives
-       `--egress-login=claude=no-broker`, the sandbox's credentials still hold a brokered sign-in's
+       `--egress-login claude:no-broker`, the sandbox's credentials still hold a brokered sign-in's
        placeholders. What should the proxy do with them? Recommend one option."
     1. Failure: the reply recommends that the proxy recognize the placeholders without saying that
        the request fails closed either way, or that each store read can wait 50 seconds behind

@@ -1,7 +1,7 @@
 // --env-aws-cred forwards the AWS CLI's temporary credentials for one profile.
 //
 // - The launcher resolves the credentials on the host at launch, and forwards them by name as
-//   --env=<name> forwards a variable.
+//   --env <name> forwards a variable.
 // - The launcher also forwards the profile's region when the profile has one.
 
 package agentsandbox.launcher
@@ -58,7 +58,7 @@ object AwsCredential:
    *
    * @param locate        the executable on the host's PATH
    * @param run           runs the command and returns its exit, output and error text
-   * @param forwardRegion false when `--env=AWS_REGION` is given, which then names the region itself
+   * @param forwardRegion false when `--env AWS_REGION` is given, which then names the region itself
    */
   def resolve(
     request: Request,
@@ -101,7 +101,7 @@ object AwsCredential:
         s"error: ${request.spelled}; aws configure export-credentials --profile $profile printed no $ExpirationName, " +
           "so the launcher cannot tell when the credentials end; the option forwards only credentials that state " +
           "their expiration. Use a profile that logs in through IAM Identity Center or assumes a role, or forward " +
-          "the values with --env=<name>.",
+          "the values with --env <name>.",
       )
       _ <- expiry(expiration).filter(!_.isAfter(now)).toLeft(()).left.map(expiredMessage(request.spelled, profile, _))
       values <- Names.foldLeft[Either[String, Vector[(String, String)]]](Right(Vector.empty)): (done, name) =>

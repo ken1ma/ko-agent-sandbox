@@ -48,7 +48,7 @@ session settles, run on the host.
 
 Items 3 to 7 measure what the provider and Claude Code do with real tokens, and Remote Control,
 which the proxy's brokering of Claude Code's login hides or refuses (`login-brokering.md`). So each
-of their launches adds `--egress-login=claude=no-broker`, as their launch lines show. The evidence
+of their launches adds `--egress-login claude:no-broker`, as their launch lines show. The evidence
 files record the production image's runs of brokering itself, and `plan-login-brokering.md`,
 "Verification", the checks still to make.
 
@@ -80,7 +80,7 @@ files record the production image's runs of brokering itself, and `plan-login-br
      `inject=` sent the placeholder elsewhere, perhaps in `x-api-key` after reading its prefix:
      record it, since the placeholder then has to keep `sk-ant-oat01-`.
 3. The login and a refresh (brokering plan):
-   - Launch with `--egress-preset=anthropic --egress-login=claude=no-broker
+   - Launch with `--egress-preset=anthropic --egress-login claude:no-broker
      --persistent-volume=measure-claude-login bash`, run `claude`, log in with `/login`, and quit.
    - Record the shapes of `~/.claude/.credentials.json` and of `oauthAccount` in
      `~/.claude/.claude.json`, which name the account:
@@ -115,7 +115,7 @@ files record the production image's runs of brokering itself, and `plan-login-br
      `cp ~/persistent-volume/logged-in.json ~/.claude/.credentials.json`. Run `/logout`,
      record the allowed revoke request, and delete `logged-in.json`.
 5. The keyless Console login, a refresh, its placeholders and a logout (brokering plan):
-   - Launch with `--egress-preset=anthropic --egress-login=claude=no-broker
+   - Launch with `--egress-preset=anthropic --egress-login claude:no-broker
      --persistent-volume=measure-claude-console bash`, run `claude`, and log in with `/login`,
      "Anthropic Console account" and "Sign in with your Console account (recommended)". A claude.ai
      login on the volume would outrank the profile.
@@ -189,7 +189,7 @@ files record the production image's runs of brokering itself, and `plan-login-br
      refusal. `/v1/messages` carries the OAuth token's index; another index is a per-session token.
    - When a refusal stops Remote Control, add an `allow` line for the refused URL to the rule file,
      with `upgrade=websocket` for a WebSocket, and launch again. Record both runs.
-   - Repeat item 2's launch with `--egress-login=claude=no-broker
+   - Repeat item 2's launch with `--egress-login claude:no-broker
      --persistent-volume=measure-claude-rc-oat`, and record whether `claude remote-control` starts.
 
 ## Codex
@@ -211,7 +211,7 @@ files record the production image's runs of brokering itself, and `plan-login-br
    from a ChatGPT Business or Enterprise workspace (`TODO.md`). A binding cannot measure it: its
    placeholder lacks `at-`, so Codex reads it as an agent identity JWT.
 10. The login, a refresh and a stored synthetic ID token (brokering plan):
-    - Launch with `--egress-preset=openai --egress-login=codex=no-broker
+    - Launch with `--egress-preset=openai --egress-login codex:no-broker
       --persistent-volume=measure-codex-login bash`, log in with `codex login --device-auth`, and
       record the shape of `~/.codex/auth.json` and of the ID
       token's claims, which name the account. The decoded claims hold your email address, so the
@@ -269,7 +269,7 @@ files record the production image's runs of brokering itself, and `plan-login-br
     item 10's first command.
 12. The TUI with a stored synthetic ID token (`login-brokering-internals.md`, "A brokered login's
     placeholders"):
-    - Launch with `--egress-preset=openai --egress-login=codex=no-broker
+    - Launch with `--egress-preset=openai --egress-login codex:no-broker
       --persistent-volume=measure-codex-tui bash`, and log in with `codex login --device-auth`.
     - Copy the login to `/tmp/codex-a` with a fake ID token signature: run item 10's script
       without its last line. The ID token is a JWT, `header.payload.signature`, and the script

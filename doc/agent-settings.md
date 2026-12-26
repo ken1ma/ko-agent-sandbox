@@ -39,12 +39,12 @@ Show the model and effort level, like Codex, by setting the format in the
 [options file](../README.md#options-file):
 
 ```text
---env="KO_CLAUDE_STATUSLINE_FORMAT=\${model.display_name} \${effort.level} · context \${context_window.used_percentage.getOrElse(0)}%"
+--env "KO_CLAUDE_STATUSLINE_FORMAT=\${model.display_name} \${effort.level} · context \${context_window.used_percentage.getOrElse(0)}%"
 ```
 
 1. The option can also be given as a launch argument: a POSIX shell reads this line the same way.
 2. The line runs past this document's width because an option takes one line.
-3. The quotes enclose the whole value after `--env=`.
+3. The quotes enclose the whole value after `--env`.
 4. Each `$` of the format is spelled `\$`, since the file expands `${NAME}` from the launcher's
    environment and refuses an unset name.
 

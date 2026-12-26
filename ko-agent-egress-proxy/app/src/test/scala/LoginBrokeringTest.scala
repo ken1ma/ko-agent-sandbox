@@ -706,7 +706,7 @@ class LoginBrokeringTest extends munit.FunSuite:
       val refused = message(Map.empty)
       assertEquals((refused.status, refused.seen), ("HTTP/1.1 403 Forbidden", None))
       assert(refused.log.head.endsWith(CredentialLock.UndeclaredLogin), refused.log.head)
-      assert(refused.body.contains("--egress-login=claude=email=<email>"), refused.body)
+      assert(refused.body.contains("--egress-login claude:email=<email>"), refused.body)
       assertEquals(message(Map("claude" -> DeclaredAccount(AccountLabel.User, "user-1"))).status, "HTTP/1.1 200 OK")
 
   store.test("Codex's WebSocket handshake under another account gets the 426 that sends Codex to HTTP"):

@@ -3894,7 +3894,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       RefusalRow(
         "LoginBrokering.checkAccount", "api.anthropic.com",
         "The volume's claude login is \"user-1\", and this launch declares \"user-2\". Log in to the declared " +
-          "account, or ask the user to relaunch with --egress-login=claude=user=<id>.",
+          "account, or ask the user to relaunch with --egress-login claude:user=<id>.",
         () =>
           val directory = java.nio.file.Files.createTempDirectory("store")
           val store = LoginStore(directory)

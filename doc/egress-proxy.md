@@ -396,7 +396,7 @@ puts the value in its place in requests to `<host>`.
   - The launch refuses a binding to a tunnel host, and names the alternatives.
 - The value comes from the launcher's environment alone: `<name>=<value>@<host>` is refused.
   design.md says why (`design.md`, "Credential brokering at the egress proxy").
-- The launch refuses `--env=<name>` beside a binding of `<name>`: the forward would put the value in
+- The launch refuses `--env <name>` beside a binding of `<name>`: the forward would put the value in
   the sandbox, where the binding puts the placeholder.
 - The launch prints each binding with its placeholder. `--egress-effective` prints where each
   binding's value would go under the ruleset, and the agent instructions name the bindings.

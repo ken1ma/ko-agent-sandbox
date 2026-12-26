@@ -45,7 +45,19 @@ class OptionsFileTest extends munit.FunSuite:
     assertEquals(argument("--env=A=b c"), Right(Some("--env=A=b c")))
     assertEquals(file("--env=NAME=VALUE").env, Vector(EnvForward("NAME", Some("VALUE"))))
     assertEquals(file("--env-aws-cred").awsCredential, Some(AwsCredential.Request(None)))
-    assert(argument("--memory 8g").swap.exists(_.contains("no =")), argument("--memory 8g").toString)
+    // The value follows a space or an =, and the first = after the value's start is part of the value.
+    assertEquals(argument("--memory 8g  # the limit"), Right(Some("--memory=8g")))
+    assertEquals(argument("--memory \"\"  # the default"), Right(Some("--memory=")))
+    assertEquals(argument("--env NAME=VALUE"), Right(Some("--env=NAME=VALUE")))
+    assertEquals(argument("--env \"NAME=a #b\""), Right(Some("--env=NAME=a #b")))
+    assertEquals(argument("--memory ${MEM}", Map("MEM" -> "8g")), Right(Some("--memory=8g")))
+    assert(argument("--memory --nesting none").swap.exists(_.contains("the text after it starts with --")))
+    assert(argument("--env-aws-cred team").swap.exists(_.contains("only after an =; spell it --env-aws-cred=")))
+    assert(argument("--no-options-file yes").swap.exists(_.contains("takes no value")))
+    assertEquals(
+      fileOptions("--memory\n--nesting none"),
+      Left(s"error: $Shown:1: --memory needs a value; spell it --memory=<size>"),
+    )
     assert(argument("\"--memory\"=8g").swap.exists(_.contains("never an option's name")))
 
   test("a quoted value keeps whitespace and #, takes three escapes, and nothing but a comment may follow it"):
@@ -115,10 +127,11 @@ class OptionsFileTest extends munit.FunSuite:
       fileOptions("--memory=8g\n--"),
       Left(s"error: $Shown:2: -- ends the options on the command line; this file holds only options"),
     )
-    Vector("--help", "--reset", "--egress-check=pypi.org").foreach: action =>
+    Vector("--help", "--reset", "--egress-check=pypi.org", "--egress-check pypi.org").foreach: action =>
+      val name = action.takeWhile(ch => ch != '=' && ch != ' ')
       assertEquals(
         fileOptions(action),
-        Left(s"error: $Shown:1: $action is a management action; give it on the command line"),
+        Left(s"error: $Shown:1: $name is a management action; give it on the command line"),
       )
     assertEquals(
       fileOptions("--frobnicate"),
@@ -135,16 +148,17 @@ class OptionsFileTest extends munit.FunSuite:
     )
     assertEquals(
       fileOptions("--env=X\n--egress-cred=X@a.example").flatMap(merge(_, NoOptions)),
-      Left("error: --env=X and --egress-cred=X@a.example:Authorization; pass X to one of them"),
+      Left("error: --env X and --egress-cred=X@a.example:Authorization; pass X to one of them"),
     )
     // A variable that the file expands where the name goes reaches no refusal.
     val secret = "ghp_" + "s3cret" * 6
-    val expanded = fileOptions("--egress-preset-cred=${GH_TOKEN}@github", Map("GH_TOKEN" -> secret))
-    assert(expanded.isLeft && expanded.swap.forall(!_.contains("s3cret")), expanded)
+    for option <- Vector("--egress-preset-cred=", "--egress-preset-cred "); value <- Vector(secret, s"--$secret") do
+      val expanded = fileOptions(s"$option$${GH_TOKEN}@github", Map("GH_TOKEN" -> value))
+      assert(expanded.isLeft && expanded.swap.forall(!_.contains("s3cret")), expanded)
     // A preset credential's name meets the other options' across the file and the command line.
     assertEquals(
       fileOptions("--egress-preset-cred=GH_TOKEN@github").flatMap(merge(_, commandLine("--env=GH_TOKEN"))),
-      Left("error: --env=GH_TOKEN and --egress-preset-cred=GH_TOKEN@github; pass GH_TOKEN to one of them"),
+      Left("error: --env GH_TOKEN and --egress-preset-cred=GH_TOKEN@github; pass GH_TOKEN to one of them"),
     )
     assertEquals(
       fileOptions("--egress-cred=GH_TOKEN@api.github.com")
@@ -250,7 +264,7 @@ class OptionsFileTest extends munit.FunSuite:
         |--env=A=1
         |--egress-cred=X@a.example
         |--egress-preset-cred=GH_TOKEN@github
-        |--egress-login=claude=no-broker
+        |--egress-login claude:no-broker
         |--claude-plugin-dir=/mods/band
         |--cache-overlay=coursier""".stripMargin
     val defaults = Vector(
@@ -323,7 +337,7 @@ class OptionsFileTest extends munit.FunSuite:
     // The checks across options run on the merged set, whichever source each option comes from.
     assertEquals(
       merged("--env=X", "--egress-cred=X@a.example").map(_._1),
-      Left("error: --env=X and --egress-cred=X@a.example:Authorization; pass X to one of them"),
+      Left("error: --env X and --egress-cred=X@a.example:Authorization; pass X to one of them"),
     )
     assert(merged("--env=X\n--egress-cred=X@a.example", "--env=").isRight)
     assert(merged("--env-aws-cred", "--env=AWS_SESSION_TOKEN").swap.exists(_.contains("forwards AWS_SESSION_TOKEN")))
@@ -332,45 +346,40 @@ class OptionsFileTest extends munit.FunSuite:
 
   test("--egress-login takes one setting per login; the command line's replaces the file's, its empty value drops it"):
     def refused(args: String*) = parseArguments(args.toList).swap.toOption.getOrElse(fail(s"accepted $args"))
-    assertEquals(inForce("--egress-login=claude=no-broker").loginSettings,
+    assertEquals(inForce("--egress-login=claude:no-broker").loginSettings,
       Vector("claude" -> agentsandbox.egress.LoginSetting.NoBroker))
-    assertEquals(inForce("--egress-login=claude=no-broker", "--egress-login=").loginSettings, Vector.empty)
-    assertEquals(inForce("", "--egress-login=claude=no-broker").loginSelection.spelled, "claude=no-broker")
+    assertEquals(inForce("--egress-login=claude:no-broker", "--egress-login=").loginSettings, Vector.empty)
+    assertEquals(inForce("", "--egress-login=claude:no-broker").loginSelection.spelled, "claude:no-broker")
     assertEquals(
-      refused("--egress-login=claude=no-broker", "--egress-login=claude=no-broker"),
-      "error: --egress-login=claude=no-broker; the login claude is named twice; give one setting per login",
+      refused("--egress-login=claude:no-broker", "--egress-login=claude:no-broker"),
+      "error: --egress-login claude:no-broker; the login claude is named twice; give one setting per login",
     )
     assertEquals(
-      refused("--egress-login=pi=no-broker"),
-      "error: --egress-login=pi=no-broker; 'pi' names no login of the catalog; the logins are claude, codex, " +
+      refused("--egress-login=pi:no-broker"),
+      "error: --egress-login pi:no-broker; 'pi' names no login of the catalog; the logins are claude, codex, " +
         "opencode",
     )
     assertEquals(
-      refused("--egress-login=claude=me@example.com"),
-      "error: --egress-login=claude=me@example.com; 'me@example.com' is no setting of a login; " +
-        "the form is <login>=email=<email>|user=<id>|no-broker",
+      refused("--egress-login=claude:me@example.com"),
+      "error: --egress-login claude:me@example.com; 'me@example.com' is no setting of a login; " +
+        "the form is <login>:email=<email>|user=<id>|no-broker",
     )
     assertEquals(
-      refused("--egress-login=opencode=user=user-1"),
-      "error: --egress-login=opencode=user=user-1; the opencode login takes no user=; declare it as " +
+      refused("--egress-login=opencode:user=user-1"),
+      "error: --egress-login opencode:user=user-1; the opencode login takes no user=; declare it as " +
         "email=<email>",
     )
     // A declaration and no-broker replace each other per login, whichever source gives which.
-    val file = "--egress-login=claude=email=me@example.com\n--egress-login=codex=no-broker"
+    val file = "--egress-login=claude:email=me@example.com\n--egress-login codex:no-broker"
     assertEquals(
-      inForce(file, "--egress-login=claude=no-broker", "--egress-login=codex=user=user-1")
-        .loginSettings.map((name, setting) => s"$name=${setting.spelled}").toSet,
-      Set("claude=no-broker", "codex=user=user-1"),
+      inForce(file, "--egress-login=claude:no-broker", "--egress-login=codex:user=user-1")
+        .loginSettings.map((name, setting) => s"$name:${setting.spelled}").toSet,
+      Set("claude:no-broker", "codex:user=user-1"),
     )
-    assertEquals(inForce(file).loginSelection.spelled, "claude=email=me@example.com codex=no-broker")
+    assertEquals(inForce(file).loginSelection.spelled, "claude:email=me@example.com codex:no-broker")
     assertEquals(
-      refused("--egress-login", "claude=no-broker"),
-      "error: --egress-login takes its value after an =; spell it " +
-        "--egress-login=<login>=email=<email>|user=<id>|no-broker",
-    )
-    assertEquals(
-      refused("--reset-login"),
-      "error: --reset-login takes its login after an =; spell it --reset-login=<login>",
+      refused("--egress-login", "claude"),
+      "error: --egress-login claude; 'claude' is not <login>:email=<email>|user=<id>|no-broker",
     )
     assertEquals(commandLine("--reset-login=claude").action, Some(("--reset-login", List("claude"))))
 
@@ -394,7 +403,7 @@ class OptionsFileTest extends munit.FunSuite:
     )
     // The startup line credits the file with the parts it supplied that the command line left in force.
     def supplied(file: String, args: String*) = merged(file, args*).fold(fail(_), _._2)
-    val fuseFromFile = Vector(FileSupplied("--workspace", "--workspace=fuse"))
+    val fuseFromFile = Vector(FileSupplied("--workspace", Some("fuse")))
     assertEquals(supplied("--workspace=read-only,fuse", "--workspace=live"), fuseFromFile)
     assertEquals(supplied("--workspace=fuse", "--workspace=bpf"), Vector.empty)
     assertEquals(supplied("--workspace=fuse", "claude"), fuseFromFile)
@@ -447,13 +456,13 @@ class OptionsFileTest extends munit.FunSuite:
     val options = OptionsInForce(parsed, supplied, Some(Path.of("/home/me/.config/ko-agent-sandbox/options")))
     def lines(color: Boolean) =
       options.fileLines(Set("--nesting"), Os.Linux, color).map(_.replace("/home/me/.config", "~/.config"))
-    assertEquals(lines(color = false), Vector(s"--memory=8g$FromFile", s"--env=SECRET$FromFile"))
+    assertEquals(lines(color = false), Vector(s"--memory=8g$FromFile", s"--env SECRET$FromFile"))
     // The line tints the value and the source, parentheses included, in the options file's shade.
     val (file, off) = ("\u001b[38;5;135m", "\u001b[0m")
     val source = s" $file(from $Shown)$off"
     assertEquals(
       lines(color = true),
-      Vector(s"--memory=${file}8g$off$source", s"--env=${file}SECRET$off$source"),
+      Vector(s"--memory=${file}8g$off$source", s"--env ${file}SECRET$off$source"),
     )
     assert(!options.fileLines(os = Os.Linux, color = false).exists(_.contains("hunter2")))
     assertEquals(options.from("--nesting", Os.Linux, color = false).replace("/home/me/.config", "~/.config"), FromFile)

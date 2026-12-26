@@ -317,7 +317,7 @@ openai/codex at `80ff018`, under `codex-rs/`.
   - the check that restricts a login to a workspace compares `chatgpt_account_id`, under the
     comment "workspace is the external identifier for account id" (`login/src/auth/manager.rs`).
 - A login saves the `chatgpt_account_id` claim as `account_id` in `auth.json`
-  (`login/src/server.rs`). So `--egress-login=codex=user=<id>`, which takes the user's `sub`,
+  (`login/src/server.rs`). So `--egress-login codex:user=<id>`, which takes the user's `sub`,
   does not take that value.
 - Open: why the word is "account". It may mean the customer account that holds the plan, as a
   company's account with a supplier does, of which one person can have several, such as a personal

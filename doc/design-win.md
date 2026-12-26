@@ -63,7 +63,7 @@ Bash on Windows 10.0.26100.32522 with podman 6.2.0 (2026-11-22):
 
 Every child gets that PATH, not only podman, since a script the launcher starts can start podman
 itself. Where `ssh.exe` is missing from that directory, the inherited PATH stays as it is. A
-value-less `--env=PATH` is refused, since podman would fill it from that PATH
+value-less `--env PATH` is refused, since podman would fill it from that PATH
 (`CommandLine.forwardedEnvironment`).
 
 The host drivers' commands get the same PATH (`HostDriver.run`, `HostDriver.hostProcess`).
