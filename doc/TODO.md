@@ -160,8 +160,8 @@ to preserve"). 159 lines of the proxy's `defaults/host` grant a whole host.
     image's programs send. Include a redirect's target, whose bare path (`/docs`) a tree (`/docs/`)
     does not contain.
   - What a host answers today can show that a whole-host grant is too wide, never that it is safe.
-  - Start with "agent docs": `opencode.ai` also serves a model API and a sign-in, as its comment
-    says.
+  - Start with "agent docs": `opencode.ai` also serves a model API and a console login, as its
+    comment says.
   - A host whose paths are its content, such as a package registry or a forge, stays whole with
     that reason beside its line.
   - Add each narrowed host to `AgentEgressProxyTest`, "the catalog allows the documentation alone of
@@ -262,7 +262,7 @@ Sources:
   - whether a later request carries the key in a place that the binding does not name.
 - [ ] Decide how much a worker's sandbox shares. Whoever can start a session in the provider's
   environment runs commands in that sandbox.
-  - The agent-state volume holds the agents' sign-ins, which a worker does not need.
+  - The agent-state volume holds the agents' logins, which a worker does not need.
     `--persistent-volume` can give the worker a volume of its own.
   - Hosted sessions that share the workspace can overwrite each other's changes, as concurrent
     launches can (`../README.md`, "Sessions"). Each session may need a worktree of its own.
