@@ -9,14 +9,13 @@ shims. So image paste reaches neither agent in any mode.
 
 The requirement: the installed agents, unmodified, paste host images under `paste` and
 `bidirectional`, and copy text to the host under `bidirectional`. The agents get only the host
-access that SECURITY.md grants ("Clipboard"). This plan extends that access by one item: writes to
-the primary selection on Linux hosts under `bidirectional` ("Documentation").
+access that SECURITY.md grants ("Clipboard").
 
 The agents' clipboard paths below were read from the installed binaries and the upstream source on
 2026-09-28, except where an entry names a measurement of the live agent in the sandbox. What a
 terminal or a host clipboard does with them is unmeasured. "Tests" lists each check.
 
-## Permissions, today and after the change
+## Permissions
 
 | Mode            | Host reads through the channel | Host writes through the channel              |
 | --------------- | ------------------------------ | -------------------------------------------- |
@@ -26,6 +25,7 @@ terminal or a host clipboard does with them is unmeasured. "Tests" lists each ch
 
 - OSC 52 requests bypass the channel and this table (SECURITY.md, "Terminal clipboard requests
   (OSC 52)").
+- The primary selection is what middle-click pastes, and it is separate from the clipboard.
 - Under `off` no relay runs, so every call fails.
 - Under the other modes the relay enforces the table, and it never serves the host's text or file
   lists. The images the relay serves depend on the host (`ClipboardRelay`):
@@ -33,19 +33,15 @@ terminal or a host clipboard does with them is unmeasured. "Tests" lists each ch
   - Linux: an image the selection offers as `image/png`.
   - Windows: any image `Clipboard.ContainsImage()` reports, converted to PNG.
 
-The service's socket is one more way into the same relay. The change widens one cell of the table:
-under `bidirectional`, a session can also set a Linux host's primary selection ("Copies to the
-primary selection").
-
-- The primary selection is what middle-click pastes, and it is separate from the clipboard.
-- Today, the shim's `wl-copy --primary` sets the clipboard instead.
+The service's socket is one more way into the same relay, and the table stays as it is.
 
 ## Today
 
 ### The channel
 
-- The host relay answers `types`, `get image/png`, `set <bytes>` and `set image/png <bytes>` on
-  two FIFOs in the sandbox (`ClipboardRelay`). SECURITY.md has what each mode grants ("Clipboard").
+- The host relay answers `types`, `get image/png`, `set <bytes>`, `set image/png <bytes>` and
+  `primary <bytes>` on two FIFOs in the sandbox (`ClipboardRelay`). SECURITY.md has what each mode
+  grants ("Clipboard").
 - `ko-sandbox-clipboard` is installed as `xclip`, `xsel`, `wl-paste` and `wl-copy`. The shim answers
   only the argument patterns in its `case`, and exits 64 on any other.
 - The launcher sets `WAYLAND_DISPLAY=ko-sandbox-clipboard` only under `bidirectional`
@@ -86,6 +82,11 @@ Claude Code 2.1.332:
   - Under a WSL kernel, as on a Windows host's podman machine, Claude Code 2.1.346 writes OSC 52
     and runs no command, so its copies reach the host only through a terminal that honors OSC 52.
     With `/proc/version` unreadable, the same copy runs `wl-copy` (measured 2026-12-14).
+  - Claude Code 2.1.358 with `WAYLAND_DISPLAY` set runs `wl-copy --type text/plain`, then
+    `wl-copy --primary --type text/plain` (measured 2026-12-27).
+    - `/copy` runs both. In the fullscreen renderer (`CLAUDE_CODE_NO_FLICKER=1`), each mouse
+      selection runs both too, so the selection also replaces the clipboard.
+    - `/copy` prints "Copied to clipboard" even when the second command exits 64.
   - `AgentClipboardCommandsTest` runs `/copy` on a stored conversation with `WAYLAND_DISPLAY` set,
     and checks that the shim serves each copy, or under a WSL kernel that no command runs.
 - A screenshot copy runs `xclip -selection clipboard -t image/png -i <file>` and no other command.
@@ -153,7 +154,8 @@ Copilot 1.0.88 (`app.js` and `prebuilds/linux-arm64/cli-native.node` of its pack
 - Selecting text with the mouse writes OSC 52 to the primary selection (`]52;p!;`, and `]52;p;`
   for Alacritty).
   - The selection also runs `wl-copy --primary --type text/plain` when `WAYLAND_DISPLAY` is set, or
-    `xclip -selection primary` when only `DISPLAY` is set. The shim refuses that `wl-copy` form.
+    `xclip -selection primary` when only `DISPLAY` is set. The shim serves that `wl-copy` form
+    ("Copies to the primary selection") and refuses that `xclip` form.
   - Copilot skips the selection copy on macOS and Windows. Inside the sandbox, Copilot sees Linux.
 - A text read runs `wl-paste --no-newline --type text/plain`, which the shim refuses, and then
   calls the native module.
@@ -210,8 +212,7 @@ On that reading:
   - `XDG_RUNTIME_DIR` is unset in the container. wayland-client 0.31 connects to an absolute
     `WAYLAND_DISPLAY` without that variable (`src/conn.rs`).
 - The service talks to the relay through the FIFOs under the shims' lock, as one more caller.
-- The relay gains one request, `primary`, in both relays and on each host ("Copies to the primary
-  selection"). The relay's other requests and its limits stay as they are.
+- The relay's requests and its limits stay as they are.
 
 ### Offers without polling
 
@@ -263,24 +264,28 @@ On that reading:
 ### Shims
 
 - All four names stay, and they keep calling the relay directly.
-- The shim gains Copilot's `wl-copy --primary --type text/plain`. The shim already serves agy's
-  four forms and OpenCode's `wl-paste -t image/png`.
+- The shim already serves agy's four forms, OpenCode's `wl-paste -t image/png`, and Claude Code's
+  and Copilot's `wl-copy --primary --type text/plain`.
 
 ### Copies to the primary selection
 
-- Copilot's copy on mouse selection runs `wl-copy --primary --type text/plain`.
-  - The shim sends that form, and the existing `wl-copy --primary` form, as a new relay request
-    `primary <bytes>` instead of `set`.
-  - The service does the same for a native client's `set_primary_selection`.
+The shim and both relays do the following. The service adds one caller: it sends a native client's
+`set_primary_selection` as the same `primary` request.
+
+- Copilot's copy on mouse selection, and each text copy in Claude Code, run
+  `wl-copy --primary --type text/plain`.
+  - The shim sends that form, `wl-copy --primary` and `wl-copy -p` as the relay request
+    `primary <bytes>`.
   - The relay reads and bounds the request's byte count as it does for a `set`.
 - On macOS and Windows hosts, the relay reads and drops a `primary` request and answers `ok`, as
   `paste` drops a `set`.
   - Copilot's own macOS and Windows builds do not copy on selection.
-  - Forwarding the request would replace the host clipboard at every selection.
+  - Forwarding Copilot's request would replace the host clipboard at every selection.
 - On Linux hosts under `bidirectional`, the request sets the host's primary selection, following
   Copilot's own Linux build.
-  - The relay runs `xclip -selection primary -i`. It falls back to `wl-copy --primary` when xclip
-    is absent or fails, as the relay's `copy` falls back for a `set`.
+  - The relay runs `xclip -selection primary -i`. It falls back to
+    `wl-copy --primary --type text/plain` when xclip is absent or fails, as the relay's `copy`
+    falls back for a `set`.
   - The host clipboard stays untouched.
   - A host that cannot set the primary selection fails the request, as a failed `set` does.
 
@@ -316,17 +321,10 @@ On that reading:
   - under `bidirectional`, a copy that the host refuses or fails still reads as done. The text can
     be selected in the terminal, since the image's `codex/config.toml` turns off Codex's fullscreen
     transcript.
-- README, `copilot`: under `bidirectional`, selecting text behaves as in Copilot's own build for
-  the host.
-  - On Linux hosts, a selection sets the host's primary selection, for middle-click paste.
-  - On macOS and Windows hosts, a selection copies nothing, since each selection would replace the
-    clipboard. Use `/copy` instead.
 - README's Reference block, which `--help` prints: the `--clipboard=paste` text "lets the agent
   read a copied image" names the agents the claim holds for. Those are Claude Code, Codex, agy,
   Copilot and OpenCode, but not kiro-cli.
-- SECURITY.md, "Clipboard": the service's socket beside the FIFOs, and that `bidirectional` also
-  sets the primary selection on Linux hosts.
-- The relay's code records that `primary` follows Copilot's own build for each host.
+- SECURITY.md, "Clipboard": the service's socket beside the FIFOs.
 
 ## Tests
 
@@ -384,15 +382,14 @@ Specific checks:
     over `MaxRequestBytes` fails the shim and still reports success natively.
   - `bidirectional`: a copy over `MaxRequestBytes`, and a copy whose host program fails, fail the
     shim and report success natively. Nothing reaches the host.
-- A `primary` request, from the shim and from a native client:
+- A `primary` request from a native client, as `ClipboardRelayTest` checks for one from the shim:
   - on macOS and Windows hosts and under `paste`, leaves the host clipboard unchanged and answers
     `ok`;
   - on a Linux host under `bidirectional`, sets the primary selection and leaves the clipboard
     unchanged. The request goes through xclip, through wl-copy on a Wayland-only host, and through
     wl-copy when both are installed and xclip fails.
-- `ClipboardRelayTest` covers `primary` in both relays' grammar. On a Linux host it covers
-  `primary` through xclip, through wl-copy on a Wayland-only host, and through wl-copy when an
-  installed xclip fails. The test's existing cases keep covering the other requests.
+- `ClipboardRelayTest`'s existing cases keep covering the relay's requests, `primary` included, with
+  stand-ins for the host's clipboard programs.
 - Live: run the "Before building" matrix again, on macOS first, then on one Linux and one Windows
   host. On the macOS and Windows hosts, also check that `primary` leaves the clipboard unchanged.
 

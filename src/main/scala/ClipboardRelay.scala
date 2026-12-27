@@ -23,11 +23,15 @@ object ClipboardRelay:
    * session without a relay has neither and the shim fails at once.
    *
    * - The shim opens `req` once per request and writes one line: `types`, `get image/png`, or
-   *   `set <bytes>` or `set image/png <bytes>` followed by that many bytes of text or PNG.
+   *   `set <bytes>`, `set image/png <bytes>` or `primary <bytes>` followed by that many bytes of text or PNG.
+   * - A `primary` sets a Linux host's primary selection, which a middle click pastes, and leaves the
+   *   clipboard as it is. macOS and Windows have no such selection, so their relays drop the body.
    * - The shim then reads `rsp` to EOF. For `types`, the response is the MIME type or nothing. For
    *   `get`, the response is the PNG or nothing.
-   * - For `set`, the response is one word, which the shim turns into its exit status and message:
-   *   - `ok`: the host clipboard is set, or paste mode has dropped the body.
+   * - For `set` and `primary`, the response is one word, which the shim turns into its exit status and
+   *   message:
+   *   - `ok`: the host clipboard or primary selection is set, or the relay has dropped the body, as
+   *     paste mode drops every copy and a macOS or Windows host drops a `primary`.
    *   - `failed`: the host's clipboard program failed.
    *   - `not-png`: the body of a `set image/png` lacks the PNG signature. The Windows relay alone
    *     checks the body ([[startsAsPng]]).
@@ -46,9 +50,9 @@ object ClipboardRelay:
    * - Anything in the sandbox can write the FIFO. This limit, not the writer, bounds what the host
    *   holds: the resident launcher's heap on Windows, and the clipboard program's memory on POSIX.
    * - The stream is cut here, whatever a request declares.
-   * - The relay refuses a `set` whose count passes this limit. The largest text copy a TUI makes is a
+   * - The relay refuses a `set` or `primary` whose count passes this limit. The largest text copy a TUI makes is a
    *   transcript, well under a megabyte.
-   * - The relay sends no response to a `set` that passes this limit. The shim holds the same limit, and
+   * - The relay sends no response to a request that passes this limit. The shim holds the same limit, and
    *   fails a longer copy, text or PNG, before it sends the request.
    * - The relay copies a body only whole, so neither the cut nor a writer that stopped short puts part
    *   of a body on the clipboard.
@@ -100,15 +104,16 @@ object ClipboardRelay:
    * - The relay serves one request at a time, which the shim's lock guarantees.
    * - A subshell parses an exec's stream, cut at [[MaxRequestBytes]], as the requests the stream
    *   carries ([[requests]] is the same grammar in Scala).
-   * - The relay reads a `set` that paste mode will not copy by its count, drops the body, and answers
+   * - The relay reads a copy that paste mode will not make by its count, drops the body, and answers
    *   `ok` as for a copied body, because the drop is the mode working as asked.
    * - A stream with no request in it pauses the loop for a second: an exec that failed, or a writer
    *   that wrote nothing. A container that is gone, or a writer that opens and closes the FIFO, then
    *   costs one exec a second rather than a spin.
    */
   def hostShellFunctions(sandboxDir: String = SandboxDir): String =
-    """# The host clipboard as four commands: is there an image, print it as PNG, set the clipboard
-      |# from stdin as text or as PNG. macOS prints the PNG as AppleScript hex («data PNGf...»).
+    """# The host clipboard as five commands: is there an image, print it as PNG, set the clipboard
+      |# from stdin as text or as PNG, set the primary selection from stdin as text. macOS prints the
+      |# PNG as AppleScript hex («data PNGf...»), and has no primary selection.
       |# Each PNG copy stores the bytes as the host's PNG type and decodes nothing on the host.
       |clipboard_relay() {
       |  clipboard_xclip=$4
@@ -121,6 +126,7 @@ object ClipboardRelay:
       |        osascript -e 'the clipboard as «class PNGf»' | LC_ALL=C sed 's/^«data PNGf//; s/»$//' | xxd -r -p
       |      }
       |      copy() { pbcopy; }
+      |      copy_primary() { cat >/dev/null; }
       |      # JXA rather than AppleScript, whose `read` needs a named file; the body has no name.
       |      copy_png() {
       |        osascript -l JavaScript -e 'ObjC.import("AppKit")' \
@@ -138,13 +144,20 @@ object ClipboardRelay:
       |        { [ -n "$clipboard_xclip" ] && "$clipboard_xclip" -selection clipboard -t image/png -o 2>/dev/null; } ||
       |          { [ -n "$clipboard_wl_paste" ] && "$clipboard_wl_paste" --type image/png; }
       |      }
+      |      # xclip can fail after it has read the body, so the Wayland program reads its own descriptor, 6.
+      |      # Without --type, wl-copy guesses a type from the text, and offers no text type for a guess
+      |      # such as application/mbox.
       |      copy() {
       |        { [ -n "$clipboard_xclip" ] && "$clipboard_xclip" -selection clipboard -i 2>/dev/null; } ||
-      |          { [ -n "$clipboard_wl_copy" ] && "$clipboard_wl_copy"; }
+      |          { [ -n "$clipboard_wl_copy" ] && "$clipboard_wl_copy" --type text/plain <&6; }
+      |      }
+      |      copy_primary() {
+      |        { [ -n "$clipboard_xclip" ] && "$clipboard_xclip" -selection primary -i 2>/dev/null; } ||
+      |          { [ -n "$clipboard_wl_copy" ] && "$clipboard_wl_copy" --primary --type text/plain <&6; }
       |      }
       |      copy_png() {
       |        { [ -n "$clipboard_xclip" ] && "$clipboard_xclip" -selection clipboard -t image/png -i 2>/dev/null; } ||
-      |          { [ -n "$clipboard_wl_copy" ] && "$clipboard_wl_copy" --type image/png; }
+      |          { [ -n "$clipboard_wl_copy" ] && "$clipboard_wl_copy" --type image/png <&6; }
       |      }
       |      ;;
       |  esac
@@ -160,9 +173,12 @@ object ClipboardRelay:
       |        while IFS= read -r line; do
       |          case "$$line" in *" "*) action=$${line%% *}; arg=$${line#* } ;; *) action=$$line; arg= ;; esac
       |          case "$$action" in
-      |            set)
+      |            set|primary)
       |              copier=copy
-      |              case "$$arg" in "image/png "*) copier=copy_png; arg=$${arg#image/png } ;; esac
+      |              case "$$line" in
+      |                "set image/png "*) copier=copy_png; arg=$${arg#image/png } ;;
+      |                "primary "*) copier=copy_primary ;;
+      |              esac
       |              # Digits, no leading zero (octal to the shell, decimal to head), within the cap's
       |              # width before `[` compares: a longer number is undefined there.
       |              case "$$arg" in ''|*[!0-9]*|0?*) exit $$status ;; esac
@@ -174,7 +190,7 @@ object ClipboardRelay:
       |                # opened first: the reaper KILLs this tree at the session's end, a copy blocked
       |                # in the clipboard program included, and a named file would outlive that.
       |                body=$$(mktemp) || exit $$status
-      |                exec 3<> "$$body" 4< "$$body" 5< "$$body"
+      |                exec 3<> "$$body" 4< "$$body" 5< "$$body" 6< "$$body"
       |                rm -f "$$body" || exit $$status
       |                head -c "$$arg" >&3
       |                # Answered only for a whole body: a short one (which only a raw writer,
@@ -185,7 +201,7 @@ object ClipboardRelay:
       |                # writer's timeout (wl-copy's child has stdout on /dev/null already).
       |                [ "$$(wc -c <&4 | tr -d ' ')" -eq "$$arg" ] &&
       |                  { if "$$copier" <&5 >/dev/null; then echo ok; else echo failed; fi; } | reply "$$1" "$$2"
-      |                exec 3<&- 4<&- 5<&-
+      |                exec 3<&- 4<&- 5<&- 6<&-
       |              else head -c "$$arg" >/dev/null; echo ok | reply "$$1" "$$2"; fi ;;
       |            types) [ "$$line" = types ] || exit $$status; { has_image && echo image/png; } | reply "$$1" "$$2" ;;
       |            get) [ "$$line" != get ] || exit $$status; { [ "$$arg" = image/png ] && png; } | reply "$$1" "$$2" ;;
@@ -509,6 +525,8 @@ object ClipboardRelay:
     case Get(mime: String)
     case Set(body: Array[Byte])
     case SetPng(body: Array[Byte])
+    /** Windows has no primary selection, so the relay reads the body and keeps none of it. */
+    case Primary
 
   /**
    * The requests that one stream carries, in order. A stream is one exec's output, at most
@@ -517,10 +535,10 @@ object ClipboardRelay:
    *
    * - a line without its newline;
    * - a line outside the grammar;
-   * - a `set` whose count is not digits without a leading zero, within the cap's width, or whose type
-   *   is other than `image/png`;
-   * - a `set` whose body the stream does not hold whole, whether the writer stopped short or the cut
-   *   did.
+   * - a `set` or `primary` whose count is not digits without a leading zero, within the cap's width, or a
+   *   `set` whose type is other than `image/png`;
+   * - a `set` or `primary` whose body the stream does not hold whole, whether the writer stopped short or
+   *   the cut did.
    *
    * The POSIX relay keeps this grammar in `hostShellFunctions`.
    */
@@ -547,6 +565,7 @@ object ClipboardRelay:
           case Array("set", typed) if typed.startsWith("image/png ") =>
             take(Request.SetPng(_))(body(typed.stripPrefix("image/png ")))
           case Array("set", count) => take(Request.Set(_))(body(count))
+          case Array("primary", count) => take(_ => Request.Primary)(body(count))
           case Array("types") =>
             found += Request.Types
             offset = newline + 1
@@ -576,6 +595,7 @@ object ClipboardRelay:
     def copied(status: Int): Array[Byte] = if status == 0 then Ok else Failed
     request match
       case Request.Set(_) | Request.SetPng(_) if mode != "bidirectional" => Ok
+      case Request.Primary => Ok
       case Request.Set(body) => copied(host(powershell, Copy, body)._2)
       case Request.SetPng(body) if !startsAsPng(body) => NotPng
       case Request.SetPng(body) =>

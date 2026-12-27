@@ -198,9 +198,11 @@ object LaunchMessages:
             "options file's settings"
       )
 
-  def clipboardLine(mode: String, source: String = "", color: Boolean = colorStderr): String =
+  def clipboardLine(mode: String, os: Os, source: String = "", color: Boolean = colorStderr): String =
     weakened(s"clipboard: $mode", color) + s"$source; the agent can read an image you copy" +
-      (if mode == "bidirectional" then " and set your clipboard" else "")
+      (if mode != "bidirectional" then ""
+       else if os == Os.Linux then " and set your clipboard and primary selection"
+       else " and set your clipboard")
 
   /** The launch prints this line before the hold, so the user agrees to the open microphone. The probe that opens the
     * microphone runs after the hold, before the sandbox starts. */

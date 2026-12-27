@@ -112,6 +112,9 @@ class ClipboardRelayTest extends munit.FunSuite:
   // - `blockingCopy`: the host's copy never returns, as a clipboard program that waits on its display
   //   may not.
   // - `failingCopy`: the host's copy exits nonzero, as a copy with no display does.
+  // - `failingXclip`: the host has both programs, and xclip fails after it has read a copy, as xclip does when
+  //   another program takes the selection first.
+  // - `system`: what `uname -s` prints to the relay.
   //
   // The relay's temporary files go under `host/tmp`.
   private def exchange(
@@ -119,6 +122,8 @@ class ClipboardRelayTest extends munit.FunSuite:
     wayland: Boolean = false,
     blockingCopy: Boolean = false,
     failingCopy: Boolean = false,
+    failingXclip: Boolean = false,
+    system: String = "Linux",
   )(
     check: (Path, Path) => Unit,
   ): Unit =
@@ -150,14 +155,17 @@ class ClipboardRelayTest extends munit.FunSuite:
       else if failingCopy then "cat >/dev/null; exit 1"
       else s"""cat > "$host/copied.txt"; sleep 60 &"""
     val copyPngAction = copyAction.replace("copied.txt", "copied.png")
+    val copyPrimaryAction = copyAction.replace("copied.txt", "primary.txt")
     executable(
       host.resolve("xclip"),
       s"""#!/bin/sh
+         |${if failingXclip then "cat >/dev/null; exit 1" else ""}
          |case "$$*" in
          |  "-selection clipboard -t TARGETS -o") printf 'text/plain\\nimage/png\\n' ;;
          |  "-selection clipboard -t image/png -o") cat "$host/image.bin" ;;
          |  "-selection clipboard -i") $copyAction ;;
          |  "-selection clipboard -t image/png -i") $copyPngAction ;;
+         |  "-selection primary -i") $copyPrimaryAction ;;
          |esac
          |""".stripMargin
     )
@@ -175,7 +183,8 @@ class ClipboardRelayTest extends munit.FunSuite:
       s"""#!/bin/sh
          |case "$$*" in
          |  "--type image/png") cat > "$host/copied.png" ;;
-         |  "") cat > "$host/copied.txt" ;;
+         |  "--type text/plain") cat > "$host/copied.txt" ;;
+         |  "--primary --type text/plain") ${if failingCopy then "exit 1" else s"cat > \"$host/primary.txt\""} ;;
          |esac
          |""".stripMargin
     )
@@ -183,10 +192,12 @@ class ClipboardRelayTest extends munit.FunSuite:
       Files.createSymbolicLink(sandboxBin.resolve(name), Shim)
     deleteRecursively(FifoDir)
     val hostPrograms =
-      if wayland then s"'' $host/wl-paste $host/wl-copy" else s"$host/xclip '' ''"
+      if wayland then s"'' $host/wl-paste $host/wl-copy"
+      else if failingXclip then s"$host/xclip $host/wl-paste $host/wl-copy"
+      else s"$host/xclip '' ''"
     val relay = ProcessBuilder(
       "setsid", "sh", "-c",
-      s"${ClipboardRelay.hostShellFunctions(FifoDir.toString)}\n" +
+      s"uname() { echo $system; }\n${ClipboardRelay.hostShellFunctions(FifoDir.toString)}\n" +
         s"clipboard_relay $host/podman C $mode $hostPrograms",
     )
     relay.redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD)
@@ -270,15 +281,45 @@ class ClipboardRelayTest extends munit.FunSuite:
       assertEquals(sandboxCall(sandboxBin, "via copilot".getBytes(UTF_8), "wl-copy", "--type", "text/plain")._1, 0)
       assertEquals(copied(), "via copilot")
       // wl-clipboard's short options for the same forms.
-      val shortOptions =
-        Seq(Seq("-t", "text/plain") -> "via -t", Seq("-t", "text/html") -> "via html", Seq("-p") -> "via -p")
+      val shortOptions = Seq(Seq("-t", "text/plain") -> "via -t", Seq("-t", "text/html") -> "via html")
       for (options, text) <- shortOptions do
         assertEquals(sandboxCall(sandboxBin, text.getBytes(UTF_8), ("wl-copy" +: options)*)._1, 0, options)
         assertEquals(copied(), text)
 
-  for wayland <- Vector(false, true) do
-    test(s"bidirectional sets the host clipboard to Claude Code's screenshot copy (wayland=$wayland)"):
-      exchange("bidirectional", wayland = wayland): (sandboxBin, host) =>
+  /** The `wl-copy` options that name the primary selection: Claude Code and Copilot use the first. */
+  private val PrimaryOptions = Seq(Seq("--primary", "--type", "text/plain"), Seq("--primary"), Seq("-p"))
+
+  for (host, wayland, failingXclip) <- Seq(
+      ("xclip", false, false), ("wl-copy alone", true, false), ("wl-copy after a failing xclip", false, true),
+    )
+  do
+    test(s"bidirectional sets a Linux host's primary selection and leaves its clipboard ($host)"):
+      exchange("bidirectional", wayland = wayland, failingXclip = failingXclip): (sandboxBin, host) =>
+        assertEquals(promptly(sandboxCall(sandboxBin, "the clipboard".getBytes(UTF_8), "wl-copy")), 0)
+        for options <- PrimaryOptions do
+          val text = s"selected with $options\n"
+          assertEquals(promptly(sandboxCall(sandboxBin, text.getBytes(UTF_8), ("wl-copy" +: options)*)), 0, options)
+          Thread.sleep(300)
+          assertEquals(Files.readString(host.resolve("primary.txt")), text)
+        assertEquals(Files.readString(host.resolve("copied.txt")), "the clipboard")
+
+  for (mode, system) <- Seq("paste" -> "Linux", "paste" -> "Darwin", "bidirectional" -> "Darwin") do
+    test(s"$mode on a $system host drops a primary copy, answers ok, and serves the next request"):
+      exchange(mode, system = system): (sandboxBin, host) =>
+        for options <- PrimaryOptions do
+          assertEquals(promptly(sandboxCall(sandboxBin, "text".getBytes(UTF_8), ("wl-copy" +: options)*)), 0, options)
+        // An undrained body is an invalid request line, so the second request would go unanswered.
+        assertEquals(rawRequest("primary 5\njunk\nprimary 0\n".getBytes(UTF_8)), 0)
+        assertEquals(String(rawResponse(), UTF_8), "ok\n")
+        assertEquals(String(rawResponse(), UTF_8), "ok\n")
+        for copied <- Seq("copied.txt", "primary.txt") do assert(!Files.exists(host.resolve(copied)), copied)
+
+  for (wayland, failingXclip) <- Vector((false, false), (true, false), (false, true)) do
+    test(
+      "bidirectional sets the host clipboard to Claude Code's screenshot copy " +
+        s"(wayland=$wayland, failingXclip=$failingXclip)",
+    ):
+      exchange("bidirectional", wayland = wayland, failingXclip = failingXclip): (sandboxBin, host) =>
         // The file's name has a space, and the bytes hold a NUL, a newline and the request grammar's words.
         val png = Array[Byte](0x89.toByte, 'P', 'N', 'G', 0, '\n') ++ "set 3\ntypes\n".getBytes(UTF_8) ++ Image
         val screenshot = Files.write(host.resolve("..").resolve("screen shot.png"), png)
@@ -347,6 +388,13 @@ class ClipboardRelayTest extends munit.FunSuite:
       assertEquals(rawRequest("set 6\nabc".getBytes(UTF_8)), 0)
       assertEquals(rawRequest("set 03\nabc".getBytes(UTF_8)), 0)
       assertEquals(copied(), None)
+      // The same refusals of a `primary`, which has no type either.
+      Vector(
+        s"primary ${ClipboardRelay.MaxRequestBytes + 1}\nabc", "primary 6\nabc", "primary 03\nabc", "primary\nabc",
+        "primary image/png 3\nabc",
+      ).foreach(refused => assertEquals(rawRequest(refused.getBytes(UTF_8)), 0, refused))
+      assertEquals(copied(), None)
+      assert(!Files.exists(host.resolve("primary.txt")), "a refused request set the primary selection")
       // The relay reads the count's bytes and no more, as the Windows relay reads them (`requests`). Without
       // a response reader, the relay waits for the response writer's timeout before it serves the next request.
       assertEquals(rawRequest("set 3\nabcdef".getBytes(UTF_8)), 0)
@@ -389,6 +437,8 @@ class ClipboardRelayTest extends munit.FunSuite:
     exchange("bidirectional", failingCopy = true): (sandboxBin, host) =>
       val text = failure(Map.empty, sandboxBin, "lost".getBytes(UTF_8), "wl-copy")
       assert(text.contains("the host's clipboard program failed; try again"), text)
+      val primary = failure(Map.empty, sandboxBin, "lost".getBytes(UTF_8), ("wl-copy" +: PrimaryOptions.head)*)
+      assert(primary.contains("the host's clipboard program failed; try again"), primary)
       val screenshot = Files.write(host.resolve("shot.png"), Image)
       val pngCopy = Seq("xclip", "-selection", "clipboard", "-t", "image/png", "-i", screenshot.toString)
       val png = failure(Map.empty, sandboxBin, Array.empty, pngCopy*)
@@ -488,6 +538,8 @@ class ClipboardRelayTest extends munit.FunSuite:
     try
       for (request, status, expected) <- Seq(
           (text, 0, "ok"), (text, 1, "failed"), (png, 0, "ok"), (png, 1, "failed"), (notPng, 0, "not-png"),
+          // A primary copy runs no host program, so a program that would fail changes nothing.
+          (Request.Primary, 1, "ok"),
         )
       do
         assertEquals(answer("bidirectional", exiting(status), request), expected, s"$request, $status")
@@ -611,6 +663,7 @@ class ClipboardRelayTest extends munit.FunSuite:
     assertEquals(bodies("set 0\n"), Vector(""))
     assertEquals(bodies("set image/png 3\nabc"), Vector("PNG abc"))
     assertEquals(bodies("set image/png 3\nabcset 1\nd"), Vector("PNG abc", "d"))
+    assertEquals(bodies("primary 3\nabcprimary 0\nset 1\nd"), Vector("Primary", "Primary", "d"))
     // The parser reads requests in order, up to the first request that cannot be read: the counted body
     // frames the next line.
     assertEquals(bodies("types\nget image/png\n"), Vector("Types", "Get(image/png)"))
@@ -624,6 +677,8 @@ class ClipboardRelayTest extends munit.FunSuite:
       "set 03\nabc", "set 00\n", "set ٣\nabc",
       "set image/png\n", "set image/png \n", "set image/png  3\nabc", "set image/jpeg 3\nabc", "set image/png 6\nabc",
       s"set ${MaxRequestBytes + 1}\nx", "set 99999999999999999999\nx",
+      "primary\n", "primary 6\nabc", "primary 03\nabc", "primary image/png 3\nabc",
+      s"primary ${MaxRequestBytes + 1}\nx",
     ).foreach(text => assertEquals(requests(stream(text)), Vector.empty, text))
     val cut = stream(s"set ${MaxRequestBytes - 8}\n") ++ Array.fill[Byte](MaxRequestBytes - 13)(0)
     assertEquals(cut.length, MaxRequestBytes, "a stream cut at the cap")

@@ -561,7 +561,7 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       nestingLine("same-uid", source, color = false)
         .startsWith(s"nesting: same-uid$source; "),
     )
-    assert(clipboardLine("paste", source, color = false).startsWith(s"clipboard: paste$source; "))
+    assert(clipboardLine("paste", Os.Mac, source, color = false).startsWith(s"clipboard: paste$source; "))
     val unbrokered = unbrokeredLoginLine("claude", source, color = false)
     assert(unbrokered.startsWith(s"login not brokered: claude$source; a login leaves real tokens"), unbrokered)
     assert(micLine(source, color = false).startsWith(s"audio: mic$source; "))
@@ -570,10 +570,15 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       Vector(s"run-on-host: mvn$source"),
     )
     assertEquals(
-      clipboardLine("paste", color = false),
+      clipboardLine("paste", Os.Mac, color = false),
       "clipboard: paste; the agent can read an image you copy",
     )
-    assert(clipboardLine("bidirectional", color = false).endsWith("you copy and set your clipboard"))
+    for os <- Seq(Os.Mac, Os.Windows) do
+      assert(clipboardLine("bidirectional", os, color = false).endsWith("you copy and set your clipboard"), os)
+    assert(
+      clipboardLine("bidirectional", Os.Linux, color = false)
+        .endsWith("you copy and set your clipboard and primary selection"),
+    )
     assert(
       micLine(color = false)
         .startsWith("audio: mic; it is open for the session, and any sandbox process can record it"),
@@ -582,7 +587,7 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     val (orange, file, off) = ("\u001b[38;5;208m", "\u001b[38;5;135m", "\u001b[0m")
     for (line, grant) <- Seq(
         nestingLine("same-uid", color = true) -> "nesting: same-uid",
-        clipboardLine("paste", color = true) -> "clipboard: paste",
+        clipboardLine("paste", Os.Mac, color = true) -> "clipboard: paste",
         unbrokeredLoginLine("claude", color = true) -> "login not brokered: claude",
         micLine(color = true) -> "audio: mic",
       )
@@ -590,7 +595,7 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       assert(line.startsWith(s"$orange$grant$off; "), line)
       assertEquals(line.count(_ == '\u001b'), 2, line)
     assertEquals(
-      clipboardLine("paste", s" ${file}(from F)$off", color = true),
+      clipboardLine("paste", Os.Mac, s" ${file}(from F)$off", color = true),
       s"${orange}clipboard: paste$off $file(from F)$off; the agent can read an image you copy",
     )
 

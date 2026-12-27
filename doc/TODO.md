@@ -4,8 +4,8 @@ This file lists remaining work that adds real security or maintainability for th
 model. This file also lists ideas whose benefit is uncertain, each with the condition that decides
 whether to build it. design.md records each idea examined and found without benefit, with its
 reason, so that nobody proposes it again. `TODO-run-on-host.md` lists the work on `--run-on-host`,
-`TODO-win.md` the work that only a Windows host has, and `../ko-agent-fs/fuse/doc/TODO.md` the
-FUSE backend's, the launcher's side included.
+`TODO-win.md` the work that only a Windows host has, `TODO-linux.md` the work that only a Linux
+host has, and `../ko-agent-fs/fuse/doc/TODO.md` the FUSE backend's, the launcher's side included.
 
 ## Credential brokering — `--egress-cred` and `--egress-preset-cred`
 

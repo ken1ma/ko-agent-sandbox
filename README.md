@@ -183,6 +183,8 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
 1. The image keeps Claude Code's conversation in the terminal's scrollback, where you can select
    and copy it. For the fullscreen renderer, launch with `--env CLAUDE_CODE_NO_FLICKER=1`: the
    image's managed setting overrides `/tui fullscreen`.
+1. Under `--clipboard=bidirectional` on a Linux host, `/copy` sets the clipboard and the primary
+   selection, which a middle click pastes. Selecting text in the fullscreen renderer sets both too.
 1. `/ko-review`, the skill of the image's `ko-review` plugin, reviews the working tree.
    Choose Codex or a separate Claude Code session as the reviewer. Claude fixes or disputes each
    finding on the same reviewer thread until the reviewer approves every change in the scope or
@@ -264,6 +266,8 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
     1. `/copy` writes OSC 52, which sets the clipboard on a terminal that honors it
        ([SECURITY.md](SECURITY.md#terminal-clipboard-requests-osc-52)).
     1. On another terminal, `/copy` needs `--clipboard=bidirectional`.
+    1. Under `--clipboard=bidirectional` on a Linux host, selecting text with the mouse sets the
+       primary selection, which a middle click pastes.
 
 #### `opencode`
 
@@ -467,8 +471,9 @@ restore permission prompts and set the Claude Code status line.
       --clipboard=off|paste|bidirectional
                          off (default) keeps the host clipboard out; paste lets
                          the agent read a copied image; bidirectional also lets
-                         it set your clipboard (SECURITY.md). A Linux host needs
-                         xclip or wl-clipboard
+                         it set your clipboard, and on a Linux host the primary
+                         selection (SECURITY.md). A Linux host needs xclip or
+                         wl-clipboard
       --audio=off|<devices>
                          off (default) keeps the host's audio out; mic lets the agents' voice
                          dictation record the host microphone. The microphone stays open on

@@ -5,7 +5,7 @@
 # xclip, xsel, wl-paste and wl-copy. The script answers only the argument patterns those agents use and wl-clipboard's
 # short options for them, and anything else is a usage error.
 #
-# Each call is one transaction: take the lock, write a request line (plus a body for `set`) to the request FIFO,
+# Each call is one transaction: take the lock, write a request line (plus a body for a copy) to the request FIFO,
 # and read the whole response FIFO.
 # - A missing FIFO means the relay is absent. In a session launched without --clipboard, the call fails at once.
 # - In a session launched with --clipboard, the launcher sets KO_AGENT_SANDBOX_CLIPBOARD, and the call waits a short
@@ -28,6 +28,9 @@ fail() { echo "$0: $1" >&2; exit 1; }
 # doc/plan-clipboard.md records no caller of `wl-paste -l`, `wl-copy -p`, `wl-copy -t` or `wl-copy --type text/html`:
 # the shim answers them so that an agent switching between wl-clipboard's spellings of a served form keeps working.
 #
+# A copy to the primary selection, which a middle click pastes on Linux, is a request of its own: as a `set`, it would
+# replace the host's clipboard each time the user selects text in Copilot.
+#
 # Each pattern begins with the argument count, so a form with more words is refused, not read as a shorter one:
 # `xclip -selection clipboard -t image/png -i <file>`, Claude Code's copy of a screenshot, is no image read.
 file=
@@ -41,7 +44,9 @@ case "$# $(basename "$0")${*:+ $*}" in
                                                     request="get $2" ;;
   "2 xclip -selection clipboard"|"3 xclip -selection clipboard -i"|"2 xsel --clipboard --input")
                                                     request=set ;;
-  "0 wl-copy"|"1 wl-copy --primary"|"1 wl-copy -p") request=set ;;
+  "0 wl-copy")                                      request=set ;;
+  "1 wl-copy --primary"|"1 wl-copy -p"|"3 wl-copy --primary --type text/plain")
+                                                    request=primary ;;
   "2 wl-copy --type text/plain"|"2 wl-copy --type text/html"|"2 wl-copy -t text/plain"|"2 wl-copy -t text/html")
                                                     request=set ;;
   "6 xclip -selection clipboard -t image/png -i "*) request="set image/png"; file=$6 ;;
@@ -58,7 +63,7 @@ case "$# $(basename "$0")${*:+ $*}" in
         accepted="$accepted; it reads no text, so paste text through the terminal" ;;
       xsel) accepted="'xsel --clipboard --input'" ;;
       *)
-        accepted="'wl-copy', 'wl-copy --primary' or '-p',"
+        accepted="'wl-copy', 'wl-copy --primary' or '-p', 'wl-copy --primary --type text/plain',"
         accepted="$accepted and 'wl-copy --type' or '-t' with 'text/plain' or 'text/html'" ;;
     esac
     echo "$0: unsupported arguments: '$*'; this clipboard shim answers $accepted" >&2
@@ -80,7 +85,7 @@ fifos || fail "the clipboard's FIFOs are unavailable; try again, or launch a new
 unsent="could not send the request to the host's clipboard relay; try again, or launch a new session"
 unanswered="could not pass on an answer from the host's clipboard relay; try again, or launch a new session"
 
-case "$request" in set*)
+case "$request" in set*|primary)
   # The copy waits in a file under /tmp, which is RAM, never in the home volume, which is disk. A copy from a file
   # is taken whole before the count is written, so a file that changes meanwhile cannot desynchronize the request.
   #
@@ -96,8 +101,8 @@ case "$request" in set*)
     fail "the copy does not fit the clipboard's limit of $most bytes; save it to a file in the workspace instead"
   { printf '%s\n' "$line"; cat "$body"; } | timeout 5 sh -c "cat > $dir/req" || fail "$unsent"
   answer=$(timeout 10 cat "$dir/rsp") || fail "$unanswered"
-  # `ok` means the relay set the host clipboard, or paste mode dropped the copy. Any other answer fails the copy
-  # here rather than pass a write that never reached the host as done.
+  # `ok` means the relay did the copy, or dropped it by design (ClipboardRelay.SandboxDir). Any other answer fails
+  # the copy here rather than pass a write that never reached the host as done.
   case "$answer" in
     ok) exit 0 ;;
     failed) fail "the host's clipboard program failed; try again, or save the copy to a file in the workspace" ;;

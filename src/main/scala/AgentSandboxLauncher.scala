@@ -3370,7 +3370,7 @@ object AgentSandboxLauncher:
     val clipboardArgs = clipboard match
       case "off" => Vector.empty
       case mode =>
-        System.err.println(clipboardLine(mode, settings.options.from("--clipboard", os)))
+        System.err.println(clipboardLine(mode, os, settings.options.from("--clipboard", os)))
         Vector(s"--env=$ClipboardVariable=$mode") ++
           (if mode == "bidirectional" then Vector("--env=WAYLAND_DISPLAY=ko-sandbox-clipboard") else Vector.empty)
 

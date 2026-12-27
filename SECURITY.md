@@ -1784,7 +1784,7 @@ The enabled channel has these properties:
   FIFO.
   - The host cuts what it reads of one exec's stream at `ClipboardRelay.MaxRequestBytes`, whatever
     a request declares.
-  - A `set` whose count exceeds that limit is refused, and a body is copied only whole.
+  - A `set` or `primary` whose count exceeds that limit is refused, and a body is copied only whole.
   - The rest of an exec's stream after a refused request is dropped.
 - **The grant is to the container, not to the agent.** Any process can invoke the shim: an agent
   subprocess, a build script, or a dependency's postinstall script. So the selected mode applies to
@@ -1799,10 +1799,13 @@ The enabled channel has these properties:
     - Text pasted through the terminal, such as with Cmd+V, still reaches the session in every
       mode, `off` included. The terminal types the text in as input, and the user chooses each
       paste.
-  - A `set` request is read and dropped.
+  - A `set` or `primary` request is read and dropped.
 - **`bidirectional` adds writes.** A session can replace the clipboard with arbitrary text,
   including text the user may later paste into a terminal, or with a PNG. The user must explicitly
   select this mode.
+  - On a Linux host, a session can also replace the primary selection with arbitrary text (a
+    `primary` request). A middle click pastes that text, into a terminal too, with no copy by the
+    user. macOS and Windows have no primary selection, so their relays drop the request.
   - The relay stores a PNG's bytes as the host's PNG type and decodes nothing on the host. The
     program that the user pastes into decodes the image.
   - On Windows that type is the registered `PNG` format, and the relay stores a bitmap beside it,
@@ -1827,7 +1830,8 @@ The enabled channel has these properties:
     `/tmp`, a tmpfs, for the one call.
   - If the relay dies, the shim fails within its timeout rather than blocking the TUI
     indefinitely.
-  - Clipboard contents written by the session can remain after exit.
+  - What the session wrote to the clipboard (or, on a Linux host, to the primary selection) can
+    remain after exit.
 
 ### Terminal clipboard requests (OSC 52)
 

@@ -412,6 +412,9 @@ No test covers these checks yet.
     - Ctrl-C at the question left no proxy container and no network of the run, and the options file
       unchanged. The volume was new, and its store stayed empty, so this does not show that an
       earlier login survives.
+  - Measured on Windows on 2026-12-27 with the same command: the launcher asked after the command
+    ended. After `y`, it added the login's line to the options file, and a launch without
+    `--accept-any-login` completed a turn under the login.
 - Two launchers that answer `y` at once leave one line for the login in the options file.
 - A launch that allows an account starts on an empty store, and its client logs in to that account.
 - A launch that selects nothing refuses an API key at `api.anthropic.com`, and forwards Claude

@@ -29,10 +29,10 @@ class AgentClipboardCommandsTest extends munit.FunSuite:
   override val munitTimeout = scala.concurrent.duration.Duration(15, "min")
 
   /** Starts a relay stand-in that answers as the relay does for a clipboard that holds a PNG, appends each request
-    * line to `requests`, and keeps a copy's text in `copied`. Writes a wrapper for each shim name that runs the shim
-    * and appends `start <command>`, then `<exit> <command>`, to the file that CLIPBOARD_CALLS names. Writes a home
-    * whose Claude Code opens at its prompt with no login and no network, holding one conversation. Arguments: the
-    * relay's directory, then the scratch directory. */
+    * line to `requests`, and keeps a copy's text in `copied` or `primary`. Writes a wrapper for each shim name that
+    * runs the shim and appends `start <command>`, then `<exit> <command>`, to the file that CLIPBOARD_CALLS names.
+    * Writes a home whose Claude Code opens at its prompt with no login and no network, holding one conversation.
+    * Arguments: the relay's directory, then the scratch directory. */
   private val Setup =
     """d=$1 t=$2
       |mkdir -p -m 700 "$d" && mkfifo -m 600 "$d/req" "$d/rsp" || exit 1
@@ -45,6 +45,7 @@ class AgentClipboardCommandsTest extends munit.FunSuite:
       |      types) echo image/png > "$0/rsp" ;;
       |      'get image/png') echo 'the PNG' > "$0/rsp" ;;
       |      'set '*) cat > "$0/copied"; echo ok > "$0/rsp" ;;
+      |      'primary '*) cat > "$0/primary"; echo ok > "$0/rsp" ;;
       |      *) : > "$0/rsp" ;;
       |    esac
       |  } < "$0/req"
@@ -139,7 +140,7 @@ class AgentClipboardCommandsTest extends munit.FunSuite:
   private val Act =
     """d=$1 t=$2 action=$3
       |shift 3
-      |calls=$(mktemp "$t/calls.XXXXXX") && : > "$d/requests" && rm -f "$d/copied" || exit 1
+      |calls=$(mktemp "$t/calls.XXXXXX") && : > "$d/requests" && rm -f "$d/copied" "$d/primary" || exit 1
       |PYTHONPATH=$t python3 "$t/drive.py" "$t" "$action" "$calls" "$@" || exit 1
       |sed '/^start /d' "$calls"
       |""".stripMargin
@@ -200,5 +201,7 @@ class AgentClipboardCommandsTest extends munit.FunSuite:
         else
           assert(calls.nonEmpty && calls.forall(_.startsWith("0 wl-copy")), s"${copied.text}\nOSC 52: $osc52")
           assertEquals(execSh(session, s"cat $dir/copied").text, "the copied reply", copied.text)
+          if calls.exists(_.contains("--primary")) then
+            assertEquals(execSh(session, s"cat $dir/primary").text, "the copied reply", copied.text)
       finally stop(session)
     finally discard(workspaceRoot)
