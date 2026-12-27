@@ -15,7 +15,9 @@ import java.time.Instant
 
 import scala.jdk.CollectionConverters.*
 
-import agentsandbox.egress.{AccountLabel, Login, LoginCatalog, LoginReport, LoginSelection, ReportedLogin}
+import agentsandbox.egress.{
+  AccountLabel, AllowedAccount, Login, LoginCatalog, LoginReport, LoginSelection, ReportedLogin,
+}
 import agentsandbox.egress.LogHelper.sha256Hex
 
 object LoginReports:
@@ -105,82 +107,87 @@ object LoginReports:
       .filter(run => FileHelper.readIfPresent(run.resolve(VolumeFile)).map(_.trim).contains(volume))
       .map(_.resolve(SessionProxyLog))
       .filter(log => Files.isRegularFile(log))
-      .flatMap: log =>
-        scala.util.Using.resource(Files.lines(log, StandardCharsets.UTF_8)): lines =>
-          val reporting = lines.iterator.asScala.filter(_.contains(LoginReport.LineHead))
-          reporting.foldLeft(Option.empty[LoginReport]): (latest, line) =>
-            LoginReport.latestIn(line).filter(report => latest.forall(_.at.isBefore(report.at))).orElse(latest)
+      .flatMap(latestIn)
       .maxByOption(_.at)
+
+  /** The latest report in a proxy's log, read as a stream: a session can make its log arbitrarily large. */
+  def latestIn(log: Path): Option[LoginReport] =
+    scala.util.Using.resource(Files.lines(log, StandardCharsets.UTF_8)): lines =>
+      val reporting = lines.iterator.asScala.filter(_.contains(LoginReport.LineHead))
+      reporting.foldLeft(Option.empty[LoginReport]): (latest, line) =>
+        LoginReport.latestIn(line).filter(report => latest.forall(_.at.isBefore(report.at))).orElse(latest)
 
   /** The session proxy's log in a run's log directory (EgressRules.proxyLogsOf). */
   private val SessionProxyLog = "proxy.log"
 
-  /** What the banner shows of one login: the email address, the ID where a launch can declare the login by it, and the
-    * names. */
-  private def described(entry: Login, login: ReportedLogin): String =
+  /** An account as the launcher shows it: the email address, the ID where `user=` accepts it, and the names. They come
+    * from a body that an attacker's login chooses, so a control or format character prints spelled out
+    * (HostCommands.shown). `tint` applies to the address alone. */
+  private[launcher] def described(entry: Login, login: ReportedLogin, tint: String => String = identity): String =
     val names = Vector(
-      login.id.filter(_ => entry.declarable.contains(AccountLabel.User)).map(id => s"user ID $id"),
+      login.id.filter(_ => entry.accountLabels.contains(AccountLabel.User)).map(id => s"user ID $id"),
       login.orgName.map(name => s"organization $name"),
       login.projectName.map(name => s"project $name"),
     ).flatten
-    val address = login.email.getOrElse("no verified email address")
-    if names.isEmpty then address else s"$address (${names.mkString(", ")})"
+    val address = tint(HostCommands.shown(login.email.getOrElse("no verified email address")))
+    if names.isEmpty then address else s"$address (${HostCommands.shown(names.mkString(", "))})"
 
   /**
-   * The banner's lines on the volume's logins, from the saved report and the launch's selection.
+   * The banner's block on the logins: a heading, and one line per login that matters to this launch. A login matters
+   * where the launch allows an account for it, or the volume's store has one, so an agent that the user never runs adds
+   * no line.
    *
-   * - The names come from a body that an attacker's login chooses, so a control or format character prints spelled
-   *   out (HostCommands.shown).
-   * - `locked` are the session's credential-locked hosts (EgressCredentials.lockedHostsOf).
-   * - The line of a login that the launch declares says whether its account is the declared one.
-   * - Another brokered login's line names the hosts where no other credential is refused, or says that the proxy
-   *   refuses the login's requests at a locked host (CredentialLock), and names the option that declares the login.
-   *   The option has a placeholder in the account's place: a user who copied the line's own address could declare the
-   *   account of an attacker's login.
-   * - A report tells what the store holds. A client can also hold real tokens of its own, from before brokering or
-   *   from a launch without it, so the heading names the store.
+   * - `reachable` are the logins with a host that the session's rules allow. Another login has a line only where the
+   *   launch allows an account for it, since every launch shows what the options file supplies.
+   * - A line is short where all is as the user set it: the allowed account's address. A refused login's line describes
+   *   the stored account in full, since the user decides from it whether the account is theirs.
+   * - `report` is None where no proxy has reported the volume yet, and the lines then say nothing of the store. The
+   *   report can be older than a login in another workspace on the volume.
+   * - `fromFile` are the logins whose setting the options file `file` gave. The heading says so once where that holds
+   *   for every line.
+   * - Under --accept-any-login the block leaves out the logins without an allowed account, one of which the session
+   *   replaces.
    */
   def bannerLines(
     report: Option[LoginReport],
     selection: LoginSelection,
-    locked: Set[String],
-    catalog: LoginCatalog = LoginCatalog.Image,
+    reachable: Vector[Login],
+    fromFile: Set[String] = Set.empty,
+    file: String = "",
+    color: Boolean = HostCommands.colorStderr,
   ): Vector[String] =
-    report.toVector.flatMap: reported =>
-      val logins = reported.logins.toVector.sortBy(_(0)).flatMap((name, login) => catalog.login(name).map(_ -> login))
-      val heading =
-        if logins.isEmpty then
-          "logins in the persistent volume's store: none, as last reported; a client can hold a login that is not " +
-            "brokered"
-        else "logins in the persistent volume's store, as last reported; a client's active account can differ:"
-      heading +: logins.map: (entry, login) =>
-        val (refusing, open) = entry.apiHosts.map(_.host).distinct.partition(locked)
-        val setting = selection.accounts.get(entry.name) match
-          case _ if !selection.brokers(entry.name) => Vector("not brokered in this launch")
-          case Some(declared) if declared.matches(login.email, login.id) =>
-            Vector("the account that this launch declares")
-          case Some(declared) =>
-            Vector(
-              s"not the account that this launch declares, ${declared.spelled}: the proxy refuses the login's " +
-                "requests until the client logs in to that account",
-            )
-          case None =>
-            Vector(
-              Option.when(open.nonEmpty)(s"no other credential is refused at ${open.mkString(", ")}"),
-              Option.when(refusing.nonEmpty)(
-                s"the proxy refuses this login's requests at ${refusing.mkString(", ")}, which " +
-                  s"${if refusing.size == 1 then "is" else "are"} credential-locked",
-              ),
-              LoginSelection.declaringOption(entry).map(option => s"$option declares your account"),
-            ).flatten
-        s"  ${entry.name}: ${(HostCommands.shown(described(entry, login)) +: setting).mkString("; ")}"
+    val stored = report.fold(Map.empty[String, ReportedLogin])(_.logins)
+    val listed = LoginCatalog.Image.logins.filter(login => selection.brokers(login.name)).flatMap: login =>
+      val allowed = selection.accounts.get(login.name)
+      val account = stored.get(login.name)
+      def shownAllowed(setting: AllowedAccount) =
+        val value = if setting.label == AccountLabel.User then s"user ID ${setting.value}" else setting.value
+        HostCommands.chosen(value, color, fromFile(login.name))
+      val text = (allowed, account) match
+        case _ if !reachable.contains(login) =>
+          allowed.map(setting => s"${shownAllowed(setting)}, unused: this launch allows none of the login's hosts")
+        case (Some(setting), Some(held)) if setting.matches(held.email, held.id) =>
+          val address = held.email.filter(_ => setting.label == AccountLabel.User).map(HostCommands.shown(_))
+          Some(shownAllowed(setting) + address.fold("")(email => s", $email"))
+        case (Some(setting), Some(held)) =>
+          Some(s"refused, the store has ${described(login, held)}, but this launch allows ${shownAllowed(setting)}")
+        case (Some(setting), None) =>
+          Some(shownAllowed(setting) + (if report.isDefined then ", not logged in" else ""))
+        case (None, Some(held)) if !selection.any =>
+          Some(s"refused, no account allowed; the store has ${described(login, held)}")
+        case _ => None
+      text.map(login.name -> _)
+    val allFromFile = listed.nonEmpty && listed.forall((name, _) => fromFile(name))
+    val heading =
+      if allFromFile then s"logins (allowed in ${HostCommands.fromOptionsFile(file, color)}):" else "logins:"
+    Option.when(listed.nonEmpty)(heading).toVector ++ listed.map: (name, text) =>
+      val source =
+        if fromFile(name) && !allFromFile then s" ${HostCommands.fromOptionsFile(s"(from $file)", color)}" else ""
+      s"  $name: $text$source"
 
-  /** The banner's lines with the report that `read` gives. A report that cannot be read or saved costs the lines, and
-    * a note says so. */
-  def bannerAfterReading(selection: LoginSelection, locked: Set[String])(read: => Option[LoginReport]): Vector[String] =
-    val (report, failure) =
-      try (read, None)
-      catch
-        case ex: (java.io.IOException | java.io.UncheckedIOException) =>
-          (None, Some(s"note: could not read the reported logins: ${ex.getMessage}"))
-    failure.toVector ++ bannerLines(report, selection, locked)
+  /** The report that `read` gives, or a note that says why there is none. */
+  def readReport(read: => Option[LoginReport]): (Option[LoginReport], Option[String]) =
+    try (read, None)
+    catch
+      case ex: (java.io.IOException | java.io.UncheckedIOException) =>
+        (None, Some(s"note: could not read the reported logins: ${ex.getMessage}"))

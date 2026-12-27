@@ -383,9 +383,18 @@ object AgentEgressProxy:
           resolved.tunnelHosts,
           accounts = selection.accounts,
           inspectedHosts = resolved.inspected,
+          any = selection.any,
         )
+        if selection.any && credentials.nonEmpty then
+          throw IllegalArgumentException(
+            s"${LoginSelection.Variable} accepts a login to any account, and the launcher's answer comes on the " +
+              s"standard input that ${CredentialGrammar.StdinVariable} reads; set one of the two",
+          )
         (
-          Run(resolved, inspection, transport, () => logFailure, credentials, logins = logins),
+          Run(
+            resolved, inspection, transport, () => logFailure, credentials, logins = logins,
+            acceptAnyLogin = selection.any,
+          ),
           parseBind(Option(System.getenv(BindVariable))),
         )
       catch
@@ -435,6 +444,15 @@ object AgentEgressProxy:
     // act on the ready line as soon as it is written. So the ready line comes after every line whose failed write
     // exits above.
     System.err.println(readyLine(server.getLocalPort))
+
+    // The launcher keeps this input open through the session, writes the user's answer, and closes it. A launcher that
+    // ends without an answer closes it too, which discards the held login.
+    run.logins.filter(_ => run.acceptAnyLogin).foreach: logins =>
+      Thread.ofPlatform().daemon().start: () =>
+        val answer =
+          try Option(java.io.BufferedReader(java.io.InputStreamReader(System.in)).readLine())
+          catch case _: IOException => None
+        logins.settleHeld(answer)
 
     acceptForever(server, run)
 
@@ -572,11 +590,13 @@ object AgentEgressProxy:
     audit: RequestAudit = RequestAudit(),
     // The logins that this run brokers, on its volume's store (LoginBrokering.configured).
     logins: Option[LoginBrokering] = None,
+    // Whether the launch is one with --accept-any-login.
+    acceptAnyLogin: Boolean = false,
   ):
     /** The refusal at each credential-locked host of this run (CredentialLock.locks). */
     lazy val locks: Map[String, CredentialLock] =
       CredentialLock.locks(
-        CredentialCatalog.Image, resolved.scopesOf, credentials, logins.fold(Vector.empty)(_.declared),
+        CredentialCatalog.Image, resolved.scopesOf, credentials, logins.fold(Vector.empty)(_.catalog.logins),
       )
 
     /**
@@ -858,7 +878,7 @@ object AgentEgressProxy:
         authorizeInspectedRequest(host, head, hostScopes, allowed)
         // After the authorization, so that a WebSocket handshake that no line grants keeps its 426, which sends Codex
         // to HTTP, whose refusal then names the accounts.
-        login.foreach(_.checkAccount(asSent))
+        login.foreach(_.checkLogin(asSent))
         login.foreach(_.checkRoute(head, substituted.injected))
         // A token or revoke request is read whole and decided here, so that a refused one reaches no origin.
         val checked = login.flatMap:

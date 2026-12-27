@@ -230,6 +230,13 @@ class OptionsFileTest extends munit.FunSuite:
     // The load refuses such a root once there is a file to read; with no file, nothing chooses a grant.
     val linkedConfig = Map("XDG_CONFIG_HOME" -> linked.toString).get
     assertEquals(OptionsFile.load(Os.Linux, workspace, linkedConfig), Right(None))
+    // A confirmed login's line creates no file there either.
+    OptionsFile.allow(
+      Os.Linux, workspace, linkedConfig, "claude", "claude:email=a@example.com",
+    ) match
+      case OptionsFile.Added.ByHand(_, why) => assert(why.contains("inside the workspace root"), why)
+      case other                            => fail(other.toString)
+    assert(!Files.exists(resolved))
     Files.createDirectories(resolved.getParent)
     Files.writeString(resolved, "--nesting=same-uid\n")
     assert(OptionsFile.load(Os.Linux, workspace, linkedConfig).swap.exists(_.contains("inside the workspace root")))
@@ -366,10 +373,10 @@ class OptionsFileTest extends munit.FunSuite:
     )
     assertEquals(
       refused("--egress-login=opencode:user=user-1"),
-      "error: --egress-login opencode:user=user-1; the opencode login takes no user=; declare it as " +
+      "error: --egress-login opencode:user=user-1; the opencode login accepts no user=; give it as " +
         "email=<email>",
     )
-    // A declaration and no-broker replace each other per login, whichever source gives which.
+    // An allowed account and no-broker replace each other per login, whichever source gives which.
     val file = "--egress-login=claude:email=me@example.com\n--egress-login codex:no-broker"
     assertEquals(
       inForce(file, "--egress-login=claude:no-broker", "--egress-login=codex:user=user-1")
@@ -382,6 +389,131 @@ class OptionsFileTest extends munit.FunSuite:
       "error: --egress-login claude; 'claude' is not <login>:email=<email>|user=<id>|no-broker",
     )
     assertEquals(commandLine("--reset-login=claude").action, Some(("--reset-login", List("claude"))))
+
+  test("--accept-any-login comes from the command line alone, and brings a session without the host's grants"):
+    assert(fileOptions("--accept-any-login").swap.exists(_.contains("--accept-any-login belongs on the command line")))
+    assert(parseArguments(List("--accept-any-login=claude")).swap.exists(_.contains("takes no value")))
+    assert(parseArguments(List("--accept-any-login", "--accept-any-login")).swap.exists(_.contains("given twice")))
+    val text = "--workspace=live\n--run-on-host=sbt\n--env X=1\n--egress-cred=K@a.example\n--clipboard=paste\n" +
+      "--egress-login codex:email=me@example.com\n--persistent-volume=shared"
+    val read = restrictedTo(file(text), AcceptAnyLoginReads)
+    val parsed = merge(read, commandLine("--accept-any-login", "claude")).fold(fail(_), _._1)
+    assertEquals(parsed.command, List("claude"))
+    assertEquals(parsed.loginSelection.spelled, "any codex:email=me@example.com")
+    assertEquals(parsed.workspaceSettings, WorkspaceSettings("read-only", "fuse", unixSocket = false))
+    assertEquals((parsed.runOnHost, parsed.env, parsed.credentialBindings), (None, Vector.empty, Vector.empty))
+    assertEquals((parsed.clipboardMode, parsed.persistentVolume), ("off", Some("shared")))
+    assertEquals(
+      givenOptions(commandLine("--accept-any-login", "--env=X")).filterNot(AcceptAnyLoginReads), Vector("--env"),
+    )
+
+  /** `allow` on an options file that holds `before`, or on none, and the file's text afterwards. */
+  private def allowing(before: Option[String], setting: String): (OptionsFile.Added, Option[String]) =
+    val root = Files.createTempDirectory("allow").toRealPath()
+    val path = root.resolve("config/ko-agent-sandbox/options")
+    before.foreach: text =>
+      Files.createDirectories(path.getParent)
+      Files.writeString(path, text)
+    val env = Map("XDG_CONFIG_HOME" -> root.resolve("config").toString, "HOME" -> root.toString)
+    val workspace = Files.createDirectories(root.resolve("workspace"))
+    val added = OptionsFile.allow(
+      Os.Linux, workspace, env.get, setting.takeWhile(_ != ':'), setting,
+    )
+    (added, Option.when(Files.exists(path))(Files.readString(path)))
+
+  test("a confirmed login's setting is appended so that it reads back, with what the file had"):
+    assume(!scala.util.Properties.isWin)
+    val setting = "claude:email=a#$\\\"b@example.com"
+    Vector(None, Some(""), Some("--memory=8g # mine"), Some("--memory=8g\n")).foreach: before =>
+      val (added, text) = allowing(before, setting)
+      assert(added.isInstanceOf[OptionsFile.Added.Allowed], added.toString)
+      val after = text.getOrElse(fail("no file"))
+      assert(after.startsWith(before.getOrElse("")), after)
+      assertEquals(file(after).loginSelection.spelled, setting)
+      assertEquals(file(after).memory, before.filter(_.nonEmpty).map(_ => "8g"))
+
+  test("a file that already allows the confirmed account stays as it is, and counts as allowing it"):
+    assume(!scala.util.Properties.isWin)
+    val before = "--egress-login claude:email=a@example.com # mine"
+    val (added, text) = allowing(Some(before), "claude:email=a@example.com")
+    assert(added.isInstanceOf[OptionsFile.Added.Allowed], added.toString)
+    assertEquals(text, Some(before))
+
+  test("a file that names the login, or that a launch would refuse, stays as it is, and the line is the user's"):
+    assume(!scala.util.Properties.isWin)
+    val line = "--egress-login \"claude:email=a@example.com\""
+    Vector(
+      "--egress-login claude:no-broker\n" -> "options has --egress-login claude:no-broker",
+      "--unknown\n" -> "unknown option",
+    )
+      .foreach: (before, reason) =>
+        val (added, text) = allowing(Some(before), "claude:email=a@example.com")
+        assertEquals(text, Some(before))
+        added match
+          case OptionsFile.Added.ByHand(`line`, why) => assert(why.contains(reason), why)
+          case other                                    => fail(other.toString)
+
+  test("a second setting for one login leaves the first one's line, under the mode that the file had"):
+    assume(!scala.util.Properties.isWin)
+    val root = Files.createTempDirectory("allow").toRealPath()
+    val path = root.resolve("config/ko-agent-sandbox/options")
+    Files.createDirectories(path.getParent)
+    Files.writeString(path, "--memory=8g\n")
+    Files.setPosixFilePermissions(path, java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"))
+    val env = Map("XDG_CONFIG_HOME" -> root.resolve("config").toString, "HOME" -> root.toString)
+    val workspace = Files.createDirectories(root.resolve("workspace"))
+    val outcomes = Vector("a@example.com", "b@example.com").map: email =>
+      OptionsFile.allow(Os.Linux, workspace, env.get, "claude", s"claude:email=$email")
+    assertEquals(outcomes.map(_.isInstanceOf[OptionsFile.Added.Allowed]), Vector(true, false))
+    assertEquals(file(Files.readString(path)).loginSelection.spelled, "claude:email=a@example.com")
+    assertEquals(
+      java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(path)), "rw-r--r--",
+    )
+
+  test("what the launcher says of a file that it left as it is holds also where the file allows the account by its ID"):
+    assume(!scala.util.Properties.isWin)
+    val (added, text) = allowing(Some("--egress-login claude:user=user-1\n"), "claude:email=a@example.com")
+    assertEquals(text, Some("--egress-login claude:user=user-1\n"))
+    val skipped = OptionsFile.Added.ByHand("--egress-login \"claude:email=a@example.com\"", "this launch skipped it")
+    Vector(added -> "options has --egress-login claude:user=user-1", skipped -> "this launch skipped it").foreach:
+      (outcome, reason) =>
+        val lines = LaunchMessages.storedLoginLines("claude", outcome, Os.Linux)
+        assert(lines.head.startsWith("the claude login is stored") && lines.head.endsWith(reason), lines.toString)
+        assert(lines(1).startsWith("unless the file already allows this account"), lines.toString)
+        assertEquals(lines(2), "  --egress-login \"claude:email=a@example.com\"")
+        assert(!lines.exists(_.contains("refuse")), lines.toString)
+
+  test("launchers that add different logins at once keep every line, and one that waits in vain says why"):
+    val (os, variable) = if scala.util.Properties.isWin then (Os.Windows, "APPDATA") else (Os.Linux, "XDG_CONFIG_HOME")
+    val root = Files.createTempDirectory("allow").toRealPath()
+    val path = root.resolve("config/ko-agent-sandbox/options")
+    val env = Map(variable -> root.resolve("config").toString)
+    val workspace = Files.createDirectories(root.resolve("workspace"))
+    def allow(login: String, bound: java.time.Duration) =
+      OptionsFile.allow(os, workspace, env.get, login, s"$login:email=a@example.com", bound)
+    val logins = Vector("claude", "codex", "opencode")
+    (1 to 20).foreach: _ =>
+      Files.deleteIfExists(path)
+      val start = java.util.concurrent.CountDownLatch(1)
+      val outcomes = java.util.concurrent.ConcurrentHashMap[String, OptionsFile.Added]()
+      val launchers = logins.map: login =>
+        Thread.startVirtualThread: () =>
+          start.await()
+          outcomes.put(login, allow(login, java.time.Duration.ofSeconds(20)))
+      start.countDown()
+      launchers.foreach(_.join())
+      logins.foreach(login => assertEquals(outcomes.get(login), OptionsFile.Added.Allowed(path)))
+      assertEquals(file(Files.readString(path)).loginSettings.map(_(0)).sorted, logins)
+      assert(!Files.exists(FileHelper.lockBeside(path)))
+    val before = Files.readString(path)
+    Files.createFile(FileHelper.lockBeside(path))
+    allow("claude", java.time.Duration.ofMillis(50)) match
+      case OptionsFile.Added.ByHand(_, why) =>
+        val lock = OptionsFile.shown(FileHelper.lockBeside(path), os)
+        assert(why.endsWith(s"$lock, which you can then delete"), why)
+      case other                            => fail(other.toString)
+    assertEquals(Files.readString(path), before)
+    assert(Files.exists(FileHelper.lockBeside(path)), "another launcher's lock is not this one's to remove")
 
   test("--workspace merges by part: the command line's parts replace the file's, and a conflict refuses"):
     def settings(file: String, args: String*) = inForce(file, args*).workspaceSettings

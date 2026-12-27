@@ -46,10 +46,10 @@ class LoginCatalogTest extends munit.FunSuite:
     assertEquals(Codex.apiHosts.map(_.spelled), Vector("chatgpt.com:Authorization"))
     assertEquals(OpenCode.clientIds, Vector.empty)
     assertEquals(OpenCode.passes, Vector("authorization_code" -> "id_token"))
-    // A launch can declare each login's account by its address, and by an ID where the evidence shows it stable.
-    assertEquals(Claude.declarable, Vector(AccountLabel.Email, AccountLabel.User))
-    assertEquals(Codex.declarable, Vector(AccountLabel.Email, AccountLabel.User))
-    assertEquals(OpenCode.declarable, Vector(AccountLabel.Email))
+    // A launch can allow each login's account by its address, and by an ID where the evidence shows it stable.
+    assertEquals(Claude.accountLabels, Vector(AccountLabel.Email, AccountLabel.User))
+    assertEquals(Codex.accountLabels, Vector(AccountLabel.Email, AccountLabel.User))
+    assertEquals(OpenCode.accountLabels, Vector(AccountLabel.Email))
     assertEquals(
       Claude.writesWithoutCredential.map(_.spelled),
       Vector("api.anthropic.com POST /api/event_logging/v2/batch"),
@@ -57,19 +57,19 @@ class LoginCatalogTest extends munit.FunSuite:
     // Every host is one that a preset names.
     assertEquals(LoginCatalog.requireDefaultHosts("test/login", Catalog), Catalog)
 
-  test("a login that can be declared sends its token where the credential catalog counts credentials"):
+  test("a login with an account label sends its token where the credential catalog counts credentials"):
     val text = "host a h.example:X-Key\naccount a user body id\n"
-    val undeclarable = LoginCatalog.parse("test/login", text)
+    val unlabelled = LoginCatalog.parse("test/login", text)
     assertEquals(
-      LoginCatalog.requireCountedPlaces("test/login", undeclarable, CredentialCatalog.Image), undeclarable,
+      LoginCatalog.requireCountedPlaces("test/login", unlabelled, CredentialCatalog.Image), unlabelled,
     )
-    val declarable = LoginCatalog.parse("test/login", s"${text}declare a user\n")
+    val labelled = LoginCatalog.parse("test/login", s"${text}account-label a user\n")
     val thrown = intercept[IllegalArgumentException](
-      LoginCatalog.requireCountedPlaces("test/login", declarable, CredentialCatalog.Image),
+      LoginCatalog.requireCountedPlaces("test/login", labelled, CredentialCatalog.Image),
     ).getMessage
     assertEquals(
       thrown,
-      "test/login: the login a can be declared and names h.example:X-Key, which no accepts line of " +
+      "test/login: the login a has an account label and the host h.example:X-Key, which no accepts line of " +
         "defaults/credential names",
     )
 
@@ -173,11 +173,11 @@ class LoginCatalogTest extends munit.FunSuite:
       "account a other body x" -> "names the account field 'other'",
       "account a user body" -> "is not 'endpoint <login>",
       "account a user header x" -> "is not 'endpoint <login>",
-      "declare a other" -> "names the account label 'other'; the account labels are email, user",
-      "declare a email me@example.com" -> "is not 'endpoint <login>",
-      "declare a email\nhost a h.example" -> "declares by email and has no account line for email",
-      "declare a user\naccount a user body id" -> "declares by user and has no host line",
-      "declare a user\ndeclare a user" -> "names a declaration twice: user",
+      "account-label a other" -> "names the account label 'other'; the account labels are email, user",
+      "account-label a email me@example.com" -> "is not 'endpoint <login>",
+      "account-label a email\nhost a h.example" -> "has an account-label line for email and no account line for email",
+      "account-label a user\naccount a user body id" -> "has an account-label line for user and no host line",
+      "account-label a user\naccount-label a user" -> "names an account label twice: user",
       "write-without-credential a h.example GET /x" -> "names the method 'GET'",
       "write-without-credential a h.example POST /x\nhost a i.example" ->
         "names a write without a credential at h.example, which no host line of it names",

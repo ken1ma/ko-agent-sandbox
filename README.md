@@ -7,6 +7,9 @@ The programs in this sandbox, by default
 1. reach no network destinations except:
     1. the model provider of the agent you launch
     1. a customizable selection of sites, read-only
+1. get only placeholders for the auth tokens of the model providers
+    1. and can use a login only after you allow its account
+    1. except with `agy`, `kiro-cli` and `copilot`, for now
 1. reach no host files outside the workspace
     1. except the main worktree's `.git` directory, read-only, when the workspace is a linked
        worktree
@@ -108,6 +111,10 @@ where you ran `sbt dist` ([Build the launcher and images](#build-the-launcher-an
 
     java -jar "<worktree>/dist/ko-agent-sandbox.jar" --build
 
+Log in to the agent once, for `claude`, `codex` and `opencode` ([Login](#login)):
+
+    java -jar "<worktree>/dist/ko-agent-sandbox.jar" --accept-any-login claude auth login
+
 Start an agent from a trusted directory, such as `~/my-project`, which becomes the workspace:
 
     java -jar "<worktree>/dist/ko-agent-sandbox.jar" claude
@@ -148,12 +155,14 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
 
 #### `claude`
 
-1. Login prints an authorization URL; open it in an external browser and paste the resulting
-   code back.
+1. Log in the first time with `--accept-any-login claude auth login` ([Login](#login)). It prints an
+   authorization URL; open it in an external browser and paste the resulting code back.
 1. The egress proxy brokers the login: the persistent volume holds placeholders, and the real
    tokens stay in its store ([doc/egress-proxy.md](doc/egress-proxy.md#brokered-logins)).
-    1. When Claude Code reports `Failed to authenticate`, run `/login`: a login from before
-       brokering ends at its next refresh, or at once in a launch that declares the account (below).
+    1. When Claude Code reports `API Error: 403` with "a login for which the launch allows no
+       account", quit and do what the launcher's warning says. Claude Code starts as if logged in,
+       so the launcher warns before the start prompt.
+    1. When Claude Code reports `Failed to authenticate`, run `/login`.
     1. For a Console account, choose "Sign in with your Console account". "Create an API key
        (legacy)" fails with "Unable to create API key", because the proxy refuses the request that
        creates the key.
@@ -161,11 +170,10 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
        trusted devices", launch with `--egress-login claude:no-broker` to run it, which keeps real
        tokens in the volume: the proxy refuses the enrollment of a device.
     1. Run `claude setup-token` outside the sandbox: the proxy refuses its exchange.
-    1. Put your account in the [options file](#options-file), as
-       `--egress-login claude:email=<your email>`: the proxy then refuses a login to any other
-       account, and at `api.anthropic.com` every key that you did not select. Without the
-       declaration, a process in the session can send your files to an attacker's account
-       ([SECURITY.md](SECURITY.md#not-defended)).
+    1. At `api.anthropic.com` the proxy refuses every login and key but your allowed account's and
+       those that you select, so that no process in the session can send your files to another
+       account ([SECURITY.md](SECURITY.md#not-defended)). For a key of your own, launch with
+       `--egress-preset-cred=ANTHROPIC_API_KEY@anthropic`.
 1. Ctrl-V pastes a copied image only under `--clipboard=paste` or `--clipboard=bidirectional`.
 1. `/voice` needs the `--audio=mic` launcher option.
 1. Under `--egress-preset-cred=ANTHROPIC_API_KEY@anthropic`, Claude Code asks once per agent-state
@@ -198,12 +206,10 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
 
 #### `codex`
 
-1. Login: on the ChatGPT website, "Settings" → "Security and login" → "Enable device code
-   authorization for Codex", then choose "Sign in with Device Code" in the login UI.
-1. The egress proxy brokers the login, as it does [Claude Code's](#claude); declare its account
-   with `--egress-login codex:email=<your email>`.
-    1. A login from before brokering stops working when its access token expires, within ten days,
-       or at once in a launch that declares the account: run `codex login --device-auth` again.
+1. Log in the first time with `--accept-any-login codex login --device-auth` ([Login](#login)).
+   Before that, on the ChatGPT website, turn on "Settings" → "Security and login" → "Enable device
+   code authorization for Codex". In Codex's own login UI, choose "Sign in with Device Code".
+1. The egress proxy brokers the login, as it does [Claude Code's](#claude).
     1. Codex's remote control does not work: the proxy refuses its enrollment, and the WebSocket
        that it opens afterwards.
 1. The image keeps Codex's conversation in the terminal's scrollback, where you can select and copy
@@ -221,7 +227,8 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
 
 #### `agy`
 
-1. Log in with the URL and pasted code, as for [`claude`](#claude).
+1. Log in with `agy login --no-browser`, or in `agy` itself: open the URL in an external browser and
+   paste the resulting code back.
 1. `/voice` needs `--audio=mic` and the line `allow https://aicode.googleapis.com/ tunnel` in
    `.ko-agent-sandbox/egress/rule`: agy streams the recording over gRPC (HTTP/2), which the proxy
    carries only through a tunnel.
@@ -243,7 +250,8 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
 
 #### `copilot`
 
-1. Run `/login` and choose "Sign in with a device code"; open https://github.com/login/device
+1. Log in with `copilot login --device-code`, or run `/login` in `copilot` and choose "Sign in with
+   a device code"; open https://github.com/login/device
 
     1. Unlike the other logins, the stored token grants access to your private repositories
        (SECURITY.md, "The web reached through the model provider").
@@ -263,10 +271,10 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
 1. Run `/connect`, then `/models` to pick a model from the connected provider.
     1. For a Claude plan, log in with [`claude`](#claude) on the same persistent volume first, then
        choose "Claude Agent": OpenCode runs the image's Claude Code under that login, so
-       `--egress-login claude:…` declares the account for OpenCode too.
-    1. Anthropic's API takes an API key. Where the launch declares the `claude` login, the proxy
-       refuses a key typed into `/connect` at `api.anthropic.com`: launch with
-       `--egress-preset-cred=ANTHROPIC_API_KEY@anthropic` instead, and choose an `anthropic/` model.
+       `--egress-login claude:…` allows the account for OpenCode too.
+    1. Anthropic's API takes an API key. The proxy refuses a key typed into `/connect` at
+       `api.anthropic.com`: launch with `--egress-preset-cred=ANTHROPIC_API_KEY@anthropic` instead,
+       and choose an `anthropic/` model.
        OpenCode prefers a key that `/connect` saved, so remove one with
        `opencode auth logout anthropic`.
     1. To stay on your Claude plan, launch without `ANTHROPIC_API_KEY`: where it is set, "Claude
@@ -276,9 +284,13 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
        `.ko-agent-sandbox/egress/rule`: the defaults have no line for the Gemini API.
     1. For a ChatGPT plan, choose "Sign in with ChatGPT", and paste back the `127.0.0.1` address
        where the browser ends. The egress proxy brokers this login, as it does
-       [Claude Code's](#claude); declare its account with
-       `--egress-login opencode:email=<your email>`. The `opencode` login is this method alone,
-       not OpenCode's other providers. A second account logs the first one out.
+       [Claude Code's](#claude): log in the first time with
+       `--accept-any-login --egress-preset=openai opencode auth login openai` ([Login](#login)). The
+       `opencode` login is this method alone, not OpenCode's other providers. A second account logs
+       the first one out.
+    1. To use a Claude plan and a ChatGPT plan in one session, launch with
+       `--egress-preset=anthropic,openai`, and allow an account for both the `claude` and the
+       `opencode` login.
     1. The methods marked "Codex … (legacy)" share Codex's login: on one persistent volume, legacy
        OpenCode and Codex log each other out. To use both, choose "Sign in with ChatGPT", or give
        each its own volume with `--persistent-volume=<name>`.
@@ -293,6 +305,39 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
 Use the device-code or pasted-code methods above. Login methods that redirect the browser to
 127.0.0.1 cannot reach the agent in the sandbox. [doc/design.md](doc/design.md#login)
 explains why.
+
+Claude Code, Codex and OpenCode's "Sign in with ChatGPT" log in only to an account that the launch
+allows. Allow each account once:
+
+1. From the workspace that you will work in, launch with these launcher arguments. The session does
+   not mount the workspace, but it has the agent's state in the persistent volume.
+
+   | login | arguments |
+   | --- | --- |
+   | Claude Code, with a Claude plan | `--accept-any-login claude auth login` |
+   | Claude Code, with a Console account | `--accept-any-login claude auth login --console` |
+   | Codex | `--accept-any-login codex login --device-auth` |
+   | OpenCode | `--accept-any-login --egress-preset=openai opencode auth login openai` |
+
+    - For OpenCode, choose "Sign in with ChatGPT".
+    - Add `--persistent-volume=<name>` if your launches use it.
+1. Log in. The command ends once it has logged in.
+1. The launcher shows the account that logged in. If it is yours, answer `y`: the launcher adds
+   `--egress-login <login>:email=<your email>` to your [options file](#options-file).
+1. Launch without `--accept-any-login` from then on. Another workspace has its own volume, so log in
+   again there. The options file already allows the account, so you need no `--accept-any-login`.
+
+To change accounts, edit the line in the options file, then log in again
+([doc/login-brokering.md](doc/login-brokering.md#allowing-your-account)).
+
+The egress proxy does not broker the other agents' logins, so do not use `--accept-any-login` for
+them. Log in once per workspace, in an ordinary launch:
+
+| agent | arguments |
+| --- | --- |
+| [`agy`](#agy) | `agy login --no-browser` |
+| [`kiro-cli`](#kiro-cli) | `kiro-cli login --use-device-flow` |
+| [`copilot`](#copilot) | `copilot login --device-code` |
 
 #### Cloud credentials
 
@@ -519,20 +564,21 @@ restore permission prompts and set the Claude Code status line.
                          Repeatable, each name once; an unknown entry's refusal lists the
                          catalog's entries. See doc/egress-proxy.md "Preset credentials"
       --egress-login <login>:email=<email>|user=<id>|no-broker
-                         how the egress proxy treats an agent's own login in this launch. By
-                         default, for each login of the proxy image's catalog, the persistent
-                         volume's store keeps the real tokens and the agent keeps
-                         placeholders.
-                         email= and user= each declare the one account that the launch
-                         trusts. The proxy then refuses a login to any other account. At
-                         the login's API hosts where the session's rules grant writes, it also
-                         refuses every credential but that account's and the ones that the
-                         launch selects. <email> is the address that you log in with, letter
-                         case included; <id> is the user ID that the banner shows, which
-                         opencode does not take.
-                         no-broker stops the brokering: a login writes real tokens that
-                         every session on the volume can read, and an agent logged in under
-                         brokering must log in again.
+                         how the egress proxy treats an agent's own login in this launch. For
+                         each login of the proxy image's catalog, the persistent volume's store
+                         keeps the real tokens and the agent keeps placeholders. At the login's
+                         API hosts where the session's rules grant writes, the proxy refuses
+                         every credential but the login's and the ones that the launch selects.
+                         Without this option or --accept-any-login, it refuses the login too.
+                         email= and user= each set the one account that the launch
+                         allows. <email> is the address that you log in with, letter
+                         case included; <id> is the user ID that the banner shows, and
+                         opencode does not accept user=.
+                         no-broker stops the brokering: a login writes real tokens that every
+                         session on the volume can read, and an agent logged in under
+                         brokering must log in again. The proxy then refuses other credentials
+                         at the login's API hosts only if a preset credential or another
+                         brokered login uses them.
                          Refused when the session's rules make one of a brokered login's hosts
                          a tunnel. Repeatable, each login once; the logins are claude, codex
                          and opencode. See doc/login-brokering.md
@@ -572,6 +618,12 @@ restore permission prompts and set the Claude Code status line.
     --egress-login the file's entry for the same login, and --egress-preset adds its names to the
     file's. A few actions also read some of the file's options, to match what a launch would do;
     README.md "Options file" lists them
+      --accept-any-login before the command: accept one login to any account, in a session without
+                         a workspace. Once the session ends, shows the account and asks whether to
+                         keep the login and allow the account in the options file. Needs a
+                         terminal. Reads only these other options: --egress, --egress-preset,
+                         --egress-login, --session-start, --memory, --persistent-volume,
+                         --image and --proxy-image. See README.md "Login"
       --no-options-file  before the command: skip the options file for this launch or action
 
     Management actions, each recognized before the command; whatever follows
@@ -689,9 +741,9 @@ command line:
 1. The file is `$XDG_CONFIG_HOME/ko-agent-sandbox/options`, by default
    `~/.config/ko-agent-sandbox/options`; on Windows, `%APPDATA%\ko-agent-sandbox\options`. An
    absent file supplies nothing.
-1. Every launch prints each option the file supplies, naming the file:
-   `--memory=8g (from ~/.config/ko-agent-sandbox/options)`. A line that already states the
-   option, such as the `run-on-host:` or `egress:` line, names the file instead.
+1. Every launch prints each option the file supplies, with the file's path:
+   `--memory=8g (from ~/.config/ko-agent-sandbox/options)`. For an option that has a line of its
+   own, such as `run-on-host:` or `egress:`, that line shows the path instead.
 1. An option on the command line replaces the file's for that launch.
 
     1. `--workspace` replaces the parts it states: `--workspace=read-only` keeps the file's
@@ -707,6 +759,9 @@ command line:
        that option; those after it on the command line still add.
 
 1. `--no-options-file`, before the command, skips the file for one launch or action.
+1. `--accept-any-login` adds an `--egress-login` line to the file when you confirm a login
+   ([Login](#login)). Such a launch reads only the options that `--help` lists under
+   `--accept-any-login`. It ignores the file's other options, and refuses them on the command line.
 1. The following actions also read the file, to match what a launch would do; the other actions
    read none.
 

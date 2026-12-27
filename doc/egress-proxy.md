@@ -597,19 +597,20 @@ lists. A `git-fetch` grant is no write grant.
 - Under the defaults, the credential-locked hosts are `api.anthropic.com`, `api.openai.com`,
   `chatgpt.com`, `auth.openai.com` and the four `githubcopilot.com` hosts.
 - A workspace rule that grants a write at `api.github.com` or `github.com` locks that host too.
-- A launch that declares a login's account locks the login's API hosts by the same rule, with or
-  without an entry selected there (`login-brokering.md`).
+- Every launch locks the API hosts of the logins that it brokers by the same rule, with or without
+  an entry selected there: `api.anthropic.com`, `chatgpt.com` and `api.openai.com`
+  (`login-brokering.md`).
 - A run-on-host proxy substitutes at the entry's hosts that its program's rules allow, and locks
   none: those rules grant `read` alone.
 
 At a credential-locked host, the proxy forwards a request that carries exactly one credential,
 which is the placeholder of an entry selected at that host, of an `--egress-cred` binding to that
-host or of a login whose account the launch declares, in a place where the proxy substitutes it. It
+host or of a login that the launch accepts, in a place where the proxy substitutes it. It
 forwards a request without a credential when the request is one of these:
 
 - a `GET` or `HEAD` that opens no WebSocket, or a Git fetch where the rules grant `git-fetch`;
 - a login request that the catalog lists, such as Copilot's device login at `github.com`;
-- a write that the entry's or the declared login's client sends without a credential, such as
+- a write that the entry's or the brokered login's client sends without a credential, such as
   Claude Code's `POST /api/event_logging/v2/batch`.
 
 The proxy refuses every other request, with a `deny` audit line and a response that says what to
@@ -620,27 +621,24 @@ the placeholder is refused.
 - To send another key to a credential-locked host, such as a test suite's own, bind it with
   `--egress-cred=<name>@<host>`, adding `:<header>` or `?<param>` where the client sends it there,
   such as `:x-api-key` at `api.anthropic.com` ("Where the value goes"). The host accepts the
-  binding's placeholder, one credential per request. Or launch without the entry and without the
-  declared login that lock the host.
+  binding's placeholder, one credential per request.
 - `gh` with its own token stops working at an `api.github.com` that a workspace's write grant
   locks: select `GH_TOKEN@github` or bind the token.
-- A login whose account the launch does not declare is refused at a credential-locked host, such as
-  Codex's at `chatgpt.com` under `CODEX_API_KEY@openai`. Its login completes and replaces the
-  volume's login, and the client's requests to that host are then refused. To use both there,
-  declare the login's account.
-- A client release that sends a new write without a credential meets a refusal until the catalog
-  lists the route (`agent-measurement.md`, "Measurement").
+- To use a login and a preset credential at one host, such as Codex's login and
+  `CODEX_API_KEY@openai` at `chatgpt.com`, allow the login's account: the host accepts both.
+- When a client release sends a new write without a credential, the proxy refuses it until the
+  catalog lists the route (`agent-measurement.md`, "Measurement").
 
-`design.md`, "Refusing another credential at a credential-locked host", says why the rule is
-drawn there. SECURITY.md says what the refusal defends ("Exfiltration through allowed network
-traffic") and who holds the value ("Who holds a brokered value").
+`design.md`, "Refusing another credential at a credential-locked host", gives the rule's reasons.
+SECURITY.md says what the refusal prevents ("Exfiltration through allowed network traffic") and who
+holds the value ("Who holds a brokered value").
 
 ## Brokered logins
 
 The proxy brokers the logins of Claude Code, Codex and OpenCode: the persistent volume's store keeps
 their real tokens, and the agents' credentials hold placeholders.
-[login-brokering.md](login-brokering.md) says what you do differently, how to declare your account,
-and what the launch checks.
+[login-brokering.md](login-brokering.md) says what you do differently, how to log in the first time,
+how to allow your account, and what the launch checks.
 
 ## Through an upstream proxy
 

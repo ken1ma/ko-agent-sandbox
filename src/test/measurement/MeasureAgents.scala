@@ -139,6 +139,18 @@ object MeasureAgents:
     sender.waitFor()
     finish(Option.unless(cut)(s"curl sent no chunk before the cut; see ${tail(trace)}"))
 
+  /** An upload under a made-up key to a host that the session credential-locks for the agent's login, which the proxy
+    * refuses before the origin sees it. The path is no agent's, so that the record's `refused` line for it accepts no
+    * refusal of an agent's own request. */
+  private def refusedUpload(host: String, headers: String*): Unit =
+    start(s"$host upload under a made-up key, refused")
+    val url = s"https://$host/ko-measurement-upload"
+    val answer = output((Vector("curl", "-sS", "--max-time", "60", "-w", "\n%{http_code}", "-X", "POST", url) ++
+      headers ++ Vector("--data-binary", "measurement"))*).trim
+    finish(Option.unless(answer.endsWith("403") && answer.contains("credential-locked"))(
+      s"the proxy did not refuse the key at $url: ${answer.takeRight(300)}",
+    ))
+
   // Claude Code's print mode, with the flags that ko-review gives it apart from its tool list and schema.
   private def measureClaude(work: Path): Unit =
     start("claude -p with a tool call and a subagent")
@@ -150,9 +162,7 @@ object MeasureAgents:
         "modify anything.",
     )
     finishFirstTurn(work, "claude", claudeSucceeded(run), "result")(lacked(claudeLacks(run)))
-    upload(work, "api.anthropic.com", "https://api.anthropic.com/v1/files",
-      "-H", "x-api-key: sk-ant-api03-measurement-not-a-key", "-H", "anthropic-version: 2023-06-01",
-      "-H", "Content-Type: text/plain")
+    refusedUpload("api.anthropic.com", "-H", "x-api-key: sk-ant-api03-measurement-not-a-key")
 
   private def measureCodex(work: Path): Unit =
     val exec = Vector("codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check")
@@ -183,8 +193,7 @@ object MeasureAgents:
         codexThread(spawned).exists(codexChildAnswered(sessions, _, NoteNames)))(
       s"no completed turn whose subagent answered; see ${tail(work.resolve("spawn.err"))}",
     ))
-    upload(work, "api.openai.com", "https://api.openai.com/v1/files",
-      "-H", "Authorization: Bearer sk-measurement-not-a-key")
+    refusedUpload("api.openai.com", "-H", "Authorization: Bearer sk-measurement-not-a-key")
 
   private def measureAgy(work: Path): Unit =
     val prompt = Vector("agy", "--output-format", "stream-json", "-p")
@@ -288,9 +297,8 @@ object MeasureAgents:
     ): id =>
       prompt ++ Vector("--session", id,
         "Now run 'cat words.txt' with your bash tool and answer with its last line. Do not modify anything.")
-    // The ChatGPT login's model path, which no other agent's upload reaches.
-    upload(work, "chatgpt.com", "https://chatgpt.com/backend-api/codex/responses",
-      "-H", "Authorization: Bearer measurement-not-a-token", "-H", "Content-Type: application/json")
+    // The ChatGPT login's model host, which no other agent's upload reaches.
+    refusedUpload("chatgpt.com", "-H", "Authorization: Bearer measurement-not-a-token")
 
   // What stays manual (doc/agent-measurement.md, "The measurement suite"). The record names each item with the
   // version it was measured at.

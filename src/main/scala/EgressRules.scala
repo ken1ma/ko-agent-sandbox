@@ -253,7 +253,7 @@ object EgressRules:
     * of such an agent names its presets or is refused. */
   val AgentsWithoutPreset: Set[String] = Set("opencode")
 
-  private def commandName(command: Option[String]): Option[String] = command.map(_.split("[/\\\\]").last)
+  private[launcher] def commandName(command: Option[String]): Option[String] = command.map(_.split("[/\\\\]").last)
 
   def commandPreset(command: Option[String]): Option[String] = commandName(command).flatMap(AgentPresets.get)
 
@@ -595,8 +595,10 @@ object EgressRules:
     EgressCredentials.effectiveLines(bindings, inspected, tunnels).foreach(println)
     val locked = CredentialCatalog.lockedHostsOf(resolved.text)
     EgressCredentials.effectivePresetLines(entries, inspected, tunnels, locked).foreach(println)
-    logins.declared(LoginCatalog.Image).foreach: (login, declared) =>
-      println(LaunchMessages.declaredLoginLine(login, declared, locked, color = false))
+    logins.allowed(LoginCatalog.Image).foreach: (login, allowed) =>
+      println(LaunchMessages.allowedLoginLine(login, allowed, locked, color = false))
+    LaunchMessages.refusedLoginsLine(logins.withoutAccount(LoginCatalog.Image).filter(_.hosts.exists(inspected)))
+      .foreach(println)
     resolved.err.linesIterator.filter(_.startsWith("warning:")).foreach(line => System.err.println(emphasized(line)))
 
     System.err.println(pathLine("egress log dir", logStateRoot(os).resolve(workspaceId), os))

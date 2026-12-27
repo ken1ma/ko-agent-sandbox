@@ -272,14 +272,14 @@ class LoginExchangeTest extends munit.FunSuite:
     // Logging in replaces a stored login of another account, login kind or scopes.
     assertEquals(respond(claudeLogIn(Some(CodexLogin)), answer).store, decision.store)
 
-  test("a login to another account than the declared one stores nothing, and only the advice names the accounts"):
+  test("a login to another account than the allowed one stores nothing, and only the advice names the accounts"):
     val answer = claudeAnswer(NewAccess, NewRefresh)
     def logIn(label: AccountLabel, value: String, body: String = answer) =
-      val declared = DeclaredAccount(label, value)
-      respond(Exchange.LogIn(Claude, "authorization_code", Some(ClaudeLogin), Some(declared)), body)
+      val allowed = AllowedAccount(label, value)
+      respond(Exchange.LogIn(Claude, "authorization_code", Some(ClaudeLogin), Some(allowed)), body)
     Vector(AccountLabel.Email -> "a@example.com", AccountLabel.User -> "user-1").foreach: (label, value) =>
-      val (decision, undeclared) = (logIn(label, value), respond(claudeLogIn(Some(ClaudeLogin)), answer))
-      assertEquals((decision.store, forwarded(decision)), (undeclared.store, forwarded(undeclared)))
+      val (decision, unrestricted) = (logIn(label, value), respond(claudeLogIn(Some(ClaudeLogin)), answer))
+      assertEquals((decision.store, forwarded(decision)), (unrestricted.store, forwarded(unrestricted)))
     val withoutAddress = answer.replace(""","email_address":"a@example.com"""", "")
     Vector(
       logIn(AccountLabel.Email, "b@example.com") -> Vector("\"a@example.com\"", "\"b@example.com\""),
@@ -291,7 +291,7 @@ class LoginExchangeTest extends munit.FunSuite:
       assertEquals(decision.store, None)
       decision.outcome match
         case ResponseOutcome.Refuse(reason, advice) =>
-          assertEquals(reason, "token response: a login to another account than the launch declares")
+          assertEquals(reason, "token response: a login to another account than the launch allows")
           named.foreach(name => assert(advice.contains(name), advice))
         case forward => fail(s"forwarded: $forward")
     // Two long addresses that differ only near their end both show whole.

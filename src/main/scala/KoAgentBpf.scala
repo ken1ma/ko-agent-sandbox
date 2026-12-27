@@ -176,6 +176,7 @@ object KoAgentBpf:
    *   socket setting, and whose volume and mounts are unknown. A launch under any other backend or
    *   setting is refused beside such a container. A FUSE backend launch equals the container's settings
    *   and need not consider it.
+   * - `settingsFixed` says that the launch refuses --workspace, as one with --accept-any-login does.
    */
   def refusalBeside(
     mine: WorkspaceSettings,
@@ -184,6 +185,7 @@ object KoAgentBpf:
     myMounts: Vector[RawMount],
     live: Vector[LiveSession],
     reread: String => Option[String],
+    settingsFixed: Boolean = false,
   ): Option[String] =
     def beneath(above: String, below: String): Boolean =
       below == above || below.startsWith(above.stripSuffix("/") + "/")
@@ -197,7 +199,8 @@ object KoAgentBpf:
     def sameAs(backend: String, unixSocket: Boolean): String =
       val nestingOption =
         if backend == "bpf" && nesting != CommandLine.DefaultNestingMode then " --nesting=none" else ""
-      s"End that session first, or launch with ${settingsOption(mine.mode, backend, unixSocket)}$nestingOption."
+      if settingsFixed then "End that session first."
+      else s"End that session first, or launch with ${settingsOption(mine.mode, backend, unixSocket)}$nestingOption."
     live.iterator.map { other =>
       other.settings match
         case None if mine.bpf || mine.unixSocket =>

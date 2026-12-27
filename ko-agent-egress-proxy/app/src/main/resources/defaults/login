@@ -64,22 +64,21 @@
 #   - email-verified: whether the provider verified the address.
 #   - org-name, project-name: the names that the banner shows beside the account. No decision compares them.
 #   doc/login-brokering-internals.md's table of these fields copies the `account` lines, and doc/login-brokering.md's
-#   table of labels the `declare` lines: a change to either updates its table.
-# declare <login> email|user
-#   A launch can declare the login's account, by its email address or by the user's ID (--egress-login). The proxy then
-#   refuses a login to any other account, and locks the login's API hosts (doc/login-brokering.md, "Declaring your
-#   account"). `email` compares what the `account <login> email` line locates, and `user` what the
-#   `account <login> user` line does.
+#   table of labels the `account-label` lines: a change to either updates its table.
+# account-label <login> email|user
+#   A launch can allow one account for the login, by its email address or by the user's ID (--egress-login). The proxy
+#   then accepts a login to that account (doc/login-brokering.md, "Allowing your account"). `email` compares the value
+#   that the `account <login> email` line locates, and `user` the value that the `account <login> user` line locates.
 # write-without-credential <login> <host> <method> <path>
-#   The login's client sends this write without a credential to an API host, which a host that a declaration locks
-#   forwards. The login requests there are the `login` lines of defaults/credential.
+#   The login's client sends this write without a credential to an API host, which forwards it though it is
+#   credential-locked. The login requests there are the `login` lines of defaults/credential.
 #
-# Before adding a line, cite the measurement or the client's source that shows the endpoint, the field or the route.
-# The preset's evidence file under ko-agent-egress-proxy/doc/preset/ holds each measurement. Before adding a `declare`
-# line, cite the provider's evidence: for an address, that no one gets it verified without controlling its mailbox or an
-# identity provider that its domain authorizes; for an ID, that the login's client names the same one at each login
-# under one issuer, since the proxy compares the ID alone (doc/plan-login-brokering.md, "Open questions", holds what the
-# evidence leaves open).
+# Before adding a line, cite the measurement or the client's source that shows the endpoint, the field or the route. The
+# preset's evidence file under ko-agent-egress-proxy/doc/preset/ holds each measurement. Before adding an
+# `account-label` line, cite the provider's evidence: for an address, that no one gets it verified without controlling
+# its mailbox or an identity provider that its domain authorizes; for an ID, that the login's client names the same one
+# at each login under one issuer, since the proxy compares the ID alone (doc/plan-login-brokering.md, "Open questions",
+# holds what the evidence leaves open).
 
 # Claude Code, whose subscription and Console logins and `ant auth login` share one login. Each line comes from
 # ko-agent-egress-proxy/doc/preset/anthropic-evidence.md:
@@ -97,7 +96,7 @@
 #   (https://platform.claude.com/docs/en/api/beta/environments/work/poll);
 # - the write without a credential, which Claude Code sends before a login and after a logout, from "a login and
 #   a forced refresh" and "the Console login without a key".
-# The declarations: Claude logs a user in by a link that it mails to the address, and does not change an account's
+# The account labels: Claude logs a user in by a link that it mails to the address, and does not change an account's
 # address (https://support.claude.com/en/articles/13189465-log-in-to-your-claude-account,
 # https://support.claude.com/en/articles/8452276-how-do-i-change-the-email-address-associated-with-my-account). The
 # subscription, Console and `ant` logins name one account.uuid ("account IDs and Remote Control").
@@ -131,8 +130,8 @@ account claude scope body scope
 account claude email body account email_address
 account claude org-name body organization name
 account claude project-name body workspace name
-declare claude email
-declare claude user
+account-label claude email
+account-label claude user
 write-without-credential claude api.anthropic.com POST /api/event_logging/v2/batch
 
 # Codex logged in with ChatGPT. OpenCode's two "(legacy)" ChatGPT logins send Codex's client ID to Codex's
@@ -144,10 +143,10 @@ write-without-credential claude api.anthropic.com POST /api/event_logging/v2/bat
 # - the routes, from "Read in the codex source on 2026-12-18": the workspace switch, and the two remote control
 #   requests that answer with a remote_control_token.
 # The entry declares no token-exchange grant, so the proxy refuses the exchange of the ID token for an API key.
-# The declarations: the ID token says whether OpenAI verified the address, and a user who changes it must reach the new
-# inbox (https://help.openai.com/en/articles/4936827-how-to-change-your-email-address). Codex
-# logs in under one client ID, its tokens name one issuer, and an issuer's `sub` is one per user and client, never
-# reassigned (OpenID Connect Core, sections 2 and 8).
+# The account labels: the ID token says whether OpenAI verified the address, and a user who changes it must reach the
+# new inbox (https://help.openai.com/en/articles/4936827-how-to-change-your-email-address). Codex logs in under one
+# client ID, its tokens name one issuer, and an issuer's `sub` is one per user and client, never reassigned (OpenID
+# Connect Core, sections 2 and 8).
 # The org is `chatgpt_account_id`, the ChatGPT workspace that Codex's `forced_chatgpt_workspace_id` restricts, which
 # Codex's source calls the "Organization/workspace identifier" ("Read in the codex source on 2026-12-20"). The same ID
 # token's claim `organizations` holds `org-` IDs that differ from it, and the entry reads none of them. The issuer and
@@ -172,8 +171,8 @@ account codex org claim id_token https://api.openai.com/auth chatgpt_account_id
 account codex scope body scope
 account codex email claim id_token email
 account codex email-verified claim id_token email_verified
-declare codex email
-declare codex user
+account-label codex email
+account-label codex user
 
 # OpenCode's "Sign in with ChatGPT". Each line comes from openai-evidence.md, "Measured with opencode 2.5.1 on
 # 2026-12-15", but the revoke endpoint, which comes from OpenCode's source (the same section).
@@ -182,7 +181,7 @@ declare codex user
 # - OpenCode checks the signature of a login's ID token, so that token passes as sent. It checks none at a refresh.
 # - The routes answer with a short-lived key, from "Measured with opencode 2.6.4 on 2026-12-19" and "Read in OpenAI's
 #   API specification on 2026-12-19". A user's own API key passes there, as OpenCode's voice sends it.
-# - The address declares the account, as Codex's does. No `user`: OpenAI keys a user by the issuer, the client ID
+# - The address identifies the account, as Codex's does. No `user`: OpenAI keys a user by the issuer, the client ID
 #   and `sub`, and OpenCode gets a client ID per login (openai-evidence.md, "the key of a user").
 endpoint opencode token auth.openai.com /api/accounts/oauth/token
 endpoint opencode revoke auth.openai.com /api/accounts/oauth/revoke
@@ -203,4 +202,4 @@ account opencode user claim id_token sub
 account opencode scope body scope
 account opencode email claim id_token email
 account opencode email-verified claim id_token email_verified
-declare opencode email
+account-label opencode email

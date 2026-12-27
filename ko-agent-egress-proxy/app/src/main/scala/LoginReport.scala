@@ -8,7 +8,7 @@ import java.time.Instant
 import java.time.format.DateTimeParseException
 
 /** What the banner shows of a login: the email address that the store records, the names, and the user's ID at the
-  * provider, by which `user=` declares the account. */
+  * provider, by which `user=` allows the account. */
 case class ReportedLogin(
   email: Option[String] = None,
   orgName: Option[String] = None,
@@ -28,7 +28,10 @@ case class LoginReport(at: Instant, logins: Map[String, ReportedLogin]):
    *   line's own instant orders the reports: every proxy on a volume runs on one kernel, and logs its report under
    *   the store's lock.
    */
-  def line: String =
+  def line: String = lineAfter(LoginReport.LineHead)
+
+  /** `line` under another head, such as LoginReport.HeldHead. */
+  def lineAfter(head: String): String =
     def member(name: String, value: Option[String]) = value.map(spelled => s"${TokenBody.jsonString(name)}: " +
       TokenBody.jsonString(spelled))
     val entries = logins.toVector.sortBy(_(0)).map: (name, login) =>
@@ -39,11 +42,14 @@ case class LoginReport(at: Instant, logins: Map[String, ReportedLogin]):
         member("project-name", login.projectName),
       ).flatten
       s"${TokenBody.jsonString(name)}: ${fields.mkString("{", ", ", "}")}"
-    s"${LoginReport.LineHead}$at ${entries.mkString("{", ", ", "}")}"
+    s"$head$at ${entries.mkString("{", ", ", "}")}"
 
 object LoginReport:
 
   val LineHead = "logins reported: "
+
+  /** Starts the line that reports the held login (LoginHold), or no login after its client revoked it. */
+  val HeldHead = "login held: "
 
   def of(at: Instant, logins: Map[String, StoredLogin]): LoginReport =
     LoginReport(
@@ -54,8 +60,8 @@ object LoginReport:
     )
 
   /** The report that a line holds after its stamp, or None for any other line and for one that does not parse. */
-  def parse(line: String): Option[LoginReport] =
-    Option.when(line.startsWith(LineHead))(line.stripPrefix(LineHead)).flatMap: rest =>
+  def parse(line: String, head: String = LineHead): Option[LoginReport] =
+    Option.when(line.startsWith(head))(line.stripPrefix(head)).flatMap: rest =>
       rest.split(" ", 2) match
         case Array(instant, json) =>
           for
@@ -78,4 +84,11 @@ object LoginReport:
 
   /** The latest report in a proxy's log, with or without the lines' stamps (LogHelper.unstamped). */
   def latestIn(log: String): Option[LoginReport] =
-    log.linesIterator.map(line => LogHelper.unstamped(line).getOrElse(line)).flatMap(parse).maxByOption(_.at)
+    log.linesIterator.map(line => LogHelper.unstamped(line).getOrElse(line)).flatMap(parse(_)).maxByOption(_.at)
+
+  /** The last report of the held login in one proxy's log, or None without one. The proxy logs these reports one at a
+    * time, in the order of the events (LoginHold.update), so no clock decides between them. */
+  def lastHeldIn(lines: Iterator[String]): Option[LoginReport] =
+    lines.filter(_.contains(HeldHead)).map(line => LogHelper.unstamped(line).getOrElse(line))
+      .flatMap(parse(_, HeldHead))
+      .foldLeft(Option.empty[LoginReport])((_, report) => Some(report))

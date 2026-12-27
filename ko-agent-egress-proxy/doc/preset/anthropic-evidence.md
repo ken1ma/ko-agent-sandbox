@@ -305,6 +305,7 @@ path api.anthropic.com /v1/privacy-consents/check /v1/privacy-consents/checkup
 path api.anthropic.com /v1/code/local/memory/local/status
 path github.com /anthropics/claude-plugins-official.git/info/refs
 path github.com /anthropics/claude-plugins-official.git/git-upload-pack
+refused api.anthropic.com POST /ko-measurement-upload
 refused mcp-proxy.anthropic.com CONNECT
 refused downloads.claude.ai CONNECT
 refused http-intake.logs.us5.datadoghq.com CONNECT
@@ -462,7 +463,7 @@ a turn, twice, with the proxy replacing tokens in the second run:
 - No request renewed `worker_jwt`; each run lasted less than a minute. No request went to
   `/api/auth/trusted_devices`.
 
-## Measured with claude 2.1.353 on 2026-12-20: a declared subscription login
+## Measured with claude 2.1.353 on 2026-12-20: a subscription login to the allowed account
 
 In the production image on macOS, on a new volume, under `--egress-login claude:email=<email>`: a
 login with a Claude subscription account and a turn; then, in a second launch,
@@ -471,11 +472,11 @@ login with a Claude subscription account and a turn; then, in a second launch,
 - Both turns completed, and `expiresAt` moved forward.
 - The audit lines at `platform.claude.com` were `login=claude:sign-in`, then `login=claude:refresh`
   and `login=claude:revoke`.
-- Neither log had a `deny` line at `api.anthropic.com`, which the declaration locks, so Claude Code
+- Neither log had a `deny` line at `api.anthropic.com`, which the option locks, so Claude Code
   sent no write without a credential there that the catalog lacks. No `token-echo` line appeared.
-- The second launch's banner named the account as the declared one.
+- The second launch's banner said that the account is the one that the launch allows.
 - The TUI's header said "Claude Ultra" in the first launch, and "API Usage Billing" in the second,
-  after the refresh. Open: why. Without a declaration, a TUI that started after eight refreshes
+  after the refresh. Open: why. Without the option, a TUI that started after eight refreshes
   said "Claude Ultra" ("Remote Control's renewals", below).
 
 ## Measured with claude 2.1.353 on 2026-12-20: Remote Control's renewals
@@ -513,7 +514,7 @@ a token near its end.
 ## Measured with claude 2.1.353 on 2026-12-20: a brokered Remote Control
 
 In the production image on macOS, in a directory whose Git remote is on GitHub, under a brokered
-subscription login that the launches did not declare: `/remote-control` in the TUI with a turn
+subscription login, in launches without `--egress-login`: `/remote-control` in the TUI with a turn
 sent from claude.ai, and in another launch `claude remote-control` for half a minute, with two
 sessions.
 
@@ -589,6 +590,28 @@ The claude 2.1.337 binary's code explains the heartbeat case. It counts a 401 or
 environment heartbeat as "token expired — re-queuing via bridge/reconnect", and reconnects that
 session at most once a minute where a condition named `governs()` holds. A new work item for a
 running session updates the token of two of its components.
+
+## Measured with claude 2.1.358 on 2026-12-26: a login's requests against a synthetic server
+
+`claude auth login --claudeai`, `claude auth login --console`, and the first-start login of the TUI
+with a subscription and with a Console account, each with an empty home. The loopback server was
+set up as in "Remote Control's errors against a synthetic server", and answered the logins with
+fictional accounts. Each login ran twice: once with every request answered 200, and once with a 403
+to each write at `api.anthropic.com` that carried the login's token. So these show what Claude Code
+sends and tolerates, not what Anthropic's server answers.
+
+- Every run logged in: Claude Code printed "Login successful" and wrote its credentials.
+- With the token, after the code exchange, the logins sent `GET` `/api/oauth/profile`,
+  `/api/oauth/claude_cli/roles` and `/api/claude_cli/bootstrap` at `api.anthropic.com`.
+- The one write with the token was `POST /api/eval/sdk-<key>`, between the profile and the roles.
+  Both `claude auth login` runs and the TUI's subscription login sent it, and its 403 stopped none
+  of them. The TUI's Console login sent no write with the token.
+- The one write at `api.anthropic.com` without a credential was
+  `POST /api/event_logging/v2/batch`.
+- In another run, whose profile had an `organization_type` that the TUI's Console login does not
+  accept, Claude Code printed "This sign-in isn't for an Anthropic Console account, so Claude Code
+  can't use it", and sent `POST /v1/oauth/token/revoke` to `platform.claude.com`. It then offered
+  another login.
 
 ## Measured on 2026-12-19: the documentation server at `platform.claude.com/docs/mcp`
 

@@ -314,7 +314,7 @@ class EgressCredentialsTest extends munit.FunSuite:
     assert(paragraph.contains("At `github.com`, which is\ncredential-locked, the proxy refuses"), paragraph)
     assert(paragraph.contains("`--egress-cred=<name>@<host>`, adding `:<header>`"), paragraph)
     assert(!brokeredParagraph(bindings, Vector(github)).contains("credential-locked"))
-    // A declared login locks its API hosts, with or without a selected entry.
+    // A brokered login locks its API hosts, with or without a selected entry.
     val claude = agentsandbox.egress.LoginCatalog.Image.login("claude").get
     val dryRunLocked = Set("github.com", "api.anthropic.com")
     assertEquals(
@@ -322,12 +322,15 @@ class EgressCredentialsTest extends munit.FunSuite:
       Vector("github.com", "api.anthropic.com"),
     )
     assertEquals(EgressCredentials.lockedHostsOf(Vector.empty, Set("github.com"), Vector(claude)), Vector.empty)
-    val declaredAlone = brokeredParagraph(Vector.empty, Vector.empty, Vector("api.anthropic.com"), Vector(claude))
+    val allowedAlone = brokeredParagraph(Vector.empty, Vector.empty, Vector("api.anthropic.com"), Vector(claude))
     val opening = "\nAt `api.anthropic.com`, which is\ncredential-locked, the proxy refuses"
-    assert(declaredAlone.startsWith(opening), declaredAlone)
+    assert(allowedAlone.startsWith(opening), allowedAlone)
     val sent = "send the token of the `claude` login at `api.anthropic.com`, one per request"
-    assert(declaredAlone.contains(sent), declaredAlone)
-    assert(!declaredAlone.contains("placeholder"), declaredAlone)
+    assert(allowedAlone.contains(sent), allowedAlone)
+    assert(!allowedAlone.contains("placeholder"), allowedAlone)
+    // A launch that allows no account accepts no credential there.
+    val none = brokeredParagraph(Vector.empty, Vector.empty, Vector("api.anthropic.com"))
+    assert(none.contains("that carry none: for another key ask the user\nto relaunch"), none)
     // Each login is named with its own host.
     val codex = agentsandbox.egress.LoginCatalog.Image.login("codex").get
     val hosts = locked ++ Vector("api.anthropic.com", "chatgpt.com")
@@ -339,15 +342,60 @@ class EgressCredentialsTest extends munit.FunSuite:
       ),
       several,
     )
-    val account = agentsandbox.egress.DeclaredAccount(agentsandbox.egress.AccountLabel.Email, "me@example.com")
+    val account = agentsandbox.egress.AllowedAccount(agentsandbox.egress.AccountLabel.Email, "me@example.com")
     assertEquals(
-      LaunchMessages.declaredLoginLine(claude, account, dryRunLocked, " (from F)", color = false),
-      "declared login: claude:email=me@example.com; credential-locked at api.anthropic.com (from F)",
+      LaunchMessages.allowedLoginLine(claude, account, dryRunLocked, color = false),
+      "allowed login: claude:email=me@example.com; credential-locked at api.anthropic.com",
     )
+    assertEquals(LaunchMessages.refusedLoginsLine(Vector.empty), None)
     assertEquals(
-      LaunchMessages.declaredLoginLine(claude, account, Set.empty, color = false),
-      "declared login: claude:email=me@example.com",
+      LaunchMessages.refusedLoginsLine(Vector(claude, codex)),
+      Some("refused logins, no account allowed: claude, codex"),
     )
+    // The warning says how the launched agent gets a login: with an option where the store has one, else by logging in.
+    val stored = agentsandbox.egress.ReportedLogin(Some("me@example.com"))
+    val other = agentsandbox.egress.ReportedLogin(Some("other@example.com"))
+    assertEquals(
+      LaunchMessages.agentLoginWarning(claude, None, Some(stored)),
+      Some(
+        "claude's requests will fail. If the claude account above is yours, add\n" +
+          "  --egress-login claude:email=<email>",
+      ),
+    )
+    val logIn =
+      Some("codex's requests will fail until you log in once with\n  --accept-any-login codex login --device-auth")
+    assertEquals(LaunchMessages.agentLoginWarning(codex, None, None), logIn)
+    // Without a verified address, user= allows the account where the login has an ID.
+    assertEquals(
+      LaunchMessages.agentLoginWarning(codex, None, Some(agentsandbox.egress.ReportedLogin(id = Some("user-1")))),
+      Some("codex's requests will fail. If the codex account above is yours, add\n  --egress-login codex:user=<id>"),
+    )
+    assertEquals(LaunchMessages.agentLoginWarning(codex, None, Some(agentsandbox.egress.ReportedLogin())), logIn)
+    assertEquals(
+      LaunchMessages.agentLoginWarning(claude, Some(account), Some(other)),
+      Some("claude's requests will fail until you log in to the allowed account"),
+    )
+    // An agent without a login asks for one itself, and the launch accepts it.
+    assertEquals(LaunchMessages.agentLoginWarning(claude, Some(account), Some(stored)), None)
+    assertEquals(LaunchMessages.agentLoginWarning(claude, Some(account), None), None)
+    def needs(command: String, hosts: String*) = LaunchMessages.agentNeedsLogin(codex, Some(command), hosts.toSet)
+    assertEquals((needs("codex"), needs("/opt/codex/bin/codex"), needs("claude")), (true, true, false))
+    assertEquals((needs("codex", "chatgpt.com"), needs("codex", "api.github.com")), (false, true))
+    // Each brokered login has its command, which the launcher parses and README shows.
+    val readme = java.nio.file.Files.readString(java.nio.file.Path.of("README.md"))
+    agentsandbox.egress.LoginCatalog.Image.logins.foreach: login =>
+      val spelled = LaunchMessages.FirstLogin.getOrElse(login.name, fail(s"no command for ${login.name}"))
+      val parsed = CommandLine.parseArguments(spelled.split(' ').toList).fold(fail(_), identity)
+      assertEquals((parsed.acceptAnyLogin, parsed.command.head), (true, login.name))
+      assert(readme.contains(s"`$spelled`"), spelled)
+    def nothing(settings: String, inspected: String*) = LaunchMessages.nothingToAccept(
+      agentsandbox.egress.LoginSelection.parse(s"any $settings", agentsandbox.egress.LoginCatalog.Image).toOption.get,
+      inspected.toSet,
+    )
+    assertEquals(nothing("claude:email=me@example.com", "chatgpt.com"), None)
+    val named = nothing("claude:email=me@example.com", "api.anthropic.com")
+    assert(named.exists(_.contains("--egress-login setting for claude")), named.toString)
+    assert(nothing("", "github.com").exists(_.contains("--egress-preset")))
     assert(brokeredParagraph(Vector.empty, Vector(github)).contains("`GH_TOKEN` (`GH_TOKEN@github`: "))
     // A run-on-host proxy is given the targets that its program allows, and the pipe carries the entry once.
     val forProgram = EgressCredentials.bindingsFor(credentials, Set("github.com"))

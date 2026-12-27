@@ -156,6 +156,47 @@ object FileHelper:
   def writeReadable(path: Path, content: String): Unit =
     writeWithMode(path, content.getBytes(StandardCharsets.UTF_8), "rw-r--r--")
 
+  /** The lock that changingAlone creates for `path`. */
+  def lockBeside(path: Path): Path = path.resolveSibling(s"${path.getFileName}.lock")
+
+  /**
+   * Runs `change` while no other launcher changes `path`, a file that the user writes, or returns None where another
+   * launcher still does after `bound`. `change` gets the function that replaces the file, in one move, under the mode
+   * that the file has. A new file is owner-only.
+   *
+   * - The lock is the replacement itself, `lockBeside(path)`, which only one launcher can create. The move into place
+   *   ends the lock, so no lock file stays in the user's directory. Launchers with different state roots exclude each
+   *   other too.
+   * - A launcher that is killed before the move leaves the lock, and only the user can tell that it is stale.
+   */
+  def changingAlone[A](path: Path, bound: java.time.Duration)(change: (Array[Byte] => Unit) => A): Option[A] =
+    Files.createDirectories(path.toAbsolutePath.getParent)
+    val lock = lockBeside(path)
+    val ownerOnly = PosixFilePermissions.fromString("rw-------")
+    val deadline = System.nanoTime() + bound.toNanos
+    @scala.annotation.tailrec
+    def created(): Boolean =
+      val done =
+        try
+          try Files.createFile(lock, PosixFilePermissions.asFileAttribute(ownerOnly))
+          catch case _: UnsupportedOperationException => Files.createFile(lock)
+          true
+        catch case _: java.nio.file.FileAlreadyExistsException => false
+      if done || System.nanoTime() >= deadline then done
+      else
+        Thread.sleep(25)
+        created()
+    Option.when(created()):
+      var moved = false
+      def replace(content: Array[Byte]): Unit =
+        Files.write(lock, content)
+        if Files.exists(path) && posixPermissions(path) then
+          Files.setPosixFilePermissions(lock, Files.getPosixFilePermissions(path))
+        moveReplacing(lock, path)
+        moved = true
+      try change(replace)
+      finally if !moved then Files.deleteIfExists(lock)
+
   /** For the one state file that is not text: the trust store RunOnHostInspection writes. */
   def writeReadable(path: Path, content: Array[Byte]): Unit =
     writeWithMode(path, content, "rw-r--r--")

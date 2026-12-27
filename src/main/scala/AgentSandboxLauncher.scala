@@ -366,8 +366,22 @@ object AgentSandboxLauncher:
       * neither says whether the proxy runs, so the wait ends with this reason. */
     case Unknown(reason: String)
 
-  /** A running proxy's networks as ProxyNetworksFormat prints them, and its log text that held the ready line. */
-  case class ProxyReady(networks: String, log: String)
+  /** A running proxy's networks as ProxyNetworksFormat prints them, and its log text that held the ready line. `input`
+    * is its standard input under --accept-any-login (startAnsweredProxy). */
+  case class ProxyReady(networks: String, log: String, input: Option[ProxyInput] = None)
+
+  /** The standard input of a proxy, open through the attached `podman start` that `client` is. Its end tells the proxy
+    * that no answer comes (LoginBrokering.settleHeld), also where this process is killed. */
+  final class ProxyInput private[AgentSandboxLauncher] (client: Process, threads: Vector[Thread]):
+    def writeLine(line: String): Unit =
+      client.getOutputStream.write(s"$line\n".getBytes(StandardCharsets.UTF_8))
+      client.getOutputStream.flush()
+
+    def close(): Unit =
+      client.destroy()
+      client.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)
+      threads.foreach(_.join(java.time.Duration.ofSeconds(1)))
+      try client.getOutputStream.close() catch case _: IOException => ()
 
   private val ProxyStartFailed = "could not start the egress proxy container"
 
@@ -402,37 +416,55 @@ object AgentSandboxLauncher:
       if !started.ok then Left(failedStep(ProxyStartFailed, started.err))
       else awaitReady
     else
-      val client =
+      startAttached(podman, container, CredentialGrammar.bindingBytes(credentials))(awaitReady).map: (ready, input) =>
+        input.close()
+        ready
+
+  /** Starts the proxy container of an --accept-any-login launch as startProxyContainer does with bindings, and leaves
+    * the proxy's standard input open for the user's answer (LoginConfirmation). */
+  def startAnsweredProxy(podman: String, container: String)(
+    awaitReady: => Either[String, ProxyReady],
+  ): Either[String, ProxyReady] =
+    startAttached(podman, container, Array.emptyByteArray)(awaitReady).map((ready, input) =>
+      ready.copy(input = Some(input)),
+    )
+
+  /** An attached start that writes `first` to the proxy, and leaves the client running once the proxy is ready. */
+  private def startAttached[Ready](podman: String, container: String, first: Array[Byte])(
+    awaitReady: => Either[String, Ready],
+  ): Either[String, (Ready, ProxyInput)] =
+    val client =
+      try
+        Right(
+          hostProcess(Seq(podman, "start", "--attach", "--interactive", "--sig-proxy=false", container))
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            .start(),
+        )
+      catch case ex: IOException => Left(failedStep(ProxyStartFailed, ex.toString))
+    client.flatMap: process =>
+      // The write runs on its own thread, because a client that never reads would hold the write, and the wait is
+      // bounded.
+      val writing = Thread.startVirtualThread: () =>
         try
-          Right(
-            hostProcess(Seq(podman, "start", "--attach", "--interactive", "--sig-proxy=false", container))
-              .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-              .start(),
-          )
-        catch case ex: IOException => Left(failedStep(ProxyStartFailed, ex.toString))
-      client.flatMap: process =>
-        val bindings = CredentialGrammar.bindingBytes(credentials)
-        // The write runs on its own thread, because a client that never reads would hold the write, and the wait is
-        // bounded.
-        val writing = Thread.startVirtualThread: () =>
-          try
-            process.getOutputStream.write(bindings)
-            process.getOutputStream.flush()
-          catch case _: IOException => ()
-        // What podman says when the start itself fails. Once the client is attached, the output is the proxy's own.
-        val said = StringBuilder()
-        val reading = Thread.startVirtualThread: () =>
-          try
-            val bytes = process.getErrorStream.readAllBytes()
-            said.synchronized(said.append(String(bytes, StandardCharsets.UTF_8).takeRight(4096)))
-          catch case _: IOException => ()
-        try awaitStarted(podman, container, process, () => said.synchronized(said.toString)).flatMap(_ => awaitReady)
-        finally
-          process.destroy()
-          process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)
-          writing.join(java.time.Duration.ofSeconds(1))
-          reading.join(java.time.Duration.ofSeconds(1))
-          try process.getOutputStream.close() catch case _: IOException => ()
+          process.getOutputStream.write(first)
+          process.getOutputStream.flush()
+        catch case _: IOException => ()
+      // What podman says when the start itself fails, of which the end is enough. Once the client is attached, the
+      // output is the proxy's own, for as long as the client runs.
+      var said = ""
+      val reading = Thread.startVirtualThread: () =>
+        try
+          val chunk = Array.ofDim[Byte](4096)
+          Iterator.continually(process.getErrorStream.read(chunk)).takeWhile(_ >= 0).foreach: count =>
+            process.synchronized { said = (said + String(chunk, 0, count, StandardCharsets.UTF_8)).takeRight(4096) }
+        catch case _: IOException => ()
+      val input = ProxyInput(process, Vector(writing, reading))
+      var kept = false
+      try
+        val ready = awaitStarted(podman, container, process, () => process.synchronized(said)).flatMap(_ => awaitReady)
+        kept = ready.isRight
+        ready.map(_ -> input)
+      finally if !kept then input.close()
 
   /**
    * Waits until the attached start moves the container out of `created`. The client runs on its own, and
@@ -556,19 +588,23 @@ object AgentSandboxLauncher:
     "\nDetected a linked worktree. Reusing the main worktree's persistent volume shares agent " +
       "credentials, history, configuration and MCP state.\n"
 
-  /** One yes-or-no question whose default is yes. Enter or y agrees, n declines, EOF declines and closes the line, and
-    * any other answer asks again. */
-  private def agreed(reader: Reader, prompt: String): Boolean =
+  /** One yes-or-no question. y agrees, n declines, EOF declines and closes the line, and any other answer asks again.
+    * `enter` is what Enter alone answers, yes by default, or None where it asks again too. */
+  private[launcher] def agreed(reader: Reader, prompt: String, enter: Option[Boolean] = Some(true)): Boolean =
     reader.prompt(prompt)
     reader.readLine() match
       case None =>
         reader.prompt("\n")
         false
       case Some(answer) =>
-        answer.trim.toLowerCase(java.util.Locale.ROOT) match
-          case "" | "y" | "yes" => true
-          case "n" | "no"       => false
-          case _                => agreed(reader, prompt)
+        val decided = answer.trim.toLowerCase(java.util.Locale.ROOT) match
+          case ""          => enter
+          case "y" | "yes" => Some(true)
+          case "n" | "no"  => Some(false)
+          case _           => None
+        decided match
+          case Some(yes) => yes
+          case None      => agreed(reader, prompt, enter)
 
   /** What a hold prompts on and reads from. readLine answers None at EOF. */
   final case class Reader(prompt: String => Unit, readLine: () => Option[String])
@@ -1415,7 +1451,8 @@ object AgentSandboxLauncher:
 
     // The actions that read no session option refuse such an option rather than ignoring it, because a selection that
     // configures nothing is the silent failure mode that the options must not have.
-    val givenOnCommandLine = givenOptions(commandLine)
+    val givenOnCommandLine =
+      givenOptions(commandLine) ++ Option.when(commandLine.acceptAnyLogin)(LoginSelection.AnyOption)
     def refuseGiven(action: String, readable: Set[String] = Set.empty): Unit =
       val named = givenOnCommandLine.filterNot(readable)
       if named.nonEmpty then
@@ -1517,6 +1554,15 @@ object AgentSandboxLauncher:
       // Reaching this case means that CommandLine.ManagementActions and this match drifted.
       case Some((action, _)) => fail(s"error: unhandled action $action")
 
+      case None if commandLine.acceptAnyLogin =>
+        refuseGiven(LoginSelection.AnyOption, AcceptAnyLoginReads + LoginSelection.AnyOption)
+        if terminalReader.isEmpty then
+          fail(
+            s"error: ${LoginSelection.AnyOption} asks whether the session's login is yours, and this launch has no " +
+              "terminal to ask on; launch from a terminal",
+          )
+        launch(inForce(AcceptAnyLoginReads))
+
       case None => launch(inForce(FileOptionNames.toSet))
 
   /** The TLS material that a proxy mounts: the leaf and its key, when the ruleset inspects a host. */
@@ -1536,9 +1582,11 @@ object AgentSandboxLauncher:
       case ProxyTlsMaterial.Uninspected => Vector.empty
 
   /** With bindings, the container is created with `--interactive`, because `podman start` cannot open the container's
-    * standard input later (podman-start(1)). Without bindings, the answer holds no arguments. */
-  def proxyCredentialArgs(credentials: Seq[BrokeredCredential]): Vector[String] =
-    if credentials.isEmpty then Vector.empty
+    * standard input later (podman-start(1)). So is one under --accept-any-login, which reads the user's answer there
+    * and takes no bindings (CommandLine.AcceptAnyLoginReads). Otherwise there are no arguments. */
+  def proxyCredentialArgs(credentials: Seq[BrokeredCredential], acceptAnyLogin: Boolean = false): Vector[String] =
+    if acceptAnyLogin then Vector("--interactive")
+    else if credentials.isEmpty then Vector.empty
     else Vector("--interactive", s"--env=${CredentialGrammar.StdinVariable}=${CredentialGrammar.StdinValue}")
 
   /** Each brokered name, set to its placeholder in the sandbox as an explicit value, since the host's value is the
@@ -1958,7 +2006,9 @@ object AgentSandboxLauncher:
     val backendLogFile = runLogs.resolve("ko-agent-bpf.log")
     val launchLogFile = runLogs.resolve("launch.log")
 
-    val git = timings.timed("read the workspace's Git layout")(gitAccess(settings, workspace, images, rules, os))
+    val git =
+      if parsed.acceptAnyLogin then GitAccess(None, None, None, None)
+      else timings.timed("read the workspace's Git layout")(gitAccess(settings, workspace, images, rules, os))
     // Only a live session writes the workspace, so only a live session's sbt can replace the host's server address file
     // (SbtBuildVolumes). The walk runs beside the run's files and the proxy's start, and writes nothing.
     val awaitSbtVolumes = Option.when(parsed.workspaceMode == "live"):
@@ -1980,10 +2030,11 @@ object AgentSandboxLauncher:
     // - The start is a resource step, so a Ctrl-C or a declined prompt waits for the start before removing the proxy.
     val startingProxy = resourceSteps.start("egress proxy start"):
       timings.timed("started the egress proxy and waited until it was ready"):
-        startProxyContainer(podman, proxyContainer, sessionCredentials)(
+        def awaitReady =
           timings.timed("waited for the egress proxy's ready line"):
-            awaitProxyReady(podman, proxyContainer, hostLogFile, SessionProxyReadyBound),
-        )
+            awaitProxyReady(podman, proxyContainer, hostLogFile, SessionProxyReadyBound)
+        if parsed.acceptAnyLogin then startAnsweredProxy(podman, proxyContainer)(awaitReady)
+        else startProxyContainer(podman, proxyContainer, sessionCredentials)(awaitReady)
 
     val mount =
       LaunchMount(fuseWorkspace, bpfFacts, effectiveSettings, joinedRules, sessionRuleLines, sessionRulesText)
@@ -2077,11 +2128,57 @@ object AgentSandboxLauncher:
     val createWithLimit =
       createCommand.copy(commandLineLimit = Option.when(os == Os.Windows)(SbtBuildVolumes.WindowsCommandLineLimit))
 
+    val confirmLogin = () =>
+      for
+        input <- proxyReady.input
+        reader <- terminalReader
+      do
+        // A user can detach from podman, or podman can lose the attachment, and the sandbox then still runs.
+        def sessionEnded =
+          run(podman, "rm", "--force", "--volumes", sandboxContainer)
+          containerGone(podman, sandboxContainer, EgressProxyReadyBound)
+        LoginConfirmation.settle(
+          sessionEnded, hostLogFile, reader, input.writeLine, () => input.close(),
+          (login, setting) => allowedLines(workspace, hostLogFile, login, setting, options, os),
+        ).foreach(System.err.println)
+
     startSandbox(
       parsed, settings, workspace, rules, names, mount, git, createWithLimit, sbtVolumeMounts, proxyArguments,
-      () => brokered, fuseReap, runFiles, channelLogFile, micLogFile, backendLogFile, launchLogFile, afterHoldShell,
-      timings, cleanup, os,
+      () => brokered, confirmLogin, fuseReap, runFiles, channelLogFile, micLogFile, backendLogFile, launchLogFile,
+      afterHoldShell, timings, cleanup, os,
     )
+
+  /** Saves the volume's login report for the banner, and adds the confirmed login's account to the options file.
+    * The answer is the lines that tell the user what to do next. */
+  private def allowedLines(
+    workspace: LaunchWorkspace,
+    proxyLog: Path,
+    login: String,
+    setting: String,
+    options: OptionsInForce,
+    os: Os,
+  ): Vector[String] =
+    val volume = workspace.persistentVolume
+    // The proxy has stored the login by now. Without the report, only the next banner lacks the login.
+    val note =
+      try
+        LoginReports.latestIn(proxyLog).foreach: report =>
+          LoginReports.save(stateRoot(os), volume, report, () => LoginReports.volumeCreatedAt(podman, volume))
+        None
+      catch
+        case ex: (IOException | java.io.UncheckedIOException) =>
+          Some(s"note: could not save the reported logins: ${ex.getMessage}")
+    val added =
+      if options.parsed.noOptionsFile then
+        OptionsFile.Added.ByHand(
+          s"${LoginSelection.OptionName} ${OptionsFile.quotedText(setting)}",
+          s"this launch skipped the options file, under $NoOptionsFileOption",
+        )
+      else
+        OptionsFile.allow(
+          os, resolveWorkspaceRoot(os), name => Option(System.getenv(name)), login, setting,
+        )
+    note.toVector ++ storedLoginLines(login, added, os)
 
   /**
    * Prints the reconcile notes that the reconciles saved, this launch's own included when its reconcile has ended,
@@ -2121,7 +2218,8 @@ object AgentSandboxLauncher:
       Option.when(parsed.cacheOverlays.nonEmpty)(CacheOverlay.OptionName),
     ).flatten
 
-  /** The `--workspace` settings in force, spelled as the option's value: `live,bpf`, `read-only,fuse`. */
+  /** The `--workspace` settings in force, spelled as the option's value: `live,bpf`, `read-only,fuse`. `none` where no
+    * workspace is mounted, under --accept-any-login. */
   final val WorkspaceVariable = "KO_AGENT_SANDBOX_WORKSPACE"
 
   /** What the launch does to git in the session: `read-only`, where the main worktree's gitdir is mounted read-only;
@@ -2140,7 +2238,7 @@ object AgentSandboxLauncher:
   /** The facts that the "What this session may do" section states in words (LaunchMessages.appendedSection), as
     * variables: a script cannot read a fact out of the section's text. */
   def sessionFactArguments(
-    workspace: WorkspaceSettings,
+    workspace: Option[WorkspaceSettings],
     gitReadOnly: Boolean,
     gitUnavailable: Boolean,
     brokered: Vector[CredentialBinding],
@@ -2152,7 +2250,7 @@ object AgentSandboxLauncher:
       case Os.Mac     => "macos"
       case Os.Windows => "windows"
     Vector(
-      s"--env=$WorkspaceVariable=${workspace.spelled}",
+      s"--env=$WorkspaceVariable=${workspace.fold("none")(_.spelled)}",
       s"--env=$GitVariable=$git",
       s"--env=$HostOsVariable=$hostOs",
     ) ++ Option.when(brokered.nonEmpty)(s"--env=$EgressCredVariable=${brokered.map(_.spelled).mkString("\n")}")
@@ -2272,7 +2370,9 @@ object AgentSandboxLauncher:
     val mountPath = mountPathOf(os, workspaceRoot, MountedPath.WorkspaceRoot).fold(fail(_), identity)
     // The label says workspace while the path is the root: the root is the whole workspace until `--add-dir`
     // (TODO.md) adds directories beside it.
-    System.err.println(
+    if parsed.acceptAnyLogin then
+      System.err.println(s"workspace: not mounted, under ${chosen(LoginSelection.AnyOption)}")
+    else System.err.println(
       pathLine("workspace", workspaceRoot, os, tint = chosen(_)) +
         workspaceModeClause(
           parsed.workspaceSettings.spelled, settings.options.from("--workspace", os), mountPath, os,
@@ -2311,7 +2411,9 @@ object AgentSandboxLauncher:
     // workspace. The relabel is a recursive host-metadata write, which is exactly the authority that the read-only mode
     // withholds. The launch refuses rather than relabels, unless the tree already has a shared container-accessible
     // context, where a plain read-only bind needs no host write.
-    if workspaceMode == "read-only" && selinuxEnforcing && !selinuxContainerReadable(workspaceRoot) then
+    if !parsed.acceptAnyLogin && workspaceMode == "read-only" && selinuxEnforcing
+      && !selinuxContainerReadable(workspaceRoot)
+    then
       val shownRoot = pathInline(workspaceRoot, os)
       fail(
         s"""error: --workspace=read-only cannot mount $shownRoot on this SELinux-enforcing host
@@ -2673,6 +2775,8 @@ object AgentSandboxLauncher:
     ).fold(fail(_), identity)
     checkCredentialCatalog(rulesetText, parsed.presetCredentials, settings.proxyImageOverridden).fold(fail(_), identity)
     checkLoginCatalog(rulesetText, settings.proxyImageOverridden).fold(fail(_), identity)
+    if parsed.acceptAnyLogin then
+      nothingToAccept(parsed.loginSelection, inspectedHosts.toSet).foreach(fail(_))
     EgressCredentials.checkPresetHosts(
       parsed.presetCredentials, inspectedHosts.toSet, tunnelHostsOf(rulesetText).toSet, egressProfile,
       presets.toVector.flatMap(_.split(",")).toSet,
@@ -2859,20 +2963,22 @@ object AgentSandboxLauncher:
         // - The section begins with one empty line, which separates it from the image's text.
         val sessionDocFile = runFiles.resolve("agents-session.md")
         val lockedHosts = CredentialCatalog.lockedHostsOf(rulesetText)
-        val declaredLogins = parsed.loginSelection.declared(LoginCatalog.Image).map(_(0))
+        val allowedLogins = parsed.loginSelection.allowed(LoginCatalog.Image).map(_(0))
           .filter(_.apiHosts.exists(form => lockedHosts(form.host)))
+        val brokeredLogins = parsed.loginSelection.brokered(LoginCatalog.Image).logins
         writeReadable(
           sessionDocFile,
           appendedSection(
-            mountPath, workspaceMode, rulesetText, runOnHost, os == Os.Mac, gitInstruction,
+            mountPath, workspaceMode, rulesetText, runOnHost, os == Os.Mac && !parsed.acceptAnyLogin, gitInstruction,
             settings.credentials.filter(_.entry.isEmpty).map(_.binding),
             presets = settings.credentials.flatMap(_.entry).distinct,
             locked =
-              EgressCredentials.lockedHostsOf(settings.credentials, lockedHosts, declaredLogins),
-            declared = declaredLogins,
+              EgressCredentials.lockedHostsOf(settings.credentials, lockedHosts, brokeredLogins),
+            allowed = allowedLogins,
             backend = workspaceSettings.backend,
             unixSocket = workspaceSettings.unixSocket,
             windowsShare = os == Os.Windows,
+            acceptAnyLogin = parsed.acceptAnyLogin,
           ).stripPrefix("\n"),
         )
 
@@ -2962,7 +3068,7 @@ object AgentSandboxLauncher:
               PersistentVolume.LabelArgument,
             ) ++ PersistentVolume.storeArguments(persistentVolume)
             ++ rulesetEnvArgs(egressProfile, presets, ruleFiles) ++ loginEnvArgs(parsed.loginSelection)
-            ++ upstreamProxyArgs(env) ++ proxyCredentialArgs(sessionCredentials)
+            ++ upstreamProxyArgs(env) ++ proxyCredentialArgs(sessionCredentials, parsed.acceptAnyLogin)
             ++ proxyTls ++ proxyLogArgs(hostLogFile, selinuxEnforcing) ++ Vector(proxyImageId)*
         )
         if !proxyCreated.ok then
@@ -3072,10 +3178,23 @@ object AgentSandboxLauncher:
       if loginsFromFile(login) then options.from(LoginSelection.OptionName, os) else ""
     LoginCatalog.Image.logins.map(_.name).filterNot(parsed.loginSelection.brokers).foreach: login =>
       System.err.println(unbrokeredLoginLine(login, loginSource(login)))
-    parsed.loginSelection.declared(LoginCatalog.Image).foreach: (login, declared) =>
-      val locked = CredentialCatalog.lockedHostsOf(rulesetText)
-      System.err.println(declaredLoginLine(login, declared, locked, loginSource(login.name)))
-    loginLines(parsed, workspace, credentials, rulesetText, os).foreach(System.err.println)
+    val reachable = LoginCatalog.Image.logins.filter(_.hosts.exists(inspectedHosts.contains))
+    val (report, note) = if reachable.isEmpty then (None, None) else reportedLogins(workspace, os)
+    note.foreach(System.err.println)
+    if parsed.acceptAnyLogin then System.err.println(AnyLoginLine)
+    LoginReports.bannerLines(
+      report, parsed.loginSelection, reachable, loginsFromFile,
+      options.file.fold("")(OptionsFile.shown(_, os)),
+    ).foreach(System.err.println)
+    if !parsed.acceptAnyLogin then
+      reachable
+        .filter(login => parsed.loginSelection.brokers(login.name))
+        .filter(agentNeedsLogin(_, parsed.command.headOption, credentials.map(_.binding.host).toSet))
+        .flatMap: login =>
+          agentLoginWarning(
+            login, parsed.loginSelection.accounts.get(login.name), report.flatMap(_.logins.get(login.name)),
+          )
+        .foreach(warn)
     if credentials.nonEmpty then
       val fromFile = options.fileValues("--egress-cred").toSet
       val presetsFromFile = options.fileValues(EgressCredentials.PresetCredentialOption).toSet
@@ -3094,35 +3213,24 @@ object AgentSandboxLauncher:
       val source = if fromFile then options.from(CacheOverlay.OptionName, os) else ""
       System.err.println(CacheOverlay.line(overlay, source, os))
 
-  /**
-   * The banner's lines on the volume's logins (LoginReports.bannerLines), from the saved report and the reports that
-   * this workspace's earlier runs on the volume logged since. A launch whose catalog names no login prints none.
-   * A report that cannot be read or saved costs the lines, not the launch.
-   */
-  private def loginLines(
-    parsed: ParsedCommandLine,
+  /** The latest report of the volume's logins, for the banner: the saved one, or one that this workspace's earlier runs
+    * on the volume logged since. A report that cannot be read or saved costs the report and gives a note instead. */
+  private def reportedLogins(
     workspace: LaunchWorkspace,
-    credentials: Seq[BrokeredCredential],
-    rulesetText: String,
     os: Os,
-  ): Vector[String] =
-    if LoginCatalog.Image.logins.isEmpty then Vector.empty
-    else
-      val volume = workspace.persistentVolume
+  ): (Option[agentsandbox.egress.LoginReport], Option[String]) =
+    val volume = workspace.persistentVolume
+    LoginReports.readReport:
       // A report from before the volume's creation belongs to an earlier volume of its name (LoginReports.current).
       val createdAt = LoginReports.volumeCreatedAt(podman, volume)
-      val declared = parsed.loginSelection.declared(LoginCatalog.Image).map(_(0))
-      val locked =
-        EgressCredentials.lockedHostsOf(credentials, CredentialCatalog.lockedHostsOf(rulesetText), declared).toSet
-      LoginReports.bannerAfterReading(parsed.loginSelection, locked):
-        val saved = LoginReports.current(LoginReports.saved(stateRoot(os), volume), createdAt)
-        val fromRuns = LoginReports.current(
-          LoginReports.latestOfRuns(logStateRoot(os).resolve(workspace.workspaceId), volume),
-          createdAt,
-        )
-        fromRuns.foreach: report =>
-          LoginReports.save(stateRoot(os), volume, report, () => LoginReports.volumeCreatedAt(podman, volume))
-        (saved ++ fromRuns).maxByOption(_.at)
+      val saved = LoginReports.current(LoginReports.saved(stateRoot(os), volume), createdAt)
+      val fromRuns = LoginReports.current(
+        LoginReports.latestOfRuns(logStateRoot(os).resolve(workspace.workspaceId), volume),
+        createdAt,
+      )
+      fromRuns.foreach: report =>
+        LoginReports.save(stateRoot(os), volume, report, () => LoginReports.volumeCreatedAt(podman, volume))
+      (saved ++ fromRuns).maxByOption(_.at)
 
   /** The sandbox container's `podman create`: the options, then the image and the command. The split lets the start
     * add the options that are known only once the backend's steps ran (KoAgentBpf).
@@ -3212,7 +3320,10 @@ object AgentSandboxLauncher:
 
     // The settings are the mount's, which the container's label also carries, never the parsed ones.
     val sessionFacts =
-      sessionFactArguments(mount.settings, mountedGitdir.nonEmpty, git.noGit.nonEmpty, credentials.map(_.binding), os)
+      sessionFactArguments(
+        Option.when(!parsed.acceptAnyLogin)(mount.settings), mountedGitdir.nonEmpty, git.noGit.nonEmpty,
+        credentials.map(_.binding), os,
+      )
 
     // The launch prints the nesting line in every session to which a nesting loosening applies, because the weaker
     // boundary must never be the silent one.
@@ -3256,8 +3367,9 @@ object AgentSandboxLauncher:
     // holds the protections that the FUSE backend holds elsewhere (KoAgentBpf). No launch binds the tree so without the
     // policy attached and verified (startSandbox's order).
     val workspaceVolume =
-      if bpf.isDefined && workspaceMode == "live" then s"$workspaceRoot:$mountPath:rw"
-      else workspaceBind(fuseWorkspace.map(_.mountpoint), workspaceRoot, mountPath)
+      if parsed.acceptAnyLogin then Vector.empty
+      else if bpf.isDefined && workspaceMode == "live" then Vector("--volume", s"$workspaceRoot:$mountPath:rw")
+      else Vector("--volume", workspaceBind(fuseWorkspace.map(_.mountpoint), workspaceRoot, mountPath))
 
     // -----------------------------------------------------------------------
     // Memory limit
@@ -3318,12 +3430,11 @@ object AgentSandboxLauncher:
       s"--env=TZ=${posixTz(ZoneId.systemDefault())}",
     ) ++ forwardedEnv ++ awsCredential.toVector.flatMap(_.names.map(name => s"--env=$name"))
       // A preset credential's placeholder comes once the proxy reports it (createUnderLaunchLock's proxyArguments).
-      ++ placeholderArgs(credentials.filter(_.entry.isEmpty)) ++ Vector(
-
+      ++ placeholderArgs(credentials.filter(_.entry.isEmpty))
       // The deliberate host exposure. What the agent writes here is untrusted input to host programs (SECURITY.md, "The
       // workspace").
-      "--volume", workspaceVolume,
-    ) ++ mountedGitdir.toVector.flatMap(bind => Vector("--volume", s"${bind.source}:${bind.target}:ro")) ++ Vector(
+      ++ workspaceVolume
+      ++ mountedGitdir.toVector.flatMap(bind => Vector("--volume", s"${bind.source}:${bind.target}:ro")) ++ Vector(
 
       // The home volume is anonymous and removed on exit, so caches work without becoming cross-session attack state.
       "--mount", s"type=volume,dst=$ContainerHome",
@@ -3339,7 +3450,7 @@ object AgentSandboxLauncher:
       // Chromium treats podman's 64 MB /dev/shm default as fatal, and agy's browser automation needs more. The size is
       // not a host RAM reservation.
       "--shm-size=512m",
-    ) ++ memoryArgs ++ Vector("--workdir", mountPath)
+    ) ++ memoryArgs ++ Vector("--workdir", if parsed.acceptAnyLogin then ContainerHome else mountPath)
     CreateCommand(options, imageId +: command.toVector)
 
   /**
@@ -3370,6 +3481,7 @@ object AgentSandboxLauncher:
     nesting: String,
     persistentVolume: String,
     mountPaths: Vector[String],
+    settingsFixed: Boolean,
     prepare: () => Option[KoAgentBpf.Launched],
     identities: Option[KoAgentBpf.Launched] => Vector[String] => Map[String, String],
     environment: Map[String, String],
@@ -3411,7 +3523,7 @@ object AgentSandboxLauncher:
           )
         KoAgentBpf.RawMount(path, identity)
       KoAgentBpf.refusalBeside(
-        settings, nesting, persistentVolume, mine, live, known.get,
+        settings, nesting, persistentVolume, mine, live, known.get, settingsFixed,
       )
         .foreach(reason => fail(reason))
       val command = createCommand.copy(
@@ -3475,6 +3587,7 @@ object AgentSandboxLauncher:
     sbtVolumeMounts: FileRules.Resolved => Vector[String],
     proxyArguments: () => Vector[String],
     brokered: () => Vector[BrokeredCredential],
+    confirmLogin: () => Unit,
     fuseReap: Option[String],
     runFiles: Path,
     channelLogFile: Path,
@@ -3505,7 +3618,7 @@ object AgentSandboxLauncher:
     // The gitdir bind's source is spelled as the podman machine spells it, as the workspace root is (mountPathOf).
     val gitdirSource =
       git.mountedGitdir.map(bind => mountPathOf(os, bind.source, MountedPath.MainGitdir).fold(fail(_), identity))
-    val mountPaths = mountPath +: gitdirSource.toVector
+    val mountPaths = if parsed.acceptAnyLogin then Vector.empty else mountPath +: gitdirSource.toVector
     def backendSteps(facts: KoAgentBpf.Facts): KoAgentBpf.Launched =
       def stateMountPath(path: Path): String = mountPathOf(os, path, MountedPath.StateEntry).fold(fail(_), identity)
       val fixture = stateMountPath(KoAgentBpf.fixtureRoot(stateRoot(os), workspaceId))
@@ -3531,13 +3644,14 @@ object AgentSandboxLauncher:
     // read now.
     val identities: Option[KoAgentBpf.Launched] => Vector[String] => Map[String, String] = launched =>
       paths =>
-        launched.map(_.identities).filter(known => paths.forall(known.contains)).getOrElse:
+        if paths.isEmpty then Map.empty
+        else launched.map(_.identities).filter(known => paths.forall(known.contains)).getOrElse:
           val asked = machineShell.run(KoAgentBpf.identScript(paths))
           if !asked.ok then fail(stepFailure("the podman machine did not answer the mounts' identities", asked.err))
           KoAgentBpf.parseIdentities(asked.text)
     val (launched, created) = createUnderLaunchLock(
       createCommand, sbtVolumeMounts, proxyArguments, workspaceSettings, settings.nesting, persistentVolume,
-      mountPaths,
+      mountPaths, parsed.acceptAnyLogin,
       () => bpf.map(backendSteps), identities, awsCredential.map(_.environment).getOrElse(Map.empty), timings, os,
     )
     if !created.ok then
@@ -3574,8 +3688,10 @@ object AgentSandboxLauncher:
 
     // A failed spawn is not fatal. The handover takes the resident path (handOver), which is the model that Windows
     // always uses.
+    // - An --accept-any-login launch arms none: the reaper removes the proxy once the sandbox stops, and the proxy then
+    //   holds the login that the user confirms (confirmLogin).
     val reaperArmed =
-      os != Os.Windows && timings.timed("spawned the reaper"):
+      os != Os.Windows && !parsed.acceptAnyLogin && timings.timed("spawned the reaper"):
         spawnReaper(
           podman, sandboxContainer, proxyContainer, sandboxNetwork, egressNetwork,
           fuseReap.map(_ => koAgentFsTeardownMode(os)).getOrElse("none"),
@@ -3584,7 +3700,7 @@ object AgentSandboxLauncher:
           clipboardHost,
           micJob,
         )
-    if os != Os.Windows && !reaperArmed then
+    if os != Os.Windows && !parsed.acceptAnyLogin && !reaperArmed then
       // A failed spawn is fatal when a relay was asked for. The sandbox would otherwise wait the clipboard shim's bound
       // on every paste, or dictate nothing, for a relay that never comes. The cleanup hook removes what was created,
       // the never-started sandbox included (removeRunResources).
@@ -3677,8 +3793,11 @@ object AgentSandboxLauncher:
     System.err.println()
 
     timings.write(launchLogFile, Instant.now())
-    handOver(
-      Vector(podman, "start", "--attach", "--interactive", sandboxContainer),
-      viaExec = reaperArmed,
-      cleanup = cleanup,
-    )
+    val session = Vector(podman, "start", "--attach", "--interactive", sandboxContainer)
+    if parsed.acceptAnyLogin then
+      // No later step of this launch needs the shell, and the launcher would hold it for the whole session.
+      machineShell.close()
+      val status = stayResident(session, cleanup)
+      confirmLogin()
+      sys.exit(status)
+    else handOver(session, viaExec = reaperArmed, cleanup = cleanup)

@@ -2,8 +2,8 @@
 
 The proxy brokers the logins of Claude Code, Codex and OpenCode. `login-brokering.md` says what a
 user does, `login-brokering-internals.md` says how and why, and the login catalog, `defaults/login`,
-cites each rule's evidence. This plan holds what is still open: the questions below, which launch
-accepts a login, the other agents' logins, and the checks that no test makes yet.
+cites each rule's evidence. This plan holds what is still open: the questions below, the other
+agents' logins, and the checks that no test makes yet.
 
 ## Open questions
 
@@ -76,7 +76,7 @@ accepts a login, the other agents' logins, and the checks that no test makes yet
     for open-source clients says "Email and `sub` are not workspace identifiers; retain the issued
     client ID with the verified identity"
     (https://developers.openai.com/siwc/token-sharing-open-source/sign-in.md). So neither label
-    declares a workspace.
+    selects a workspace.
   - One email address can hold a Claude account and a Console account, and "These two accounts will
     operate independently"
     (https://support.claude.com/en/articles/8987223-can-i-have-a-claude-account-and-a-console-account).
@@ -135,7 +135,7 @@ accepts a login, the other agents' logins, and the checks that no test makes yet
       (https://support.claude.com/en/articles/13132885-set-up-single-sign-on-sso). Open: whether
       Claude refuses an address outside the verified domains that the identity provider names. The
       page does not say. If it does not refuse one, an attacker's organization could log in under
-      the declared address, and `user=` is what refuses that login.
+      the allowed address, and `user=` is what refuses that login.
   - OpenAI: a user who changes the address must reach the current and the new inbox, the new
     address "must not already belong to another OpenAI account", and the previous one "stays
     reserved for your account"
@@ -154,80 +154,6 @@ accepts a login, the other agents' logins, and the checks that no test makes yet
     (https://developers.google.com/identity/gsi/web/guides/verify-google-id-token). So agy's
     `email=` takes a Gmail address and a Workspace address, but not a third-party address ("The
     other agents' logins").
-
-## Which launch accepts a login
-
-A launch that declares no account accepts a login to any account, and a process in its session can
-then send the workspace's files to an attacker's account (SECURITY.md, "Not defended"). A host is
-credential-locked only where the launch selects a preset entry or declares a login, and a binding
-alone locks nothing (`CredentialLock.locks`), so an attacker's key passes elsewhere.
-
-Each brokered login is in one of four states in a launch:
-
-- Declared by `email=` or `user=`, the client can log in only to the declared account, in any
-  launch, and the launch starts whatever the store holds: a login to the declared account in the
-  session is the user's own. To change accounts, the user changes the declaration, in the options
-  file or on the command line, and logs in.
-- Undeclared under `--login-any`, the client can log in to any account. The launch mounts no
-  workspace, and the launcher stays resident to ask `Y/n`, as a launch on Windows does: on macOS
-  and Linux it otherwise execs podman, and the reaper removes the proxy, with the held login, once
-  the sandbox stops (`design.md`, "reaper").
-  - The proxy holds the first login and stores nothing yet; it refuses another login in that
-    launch, so nothing replaces what the user completed. Until the user confirms it, the proxy
-    refuses its placeholders in every write at the login's API hosts: code that the volume holds
-    runs in the session, and the volume holds workspace content, such as Claude Code's transcripts
-    under `~/.claude/projects`.
-  - After the session, the launcher prints the declaration that the held login would get and
-    asks `Y/n`. The store leaves out an address that the provider marks unverified
-    (`defaults/login`, `email`).
-    - A login with a verified address gets `email=<address>`. Copilot's, which the plan gives no
-      `email=`, would get `user=<id>` whatever address `GET /user` names, with its username printed
-      beside the ID ("The other agents' logins").
-    - The launcher checks the declaration with the parser that reads it (`LoginSelection`,
-      `parseValue`) before it asks. Any other held login, such as Codex's with an unverified
-      address or one whose address the parser refuses, is discarded, and the launcher says why:
-      an ID alone shows the user nothing to recognize.
-    - On `y` the proxy stores the login, and the launcher appends the declaration to the options
-      file. It takes the file's lock (`FileHelper.withFileLock`), reads the file again, writes the
-      value quoted with the file's escapes, so that it parses back unchanged (`OptionsFile`,
-      `quoted`), and replaces the file in one move (`FileHelper`, `ATOMIC_MOVE`).
-    - Where the file, read again, names a setting for that login, which `--egress-login=` on the
-      command line dropped, the launcher prints the line for the user to replace by hand: the file
-      refuses a login named twice. It prints the line under `--no-options-file`, and when the
-      write fails after the store took the login.
-    - On `n` the proxy discards the held login, as it does after an interruption before the
-      answer, and the store keeps the earlier login. The client then holds placeholders that
-      authenticate nothing, so it logs in again.
-  - Open: whether a client's login needs a write at its API host before it completes, which
-    `--login-any` would then refuse. The measurements in the evidence files show each client's
-    requests after its login.
-- Under `no-broker`, the login works as it does today.
-- Without any of these options, the proxy refuses logging in and the login's placeholders, a
-  stored login's included, and the refusal names `--login-any`. An existing user's stored login
-  thus works again after one login under `--login-any` and its `y`.
-
-In every launch, the proxy credential-locks each brokered login's API hosts, whatever the launch
-selects: the `host` lines of `defaults/login`, `api.anthropic.com`, `chatgpt.com` and
-`api.openai.com`.
-
-- The brokered logins add their API hosts to the hosts that `CredentialLock.locks` locks for the
-  selected preset entries and the declared logins. `no-broker` removes only that login's
-  addition, since its client sends real tokens there: a host that a selected entry or another
-  login locks stays locked, as `ANTHROPIC_API_KEY@anthropic` keeps `api.anthropic.com` locked
-  beside `claude:no-broker`.
-- No other option lifts the lock: a user's own key goes in through `--egress-cred` or
-  `--egress-preset-cred`.
-- The locked set grows with each login that the proxy brokers ("The other agents' logins").
-- Not chosen: locking every credential-locked host of the presets now. Copilot CLI sends the token
-  of its own login to the plan host that `/copilot_internal/user` names (`github-evidence.md`,
-  "the token against a synthetic server"). The `github` preset grants writes at the four plan
-  hosts, which makes them credential-locked hosts of the `COPILOT_GITHUB_TOKEN` entry
-  (`defaults/preset/github`, `defaults/credential`), so they would refuse that token until
-  Copilot's login is brokered.
-
-The commit that does this rewrites README's "Put your account in the options file": a user logs in
-once under `--login-any`, answers `y`, and launches as usual afterwards. It also rewrites
-`login-brokering.md`, `login-brokering-internals.md` and SECURITY.md, "Not defended".
 
 ## Measuring a login
 
@@ -258,8 +184,8 @@ What the result decides:
 
 - A login whose email address no response holds, or whose provider's evidence does not show that
   only the mailbox's controller or an identity provider that its domain authorizes can get the
-  address verified, cannot be declared by `email=`.
-- A login whose answers are not shown to name one user ID cannot be declared by `user=`.
+  address verified, cannot be allowed by `email=`.
+- A login whose answers are not shown to name one user ID cannot be allowed by `user=`.
 
 ## The other agents' logins
 
@@ -297,13 +223,13 @@ forge token rates above a model token (`design.md`, "Credential brokering at the
       every `2xx` login answer for a token answer. An answer with `error` and no credential
       field must pass and leave the login as it is. One with `error` beside a credential field is
       refused, as an error status with a token field is (`LoginExchange.response`).
-  - A declared launch checks the account before it stores a login, from the token answer
+  - A launch that allows an account checks it before it stores a login, from the token answer
     (`LoginExchange.scala`), and Copilot's names none. So the proxy itself sends `GET /user` with
     the new token before it stores the login, as GitHub advises: "Every time you receive an access
     token, you should use the token to revalidate the user's identity" (`github-evidence.md`,
     "identity checks and device-flow errors").
     - The login is stored only after `/user` answers. A failed or timed-out `GET /user`, or one
-      that names another account than the launch declares, stores nothing, and the earlier login
+      that names another account than the launch allows, stores nothing, and the earlier login
       stays.
     - Not chosen: Copilot's next `/copilot_internal/user`, which would leave an unchecked login
       stored until then.
@@ -312,20 +238,23 @@ forge token rates above a model token (`design.md`, "Credential brokering at the
     - Open: whether the ruleset governs this request of the proxy's own, which no rule of the
       `github` preset grants (`defaults/preset/github`) and a workspace's rule can deny, and which
       audit line records it.
-  - The entry declares by `user=` and a new `username=`, which the catalog lacks: Copilot names the
-    account by its numeric `id` and by `login`, the user's handle (`github-evidence.md`, "tokens and
-    accounts").
+  - An `--accept-any-login` launch allows Copilot's confirmed login by `user=<id>`, whatever address
+    `GET /user` returns, and shows the username beside the ID. The launcher discards a held login
+    without a verified address (`LoginConfirmation.heldIn`).
+  - The entry accepts `user=` and a new `username=`, which the catalog lacks: Copilot's answer
+    identifies the account by its numeric `id` and by `login`, the user's handle
+    (`github-evidence.md`, "tokens and accounts").
     - The catalog gains a `username` account field and a `username=` label, as `user` and `user=`
-      are defined (`defaults/login`, the `account` and `declare` lines).
+      are defined (`defaults/login`, the `account` and `account-label` lines).
     - An `account` line reads a token answer alone, at its body or at a JWT's claims, and Copilot's
       token answer names no account. The catalog needs a locator for the answer to the proxy's own
       `GET /user`, which names `login` and `id`.
     - `username=` needs a warning where `--egress-login` is documented: after a username change,
       "your old username becomes available for anyone else to claim", while the `id` "will never
-      change for the user" (the same section). So `user=` is the declaration to recommend.
-  - A logged-in `gh`'s token goes to `/copilot_internal/user` beside Copilot's own. Answered
-    `403` there, Copilot went on with its own token ("the token against a synthetic server").
-    A declared launch refuses `gh`'s token there only where a workspace rule grants a write at
+      change for the user" (the same section). So `user=` is the label to recommend.
+  - A logged-in `gh`'s token goes to `/copilot_internal/user` beside Copilot's own. Answered `403`
+    there, Copilot went on with its own token ("the token against a synthetic server"). A launch
+    that allows an account refuses `gh`'s token there only where a workspace rule grants a write at
     `api.github.com`, which locks the host (`design.md`, "Refusing another credential at a
     credential-locked host").
   - A TUI turn sends `POST /cmc_internal/api/agents/sessions` to `api.github.com`, which no
@@ -428,19 +357,20 @@ No test covers these checks yet.
   a tunnel to `auth.openai.com`.
 - OpenCode's legacy device code login completes a turn and refreshes on Codex's placeholders. On
   one volume it logs Codex out, and a later Codex login logs it out.
-- Of two running launches that declare different addresses, each refuses the placeholder while the
+- Of two running launches that allow different addresses, each refuses the placeholder while the
   store's login names the other's address.
 - A running session's refusal does not change when another launch on the volume selects a preset
   credential.
-- A launch that declares a login and binds a credential-locked host with `--egress-cred` starts,
-  and the binding's placeholder passes there as the login's does; a foreign token is refused.
-- No workspace file declares a login or gives `no-broker`.
-- `--egress-effective` prints the `declared login:` line that the banner prints.
+- A launch that allows a login's account and binds a credential-locked host with `--egress-cred`
+  starts, and the binding's placeholder passes there as the login's does; a foreign token is
+  refused.
+- No workspace file allows an account or gives `no-broker`.
+- `--egress-effective` prints an `allowed login:` line for each account that a launch would allow.
 - After a login whose proxy died before reporting it, the next launch's banner names the new
   address where that launch's proxy reported before the banner printed, and the old one where it
   had not; the launch after names the new one in both orders.
-- After `--reset-login`, a running launch that declares the login still passes the placeholder of
-  a preset entry that it selected at the login's API host.
+- After `--reset-login`, a running launch that allows the login's account still passes the
+  placeholder of a preset entry that it selected at the login's API host.
 - Under `no-broker`, the login's checked prefixes' responses pass unchecked, its
   credential-creating routes pass, and its placeholders reach the provider as sent. Another
   login's brokering in the same launch is unchanged. The banner says that a client logged in under
@@ -470,15 +400,20 @@ No test covers these checks yet.
   answer to OpenCode's login, which OpenCode does not store.
 - Removing the volume removes its store, and a placeholder copied out of the session authenticates
   nothing elsewhere.
-- A `--login-any` launch mounts no workspace. Its undeclared login is stored only after `y`, `n`
-  or an interrupted launcher leaves the earlier login in the store, a second login in that launch
-  is refused, and until `y` a write with the held login's placeholder at its API host is refused.
-  A held login without a verified address, Copilot's aside, is discarded, and so is one whose
-  declaration `LoginSelection` refuses.
-- Two launchers that answer `y` at once leave one line for the login in the options file, an
-  address with `#` or `$` parses back unchanged, and a failed write prints the line.
-- The proxy refuses an undeclared login outside `--login-any`, and the placeholder of a login
-  that the launch gives no option for. A declared launch on an empty store starts, and its client
-  logs in to the declared account.
-- A launch that selects nothing refuses an API key at `api.anthropic.com`; under
-  `--egress-login claude:no-broker` it passes.
+- On each host platform, an `--accept-any-login` session mounts no workspace, and the launcher asks
+  for the confirmation after the agent's TUI ended.
+  - On `y`, the next launch without `--accept-any-login` completes a turn under the login.
+  - Ctrl-C at the question, a killed launcher and a closed terminal each leave the earlier login in
+    the store. The first removes the proxy and the networks.
+  - Beside a live session on the volume under the BPF backend, the launch is refused.
+  - Measured on macOS on 2026-12-26 with `claude auth login`, which has no TUI: the launcher asked
+    after the command ended.
+    - After `y`, a launch without `--accept-any-login` completed turns under the login.
+    - Ctrl-C at the question left no proxy container and no network of the run, and the options file
+      unchanged. The volume was new, and its store stayed empty, so this does not show that an
+      earlier login survives.
+- Two launchers that answer `y` at once leave one line for the login in the options file.
+- A launch that allows an account starts on an empty store, and its client logs in to that account.
+- A launch that selects nothing refuses an API key at `api.anthropic.com`, and forwards Claude
+  Code's `POST /api/event_logging/v2/batch` without a credential; under
+  `--egress-login claude:no-broker` the key passes.

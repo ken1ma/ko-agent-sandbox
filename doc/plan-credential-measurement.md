@@ -197,7 +197,7 @@ files record the production image's runs of brokering itself, and `plan-login-br
 8. `CODEX_API_KEY` under `codex exec` (preset credentials):
 
    ```sh
-   CODEX_API_KEY=<API key> <launcher> --egress-preset=openai \
+   CODEX_API_KEY=<API key> <launcher> --egress-preset=openai --egress-login codex:no-broker \
        --persistent-volume=measure-codex-key --egress-cred=CODEX_API_KEY@api.openai.com bash
    ```
 

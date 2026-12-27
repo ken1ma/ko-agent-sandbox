@@ -3892,8 +3892,52 @@ class AgentEgressProxyTest extends munit.FunSuite:
           ),
       ),
       RefusalRow(
-        "LoginBrokering.checkAccount", "api.anthropic.com",
-        "The volume's claude login is \"user-1\", and this launch declares \"user-2\". Log in to the declared " +
+        "LoginBrokering.checkLogin not allowed", "api.anthropic.com", loginNotAllowed(LoginFixtures.Claude),
+        () =>
+          val directory = java.nio.file.Files.createTempDirectory("store")
+          val store = LoginStore(directory)
+          val login = StoredLogin(
+            Placeholder(TokenShape.Opaque, "PH"), "real", Placeholder(TokenShape.Opaque, "REFRESHPH"), "realrefresh",
+            None, StoredAccount(user = Some("user-1")),
+          )
+          store.update(logins => (logins + ("claude" -> login), ()))
+          val logins = LoginBrokering(LoginFixtures.Catalog, store, java.security.SecureRandom())
+          logins.Request("api.anthropic.com").checkLogin(
+            head("GET /v1/models HTTP/1.1\r\nHost: api.anthropic.com\r\nAuthorization: Bearer PH\r\n\r\n"),
+          ),
+      ),
+      RefusalRow(
+        "LoginBrokering.checkLogin held", "api.anthropic.com", loginHeld,
+        () =>
+          val (logins, access, _) = heldLogin()
+          logins.Request("api.anthropic.com").checkLogin(
+            head(s"POST /v1/files HTTP/1.1\r\nHost: api.anthropic.com\r\nAuthorization: Bearer $access\r\n\r\n"),
+          ),
+      ),
+      RefusalRow(
+        "LoginBrokering.checkedWrite refresh held", "platform.claude.com", loginHeld,
+        () =>
+          val (logins, _, refresh) = heldLogin()
+          tokenRequest(
+            logins,
+            s"""{"grant_type":"refresh_token","client_id":"${LoginFixtures.ClaudeSubscription}",""" +
+              s""""refresh_token":"$refresh"}""",
+          ),
+      ),
+      RefusalRow(
+        "LoginBrokering.requireAcceptedLogIn not allowed", "platform.claude.com",
+        loginNotAllowed(LoginFixtures.Claude),
+        () =>
+          val store = LoginStore(java.nio.file.Files.createTempDirectory("store"))
+          tokenRequest(LoginBrokering(LoginFixtures.Catalog, store, java.security.SecureRandom()), claudeLogIn),
+      ),
+      RefusalRow(
+        "LoginBrokering.requireAcceptedLogIn second", "platform.claude.com", loginHeldOnce,
+        () => tokenRequest(heldLogin()(0), claudeLogIn),
+      ),
+      RefusalRow(
+        "LoginBrokering.checkLogin", "api.anthropic.com",
+        "The volume's claude login is \"user-1\", and this launch allows \"user-2\". Log in to the allowed " +
           "account, or ask the user to relaunch with --egress-login claude:user=<id>.",
         () =>
           val directory = java.nio.file.Files.createTempDirectory("store")
@@ -3905,13 +3949,35 @@ class AgentEgressProxyTest extends munit.FunSuite:
           store.update(logins => (logins + ("claude" -> login), ()))
           val logins = LoginBrokering(
             LoginFixtures.Catalog, store, java.security.SecureRandom(),
-            accounts = Map("claude" -> DeclaredAccount(AccountLabel.User, "user-2")),
+            accounts = Map("claude" -> AllowedAccount(AccountLabel.User, "user-2")),
           )
-          logins.Request("api.anthropic.com").checkAccount(
+          logins.Request("api.anthropic.com").checkLogin(
             head("GET /v1/models HTTP/1.1\r\nHost: api.anthropic.com\r\nAuthorization: Bearer PH\r\n\r\n"),
           ),
       ),
     )
+
+  private lazy val claudeLogIn =
+    s"""{"grant_type":"authorization_code","client_id":"${LoginFixtures.ClaudeSubscription}","code":"c"}"""
+
+  /** What the proxy decides of a token request before it reaches the provider. */
+  private def tokenRequest(logins: LoginBrokering, body: String): CheckedRequest =
+    val head = HttpRequestHead(
+      "POST", "/v1/oauth/token", Vector("Host" -> "platform.claude.com", "Content-Type" -> "application/json"),
+    )
+    val bytes = body.getBytes(StandardCharsets.UTF_8)
+    logins.Request("platform.claude.com").checkedRequest(head, Vector.empty, () => bytes).get
+
+  /** An --accept-any-login run that holds a login, with the login's access and refresh placeholders. */
+  private def heldLogin(): (LoginBrokering, String, String) =
+    val store = LoginStore(java.nio.file.Files.createTempDirectory("store"))
+    val logins =
+      LoginBrokering(LoginFixtures.Catalog, store, java.security.SecureRandom(), report = _ => (), any = true)
+    val answer = """{"access_token":"sk-ant-oat01-REAL","refresh_token":"REALREFRESH"}"""
+    val forwarded = tokenRequest(logins, claudeLogIn).answer: (_, _, _, _) =>
+      WholeResponse(200, Vector("application/json"), answer.getBytes(StandardCharsets.UTF_8))
+    val parsed = TokenBody.parse(BodyFormat.Json, forwarded, TokenBody.MaxBytes).fold(fail(_), identity)
+    (logins, parsed.text("access_token").get, parsed.text("refresh_token").get)
 
   /** The lock at api.githubcopilot.com of a launch that selects COPILOT_GITHUB_TOKEN@github, with the placeholder
     * `PH`. */

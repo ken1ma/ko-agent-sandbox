@@ -24,9 +24,10 @@ object SandboxLifecycle:
    * directly. The fullscreen TUIs depend on that behavior, which is why cleanup is a detached reaper rather than code
    * after a wait here.
    *
-   * Three cases stay resident instead: Windows, which has no execve; a native image whose GraalVM refuses the FFM
-   * execvp; and a failed reaper spawn. A resident launcher waits, forwards the exit code, and lets the run's own hook
-   * remove what the run made once podman has exited (armRunCleanup).
+   * Four cases stay resident instead: Windows, which has no execve; a native image whose GraalVM refuses the FFM
+   * execvp; a failed reaper spawn; and --accept-any-login, which asks a question once the sandbox ended (stayResident).
+   * A resident launcher waits, forwards the exit code, and lets the run's own hook remove what the run made once podman
+   * has exited (armRunCleanup).
    *
    * Accepted failure cases:
    * - Podman never exiting blocks the hook, as it would block podman alone.
@@ -45,6 +46,17 @@ object SandboxLifecycle:
     if viaExec && currentOs != Os.Windows then
       try FFMHelper.libc.execvp(command)
       catch case NonFatal(_) => ()
+    sys.exit(awaitResident(command, cleanup))
+
+  /** The resident session of a launch that has something to do between the sandbox's end and the cleanup, with
+    * podman's exit status. The caller then ends the JVM, whose hook removes what the run made. */
+  def stayResident(command: Vector[String], cleanup: RunCleanup): Int =
+    System.out.flush()
+    System.err.flush()
+    if !cleanup.handingOver() then sys.exit(1)
+    awaitResident(command, cleanup)
+
+  private def awaitResident(command: Vector[String], cleanup: RunCleanup): Int =
     val process =
       try hostProcess(command).inheritIO().start()
       catch
@@ -53,7 +65,7 @@ object SandboxLifecycle:
           cleanup.startFailed()
           throw ex
     cleanup.watching(process)
-    sys.exit(process.waitFor())
+    process.waitFor()
 
   // -------------------------------------------------------------------------
   // Removing what the run created

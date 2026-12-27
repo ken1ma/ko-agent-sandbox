@@ -7,8 +7,9 @@ package agentsandbox.egress
 import HTTPHelper.HttpRequestHead
 
 /** The placeholders of a brokered login in one place of a host, its access token's and its issued tokens', whatever
-  * account the store's login has: `declared` says whether the launch declares that login's account. */
-case class LoginPlaceholder(login: Login, declared: Boolean, substitute: Substitute)
+  * account the login has. `accepted` says whether the launch allows an account for that login, or holds the login
+  * (LoginHold). */
+case class LoginPlaceholder(login: Login, accepted: Boolean, substitute: Substitute)
 
 /**
  * One credential-locked host's refusal.
@@ -17,9 +18,9 @@ case class LoginPlaceholder(login: Login, declared: Boolean, substitute: Substit
  *   `--egress-cred` binding to the host, at every path of the host.
  * - `credentials` are the ones whose placeholder the host accepts: each selected entry's targets and each binding at
  *   the host. A placeholder counts only where its credential would be substituted. The host also accepts the
- *   placeholders of each login that the launch declares, which `check` gets with the request: the store holds it.
+ *   placeholders of each login that the launch accepts, which `check` gets with the request.
  * - `routesWithoutCredential` are the writes, by method and path, that pass without a credential: the host's login
- *   requests, and the writes there that the selected entries and the declared logins list.
+ *   requests, and the writes there that the selected entries and the brokered logins list.
  * - `scopes` are the host's resolved scopes, which say where a Git fetch's `POST` is a read and where a refused
  *   WebSocket handshake is answered 426.
  */
@@ -39,10 +40,10 @@ case class CredentialLock(
    *   authorizes nothing (HttpRequestHead.forwards).
    * - A refused WebSocket handshake at the path where authorizeInspectedRequest answers an ungranted upgrade with
    *   426 gets the same answer, so the client falls back to HTTP at once (RulesetHelper.answersUpgradeRequired).
-   * - `logins` are the placeholders of the run's logins at the host. A declared login's passes whatever account
+   * - `logins` are the placeholders of the run's logins at the host. An allowed login's passes whatever account
    *   the store's login has, so that what the lock accepts is the launch's alone;
-   *   LoginBrokering.Request.checkAccount then compares the account. An undeclared login's is refused with the
-   *   option that declares it.
+   *   LoginBrokering.Request.checkLogin then compares the account. A login that the launch does not accept is refused
+   *   with the options that accept it.
    */
   def check(head: HttpRequestHead, logins: Vector[LoginPlaceholder] = Vector.empty): Unit =
     def refuse(reason: String, advice: String): Nothing =
@@ -53,15 +54,15 @@ case class CredentialLock(
         if !isRead(head) && !routesWithoutCredential((head.method, head.path)) then
           refuse(CredentialLock.WriteWithoutCredential, RefusalAdvice.credentialMissing)
       case 1 =>
-        val (declared, undeclared) = logins.partition(_.declared)
+        val (accepted, unaccepted) = logins.partition(_.accepted)
         def carriesOneOf(substitutes: Vector[Substitute]) = headers.headOption match
           case Some((name, value)) => CredentialRewrite.headerWith(name, value, substitutes).isDefined
           case None                => CredentialRewrite.parameterWith(parameters.head, substitutes).isDefined
         val bound = credentials.filter(_.binding.covers(host, head.path)).map(_.substitute)
-        if !carriesOneOf(bound ++ declared.map(_.substitute)) then
-          undeclared.find(placeholder => carriesOneOf(Vector(placeholder.substitute))) match
+        if !carriesOneOf(bound ++ accepted.map(_.substitute)) then
+          unaccepted.find(placeholder => carriesOneOf(Vector(placeholder.substitute))) match
             case Some(placeholder) =>
-              refuse(CredentialLock.UndeclaredLogin, RefusalAdvice.loginUndeclared(placeholder.login))
+              refuse(CredentialLock.LoginNotAllowed, RefusalAdvice.loginNotAllowed(placeholder.login))
             case None => refuse(CredentialLock.ForeignCredential, RefusalAdvice.credentialForeign)
       case _ => refuse(CredentialLock.MoreThanOne, RefusalAdvice.credentialForeign)
 
@@ -87,7 +88,7 @@ case class CredentialLock(
 object CredentialLock:
 
   val ForeignCredential = "credential-locked: a credential that the launch did not select"
-  val UndeclaredLogin = "credential-locked: a login whose account the launch does not declare"
+  val LoginNotAllowed = "credential-locked: a login for which the launch allows no account"
   val MoreThanOne = "credential-locked: more than one credential"
   val WriteWithoutCredential = "credential-locked: a write without a credential"
 
@@ -109,22 +110,22 @@ object CredentialLock:
     (headers, parameters)
 
   /** The locks of this proxy's credential-locked hosts, keyed by host: each host of a selected entry, and each API
-    * host of a login of `declared`, that `scopesOf` makes credential-locked (Catalog.credentialLocked). Without
-    * either, no host is locked. Each such API host is a host of some entry (LoginCatalog.requireCountedPlaces). */
+    * host of a login of `brokered`, the logins that the launch brokers, that `scopesOf` makes credential-locked
+    * (Catalog.credentialLocked). Each such API host is a host of some entry (LoginCatalog.requireCountedPlaces). */
   def locks(
     catalog: Catalog,
     scopesOf: String => Map[String, Set[String]],
     credentials: Vector[BrokeredCredential],
-    declared: Vector[Login] = Vector.empty,
+    brokered: Vector[Login] = Vector.empty,
   ): Map[String, CredentialLock] =
     val selectedHosts =
-      (credentials.filter(_.entry.isDefined).map(_.binding.host) ++ declared.flatMap(_.apiHosts.map(_.host))).toSet
+      (credentials.filter(_.entry.isDefined).map(_.binding.host) ++ brokered.flatMap(_.apiHosts.map(_.host))).toSet
     catalog.credentialLocked(scopesOf).filter(selectedHosts).map: host =>
       val atHost = credentials.filter(_.binding.host == host)
       val forms = (catalog.formsAt(host) ++ atHost.map(_.binding.place)).foldLeft(Vector.empty[CredentialPlace]):
         (kept, place) => if kept.exists(CredentialCatalog.samePlace(_, place)) then kept else kept :+ place
       val writes = (atHost.flatMap(_.entry).distinct.flatMap(_.writesWithoutCredential)
-        ++ declared.flatMap(_.writesWithoutCredential)).filter(_.host == host)
+        ++ brokered.flatMap(_.writesWithoutCredential)).filter(_.host == host)
       val routes = (catalog.loginRoutesAt(host) ++ writes).map(route => (route.method, route.path)).toSet
       host -> CredentialLock(host, forms, atHost, routes, scopesOf(host))
     .toMap

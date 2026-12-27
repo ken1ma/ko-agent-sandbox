@@ -62,9 +62,12 @@ FUSE backend's, the launcher's side included.
     for an entry. `ProxyContainerTest` changes only the value between its launches.
 - [ ] Do what `plan-login-brokering.md` holds: its open questions, the other agents' logins, and
   the checks that no test makes yet.
+  - The other agents are `agy`, `kiro-cli` and `copilot`. Until the proxy brokers their logins, they
+    are the exception to what README's first list says of the model providers' tokens.
 - [ ] Install `gh` in the image, and broker its login, `gh auth login`, as `plan-login-brokering.md`
   brokers the other agents' logins: after a measurement ("Measuring a login"), and with its API
-  hosts credential-locked in every launch ("Which launch accepts a login").
+  hosts credential-locked in every launch (`login-brokering-internals.md`, "Brokered agent
+  logins").
   - The image has no `gh`. The `GH_TOKEN@github` entry and `--egress-cred` give an installed `gh`
     a token that the host holds (`egress-proxy.md`, "Brokered credentials").
   - Copilot CLI sends a logged-in `gh`'s token to `/copilot_internal/user` beside its own
@@ -275,6 +278,24 @@ Three probes in `src/probe/` are shell scripts. Two run on the macOS host, and
 
 - [ ] Rewrite each shell probe as a Scala CLI script, and update the documents and code comments
   that cite its path: `podman-attach-stdin.sh`, `seatbelt-semantics.sh` and `session-recovery.sh`.
+
+## Everyday words used in a private sense
+
+Many documents and sources use an everyday word in a sense that the reader must guess, which
+`AGENTS.md`, "Writing style", rules out: a refusal that "names" both accounts for one that shows
+them, or a store that "takes" a login for a proxy that writes the login there.
+`login-brokering.md` and `login-brokering-internals.md` have been reworded.
+
+- [ ] Reword the other documents, and the sources: their comments, and the messages that a user, an
+  agent or a log reads.
+  - Read each file whole and judge each sentence. A word such as "holds" or "carries" stays where it
+    has its ordinary or technical sense, as in "holds a lock" or "carries a header".
+  - Keep headings, which other files cite by title, and quotations. A changed message also changes
+    the tests that match it and its quote in `launch-refusals.md`.
+  - The prompt files (`AGENTS.md`, `AGENTS-SANDBOX.md`, ko-review's prompts) need the user's answer
+    first.
+  - Do it in changes of its own, one directory or large document each, so that a reviewer can
+    compare the old and new meanings.
 
 ## A failed clipboard copy that names no cause
 
@@ -1134,8 +1155,8 @@ binary identity, and the installed FUSE backend's mount self-test.
     `AgentEvents` to recorded ones.
   - Read the login from `opencode auth list --format json`, and require that the active
     connection is the OAuth one: the list is in resolution order, and an API key can come first.
-  - Upload to `api.openai.com`, which "Sign in with ChatGPT" uses (`openai-evidence.md`), and keep
-    the `chatgpt.com` upload in the Codex mode.
+  - Send the refused upload to `api.openai.com`, which "Sign in with ChatGPT" uses
+    (`openai-evidence.md`), and keep the one to `chatgpt.com` in the Codex mode.
 
 ## Before the first release — the published identity
 

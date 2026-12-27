@@ -327,17 +327,22 @@ object CommandLine:
     image: Option[String] = None,
     proxyImage: Option[String] = None,
     noOptionsFile: Boolean = false,
+    /** `--accept-any-login`, from the command line alone. */
+    acceptAnyLogin: Boolean = false,
     dropped: Set[String] = Set.empty,
   ):
-    /** The settings of `workspace`, with the defaults for the parts no source stated. */
-    def workspaceSettings: WorkspaceSettings = workspace.fold(WorkspaceSettings.Default)(_.settings)
+    /** The settings of `workspace`, with the defaults for the parts no source stated. An `--accept-any-login` launch
+      * mounts no workspace, so it needs no backend. */
+    def workspaceSettings: WorkspaceSettings =
+      if acceptAnyLogin then WorkspaceSettings("read-only", "fuse", unixSocket = false)
+      else workspace.fold(WorkspaceSettings.Default)(_.settings)
     def workspaceMode: String = workspaceSettings.mode
     def egressProfile: String = egress.getOrElse(RulesetHelper.DefaultProfile)
     def clipboardMode: String = clipboard.getOrElse(DefaultClipboardMode)
     def nestingMode: String = nesting.getOrElse(DefaultNestingMode)
     def sessionStartMode: String = sessionStart.getOrElse(DefaultSessionStartMode)
     def mic: Boolean = audio.exists(_.contains("mic"))
-    def loginSelection: LoginSelection = LoginSelection(loginSettings)
+    def loginSelection: LoginSelection = LoginSelection(loginSettings, any = acceptAnyLogin)
 
   /** An option that the options file supplied to a launch or an action, with its value as the startup line shows it. */
   case class FileSupplied(option: String, value: Option[String])
@@ -528,6 +533,15 @@ object CommandLine:
                 s"so remove $option",
             )
           case None => Right(parsed)
+
+  /** The options that an `--accept-any-login` launch reads, from the command line and the options file alike. It
+    * ignores the file's other options, and refuses them on the command line: each gives the session access to something
+    * on the host, and the session's login may be another person's. */
+  val AcceptAnyLoginReads: Set[String] =
+    Set(
+      "--egress", PresetOption, LoginSelection.OptionName, "--session-start", "--memory", PersistentVolumeOption,
+      "--image", ProxyImageOption,
+    )
 
   /** Drops one login from the volume's store (doc/login-brokering-internals.md, "Brokered agent logins"). */
   val ResetLoginAction = "--reset-login"
@@ -726,7 +740,12 @@ object CommandLine:
           Option.when(arg == NoOptionsFileOption || arg.startsWith(NoOptionsFileOption + "=")):
             if arg != NoOptionsFileOption then Left(s"error: $arg; $NoOptionsFileOption takes no value")
             else if parsed.noOptionsFile then Left(s"error: $NoOptionsFileOption is given twice")
-            else update(parsed.copy(noOptionsFile = true))
+            else update(parsed.copy(noOptionsFile = true)),
+        () =>
+          Option.when(arg == LoginSelection.AnyOption || arg.startsWith(LoginSelection.AnyOption + "=")):
+            if arg != LoginSelection.AnyOption then Left(s"error: $arg; ${LoginSelection.AnyOption} takes no value")
+            else if parsed.acceptAnyLogin then Left(s"error: ${LoginSelection.AnyOption} is given twice")
+            else update(parsed.copy(acceptAnyLogin = true)),
       ).iterator.map(_()).collectFirst { case Some(outcome) => outcome }
 
     @scala.annotation.tailrec

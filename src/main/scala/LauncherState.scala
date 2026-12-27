@@ -201,7 +201,7 @@ object LauncherState:
     if !answer.ok then fail(stepFailure(s"could not drop $what from the volume $volume", answer.err))
     val (reports, said) = answer.text.linesIterator.toVector.partition(_.startsWith(LoginReport.LineHead))
     said.foreach(println)
-    reports.flatMap(LoginReport.parse).maxByOption(_.at).foreach: report =>
+    reports.flatMap(LoginReport.parse(_)).maxByOption(_.at).foreach: report =>
       try LoginReports.save(stateRoot(os), volume, report, () => LoginReports.volumeCreatedAt(podman, volume))
       catch case ex: IOException => System.err.println(s"note: could not save the reported logins: ${ex.getMessage}")
     sys.exit(0)

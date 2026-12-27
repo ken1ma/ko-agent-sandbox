@@ -50,6 +50,7 @@ a failure of the host or of a step has no reason beyond its message.
   - `--run-on-host=<value> names a program twice`
   - `--workspace=<value>; an earlier --workspace already states <parts>`
   - `--no-options-file=<value>; --no-options-file takes no value`
+  - `--accept-any-login=<value>; --accept-any-login takes no value`
   - `<option> needs a value; spell it <form>`
   - `<option> needs a value, and the text after it starts with --`
   - `unknown option <option>`
@@ -64,6 +65,12 @@ a failure of the host or of a step has no reason beyond its message.
   - `the options file's --workspace=<value> and the command line's --workspace=<value> merge to
     <value>; unix-socket needs the BPF backend, because the FUSE backend cannot allow Unix sockets
     in the workspace`
+- `--accept-any-login reads no <option> option; drop it`: launch with the options that `--help`
+  lists under `--accept-any-login` (`login-brokering-internals.md`, "Brokered agent logins").
+- `--accept-any-login asks whether the session's login is yours, and this launch has no terminal to
+  ask on`: launch from a terminal.
+- `--accept-any-login has no login to accept: …`: give the agent as the command, or its provider
+  with `--egress-preset`; for a login with an allowed account, log in without `--accept-any-login`.
 - `<file>:<line>: <reason>` for the options file: fix that line as the message says
   ([README.md](../README.md#options-file)).
 - `the launcher's options file <file> is inside the workspace root <root> …`: point

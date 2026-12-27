@@ -61,8 +61,11 @@ final class CheckedRequest(decide: OriginExchange => ResponseOutcome):
  * - `refreshMillis` bounds a refresh's exchange, which runs under the store's exclusive lock.
  * - `report` logs a LoginReport's line: at the proxy's start (reportLogins), and after each write that changes the
  *   report, under the lock that the write holds.
- * - `accounts` are the accounts that the launch declares, by login. They hold for this run alone: the store records no
- *   declaration.
+ * - `accounts` are the accounts that the launch allows, by login. They apply to this run alone: the store does not
+ *   record them.
+ * - For a login without an allowed account, the run refuses the login exchange and the placeholder. With `any`, the
+ *   launch's --accept-any-login, it accepts one such login and keeps it in memory (LoginHold). Requests with that login
+ *   can only read until the user confirms it (settleHeld).
  */
 final class LoginBrokering(
   val catalog: LoginCatalog,
@@ -71,10 +74,10 @@ final class LoginBrokering(
   refreshMillis: Int = LoginBrokering.RefreshExchangeMillis,
   report: String => Unit = System.err.println,
   now: () => java.time.Instant = () => java.time.Instant.now(),
-  accounts: Map[String, DeclaredAccount] = Map.empty,
+  accounts: Map[String, AllowedAccount] = Map.empty,
+  any: Boolean = false,
 ):
-  /** The logins whose account the launch declares. */
-  val declared: Vector[Login] = catalog.logins.filter(login => accounts.contains(login.name))
+  private val hold = LoginHold()
 
   /** The hosts that a brokered login names, where a write's path has one spelling (checkWrite). */
   val hosts: Set[String] = catalog.logins.flatMap(_.hosts).toSet
@@ -99,6 +102,33 @@ final class LoginBrokering(
     if LoginReport.of(java.time.Instant.EPOCH, before) != LoginReport.of(java.time.Instant.EPOCH, after) then
       report(LoginReport.of(now(), after).line)
 
+  /** Logs the login that the run holds, or that it holds none any more. */
+  private def reportHeld(held: Map[String, StoredLogin]): Unit =
+    report(LoginReport.of(now(), held).lineAfter(LoginReport.HeldHead))
+
+  /**
+   * Stores or discards the held login. `answer` is the setting that the user confirmed, in the form that OptionName
+   * accepts, or None where the launcher sent none, as after an interruption.
+   *
+   * - The held login is stored only where it has the confirmed account, so the login that is stored is the one that the
+   *   user read.
+   * - Without a login to store, the store keeps the login that it had. The run accepts no other login either way.
+   * - The proxy logs the outcome, and the launcher reads it there.
+   */
+  def settleHeld(answer: Option[String]): Unit =
+    hold.update: state =>
+      val stored = answer.map: spelled =>
+        LoginSelection.parseValue(spelled, catalog).flatMap: (name, setting) =>
+          (state, setting) match
+            case (HoldState.Held(`name`, login), LoginSetting.Account(allowed)) if allowed.matches(login.account) =>
+              try Right(storing(store.update(logins => (logins + (name -> login), ()), reportChange)))
+              catch case ex: StoreFailure => Left(ex.message)
+            case _ => Left("the proxy holds no login to that account")
+      stored.foreach:
+        case Right(())     => report(LoginBrokering.HeldStoredLine)
+        case Left(problem) => report(s"${LoginBrokering.HeldUnconfirmedHead}$problem")
+      (HoldState.Closed, ())
+
   private def freshSecrets(): FreshSecrets =
     def secret() = CredentialGrammar.prefixedPlaceholder("", Set.empty, random)
     FreshSecrets(secret(), secret(), secret())
@@ -107,49 +137,73 @@ final class LoginBrokering(
   final class Request(host: String):
     private lazy val stored: Map[String, StoredLogin] = logins()
 
+    private val held: Option[(String, StoredLogin)] = hold.current match
+      case HoldState.Held(name, login) => Some(name -> login)
+      case _                           => None
+
+    private def holds(login: Login): Boolean = held.exists(_(0) == login.name)
+
+    /** The run's login: the held one, or the store's. */
+    private def loginOf(name: String): Option[StoredLogin] = held.toMap.get(name).orElse(stored.get(name))
+
     /** Each brokered login's placeholders at `host`, the access token's and the issued tokens', in the places that the
-      * login names, whatever account the store's login has. */
+      * login names, whatever account the login has. */
     val placeholders: Vector[LoginPlaceholder] =
       catalog.loginsAt(host).flatMap: login =>
         login.apiHosts.filter(_.host == host).map: form =>
           LoginPlaceholder(
-            login, accounts.contains(login.name),
+            login, accounts.contains(login.name) || holds(login),
             Substitute(
               s"${LoginBrokering.InjectPrefix}${login.name}", form.place,
-              sent => stored.get(login.name).flatMap(_.resolve(sent)),
+              sent => loginOf(login.name).flatMap(_.resolve(sent)),
             ),
           )
 
-    /** The account that the launch declares for `login` and the store's login for it, where they differ. */
-    private def otherAccount(login: Login): Option[(DeclaredAccount, StoredAccount)] =
+    /** The account that the launch allows for `login` and the store's login for it, where they differ. */
+    private def otherAccount(login: Login): Option[(AllowedAccount, StoredAccount)] =
       for
-        declared <- accounts.get(login.name)
-        held <- stored.get(login.name) if !declared.matches(held.account)
-      yield (declared, held.account)
+        allowed <- accounts.get(login.name)
+        held <- stored.get(login.name) if !allowed.matches(held.account)
+      yield (allowed, held.account)
 
-    /** The substitutes at `host`: a login whose account the launch declares otherwise resolves to nothing. The
-      * account and the token come from one read of the store. */
+    /** The substitutes at `host`: a login that the launch does not accept, or for which it allows another account,
+      * resolves to nothing. The account and the token come from one read of the store. */
     val substitutes: Vector[Substitute] =
-      placeholders.map: placeholder =>
+      placeholders.filter(_.accepted).map: placeholder =>
         placeholder.substitute.copy(
           valueFor = sent => placeholder.substitute.valueFor(sent).filter(_ => otherAccount(placeholder.login).isEmpty),
         )
 
     /**
-     * Refuses a request, as the sandbox sent it, that carries a placeholder of a login whose account is not the one
-     * that the launch declares: another launch on the volume can log in to another account meanwhile.
+     * Refuses a request, as the sandbox sent it, that carries a placeholder of a login which the launch does not
+     * accept for it:
      *
-     * - The refusal's reason goes to the log, so it names no account. The advice names both.
-     * - It applies at every API host, credential-locked or not.
+     * - a login that the launch neither allows nor holds, as one that the store has from another launch;
+     * - a login whose stored account is not the allowed one: another launch on the volume can log in to another
+     *   account meanwhile. The refusal's reason goes to the log, so it names no account. The advice names both;
+     * - a held login, unless the request only reads: a process would otherwise write to an account that the user has
+     *   not confirmed. A request that issues a further token of the login is refused too, since the proxy keeps such a
+     *   token in the store, which does not contain the held login.
+     *
+     * It applies at every API host, credential-locked or not.
      */
-    def checkAccount(asSent: HttpRequestHead): Unit =
-      placeholders.filter(_.declared).foreach: placeholder =>
+    def checkLogin(asSent: HttpRequestHead): Unit =
+      placeholders.foreach: placeholder =>
         if asSent.withSubstitutes(Vector(placeholder.substitute)).injected.nonEmpty then
           val login = placeholder.login
-          otherAccount(login).foreach: (declared, held) =>
+          if !placeholder.accepted then
+            throw Refusal(LoginBrokering.notAllowedReason(login), RefusalAdvice.loginNotAllowed(login))
+          def reads = !LoginBrokering.isWrite(asSent) && asSent.values("Upgrade").isEmpty
+            && catalog.issueAt(host, asSent.method, asSent.path).isEmpty
+          if holds(login) && !reads then
             throw Refusal(
-              s"the ${login.name} login's account is not the one that the launch declares",
-              RefusalAdvice.loginOtherAccount(login.name, declared, held),
+              s"a write, WebSocket or token request with the ${login.name} login that the user has not confirmed",
+              RefusalAdvice.loginHeld,
+            )
+          otherAccount(login).foreach: (allowed, held) =>
+            throw Refusal(
+              s"the ${login.name} login's account is not the one that the launch allows",
+              RefusalAdvice.loginOtherAccount(login.name, allowed, held),
             )
 
     /**
@@ -229,9 +283,16 @@ final class LoginBrokering(
           val bytes = body()
           def decided(held: Option[StoredLogin]) =
             LoginExchange.tokenRequest(login, types, head.values("Authorization"), bytes, held)
-          Some(decided(stored.get(login.name)) match
+          Some(decided(loginOf(login.name)) match
             case RequestDecision.Refused(refusal)     => throw refusal
-            case RequestDecision.LogIn(_, grantType) => CheckedRequest(logIn(_, login, grantType, bytes))
+            case RequestDecision.LogIn(_, grantType) =>
+              requireAcceptedLogIn(login)
+              CheckedRequest(logIn(_, login, grantType, bytes))
+            case _: RequestDecision.Refresh if holds(login) =>
+              throw Refusal(
+                s"token request: a refresh of the ${login.name} login that the user has not confirmed",
+                RefusalAdvice.loginHeld,
+              )
             case _: RequestDecision.Refresh           => CheckedRequest(refresh(_, login, decided))
             case _ =>
               val declared = LoginExchange.declaredAt(login, EndpointKind.Token)
@@ -239,9 +300,19 @@ final class LoginBrokering(
         case Some((login, EndpointKind.Revoke)) =>
           val bytes = body()
           def decided(held: Option[StoredLogin]) = LoginExchange.revokeRequest(login, types, bytes, held)
-          Some(decided(stored.get(login.name)) match
+          Some(decided(loginOf(login.name)) match
             case RequestDecision.Refused(refusal) => throw refusal
             case _                                => CheckedRequest(revoke(_, login, bytes, decided)))
+
+    /** Refuses a login that the proxy would neither store nor hold, before its code reaches the provider. */
+    private def requireAcceptedLogIn(login: Login): Unit =
+      if !accounts.contains(login.name) then
+        if !any then
+          throw Refusal(
+            s"token request: ${LoginBrokering.notAllowedReason(login)}", RefusalAdvice.loginNotAllowed(login),
+          )
+        else if hold.current != HoldState.Open then
+          throw Refusal(s"token request: ${LoginBrokering.SecondLogin}", RefusalAdvice.loginHeldOnce)
 
     private def mark(login: Login, decision: String): Option[String] = Some(s"login=${login.name}:$decision")
 
@@ -249,7 +320,7 @@ final class LoginBrokering(
       LoginExchange.response(exchange, response.status, response.contentTypes, response.body, freshSecrets())
 
     /** The logins that this request's head was resolved from, whose real tokens a response must not repeat. */
-    private def earlier: Vector[StoredLogin] = stored.values.toVector
+    private def earlier: Vector[StoredLogin] = held.map(_(1)).toVector ++ stored.values
 
     /** A write that changes no login: its response passes with the fields that the catalog declares for its path,
       * and repeats no real token of the volume's logins. */
@@ -289,8 +360,12 @@ final class LoginBrokering(
                 (logins, ResponseOutcome.Refuse(full, RefusalAdvice.loginIssuedFull(login.name)))
               else (after, decided.outcome)
 
-    /** Logging in replaces the volume's login in one write, under the store's exclusive lock, before its response is
-      * forwarded: the client then holds placeholders that the store resolves. */
+    /**
+     * Logging in replaces the volume's login in one write, under the store's exclusive lock, before its response is
+     * forwarded: the client then holds placeholders that the store resolves. A login without an allowed account goes to
+     * `hold` instead, and the store stays as it is. If the answers to two such logins arrive together, the run accepts
+     * the first and withholds the other's answer.
+     */
     private def logIn(
       exchange: OriginExchange,
       login: Login,
@@ -299,9 +374,20 @@ final class LoginBrokering(
     ): ResponseOutcome =
       val answered = exchange.run(Some(bytes), mark(login, "login"))
       val decided =
-        decision(Exchange.LogIn(login, grantType, stored.get(login.name), accounts.get(login.name)), answered)
-      decided.store.foreach(entry => storing(store.update(logins => (logins + entry, ()), reportChange)))
-      decided.outcome
+        decision(Exchange.LogIn(login, grantType, loginOf(login.name), accounts.get(login.name)), answered)
+      decided.store match
+        case None => decided.outcome
+        case Some(entry) if accounts.contains(login.name) =>
+          storing(store.update(logins => (logins + entry, ()), reportChange))
+          decided.outcome
+        case Some((name, taken)) =>
+          hold.update:
+            case HoldState.Open =>
+              reportHeld(Map(name -> taken))
+              (HoldState.Held(name, taken), decided.outcome)
+            case state =>
+              val refusal = s"token response: ${LoginBrokering.SecondLogin}"
+              (state, ResponseOutcome.Refuse(refusal, RefusalAdvice.loginHeldOnce))
 
     /**
      * A refresh holds the store's exclusive lock from reading the real refresh token until the store holds the new
@@ -338,6 +424,9 @@ final class LoginBrokering(
      * A revoke of the volume's login drops the login under the lock that resolved its token, before the request is
      * forwarded: the login's placeholders then authenticate nothing, whatever the provider answers. Any other
      * token passes as sent: a retired placeholder, or a real token from before brokering.
+     *
+     * A revoke of the held login drops that login and leaves the store as it is. The run then accepts no other login: a
+     * process could otherwise wait for the user's login, revoke it and log in to its own account.
      */
     private def revoke(
       exchange: OriginExchange,
@@ -346,14 +435,22 @@ final class LoginBrokering(
       decided: Option[StoredLogin] => RequestDecision,
     ): ResponseOutcome =
       val sentFrom = earlier
-      val dropped = storing:
+      val heldDropped = hold.update:
+        case state @ HoldState.Held(login.name, own) =>
+          decided(Some(own)) match
+            case revoke: RequestDecision.Revoke =>
+              reportHeld(Map.empty)
+              (HoldState.Closed, Some(revoke))
+            case _ => (state, None)
+        case state => (state, None)
+      val dropped = heldDropped.getOrElse(storing:
         store.update(
           logins =>
             decided(logins.get(login.name)) match
               case revoke: RequestDecision.Revoke => (logins - login.name, revoke)
               case other                          => (logins, other),
           reportChange,
-        )
+        ))
       dropped match
         case RequestDecision.Revoke(_, body, carried, retired) =>
           val answered = exchange.run(Some(body), mark(login, "revoke"))
@@ -374,6 +471,15 @@ object LoginBrokering:
   /** Starts the name that `inject=` prints for a login's access token. A binding's name holds no `:`. */
   val InjectPrefix = "login:"
 
+  /** What settleHeld logs once it has stored the held login, and the start of the line that gives the problem
+    * otherwise. After a failed write the store has the old login or the new one (VolumeLayout.replaceStoreFile). */
+  val HeldStoredLine = "held login stored"
+  val HeldUnconfirmedHead = "held login not confirmed as stored: "
+
+  def notAllowedReason(login: Login): String = s"a ${login.name} login, for which the launch allows no account"
+
+  private val SecondLogin = s"a second login in a launch with ${LoginSelection.AnyOption}"
+
   /** A request whose response the proxy may check: a method that a rule grants as a write. */
   def isWrite(head: HttpRequestHead): Boolean = RulesetHelper.Grant.Methods.contains(head.method)
 
@@ -387,33 +493,40 @@ object LoginBrokering:
    *   nothing: it would pass the login's real tokens through the tunnel;
    * - a store that the proxy cannot read: the proxy could resolve no placeholder. The refusal names the store and
    *   leaves it for recovery;
-   * - `accounts`, the launch's declarations, in a proxy that could not enforce them: one without a store, or one that
-   *   inspects nothing while the ruleset inspects a host of a declared login, as an image that runs without a
+   * - `accounts`, the accounts that the launch allows, in a proxy that could not enforce them: one without a store,
+   *   or one that inspects nothing while the ruleset inspects a host of such a login, as an image that runs without a
    *   certificate does. At a token host alone, a login would then pass unread. A launch whose ruleset allows no such
-   *   host starts, as under `deny-all`.
+   *   host starts, as under `deny-all`;
+   * - `any`, the launch's --accept-any-login, in such a proxy, which could hold no login.
    */
   def configured(
     catalog: LoginCatalog,
     inspecting: Boolean,
     tunnels: Set[String],
     read: String => Option[String] = variable => Option(System.getenv(variable)),
-    accounts: Map[String, DeclaredAccount] = Map.empty,
+    accounts: Map[String, AllowedAccount] = Map.empty,
     inspectedHosts: Set[String] = Set.empty,
+    any: Boolean = false,
   ): Option[LoginBrokering] =
     val named = read(VolumeLayout.StoreVariable).filter(_.nonEmpty)
-    catalog.logins.find(login => accounts.contains(login.name)
-      && (named.isEmpty || !inspecting && login.hosts.exists(inspectedHosts))).foreach: login =>
-        val missing = if named.isEmpty then s"a store in ${VolumeLayout.StoreVariable}" else "TLS inspection"
-        throw IllegalArgumentException(
-          s"${LoginSelection.Variable} declares the ${login.name} login's account, which needs $missing",
-        )
+    def unenforced(login: Login) = named.isEmpty || !inspecting && login.hosts.exists(inspectedHosts)
+    val missing = if named.isEmpty then s"a store in ${VolumeLayout.StoreVariable}" else "TLS inspection"
+    catalog.logins.find(login => accounts.contains(login.name) && unenforced(login)).foreach: login =>
+      throw IllegalArgumentException(
+        s"${LoginSelection.Variable} allows an account for the ${login.name} login, which needs $missing",
+      )
+    if any && catalog.logins.exists(unenforced) then
+      throw IllegalArgumentException(
+        s"${LoginSelection.Variable} accepts a login to any account, which needs $missing",
+      )
     named.flatMap(_ => LoginSelection.tunnelProblem(catalog, tunnels))
       .foreach(problem => throw IllegalArgumentException(LoginSelection.tunnelRefusal(problem)))
     named.filter(_ => catalog.logins.nonEmpty && inspecting).map: store =>
       def refuse(problem: String) = throw IllegalArgumentException(s"cannot read the logins in $store: $problem")
       try
-        val brokering =
-          LoginBrokering(catalog, LoginStore(java.nio.file.Path.of(store)), SecureRandom(), accounts = accounts)
+        val brokering = LoginBrokering(
+          catalog, LoginStore(java.nio.file.Path.of(store)), SecureRandom(), accounts = accounts, any = any,
+        )
         brokering.logins()
         brokering
       catch

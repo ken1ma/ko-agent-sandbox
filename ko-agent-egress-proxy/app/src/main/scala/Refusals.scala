@@ -51,7 +51,7 @@ case class Refusal(
  * - A host command's proxy sends these bodies too (doc/run-on-host-internals.md, "The command's egress proxy"). So a
  *   step that is the user's says "outside the sandbox": a refused host command already runs on the host.
  * - A body holds fixed text plus what the request itself named, so a body never carries workspace data or a
- *   credential. A declared login's refusals also name two accounts, the launch's and the login's
+ *   credential. An allowed login's refusals also show two accounts, the launch's and the login's
  *   (loginOtherAccount, loginToOtherAccount), which no audit line has.
  * - This object is the whole table, with one member per refusal. The audit line keeps the short reason alone.
  */
@@ -137,20 +137,30 @@ object RefusalAdvice:
 
   val credentialForeign =
     "This host is credential-locked: send one credential, from the variable that the sandbox sets for the launch's " +
-      "--egress-preset-cred or --egress-cred, or the token of a login to the account that --egress-login declares. " +
+      "--egress-preset-cred or --egress-cred, or the token of a login to the account that --egress-login allows. " +
       "For another key, ask the user to relaunch with " +
       "--egress-cred=<name>@<host>, adding :<header> for a key in another header than Authorization."
 
   val credentialMissing =
     "This host is credential-locked: a write here carries the credential from the variable that the sandbox sets " +
-      "for the launch's --egress-preset-cred, or the token of a login to the account that --egress-login declares. " +
+      "for the launch's --egress-preset-cred, or the token of a login to the account that --egress-login allows. " +
       "Send it."
 
-  /** The step names the option with a placeholder in the account's place (LoginSelection.declaringOption). */
-  def loginUndeclared(login: Login): String =
-    "This host is credential-locked, and accepts a login only where the launch declares its account. Ask the user " +
-      "to relaunch" + LoginSelection.declaringOption(login).fold("")(option => s" with $option") +
-      ", or without the option that locks the host."
+  /** The step names the option with a placeholder in the account's place (LoginSelection.allowingOption). */
+  def loginNotAllowed(login: Login): String =
+    s"This launch allows no ${login.name} account. Ask the user to log in once in a launch with " +
+      s"${LoginSelection.AnyOption}, which offers to allow the account in later launches, or to " +
+      "relaunch" + LoginSelection.allowingOption(login).fold(".")(option => s" with $option.")
+
+  /** After the launch's one login under --accept-any-login, whether the proxy still holds it or its client revoked
+    * it. */
+  val loginHeldOnce =
+    s"A launch with ${LoginSelection.AnyOption} accepts one login, and this launch has already accepted it. Ask the " +
+      s"user to end the session and relaunch with ${LoginSelection.AnyOption} for another login."
+
+  val loginHeld =
+    s"The proxy holds this login until the user confirms its account, which the launcher asks for once the session " +
+      "ends. Until then it refuses every write with the login. Ask the user to end the session."
 
   /** How many characters of an account's name a refusal shows, since a login's response chooses the name: the
     * longest email address, whose path of at most 256 octets includes two angle brackets (RFC 5321, section
@@ -161,18 +171,18 @@ object RefusalAdvice:
   private def shownAccount(name: String): String =
     TokenBody.jsonString(if name.length <= ShownAccountChars then name else name.take(ShownAccountChars) + "...")
 
-  private def shownAccount(declared: DeclaredAccount, account: StoredAccount): String =
-    declared.label.of(account.email, account.user).fold(s"an account without ${declared.label.missing}")(shownAccount)
+  private def shownAccount(allowed: AllowedAccount, account: StoredAccount): String =
+    allowed.label.of(account.email, account.user).fold(s"an account without ${allowed.label.missing}")(shownAccount)
 
-  def loginOtherAccount(login: String, declared: DeclaredAccount, held: StoredAccount): String =
-    s"The volume's $login login is ${shownAccount(declared, held)}, and this launch declares " +
-      s"${shownAccount(declared.value)}. Log in to the declared account, or ask the user to relaunch with " +
-      s"${LoginSelection.OptionName} $login:${declared.label.form}."
+  def loginOtherAccount(login: String, allowed: AllowedAccount, held: StoredAccount): String =
+    s"The volume's $login login is ${shownAccount(allowed, held)}, and this launch allows " +
+      s"${shownAccount(allowed.value)}. Log in to the allowed account, or ask the user to relaunch with " +
+      s"${LoginSelection.OptionName} $login:${allowed.label.form}."
 
-  def loginToOtherAccount(login: String, declared: DeclaredAccount, loggedIn: StoredAccount): String =
-    s"The new $login login is to ${shownAccount(declared, loggedIn)}, and this launch declares " +
-      s"${shownAccount(declared.value)}. The proxy stored nothing. Log in to the declared account, or ask the user " +
-      s"to relaunch with ${LoginSelection.OptionName} $login:${declared.label.form}."
+  def loginToOtherAccount(login: String, allowed: AllowedAccount, loggedIn: StoredAccount): String =
+    s"The new $login login is to ${shownAccount(allowed, loggedIn)}, and this launch allows " +
+      s"${shownAccount(allowed.value)}. The proxy stored nothing. Log in to the allowed account, or ask the user " +
+      s"to relaunch with ${LoginSelection.OptionName} $login:${allowed.label.form}."
 
   val loginBody =
     "A request to this endpoint is one JSON object or one form that names each field once, in any letter case. " +

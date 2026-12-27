@@ -227,7 +227,7 @@ Each `<...>` stands for one label of a host name.
 path chatgpt.com /backend-api/codex/responses /backend-api/codex/models
 path chatgpt.com /backend-api/codex/analytics-events/events
 path chatgpt.com /backend-api/wham/accounts/check /backend-api/wham/usage
-path chatgpt.com /backend-api/wham/security-setup
+path chatgpt.com /backend-api/wham/security-setup /backend-api/wham/statsig/bootstrap
 path chatgpt.com /backend-api/wham/rate-limit-reset-credits /backend-api/wham/settings/user
 path chatgpt.com /backend-api/ps/plugins/installed /backend-api/ps/plugins/suggested/codex
 path chatgpt.com /backend-api/ps/plugins/list /backend-api/ps/mcp /backend-api/ps/apps/batch
@@ -239,6 +239,7 @@ path auth.openai.com /api/accounts/deviceauth/token /oauth/token
 path github.com /openai/plugins.git/info/refs /openai/plugins.git/git-upload-pack
 refused chatgpt.com GET /backend-api/codex/responses
 refused api.openai.com GET /v1/responses
+refused api.openai.com POST /ko-measurement-upload
 refused ab.chatgpt.com CONNECT
 refused sdmntpr<region>.oaiusercontent.com CONNECT
 error chatgpt.com relay: client: Broken pipe
@@ -339,6 +340,22 @@ the same turns and refresh, the TUI with a turn, and `codex logout`.
 - The browser login's token exchange for an API key was refused, and Codex completed the login.
 - Each logout left the store without a login. After it, a request with the retired placeholder
   carried no `inject=`.
+
+## Measured with codex 0.180.0 on 2026-12-26, and read in its source: feature flags
+
+The measurement suite's Codex modes, with the `codex` login brokered and its account allowed. Every
+turn completed. The source is openai/codex at `rust-v0.180.0`, under `codex-rs/`.
+
+- The one path that no earlier record lists is `POST /backend-api/wham/statsig/bootstrap` at
+  `chatgpt.com`, which carried the login's placeholder.
+- The request's body has the installation's ID, Codex's version, the locale, the system's name and
+  version, and which of Codex's programs runs (`core/src/statsig.rs`, `StatsigBootstrapContext`).
+- Codex reads one field of the answer, `statsigPayload`: the flags' values, already evaluated for
+  the user, and that user's description (`backend-client/src/client/statsig.rs`;
+  `statsig/src/evaluations.rs`). It reads no credential from it. The key that it gives the Statsig
+  library is built into the binary. The answer itself was not read.
+- `default_enabled` turns the feature on in a binary that has the key (`features/src/lib.rs`,
+  `Feature::StatsigGates`).
 
 ## OpenCode
 
@@ -521,17 +538,17 @@ From https://developers.openai.com/siwc/token-sharing-open-source/sign-in.md, se
 - So Codex's evidence about workspace changes covers `chatgpt_user_id`, not the `sub` that the
   catalog's `user` field reads.
 
-## Measured with codex 0.179.0 and opencode 2.6.5 on 2026-12-20: declared logins
+## Measured with codex 0.179.0 and opencode 2.6.5 on 2026-12-20: logins to allowed accounts
 
-In the production image on macOS, on one new volume, each login declared by `email=`.
+In the production image on macOS, on one new volume, each login's account allowed by `email=`.
 
 - Codex: `codex login --device-auth`, `codex exec`, a refresh, `codex exec` and `codex logout`. Both
   turns completed. The audit lines ended in `login=codex:sign-in`, `login=codex:refresh` and
   `login=codex:revoke`.
   - The refresh was forced by setting `exp` to `1` in the claims of the stored access token, whose
-    signature stayed the placeholder's. Setting the access token to `invalid`, as in the
-    runs above, does not serve under a declaration: `chatgpt.com` is credential-locked, so the proxy
-    refuses that value itself.
+    signature stayed the placeholder's. Setting the access token to `invalid`, as in the runs above,
+    does not work in a launch that allows the account: `chatgpt.com` is credential-locked, so the
+    proxy refuses that value itself.
   - The `deny` lines at `chatgpt.com` were one refused WebSocket upgrade at
     `/backend-api/codex/responses` per `codex exec`, which fell back to HTTPS.
 - OpenCode: `opencode auth login openai`, `opencode run`, a refresh forced by setting the
@@ -598,13 +615,14 @@ the five routes that the login's entry refuses and at other spellings of each.
 
 ### The lines that MeasurementReport accepts for OpenCode
 
-In order: "Sign in with ChatGPT", its turns and their resets, the TUI's version check, npm's audit
-and handshake, and the refusals under `deny-unless-selected`.
+In order: "Sign in with ChatGPT", its turns and their resets, the driver's refused upload, the TUI's
+version check, npm's audit and handshake, and the refusals under `deny-unless-selected`.
 
 ```measurement-report
 path auth.openai.com /api/accounts/oauth/token /api/accounts/oauth/revoke /.well-known/jwks.json
 path api.openai.com /v1/models
 error api.openai.com relay: client: Connection reset by peer
+refused chatgpt.com POST /ko-measurement-upload
 error models.opencode.ai client: Connection reset by peer
 error registry.npmjs.org tunnel: expected 5 bytes, got 0
 refused registry.npmjs.org POST /-/npm/v1/security/advisories/bulk

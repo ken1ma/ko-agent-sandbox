@@ -1064,6 +1064,35 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     // `--rm` removes a proxy that ran and exited, and the readiness wait reports why.
     assertEquals(startProxyContainer(podman(1), "proxy", Seq(credential))(Right("ready")), Right("ready"))
 
+  test("an --accept-any-login proxy keeps its input open once ready: it gets the answer, and its end without one"):
+    assume(!scala.util.Properties.isWin)
+    val directory = Files.createTempDirectory("answered")
+    val received = directory.resolve("received")
+    val podman = directory.resolve("podman")
+    Files.writeString(
+      podman,
+      s"""#!/bin/sh
+         |case "$$1" in
+         |  start) while read -r line; do echo "$$line" >> $received; done; echo end >> $received ;;
+         |  container) echo running ;;
+         |esac
+         |""".stripMargin,
+    )
+    podman.toFile.setExecutable(true)
+    def input() = startAnsweredProxy(podman.toString, "proxy")(Right(ProxyReady("", "log")))
+      .fold(fail(_), _.input.getOrElse(fail("the input is not kept")))
+    def receivedNow() = if Files.exists(received) then Files.readString(received) else ""
+    val answered = input()
+    assertEquals(receivedNow(), "")
+    answered.writeLine("claude:email=a@example.com")
+    val deadline = System.nanoTime() + 5_000_000_000L
+    while receivedNow().isEmpty && System.nanoTime() < deadline do Thread.sleep(20)
+    assertEquals(receivedNow(), "claude:email=a@example.com\n")
+    answered.close()
+    // A proxy that does not become ready leaves no client behind.
+    val refused = startAnsweredProxy(podman.toString, "proxy")(Left("not ready"))
+    assertEquals(refused, Left("not ready"))
+
   test("this build includes the proxy for --serve-proxy-on-host: its resources load"):
     // Class initialization reads /defaults eagerly, so nonEmpty proves that the resources are on this
     // classpath, which is the same classpath that the assembled jar packages.
@@ -1089,7 +1118,8 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       .findAllMatchIn(UsageText).map(_.group(1)).toSet
     assertEquals(
       documentedActions,
-      ManagementActions ++ Set("--egress-check", ResetLoginAction, NoOptionsFileOption) ++ FileOptionNames,
+      ManagementActions ++ FileOptionNames ++
+        Set("--egress-check", ResetLoginAction, NoOptionsFileOption, agentsandbox.egress.LoginSelection.AnyOption),
     )
     Vector(WorkspaceModes, WorkspaceBackends, Vector(UnixSocketValue, NoUnixSocketValue)).foreach: pair =>
       assert(UsageText.contains(s"--workspace=${pair.mkString("|")}\n"), UsageText)
@@ -2844,12 +2874,12 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     // The workspace variable holds the settings in force, which the container's label carries too
     // (LaunchMount.settings), not the parsed ones: a read-only session that the BPF probe left without a policy
     // runs under the FUSE backend.
-    assert(sources.exists(_.contains("sessionFactArguments(mount.settings, ")))
+    assert(sources.exists(_.contains("Option.when(!parsed.acceptAnyLogin)(mount.settings), ")))
 
   test("the session's facts reach the sandbox as variables, each as the section's text states it"):
     val bpf = WorkspaceSettings("live", "bpf", unixSocket = true)
     assertEquals(
-      sessionFactArguments(bpf, gitReadOnly = false, gitUnavailable = false, Vector.empty, Os.Mac),
+      sessionFactArguments(Some(bpf), gitReadOnly = false, gitUnavailable = false, Vector.empty, Os.Mac),
       Vector(
         "--env=KO_AGENT_SANDBOX_WORKSPACE=live,bpf,unix-socket",
         "--env=KO_AGENT_SANDBOX_GIT=available",
@@ -2861,7 +2891,7 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       agentsandbox.egress.CredentialGrammar.parseBinding(spelled).fold(reason => fail(reason), identity)
     // A linked worktree's gitdir is outside the workspace, and the read-only mount is what the session then has.
     assertEquals(
-      sessionFactArguments(readOnly, gitReadOnly = true, gitUnavailable = true, bindings, Os.Windows),
+      sessionFactArguments(Some(readOnly), gitReadOnly = true, gitUnavailable = true, bindings, Os.Windows),
       Vector(
         "--env=KO_AGENT_SANDBOX_WORKSPACE=read-only,fuse",
         "--env=KO_AGENT_SANDBOX_GIT=read-only",
@@ -2870,8 +2900,13 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       ),
     )
     assertEquals(
-      sessionFactArguments(readOnly, gitReadOnly = false, gitUnavailable = true, Vector.empty, Os.Linux).slice(1, 3),
+      sessionFactArguments(Some(readOnly), gitReadOnly = false, gitUnavailable = true, Vector.empty, Os.Linux)
+        .slice(1, 3),
       Vector("--env=KO_AGENT_SANDBOX_GIT=unavailable", "--env=KO_AGENT_SANDBOX_HOST_OS=linux"),
+    )
+    assertEquals(
+      sessionFactArguments(None, gitReadOnly = false, gitUnavailable = false, Vector.empty, Os.Linux).head,
+      "--env=KO_AGENT_SANDBOX_WORKSPACE=none",
     )
 
   test("--build and --self-test take --no-bpf once, anywhere among their operands, on the platforms with the backend"):

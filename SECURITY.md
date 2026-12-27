@@ -48,6 +48,9 @@ The sections below describe the limits and costs of each.
     view. The sandbox holds placeholders, which work only through this volume's proxies, at the
     catalog's hosts. "Who holds a brokered value" has the limits, such as the real ID token that
     OpenCode's login receives.
+  - The proxy accepts such a login only for an account that the user allowed, except in an
+    `--accept-any-login` session. That session mounts no workspace, and the user confirms the
+    account afterwards ("Exfiltration through allowed network traffic").
   - A launch with `--egress-login <login>:no-broker` lets that login's client write real tokens
     into the volume, where every later session on it reads them until the client replaces them.
 - The guarantee covers automatic forwarding only:
@@ -436,9 +439,10 @@ defense.
 
 - A model host allows writes wherever its API offers them, inspected or not. `api.anthropic.com`
   receives the conversation by design.
-- Unless the launch selects a preset credential for the host or declares the account of a login that
-  uses it, the proxy does not refuse a credential that is not the session's, so the account written
-  to need not be the user's.
+- At a host that takes writes and that the session does not credential-lock, the proxy does not
+  refuse a credential that is not the session's, so a process can write to an account that is not
+  the user's. Each session locks the API hosts of the logins that it brokers, `api.anthropic.com`,
+  `chatgpt.com` and `api.openai.com`, and the hosts of the preset credentials that it selects.
   - An injected instruction can supply the attacker's own API key. Any process in the session can
     then send workspace files under that key, to whatever the provider's API stores for the key's
     owner to retrieve later.
@@ -452,6 +456,15 @@ defense.
     did not select is reported as a widening at every launch.
   - On an inspected model host, each such upload is a line with its method and path, and with the
     fields that "The audit line grammar" defines. A tunnel logs one `CONNECT` per connection.
+  - Under `--egress-login <login>:no-broker`, the proxy does not lock that login's API host, unless
+    a selected preset credential or another brokered login uses the host.
+  - No launch option makes the proxy refuse a foreign credential at a host that is in neither the
+    preset credential catalog nor the login catalog. Those that take writes are the write hosts of
+    the `google` and `aws` presets, and each host outside both catalogs that a workspace rule opens
+    to writes.
+  - Copilot's four model hosts refuse a foreign credential only when the launch selects
+    `COPILOT_GITHUB_TOKEN@github`: the proxy does not broker Copilot's login, so no launch can
+    allow only the user's account.
   - `--egress-preset-cred` supplies the session's own credential. At the entry's
     credential-locked hosts, the proxy then refuses a request that carries any other credential,
     and a write that carries none outside the routes that the catalog lists
@@ -462,26 +475,32 @@ defense.
     - At an entry's host where the rules grant reads alone, the proxy forwards a foreign key. That
       rests on an assumption that the proxy does not check: a read stores nothing that the key's
       owner retrieves later.
-  - `--egress-login <login>:email=<email>` or `:user=<id>` declares the account of a
-    brokered login. At the login's API hosts where the rules grant writes, the proxy then refuses
-    any credential but the login's and those that the launch selected, as above, and it refuses a
-    login to another account (`doc/login-brokering.md`). The limits above on the
-    counted forms and on reads apply.
-    - `email=` accepts a login whose provider reports the declared address as verified, or whose
+  - At the API hosts of the brokered logins where the rules grant writes, the proxy refuses any
+    credential but an accepted login's and those that the launch selected, as above. It accepts a
+    login only for the account that `--egress-login <login>:email=<email>` or `:user=<id>` allows
+    (`doc/login-brokering.md`). The limits above on the counted forms and on reads apply.
+    - `email=` accepts a login whose provider reports the allowed address as verified, or whose
       login proves control of the address, as Claude's mailed link does. It relies on that
       verification, which holds for the time that it was made (OpenID Connect Core 1.0, section
       5.1), and on the address staying with the user: an issuer "MAY re-use an email Claim Value
       across different End-Users at different points in time" (section 5.7), as OpenAI does 30
       days after a deletion. So it does not tell apart two accounts that held one address;
       `user=` pins one identity (`doc/login-brokering-internals.md`, "Brokered agent logins").
-    - The declaration holds for its launch alone. Another launch on the volume can log in to
+    - The option applies only to its own launch. Another launch on the volume can log in to
       another account, and this launch then refuses the stored login until the client logs in to
-      the declared one.
-    - A WebSocket that opened before such a login runs on under the account that it opened with.
-  - A brokered login whose account the launch does not declare does not change this. A process can
-    also log in to its own account, which replaces the volume's login: the agent then works under
-    that account, and what it uploads goes there. The agent's account display, such as `/status`,
-    and a later launch's banner name the account; nothing refuses it.
+      the allowed one.
+    - A WebSocket that opened before such a login keeps the account that it opened with.
+  - An `--accept-any-login` launch accepts one login to any account, so a process can log in to its
+    own.
+    - The session mounts no workspace, but the volume holds workspace content, such as Claude Code's
+      transcripts. So the proxy refuses every write that uses the login until the session has ended
+      and the user has confirmed the account.
+    - Only the user can tell their own account from an attacker's. If the user answers `y` to an
+      attacker's address, the proxy stores that login, and every later launch accepts it. The proxy
+      accepts no second login in the launch, even after a revoke of the first, so a process cannot
+      replace a login that the user saw succeed. If a process logs in first, the user's own login
+      fails.
+    - The proxy forwards a read that uses the login, and the read's URL can encode data.
 - At inspected hosts, the proxy constrains methods, paths and HTTP framing, but does not validate
   application payloads.
   - An allowed `GET` carries its URL. A path grant narrows the recipient, but the path suffix and
@@ -1217,11 +1236,14 @@ Startup lines precede these events and use a separate format. They record, in or
 1. the volume's logins, as a `logins reported:` line, when the proxy brokers a login;
 1. the ready line, with the listening port.
 
-The `logins reported:` line is the one log line with text from a body: each login's email address,
-the user's ID at the provider, and the names of its org and its project, from the token response
-of its login. JSON's escapes keep a name from adding a line or a control character. An address or
-a name that holds a token of the login, or of the login that it replaces, is left out of the store
-and so of the line; a login whose ID holds one is refused.
+The `logins reported:` line contains text from a body: each login's email address, the user's ID at
+the provider, and the names of its org and its project, from the token response of its login. Under
+`--accept-any-login`, a `login held:` line contains the same fields for the unconfirmed login, or
+`{}` after its client revoked it. No other line contains text from a body. After the user's answer,
+the proxy logs `held login stored` or `held login not confirmed as stored:` with the reason. JSON's
+escapes keep a name from adding a line or a control character. An address or a name that holds a
+token of the login, or of the login that it replaces, is left out of the store and so of the line; a
+login whose ID holds one is refused.
 
 - A proxy also logs the line after a login or a revoke changes it. The container that
   `--reset-login` runs prints it to the launcher, which saves it and shows the user the other lines.

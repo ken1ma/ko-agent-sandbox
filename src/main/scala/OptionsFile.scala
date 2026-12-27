@@ -10,6 +10,8 @@ import java.nio.ByteBuffer
 import java.nio.charset.{CharacterCodingException, CodingErrorAction, StandardCharsets}
 import java.nio.file.{Files, NoSuchFileException, Path}
 
+import agentsandbox.egress.LoginSelection
+
 import CommandLine.*
 import HostCommands.{colorStderr, displayPath, fromOptionsFile, Os}
 import SandboxWorkspace.overlapsInAnySpelling
@@ -115,10 +117,68 @@ object OptionsFile:
           lineKindRefusal(argument).map(at(number, _)).toLeft(()).flatMap: _ =>
             parseArguments(numbered.take(index + 1).map(_._2).toList).left.map(at(number, _))
 
+  /** What `allow` did: the file has the line, or the launcher left the file as it is, and why. In the second case the
+    * file can still allow the account, as by its user ID. */
+  enum Added:
+    case Allowed(path: Path)
+    case ByHand(line: String, reason: String)
+
+  /**
+   * Appends `--egress-login <setting>` to the options file, which an `--accept-any-login` launch does once the user
+   * confirmed the account.
+   *
+   * - The read, the check and the write run under one lock (FileHelper.changingAlone), so two launchers that add one
+   *   login leave one line, and two that add different logins leave both.
+   * - A file that already has a line for `login` is left alone, since the file may hold one line per login: the
+   *   launch's command line dropped that setting. Where it is this setting, the file allows the account already.
+   * - A file that a launch would refuse is left alone too, and so is one in which the line would not read back. `load`
+   *   does not refuse a missing file inside the workspace, so `allow` asks `refusal` before it creates anything there.
+   */
+  def allow(
+    os: Os, workspaceRoot: Path, env: String => Option[String], login: String, setting: String,
+    bound: java.time.Duration = java.time.Duration.ofSeconds(5),
+  ): Added =
+    val line = s"${LoginSelection.OptionName} ${quotedText(setting)}"
+    def byHand(reason: String) = Added.ByHand(line, reason.stripPrefix("error: "))
+    val confirmed = LoginSelection.parseValue(setting, agentsandbox.egress.LoginCatalog.Image)
+    def added(path: Path, replace: Array[Byte] => Unit): Added =
+      load(os, workspaceRoot, env) match
+        case Left(reason) => byHand(reason)
+        case Right(Some(loaded)) if confirmed.exists(loaded.options.loginSettings.contains) => Added.Allowed(path)
+        case Right(Some(loaded)) if loaded.options.loginSettings.exists(_(0) == login) =>
+          val settings = loaded.options.loginSettings.filter(_(0) == login).map(LoginSelection.spelled(_, _))
+          byHand(s"${shown(path, os)} has ${LoginSelection.OptionName} ${settings.mkString(" ")}")
+        case Right(loaded) =>
+          val before = loaded.fold(Array.emptyByteArray)(_ => Files.readAllBytes(path))
+          val separator = if before.isEmpty || before.last == '\n'.toByte then "" else "\n"
+          val after = before ++ s"$separator$line\n".getBytes(StandardCharsets.UTF_8)
+          val settings = loaded.fold(Vector.empty)(_.options.loginSettings)
+          if options(after, shown(path, os), env).map(_.loginSettings) != confirmed.map(settings :+ _) then
+            byHand(s"the line would not read back from ${shown(path, os)}")
+          else
+            replace(after)
+            Added.Allowed(path)
+    try
+      pathOf(os, env).flatMap(path => refusal(os, path, workspaceRoot).toLeft(path)) match
+        case Left(reason) => byHand(reason)
+        case Right(path) =>
+          FileHelper.changingAlone(path, bound)(added(path, _)).getOrElse:
+            byHand(
+              s"another launcher is changing ${shown(path, os)}, or one that was killed left " +
+                s"${shown(FileHelper.lockBeside(path), os)}, which you can then delete",
+            )
+    catch case ex: IOException => byHand(s"the options file could not be written: $ex")
+
+  /** `value` in double quotes, with the escapes that `quoted` reads. */
+  private[launcher] def quotedText(value: String): String =
+    value.flatMap(ch => if "\"\\$".contains(ch) then s"\\$ch" else ch.toString).mkString("\"", "", "\"")
+
   private def lineKindRefusal(argument: String): Option[String] =
     if argument == "--" then Some("-- ends the options on the command line; this file holds only options")
     else if argument == NoOptionsFileOption || argument.startsWith(NoOptionsFileOption + "=") then
       Some(s"$NoOptionsFileOption belongs on the command line, where it skips this file")
+    else if argument == LoginSelection.AnyOption || argument.startsWith(LoginSelection.AnyOption + "=") then
+      Some(s"${LoginSelection.AnyOption} belongs on the command line, for the one launch that logs in")
     else
       parseArguments(List(argument)).toOption.flatMap: parsed =>
         if parsed.action.isDefined then

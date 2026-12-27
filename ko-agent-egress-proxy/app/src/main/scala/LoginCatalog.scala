@@ -66,9 +66,9 @@ case class TokenIssue(
  * - `routes` are the writes that answer with a new credential, where a `*` segment stands for any one segment.
  * - `issues` are the requests whose answer brings a further token of the login, and `checks` the hosts and paths where
  *   no answer may bring one. Both apply to a request that carries a placeholder of the login.
- * - `declarable` are the labels by which a launch can declare the login's account (LoginSelection).
+ * - `accountLabels` are the labels by which a launch can allow an account for the login (LoginSelection).
  * - `writesWithoutCredential` are the writes at its API hosts that the login's client sends without a credential,
- *   which a host that a declaration locks forwards (CredentialLock).
+ *   which the host forwards though it is credential-locked (CredentialLock).
  */
 case class Login(
   name: String,
@@ -85,7 +85,7 @@ case class Login(
   issues: Vector[TokenIssue],
   checks: Vector[(String, String)],
   account: Vector[(AccountField, FieldLocator)],
-  declarable: Vector[AccountLabel],
+  accountLabels: Vector[AccountLabel],
   writesWithoutCredential: Vector[CatalogRoute],
 ):
   def token(kind: TokenKind): Option[LoginToken] = tokens.find(_.kind == kind)
@@ -176,7 +176,7 @@ object LoginCatalog:
     case Issue(issue: TokenIssue)
     case Check(host: String, path: String)
     case Account(field: AccountField, locator: FieldLocator)
-    case Declare(label: AccountLabel)
+    case Label(label: AccountLabel)
     case WriteWithoutCredential(route: CatalogRoute)
 
   /** The last word of a `route` line that refuses the login's placeholder alone. */
@@ -190,7 +190,7 @@ object LoginCatalog:
       s"'route <login> <host> <method> <path> [$PlaceholderOnly]', " +
       "'issue <login> <host> GET|<method> <path> <field> opaque [<prefix>]|jwt [<encoded>]', " +
       "'check <login> <host> <path>', " +
-      "'account <login> <what> body <name>...|claim <field> <name>...', 'declare <login> email|user' or " +
+      "'account <login> <what> body <name>...|claim <field> <name>...', 'account-label <login> email|user' or " +
       "'write-without-credential <login> <host> <method> <path>'"
 
   private def loginName(name: String): Boolean = name.matches("[a-z][a-z0-9-]*")
@@ -209,8 +209,8 @@ object LoginCatalog:
    *   `echo` line a revoke endpoint.
    * - A `pass` line names a declared grant and the ID token's field: an access or refresh token never passes.
    * - A `claim` locator names a declared token that is a JWT.
-   * - A `declare` line names an account field that the login locates, and needs an API host: a declaration changes
-   *   what the proxy accepts there.
+   * - An `account-label` line's label is an account field that the login locates. The line needs an API host, since an
+   *   allowed account changes what the proxy accepts there.
    * - A `write-without-credential`, an `issue` and a `check` line name an API host of the login: a line elsewhere would
    *   change nothing.
    * - An `issue` line's request is no `route` line's, which would refuse it.
@@ -272,12 +272,12 @@ object LoginCatalog:
       if account.exists(_(0) == AccountField.EmailVerified) && !account.exists(_(0) == AccountField.Email) then
         refuse("declares email-verified and no email")
       val hosts = distinct(each { case CatalogLine.Host(form) => form }, "a host")
-      val declarable = each { case CatalogLine.Declare(label) => label }
-      distinct(declarable.map(_.spelled), "a declaration")
-      declarable.foreach: label =>
+      val accountLabels = each { case CatalogLine.Label(label) => label }
+      distinct(accountLabels.map(_.spelled), "an account label")
+      accountLabels.foreach: label =>
         if !account.exists(_(0) == label.field) then
-          refuse(s"declares by ${label.spelled} and has no account line for ${label.field.spelled}")
-        if hosts.isEmpty then refuse(s"declares by ${label.spelled} and has no host line")
+          refuse(s"has an account-label line for ${label.spelled} and no account line for ${label.field.spelled}")
+        if hosts.isEmpty then refuse(s"has an account-label line for ${label.spelled} and no host line")
       val writes = each { case CatalogLine.WriteWithoutCredential(route) => route }
       distinct(writes.map(_.spelled), "a write without a credential")
       writes.find(route => !hosts.exists(_.host == route.host)).foreach: route =>
@@ -295,7 +295,7 @@ object LoginCatalog:
         issues,
         checks,
         account,
-        declarable,
+        accountLabels,
         writes,
       )
     val endpoints = logins.flatMap(login => login.endpoints.map(endpoint => (endpoint.host, endpoint.path) -> login))
@@ -379,24 +379,25 @@ object LoginCatalog:
           named(AccountField.values, _.spelled, what, "account field"),
           FieldLocator(Some(member(field)), path.map(member)),
         )
-      case Vector("declare", _, label) =>
-        CatalogLine.Declare(named(AccountLabel.values, _.spelled, label, "account label"))
+      case Vector("account-label", _, label) =>
+        CatalogLine.Label(named(AccountLabel.values, _.spelled, label, "account label"))
       case Vector("write-without-credential", _, host, method, path) =>
         CatalogLine.WriteWithoutCredential(CredentialCatalog.route(refuse, host, method, path))
       case _ => refuse(s"is not $LineGrammar")
 
-  /** Refuses a catalog whose declarable login names an API host where `credentials` does not count the login's place:
+  /** Refuses a catalog where a login with an account label has an API host at which `credentials` does not count the
+    * login's place:
     * the refusal at a credential-locked host counts the places of that catalog's `accepts` lines alone, so a
-    * declaration would pass a foreign key there. */
+    * lock would pass a foreign key there. */
   def requireCountedPlaces(file: String, catalog: LoginCatalog, credentials: Catalog): LoginCatalog =
     for
-      login <- catalog.logins if login.declarable.nonEmpty
+      login <- catalog.logins if login.accountLabels.nonEmpty
       form <- login.apiHosts
     do
       if !credentials.formsAt(form.host).exists(CredentialCatalog.samePlace(_, form.place)) then
         throw IllegalArgumentException(
-          s"$file: the login ${login.name} can be declared and names ${form.spelled}, which no accepts line of " +
-            s"${CredentialCatalog.File} names",
+          s"$file: the login ${login.name} has an account label and the host ${form.spelled}, which no accepts line " +
+            s"of ${CredentialCatalog.File} names",
         )
     catalog
 

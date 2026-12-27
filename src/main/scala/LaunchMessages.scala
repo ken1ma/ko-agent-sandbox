@@ -3,7 +3,10 @@
 
 package agentsandbox.launcher
 
-import agentsandbox.egress.{CredentialBinding, DeclaredAccount, Login, PresetCredential, RulesetHelper}
+import agentsandbox.egress.{
+  AllowedAccount, CredentialBinding, Login, LoginCatalog, LoginSelection, PresetCredential, ReportedLogin,
+  RulesetHelper,
+}
 
 import HostCommands.*
 
@@ -106,17 +109,93 @@ object LaunchMessages:
       s"$source; a login leaves real tokens in the persistent volume, where every session on it can read them, " +
       "and a client that logged in under brokering must log in again"
 
-  /** The line for a login whose account this launch declares, printed whether or not a report names the login.
-    * `locked` are the dry run's credential-locked hosts. */
-  def declaredLoginLine(
+  /** `--egress-effective`'s line for a login for which the options allow an account. `locked` are the dry run's
+    * credential-locked hosts. */
+  def allowedLoginLine(
     login: Login,
-    declared: DeclaredAccount,
+    allowed: AllowedAccount,
     locked: Set[String],
-    source: String = "",
     color: Boolean = colorStderr,
   ): String =
-    s"declared login: ${chosen(s"${login.name}:${declared.spelled}", color, source.nonEmpty)}" +
-      EgressCredentials.lockedClause(login.apiHosts.map(_.host).distinct, locked) + source
+    s"allowed login: ${chosen(s"${login.name}:${allowed.spelled}", color)}" +
+      EgressCredentials.lockedClause(login.apiHosts.map(_.host).distinct, locked)
+
+  /** `--egress-effective`'s line for the logins that a launch would refuse. */
+  def refusedLoginsLine(logins: Vector[Login]): Option[String] =
+    Option.when(logins.nonEmpty)(s"refused logins, no account allowed: ${logins.map(_.name).mkString(", ")}")
+
+  /** The banner's line under --accept-any-login. */
+  val AnyLoginLine: String =
+    "login: this session accepts one login, to any account; when the session ends, the launcher asks whether the " +
+      "account is yours"
+
+  /** The launcher's arguments that log in to each brokered login the first time. A command that ends once it has logged
+    * in brings the user to the launcher's question without quitting an agent. */
+  val FirstLogin: Map[String, String] = Map(
+    "claude" -> s"${LoginSelection.AnyOption} claude auth login",
+    "codex" -> s"${LoginSelection.AnyOption} codex login --device-auth",
+    "opencode" -> s"${LoginSelection.AnyOption} ${CommandLine.PresetOption}=openai opencode auth login openai",
+  )
+
+  /** Whether a refused `login` stops the agent that `command` starts. The banner warns about such a login alone: a
+    * warning about every login that the presets allow would show at every launch, for agents that the user never runs.
+    * An agent with a selected credential at the login's API host works without the login. */
+  def agentNeedsLogin(login: Login, command: Option[String], credentialHosts: Set[String]): Boolean =
+    EgressRules.commandName(command).contains(login.name) && !login.apiHosts.exists(form => credentialHosts(form.host))
+
+  /**
+   * The warning for a launch of the agent that `login` belongs to, where the proxy refuses the login, or None. The
+   * agent reads the placeholders in its own credentials file, so it starts as if it were logged in.
+   *
+   * - `stored` is the login that the banner's block shows above the warning (LoginReports.bannerLines).
+   * - The option has a placeholder in the account's place: a user who copied the address from above could allow the
+   *   account of an attacker's login.
+   */
+  def agentLoginWarning(
+    login: Login, allowed: Option[AllowedAccount], stored: Option[ReportedLogin],
+  ): Option[String] =
+    val fail = s"${login.name}'s requests will fail"
+    (allowed, stored) match
+      case (None, _) =>
+        val firstLogin = FirstLogin.getOrElse(login.name, LoginSelection.AnyOption)
+        val option = stored.flatMap(held => login.accountLabels.find(_.of(held.email, held.id).isDefined))
+          .map(LoginSelection.allowingOption(login, _))
+        Some(option.fold(s"$fail until you log in once with\n  $firstLogin"): allowing =>
+          s"$fail. If the ${login.name} account above is yours, add\n  $allowing")
+      case (Some(setting), Some(held)) if !setting.matches(held.email, held.id) =>
+        Some(s"$fail until you log in to the allowed account")
+      case _ => None
+
+  /** What the launcher says once the proxy has stored a confirmed login. Where the launcher left the options file as it
+    * is, the line to write is conditional: the file can allow the account by `user=`, which a user who replaced it by
+    * `email=` would weaken (SECURITY.md, "Exfiltration through allowed network traffic"). */
+  def storedLoginLines(login: String, added: OptionsFile.Added, os: Os): Vector[String] = added match
+    case OptionsFile.Added.Allowed(path) =>
+      Vector(
+        s"the $login login is stored, and ${OptionsFile.shown(path, os)} allows its account; launch without " +
+          LoginSelection.AnyOption,
+      )
+    case OptionsFile.Added.ByHand(line, reason) =>
+      Vector(
+        s"the $login login is stored, and the launcher left the options file as it is: $reason",
+        s"unless the file already allows this account, write this line into it, in place of another $login line:",
+        s"  $line",
+      )
+
+  /** Why an --accept-any-login launch could accept no login, or None. */
+  def nothingToAccept(selection: LoginSelection, inspected: Set[String]): Option[String] =
+    val reachable = LoginCatalog.Image.logins.filter(_.hosts.exists(inspected))
+    val named = reachable.map(_.name).mkString(", ")
+    Option.when(!selection.withoutAccount(LoginCatalog.Image).exists(reachable.contains)):
+      s"error: ${LoginSelection.AnyOption} has no login to accept: " + (
+        if reachable.isEmpty then
+          "this launch's rules allow no host of a login that the proxy brokers. Give the agent as the command, or " +
+            s"its provider with ${CommandLine.PresetOption}"
+        else
+          s"this launch already has an ${LoginSelection.OptionName} setting for $named. Log in without " +
+            s"${LoginSelection.AnyOption} to an allowed account, or add ${LoginSelection.OptionName}= to drop the " +
+            "options file's settings"
+      )
 
   def clipboardLine(mode: String, source: String = "", color: Boolean = colorStderr): String =
     weakened(s"clipboard: $mode", color) + s"$source; the agent can read an image you copy" +
@@ -173,8 +252,8 @@ object LaunchMessages:
     presets: Vector[PresetCredential] = Vector.empty,
     // The session's credential-locked hosts (EgressCredentials.lockedHostsOf).
     locked: Vector[String] = Vector.empty,
-    // The logins whose account the launch declares and that a host of `locked` accepts.
-    declared: Vector[Login] = Vector.empty,
+    // The logins for which the launch allows an account and that a host of `locked` accepts.
+    allowed: Vector[Login] = Vector.empty,
     // Which backend holds a live session's protections (CommandLine.WorkspaceBackends). The text that the agent reads
     // names the backend, and the BPF backend changes two facts in that text.
     backend: String,
@@ -185,6 +264,8 @@ object LaunchMessages:
     // (doc/bpf-lsm-cgroup.md, "What is gained and what is lost"), so `unixSocket` reaches only the agent-state volume
     // there.
     windowsShare: Boolean = false,
+    // Whether the launch is one with --accept-any-login, which mounts no workspace.
+    acceptAnyLogin: Boolean = false,
   ): String =
     val socketSentence =
       if !unixSocket then
@@ -198,6 +279,11 @@ object LaunchMessages:
           "`~/persistent-volume`."
     val profileLine = resolved.linesIterator.next()
     val workspace = workspaceMode match
+      case _ if acceptAnyLogin =>
+        s"""No workspace is mounted: the user launched this session with `${LoginSelection.AnyOption}` to log in. The
+          |proxy accepts one login, and refuses every write with it until the user confirms its account.
+          |The launcher asks about that once the session ends, so tell the user to end the session
+          |after logging in.""".stripMargin
       // The plain read-only instruction would be false under --run-on-host, because a host command writes the
       // workspace (SECURITY.md, "Run on host", the --workspace=read-only composition).
       case "read-only" if runOnHost.nonEmpty =>
@@ -340,9 +426,9 @@ object LaunchMessages:
        |may carry no `%` or dot segment under any rule.
        |
        |$refused
-       |${brokeredParagraph(brokered, presets, locked, declared)}""".stripMargin
+       |${brokeredParagraph(brokered, presets, locked, allowed)}""".stripMargin
 
-  /** The agent's paragraph for a launch with bindings, preset credentials or a declared login. The paragraph names
+  /** The agent's paragraph for a launch with bindings, preset credentials or an allowed login. The paragraph names
     * each preset credential by its entry, so the agent tells it from a binding, and says that a 401 from another host
     * or place means the placeholder was sent, not that the token is wrong. At `locked`, the session's
     * credential-locked hosts, the paragraph says that the proxy refuses another key, so the agent asks for a binding
@@ -351,7 +437,7 @@ object LaunchMessages:
     brokered: Vector[CredentialBinding],
     presets: Vector[PresetCredential] = Vector.empty,
     locked: Vector[String] = Vector.empty,
-    declared: Vector[Login] = Vector.empty,
+    allowed: Vector[Login] = Vector.empty,
   ): String =
     if brokered.isEmpty && presets.isEmpty && locked.isEmpty then ""
     else
@@ -360,16 +446,18 @@ object LaunchMessages:
           val targets = entry.targets.map(target => s"${target.target}, ${target.place.shown}").mkString("; ")
           s"`${entry.name}` (`${entry.spelled}`: $targets)"
       val accepted = Option.when(bindings.nonEmpty)("one of these placeholders").toVector
-        ++ declared.map: login =>
+        ++ allowed.map: login =>
           val hosts = login.apiHosts.map(_.host).distinct.filter(locked.contains)
           s"the token of the `${login.name}` login at ${hosts.map(host => s"`$host`").mkString(" and ")}"
+      val send =
+        if accepted.isEmpty then "" else s"send ${accepted.mkString(" or ")}, one per request, and "
       val lockedSentence =
         if locked.isEmpty then ""
         else
           s"""
              |At ${locked.map(host => s"`$host`").mkString(", ")}, which ${if locked.size == 1 then "is" else "are"}
              |credential-locked, the proxy refuses a request that carries any other credential, and most writes
-             |that carry none: send ${accepted.mkString(" or ")}, one per request, and for another key ask the user
+             |that carry none: ${send}for another key ask the user
              |to relaunch with `--egress-cred=<name>@<host>`, adding `:<header>` for a key in another header than
              |`Authorization`.""".stripMargin
       val bindingSentence =

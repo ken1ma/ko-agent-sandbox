@@ -65,61 +65,80 @@ class LoginReportsTest extends munit.FunSuite:
       )
       assertEquals(LoginReports.latestOfRuns(logDir, "volume-a"), Some(report(Later, "b@example.com")))
 
-  test("the banner names each login's address and names, and what this launch does at its hosts"):
-    val at = Instant.parse("2026-12-19T10:00:00Z")
-    val saved = LoginReport(
-      at,
-      Map(
-        "claude" ->
-          ReportedLogin(Some("a@example.com"), Some("Kenji\u2019s \u7d44\u7e54\u001b[31m"), None, Some("user-1")),
-        "opencode" -> ReportedLogin(id = Some("user-2")),
-        "gone" -> ReportedLogin(),
-      ),
-    )
-    val brokered = LoginReports.bannerLines(Some(saved), LoginSelection(Vector.empty), Set.empty)
-    assertEquals(
-      brokered,
-      Vector(
-        "logins in the persistent volume's store, as last reported; a client's active account can differ:",
-        "  claude: a@example.com (user ID user-1, organization Kenji\u2019s \u7d44\u7e54\\x1b[31m); no other " +
-          "credential is refused at api.anthropic.com; --egress-login claude:email=<email> declares your account",
-        // The ID shows only where user= takes it.
-        "  opencode: no verified email address; no other credential is refused at api.openai.com; " +
-          "--egress-login opencode:email=<email> declares your account",
-      ),
-    )
-    val locked = LoginReports.bannerLines(Some(saved), LoginSelection(Vector.empty), Set("api.anthropic.com"))
-    assert(locked(1).contains("; the proxy refuses this login's requests at api.anthropic.com, which is " +
-      "credential-locked; --egress-login claude:email=<email> "), locked)
-    def declaring(setting: String) =
-      val selection = LoginSelection.parse(s"claude:$setting", LoginCatalog.Image).toOption.get
-      LoginReports.bannerLines(Some(saved), selection, Set("api.anthropic.com"))(1)
-    Vector("email=a@example.com", "user=user-1").foreach: setting =>
-      assert(declaring(setting).endsWith("; the account that this launch declares"), declaring(setting))
-    Vector("email=b@example.com", "user=user-2").foreach: setting =>
-      assert(
-        declaring(setting).endsWith(s"; not the account that this launch declares, $setting: the proxy refuses the " +
-          "login's requests until the client logs in to that account"),
-        declaring(setting),
-      )
-    val off = LoginSelection.parse("claude:no-broker", LoginCatalog.Image).toOption.get
-    assert(LoginReports.bannerLines(Some(saved), off, Set.empty)(1).endsWith("; not brokered in this launch"))
-    // An empty store does not say that no client is logged in.
-    assertEquals(
-      LoginReports.bannerLines(Some(LoginReport(at, Map.empty)), off, Set.empty),
-      Vector(
-        "logins in the persistent volume's store: none, as last reported; a client can hold a login that is not " +
-          "brokered",
-      ),
-    )
-    assertEquals(LoginReports.bannerLines(None, LoginSelection(Vector.empty), Set.empty), Vector.empty)
+  private val Hosts = LoginCatalog.Image.logins
 
-  test("a report that cannot be read costs the lines, and a note says so"):
+  private def selected(settings: String) = LoginSelection.parse(settings, LoginCatalog.Image).toOption.get
+
+  private def banner(
+    stored: Option[Map[String, ReportedLogin]], settings: String, reachable: Vector[agentsandbox.egress.Login] = Hosts,
+    fromFile: Set[String] = Set.empty,
+  ): Vector[String] =
+    val report = stored.map(LoginReport(Instant.parse("2026-12-19T10:00:00Z"), _))
+    LoginReports.bannerLines(report, selected(settings), reachable, fromFile, "F", color = false)
+
+  private val Claude = ReportedLogin(Some("a@example.com"), Some("Org"), None, Some("user-1"))
+  private val Codex = ReportedLogin(Some("c@example.com"), id = Some("user-2"))
+
+  test("the banner has one line per login that the launch allows or the store has, and none for another"):
     assertEquals(
-      LoginReports.bannerAfterReading(LoginSelection(Vector.empty), Set.empty)(
-        throw java.nio.file.NoSuchFileException("proxy.log"),
+      banner(Some(Map("claude" -> Claude, "codex" -> Codex)), ""),
+      Vector(
+        "logins:",
+        "  claude: refused, no account allowed; the store has a@example.com (user ID user-1, organization Org)",
+        "  codex: refused, no account allowed; the store has c@example.com (user ID user-2)",
       ),
-      Vector("note: could not read the reported logins: proxy.log"),
+    )
+    val settings = "claude:email=a@example.com codex:user=user-2 opencode:email=c@example.com"
+    val all = Set("claude", "codex", "opencode")
+    val lines = Vector(
+      "  claude: a@example.com", "  codex: user ID user-2, c@example.com", "  opencode: c@example.com, not logged in",
+    )
+    val stored = Some(Map("claude" -> Claude, "codex" -> Codex))
+    assertEquals(banner(stored, settings, fromFile = all), "logins (allowed in F):" +: lines)
+    // Accounts from the command line and the file each say where they are from.
+    assertEquals(
+      banner(stored, settings, fromFile = Set("codex")),
+      Vector("logins:", lines(0), s"${lines(1)} (from F)", lines(2)),
+    )
+    // An allowed account shows also where the rules allow none of the login's hosts, since the options file gave it.
+    assertEquals(banner(Some(Map.empty), ""), Vector.empty)
+    assertEquals(
+      banner(stored, "codex:email=c@example.com", reachable = Hosts.filter(_.name == "claude")),
+      Vector(
+        "logins:",
+        "  claude: refused, no account allowed; the store has a@example.com (user ID user-1, organization Org)",
+        "  codex: c@example.com, unused: this launch allows none of the login's hosts",
+      ),
+    )
+    assertEquals(banner(stored, "", reachable = Vector.empty), Vector.empty)
+    // Without a report, the banner does not say whether the store has a login.
+    assertEquals(banner(None, "claude:email=a@example.com"), Vector("logins:", "  claude: a@example.com"))
+    // A login that is not brokered has a line of its own (LaunchMessages.unbrokeredLoginLine).
+    assertEquals(banner(Some(Map("claude" -> Claude)), "claude:no-broker"), Vector.empty)
+
+  test("a refused login's line shows both accounts, and spells out what an attacker's names could hide"):
+    val hidden = ReportedLogin(Some("a@example.com"), Some("Kenji\u2019s \u7d44\u7e54\u001b[31m"), None, Some("user-1"))
+    val shown = "a@example.com (user ID user-1, organization Kenji\u2019s \u7d44\u7e54\\x1b[31m)"
+    assertEquals(
+      banner(Some(Map("claude" -> hidden)), "claude:email=b@example.com")(1),
+      s"  claude: refused, the store has $shown, but this launch allows b@example.com",
+    )
+    // The ID shows only where user= accepts it.
+    assertEquals(
+      banner(Some(Map("opencode" -> ReportedLogin(id = Some("user-2")))), "")(1),
+      "  opencode: refused, no account allowed; the store has no verified email address",
+    )
+
+  test("under --accept-any-login the banner leaves out the logins that the session may replace"):
+    val stored = Some(Map("claude" -> Claude, "codex" -> Codex))
+    assertEquals(
+      banner(stored, "any codex:email=c@example.com"), Vector("logins:", "  codex: c@example.com"),
+    )
+
+  test("a report that cannot be read is none, and a note says so"):
+    assertEquals(
+      LoginReports.readReport(throw java.nio.file.NoSuchFileException("proxy.log")),
+      (None, Some("note: could not read the reported logins: proxy.log")),
     )
 
   test("a report counts for a volume only after the volume's creation, which podman prints in nanoseconds"):

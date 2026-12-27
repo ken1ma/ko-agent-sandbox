@@ -36,9 +36,9 @@ enum RequestDecision:
  * the response must not repeat them either.
  */
 enum Exchange:
-  /** `declared` is the account that the launch declares for the login. */
+  /** `allowed` is the account that the launch allows for the login. */
   case LogIn(
-    login: Login, grantType: String, before: Option[StoredLogin], declared: Option[DeclaredAccount] = None,
+    login: Login, grantType: String, before: Option[StoredLogin], allowed: Option[AllowedAccount] = None,
   )
   case Refresh(login: Login, grantType: String, before: StoredLogin, earlier: Vector[StoredLogin] = Vector.empty)
   case Revoke(login: Login, carried: String, retired: StoredLogin, earlier: Vector[StoredLogin] = Vector.empty)
@@ -232,7 +232,7 @@ object LoginExchange:
    *   any depth, a declared field beside it included.
    * - The response to a login grant replaces the stored login, behind new placeholders. A refused login stores
    *   nothing: the client would not hold the new login's placeholders. So is one to another account than the launch
-   *   declares, or to one that the response does not name.
+   *   allows, or to one that the response does not name.
    * - A refresh's tokens are stored before the checks that decide only whether to forward: the provider has replaced
    *   the refresh token by then. A refresh stores nothing unless it names the user, the org and the
    *   project that the login named, and scopes within the login's. An answer that leaves one of them out is
@@ -387,10 +387,10 @@ object LoginExchange:
   /** A response that stores nothing and is not forwarded. */
   private final class Unreadable(val reason: String) extends RuntimeException(reason, null, false, false)
 
-  /** A login's response for another account than the launch declares. `reason` goes to the log, so it names no
+  /** A login's response for another account than the launch allows. `reason` goes to the log, so it names no
     * account; `advice` names both. */
   private final class OtherAccount(val advice: String) extends RuntimeException(null, null, false, false):
-    val reason = "a login to another account than the launch declares"
+    val reason = "a login to another account than the launch allows"
 
   /** The token fields that the catalog declares for the response of `exchange`. */
   private def declaredFor(exchange: Exchange): Vector[String] =
@@ -541,8 +541,8 @@ object LoginExchange:
     val known = pairs(issued) ++ id.map((idSent, standing) => idSent.value -> standing)
       ++ exchange.before.toVector.flatMap(pairs)
     val stored = issued.copy(account = withoutTokens(issued.account, known.map(_(0))))
-    exchange.declared.filterNot(_.matches(stored.account)).foreach: declared =>
-      throw OtherAccount(RefusalAdvice.loginToOtherAccount(login.name, declared, stored.account))
+    exchange.allowed.filterNot(_.matches(stored.account)).foreach: allowed =>
+      throw OtherAccount(RefusalAdvice.loginToOtherAccount(login.name, allowed, stored.account))
     // A login that the proxy does not forward stores nothing, whatever refuses it.
     forwarded(parsed, byField, known) match
       case refuse: ResponseOutcome.Refuse => ResponseDecision(None, refuse)

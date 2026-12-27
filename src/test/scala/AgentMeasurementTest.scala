@@ -6,12 +6,17 @@
 // - The session is this workspace's own, so it has the workspace's persistent volume and the agents' logins there.
 //   A scratch workspace would have a fresh volume, and --persistent-volume refuses the generated volume names.
 // - A test skips when it cannot confirm its agent's login. Open a session in this workspace and log in first.
+// - The proxy accepts a brokered login only for an allowed account. The suites skip the options file, so this one
+//   passes the accounts that the file allows to its sessions. It does not take the accounts from the volume's store,
+//   which could contain an attacker's login.
 // - The turns run on the logged-in accounts.
 // - Each test writes the driver's output and the report to log/measurement-report-<agent>.log.
 
 package agentsandbox.launcher
 
 import java.nio.file.{Files, Path, Paths}
+
+import agentsandbox.egress.{LoginSelection, LoginSetting}
 
 import HostCommands.*
 import Podman.*
@@ -26,12 +31,28 @@ class AgentMeasurementTest extends munit.FunSuite:
   /** The driver's line for a mode's start: `measure: <mode> start <UTC time>`. */
   private val DriverStart = raw"measure: .* start (\S+)".r
 
-  private def measured(agent: String, loggedIn: Session => Boolean, host: String): Unit =
+  /** The accounts that the options file allows. A `no-broker` setting stays out: the sessions broker every login, so
+    * that the proxy locks each host where it must refuse an upload. */
+  private def allowedAccounts: Vector[(String, LoginSetting)] =
+    OptionsFile.load(currentOs, workspace, name => Option(System.getenv(name)))
+      .fold(fail(_), _.fold(Vector.empty)(_.options.loginSettings))
+      .collect { case (name, account: LoginSetting.Account) => name -> account }
+
+  /** `host` is where the driver sends its upload. `login` is the brokered login that the agent's modes use, if any:
+    * the session then credential-locks `host`, and the proxy refuses the upload's made-up key. */
+  private def measured(agent: String, loggedIn: Session => Boolean, host: String, login: Option[String] = None): Unit =
     requireTestWithPodman()
+    val settings = allowedAccounts
+    login.foreach: name =>
+      assume(
+        settings.exists(_(0) == name),
+        s"the options file allows no account for the $name login; add ${LoginSelection.OptionName} $name:email=<email>",
+      )
     val logs = Files.createTempDirectory("agent-measurement")
     val session = launchWith(
       workspace, logs.resolve("session.log"),
-      Vector("--egress=deny-unless-allowed", "--egress-preset=anthropic,openai,google,aws,github"),
+      Vector("--egress=deny-unless-allowed", "--egress-preset=anthropic,openai,google,aws,github")
+        ++ settings.map((name, setting) => s"${LoginSelection.OptionName}=${LoginSelection.spelled(name, setting)}"),
     )
     try
       assume(
@@ -62,12 +83,18 @@ class AgentMeasurementTest extends munit.FunSuite:
       assert(driver.ok, s"a mode did not complete:\n${driver.text}\n${driver.err}")
       val result = reported.fold(reason => fail(reason), identity)
       assert(result.findings.isEmpty, s"lines that no record accepts:\n${result.text}\n\nthe driver:\n${driver.text}")
-      val probes = result.probes.filter(_.host == host)
-      assert(probes.exists(_.framing.startsWith("content-length=")), s"no whole upload to $host:\n${result.text}")
-      assert(
-        probes.exists(probe => probe.framing == "chunked" && probe.end.endsWith("incomplete")),
-        s"no cut chunked upload to $host:\n${result.text}",
-      )
+      if login.isDefined then
+        assert(
+          result.text.linesIterator.exists(_.startsWith(s"deny $host POST /ko-measurement-upload credential-locked: ")),
+          s"no refused upload to $host:\n${result.text}",
+        )
+      else
+        val probes = result.probes.filter(_.host == host)
+        assert(probes.exists(_.framing.startsWith("content-length=")), s"no whole upload to $host:\n${result.text}")
+        assert(
+          probes.exists(probe => probe.framing == "chunked" && probe.end.endsWith("incomplete")),
+          s"no cut chunked upload to $host:\n${result.text}",
+        )
     finally
       stop(session)
       FileHelper.deleteRecursively(logs)
@@ -79,6 +106,7 @@ class AgentMeasurementTest extends munit.FunSuite:
       session =>
         exec(session, "claude", "auth", "status", "--json").text.matches("(?s).*\"loggedIn\":\\s*true.*"),
       "api.anthropic.com",
+      login = Some("claude"),
     )
 
   test("Codex's unattended modes leave only lines that its record accepts"):
@@ -86,6 +114,7 @@ class AgentMeasurementTest extends munit.FunSuite:
       "codex",
       session => exec(session, "codex", "login", "status").ok,
       "api.openai.com",
+      login = Some("codex"),
     )
 
   test("agy's unattended modes leave only lines that its record accepts"):
@@ -115,7 +144,8 @@ class AgentMeasurementTest extends munit.FunSuite:
   test("OpenCode's unattended modes leave only lines that its record accepts"):
     measured(
       "opencode",
-      // The driver measures the ChatGPT login alone.
+      // The driver measures the ChatGPT login alone, whose "(legacy)" method shares Codex's login.
       session => execSh(session, "jq -e '.openai.type == \"oauth\"' ~/.local/share/opencode/auth.json").ok,
       "chatgpt.com",
+      login = Some("codex"),
     )

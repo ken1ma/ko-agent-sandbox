@@ -35,10 +35,12 @@ evidence file holds its agents' measurements ("The agents, in order").
 
 ## The measurement suite
 
-Each new client release needs the measurement again ("Rules"), several times before CI repeats
-it (`TODO.md`, "Before the first release — continuous integration"). So a driver runs the parts
-that need no person, and a reader compares a run's log with the records. Both assume that the
-session's persistent volume already holds the agents' logins. CI later adds the login.
+Each new client release needs the measurement again ("Rules"), several times before CI repeats it
+(`TODO.md`, "Before the first release — continuous integration"). So a driver runs the parts that
+need no person, and a reader compares a run's log with the records. Both assume that the session's
+persistent volume already contains the agents' logins, and that the launch allows each brokered
+login's account, since the proxy refuses the login otherwise (`login-brokering.md`). CI later adds
+the login.
 
 For a release:
 
@@ -63,11 +65,15 @@ For a release:
    - OpenCode: `opencode run` on the ChatGPT login with a shell call and a subagent that makes
      its own, and `--session` with a shell call. The subagent's calls are read from its session,
      which `opencode export` prints.
-   - For each: a `curl` upload under a foreign key to the model host, whole, and chunked and cut
-     short. OpenCode's goes to `chatgpt.com`, which Codex's upload to `api.openai.com` misses.
-   - A mode completes only when each of its calls succeeded and `curl` held the cut upload open
-     until the cut (`AgentEvents.scala`, held to recorded events by `AgentEventsTest`). After a
-     failed mode, the driver keeps the turns' event files and prints their directory.
+   - For agy, Kiro and Copilot: a `curl` upload under a made-up key to the model host, whole, and
+     chunked and cut short.
+   - For Claude Code, Codex and OpenCode, whose logins the proxy brokers: one such upload, which the
+     proxy must refuse, since the launch credential-locks the model host. OpenCode's goes to
+     `chatgpt.com`, which Codex's upload to `api.openai.com` misses.
+   - A mode completes only when each of its calls succeeded, `curl` held the cut upload open until
+     the cut, and the proxy refused the upload to a credential-locked host. `AgentEvents.scala`
+     reads the calls, and `AgentEventsTest` holds it to recorded events. After a failed mode, the
+     driver keeps the turns' event files and prints their directory.
 1. In the same session, do the manual items that the driver lists: interactive turns, a
    compaction, `/voice`, a logout and login, and a token refresh.
 1. On the host, run the report command that the driver prints:
@@ -118,8 +124,9 @@ The reader (`MeasurementReport.scala`):
   - A `refused` line accepts a refusal without naming its host. OpenCode is refused at
     `registry.npmjs.org`, where the packages that a session installs stay unjudged.
 - `curl`'s requests and `ko-sandbox-egress-check`'s `HEAD` are probes. The report lists each probe
-  with its framing, credential index and body end, and never judges them. A refusal of the check's
-  `CONNECT` names no client, so it stays a finding.
+  with its framing, credential index and body end, and never judges them. A `deny` line shows no
+  client, so a refusal of either is judged like an agent's: the check's `CONNECT` stays a finding,
+  and the evidence files accept the driver's refused upload at a path that no agent requests.
 - Each evidence file holds the reader's lines in fenced `measurement-report` blocks:
   `path <host> </path>...`, `refused <host> <method> [</path>]` and `error <host> <reason prefix>`.
   - A `<name>` stands for one segment, part of one, or one label of a host.
@@ -127,9 +134,9 @@ The reader (`MeasurementReport.scala`):
     reader.
 
 `sbt "testWithPodman *AgentMeasurementTest"` runs the driver and the reader per agent. A test
-fails on a turn that did not complete, on a finding, or when a probe's whole or cut upload is
-missing from the log. The suite's header says which session and accounts the turns run on, when a
-test skips, and where each report goes (`AgentMeasurementTest.scala`).
+fails on a turn that did not complete, on a finding, or when the log lacks the whole or the cut
+upload, or the refused one. The suite's header says which session and accounts the turns run on,
+when a test skips, and where each report goes (`AgentMeasurementTest.scala`).
 
 ## Measurement
 

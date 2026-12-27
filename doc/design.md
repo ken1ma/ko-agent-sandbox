@@ -104,7 +104,8 @@ here once:
   (`SandboxLifecycle.scala`).
   - The reaper waits for the sandbox container to stop. The reaper then removes the proxy container
     and the networks the run created.
-  - A launch that stays resident, on Windows or after a failed spawn, removes those objects itself.
+  - A launch that stays resident, on Windows, after a failed spawn or under `--accept-any-login`,
+    removes those objects itself.
 - **clipboard relay, microphone relay, runner** — host processes that answer requests the sandbox
   makes through a FIFO under `~/.local/state/ko-agent-sandbox`, never through a listener. "Broker"
   is reserved for the credential sense ("No general capability broker", "Credential brokering at the
@@ -597,7 +598,7 @@ over an inspected connection (`agent-measurement.md`).
 
 Inspection reads no conversation for intent ("No DLP/entropy/LLM firewall"). Inspection alone
 refuses no foreign key: refusing that key needs the session's own key, which a preset credential
-or a declared login supplies ("Refusing another credential at a credential-locked host").
+or a brokered login supplies ("Refusing another credential at a credential-locked host").
 
 The costs, accepted:
 
@@ -630,9 +631,9 @@ Not done:
   Codex's nor Copilot CLI's documentation names a request header (read 2026-09-28). Revisit per
   agent with a documented header list.
 - Any log field from a body, beyond a brokered login's marks, which hold a login's name from the
-  catalog, a fixed word or a count, never text from a body, and the report of the volume's logins,
-  which holds each login's email address, user ID and names (SECURITY.md, "The audit line
-  grammar"; `login-brokering-internals.md`, "Brokered agent logins").
+  catalog, a fixed word or a count, never text from a body, and the reports of the volume's logins
+  and of a held one, which hold each login's email address, user ID and names (SECURITY.md, "The
+  audit line grammar"; `login-brokering-internals.md`, "Brokered agent logins").
 - A relay change for a client that fails the measurement, beyond the `upgrade=websocket` grant.
 - Any `upgrade=` value but `websocket`. Cleartext HTTP/2 (`h2c`) would turn the one request into a
   stream of requests that the proxy does not read.
@@ -988,10 +989,9 @@ The selection:
 
 Left open:
 
-- A session that logs in interactively gets no refusal unless the launch declares the login's
-  account (`login-brokering-internals.md`, "Brokered agent logins"): a brokered login's placeholder
-  is the volume's, which any login on the volume can point at another account. `copilot login` and
-  agy cannot be declared: the proxy does not broker them.
+- In a session with `copilot login`, or with agy's or kiro-cli's login, the proxy does not refuse
+  another account: it does not broker those logins, so a launch cannot allow only one account for
+  them.
   - A ChatGPT Plus or Pro user has no static token to select instead: only Business and
     Enterprise workspaces issue Codex access tokens.
 - A request that makes the provider connect to a server the request names carries the session's own
@@ -1135,10 +1135,10 @@ a `method=` or an `upgrade=websocket` grant, whichever file gave it. A host whos
 are the login requests that the catalog lists, by method and path, is not credential-locked,
 such as `github.com` with its device-login `POST`s. Any other write grant at a login path,
 or a write grant at a tree that holds one, such as `/login/`, locks it
-(`Catalog.credentialLocked`). The same rule locks the API hosts of a login whose account the launch
-declares (`login-brokering-internals.md`, "Brokered agent logins").
+(`Catalog.credentialLocked`). The same rule locks the API hosts of each login that the launch
+brokers, whatever it selects (`login-brokering-internals.md`, "Brokered agent logins").
 
-- The rule decides by what the rules grant, not by what the service stores, and rests on two
+- The rule considers what the rules grant, not what the service stores, and depends on two
   assumptions that the proxy does not check:
   - a `GET` or `HEAD` stores no request data that the credential's owner can retrieve later;
   - a measured login request carries its codes and tokens in its body, not in a credential
@@ -1167,16 +1167,15 @@ declares (`login-brokering-internals.md`, "Brokered agent logins").
   - `api.openai.com`: the Files API returns a file's content
     (https://developers.openai.com/api/reference/resources/files/methods/content).
 - At `chatgpt.com` and the `githubcopilot.com` hosts, no such storage is known. Refusing there is
-  a precaution. It costs every other credential sent there in that session: a workspace's own key,
-  unless the launch binds it with `--egress-cred`, and a client's own login whose account the
-  launch does not declare, such as Codex's at `chatgpt.com`.
+  a precaution. As a result, no other credential works there in that session, such as a workspace's
+  own key, unless the launch binds it with `--egress-cred`.
 
 The rule, which `CredentialLock` applies to the request head as sent, before the substitution:
 
-- The proxy forwards a request to a credential-locked host when the request carries no credential
-  in any declared form, or exactly one, which is the placeholder of an entry selected at that host,
-  of a binding to that host or of a declared login, in a place where the proxy substitutes it. The
-  proxy counts each occurrence of a repeated header or parameter.
+- The proxy forwards a request to a credential-locked host when the request carries no credential in
+  any declared form, or exactly one, which is the placeholder of an entry selected at that host, of
+  a binding to that host or of a login that the launch accepts, in a place where the proxy
+  substitutes it. The proxy counts each occurrence of a repeated header or parameter.
   - A selected binding's place counts as a declared form at every path of its host, so a binding in
     a header that the catalog does not declare can write there, and a foreign value in that header
     is refused. The binding's placeholder passes only under its prefix, where it is substituted.
@@ -1204,7 +1203,7 @@ The rule, which `CredentialLock` applies to the request head as sent, before the
     "Brokered credentials"), and a public clone none at all, so both pass at a `github.com` that a
     workspace's write grant locked.
 - A write without a credential in a declared form is forwarded only at a method and path that the
-  entry or the declared login lists, or at one of the host's login requests.
+  entry or the brokered login lists, or at one of the host's login requests.
   - A login request carries no credential header, so it uploads nothing under a foreign key. A
     token that the attacker's approval of a device login yields is foreign at every
     credential-locked host. So `copilot login` still logs in at a `github.com` that a workspace's
@@ -1219,8 +1218,8 @@ The rule, which `CredentialLock` applies to the request head as sent, before the
     measurement adds the route. `agent-measurement.md` compares each release's writes without
     `cred=` at a credential-locked host with the entry's routes.
 - The proxy refuses every other request at every path, with one of four fixed reasons and a `deny`
-  audit line. One reason is for the placeholder of a login that the launch does not declare, whose
-  refusal names the option that declares it. A refused WebSocket handshake at Codex's Responses path
+  audit line. One reason is for the placeholder of a login that the launch does not accept, whose
+  refusal gives the options that accept it. A refused WebSocket handshake at Codex's Responses path
   keeps its 426 where no line grants the upgrade.
 - The catalog declares every form that the service accepts at a host, not only the one that the
   client sends: a request without the client's header is not thereby unauthenticated.

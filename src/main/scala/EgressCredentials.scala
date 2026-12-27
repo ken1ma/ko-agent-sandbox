@@ -297,21 +297,21 @@ object EgressCredentials:
         else "not allowed here: refused unless a run-on-host program's rules allow it"
       s"brokered credential: ${binding.name} -> ${binding.target} (${binding.place.shown}); $where"
 
-  /** The session's credential-locked hosts: the hosts of the selected entries and the API hosts of the `declared`
+  /** The session's credential-locked hosts: the hosts of the selected entries and the API hosts of the `brokered`
     * logins, among `locked`, the dry run's credential-locked hosts (CredentialCatalog.lockedHostsOf). */
   def lockedHostsOf(
     credentials: Seq[BrokeredCredential],
     locked: Set[String],
-    declared: Seq[Login] = Vector.empty,
+    brokered: Seq[Login] = Vector.empty,
   ): Vector[String] =
-    (credentials.toVector.flatMap(_.entry).distinct.flatMap(_.hosts) ++ declared.flatMap(_.apiHosts.map(_.host)))
+    (credentials.toVector.flatMap(_.entry).distinct.flatMap(_.hosts) ++ brokered.flatMap(_.apiHosts.map(_.host)))
       .distinct.filter(locked)
 
   /** What a preset credential's line adds for the entry's hosts among `locked`, the dry run's credential-locked hosts
     * (CredentialCatalog.lockedHostsOf). */
   private def lockedClause(entry: PresetCredential, locked: Set[String]): String = lockedClause(entry.hosts, locked)
 
-  /** The same clause for a declared login's API hosts (LaunchMessages.declaredLoginLine). */
+  /** The same clause for an allowed login's API hosts (LaunchMessages.allowedLoginLine). */
   def lockedClause(named: Vector[String], locked: Set[String]): String =
     val hosts = named.filter(locked)
     if hosts.isEmpty then "" else s"; credential-locked at ${hosts.mkString(", ")}"
