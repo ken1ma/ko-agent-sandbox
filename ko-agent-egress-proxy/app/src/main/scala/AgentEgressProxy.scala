@@ -224,6 +224,7 @@ object AgentEgressProxy:
       println(CredentialCatalog.DigestLine)
       println(LoginCatalog.DigestLine)
       println(CredentialCatalog.lockedLine(resolved.scopesOf))
+      LoginCatalog.reachabilityLines(resolved.scopesOf).foreach(println)
       if provenance then provenanceLines(resolved).foreach(println)
       resolved.warnings.foreach(warning => System.err.println(s"warning: $warning"))
     catch

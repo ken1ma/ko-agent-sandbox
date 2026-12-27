@@ -137,8 +137,9 @@ object LoginReports:
    * where the launch allows an account for it, or the volume's store has one, so an agent that the user never runs adds
    * no line.
    *
-   * - `reachable` are the logins with a host that the session's rules allow. Another login has a line only where the
-   *   launch allows an account for it, since every launch shows what the options file supplies.
+   * - `reachable` are the logins that the session's rules let a stored login use (Login.reachableIn). Another login
+   *   has a line only where the launch allows an account for it, since every launch shows what the options file
+   *   supplies.
    * - A line is short where all is as the user set it: the allowed account's address. A refused login's line describes
    *   the stored account in full, since the user decides from it whether the account is theirs.
    * - `report` is None where no proxy has reported the volume yet, and the lines then say nothing of the store. The
@@ -165,7 +166,7 @@ object LoginReports:
         HostCommands.chosen(value, color, fromFile(login.name))
       val text = (allowed, account) match
         case _ if !reachable.contains(login) =>
-          allowed.map(setting => s"${shownAllowed(setting)}, unused: this launch allows none of the login's hosts")
+          allowed.map(setting => s"${shownAllowed(setting)}, unused: this launch allows none of the login's requests")
         case (Some(setting), Some(held)) if setting.matches(held.email, held.id) =>
           val address = held.email.filter(_ => setting.label == AccountLabel.User).map(HostCommands.shown(_))
           Some(shownAllowed(setting) + address.fold("")(email => s", $email"))

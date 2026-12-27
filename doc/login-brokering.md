@@ -84,6 +84,9 @@ The login catalog, `ko-agent-egress-proxy/app/src/main/resources/defaults/login`
 - Launch the client's login command from a terminal with `--accept-any-login`, such as
   `--accept-any-login claude auth login`, and log in ([README.md](../README.md#login) lists the
   commands). The session mounts no workspace, and starts in the home directory.
+- The launch refuses when its rules allow no `POST` at the token endpoint of a login without an
+  allowed account: a new login requires a token exchange, which its API hosts alone cannot give.
+  Select the provider's preset, and drop a workspace `deny` line for the endpoint's host.
 - The proxy accepts one login to any account, and keeps it in memory. Until you confirm the
   login, the proxy refuses every write that uses it, so a prompt to the model fails.
   - A login for which the launch allows an account is outside this limit: the proxy accepts it
@@ -166,8 +169,10 @@ of each login:
   `--build`, or drop `--proxy-image`.
 - The banner has a `logins:` block with one line per login for which the launch allows an account,
   or which the volume's store has, as a proxy last reported it. It has no line for any other login.
-  - Where the session's rules allow none of the login's hosts, the line of an allowed account says
-    that the login is unused, and a stored login has no line.
+  - Where the session's rules allow none of the login's requests, the line of an allowed account
+    says that the login is unused, and a stored login has no line. A login's requests are any
+    request at its API hosts and a `POST` at its token or revoke endpoints. Rules that allow only
+    the documentation of `platform.claude.com` allow no request of the Claude login.
   - The line shows the allowed account, and "not logged in" where the store has no login. The
     heading or the line shows the options file where the account comes from it.
   - A refused login's line starts with "refused", and shows the store's account with its user ID,

@@ -118,7 +118,7 @@ import java.nio.file.{Files, Path, Paths, StandardCopyOption}
 import java.time.{Instant, ZoneId, ZoneOffset}
 import java.time.format.DateTimeFormatter
 import agentsandbox.egress.{
-  AgentEgressProxy, BrokeredCredential, CredentialBinding, CredentialCatalog, CredentialGrammar, LoginCatalog,
+  AgentEgressProxy, BrokeredCredential, CredentialBinding, CredentialCatalog, CredentialGrammar, Login, LoginCatalog,
   LoginSelection, RepositoryDocument, X509Helper,
 }
 import agentsandbox.egress.LogHelper.sha256Hex
@@ -1738,6 +1738,7 @@ object AgentSandboxLauncher:
     rulesetText: String,
     rulesetWarnings: String,
     inspectedHosts: Vector[String],
+    reachableLogins: Vector[Login],
     egressLine: String,
     sessionCredentials: Vector[BrokeredCredential],
   )
@@ -2799,8 +2800,11 @@ object AgentSandboxLauncher:
     ).fold(fail(_), identity)
     checkCredentialCatalog(rulesetText, parsed.presetCredentials, settings.proxyImageOverridden).fold(fail(_), identity)
     checkLoginCatalog(rulesetText, settings.proxyImageOverridden).fold(fail(_), identity)
-    if parsed.acceptAnyLogin then
-      nothingToAccept(parsed.loginSelection, inspectedHosts.toSet).foreach(fail(_))
+    def dryRunLogins(head: String) =
+      dryRunLoginsOf(rulesetText, head, settings.proxyImageOverridden).fold(fail(_), identity)
+    val reachableLogins = dryRunLogins(LoginCatalog.ReachableLineHead)
+    val exchangingLogins = dryRunLogins(LoginCatalog.ExchangingLineHead)
+    if parsed.acceptAnyLogin then nothingToAccept(parsed.loginSelection, exchangingLogins).foreach(fail(_))
     EgressCredentials.checkPresetHosts(
       parsed.presetCredentials, inspectedHosts.toSet, tunnelHostsOf(rulesetText).toSet, egressProfile,
       presets.toVector.flatMap(_.split(",")).toSet,
@@ -2808,7 +2812,7 @@ object AgentSandboxLauncher:
     val sessionCredentials = EgressCredentials.bindingsFor(credentials, inspectedHosts.toSet)
     LaunchRules(
       ruleFiles, workspaceFileRules, fileRuleLines, fileRulesInForce, fileRulesText, readOnlyFileRules, presets,
-      rulesetCacheDir, rulesetText, rulesetWarnings, inspectedHosts, egressLine, sessionCredentials,
+      rulesetCacheDir, rulesetText, rulesetWarnings, inspectedHosts, reachableLogins, egressLine, sessionCredentials,
     )
 
   private def gitAccess(
@@ -3148,7 +3152,8 @@ object AgentSandboxLauncher:
   ): Unit =
     import settings.{awsCredential, credentials}
     import rules.{
-      egressLine, fileRulesInForce, inspectedHosts, workspaceFileRules, ruleFiles, rulesetText, rulesetWarnings,
+      egressLine, fileRulesInForce, inspectedHosts, reachableLogins, workspaceFileRules, ruleFiles, rulesetText,
+      rulesetWarnings,
     }
     import mount.{joinedRules, sessionRuleLines}
     import git.{gitdirBindRefusal, mountedGitdir, noGit}
@@ -3207,16 +3212,15 @@ object AgentSandboxLauncher:
       if loginsFromFile(login) then options.from(LoginSelection.OptionName, os) else ""
     LoginCatalog.Image.logins.map(_.name).filterNot(parsed.loginSelection.brokers).foreach: login =>
       System.err.println(unbrokeredLoginLine(login, loginSource(login)))
-    val reachable = LoginCatalog.Image.logins.filter(_.hosts.exists(inspectedHosts.contains))
-    val (report, note) = if reachable.isEmpty then (None, None) else reportedLogins(workspace, os)
+    val (report, note) = if reachableLogins.isEmpty then (None, None) else reportedLogins(workspace, os)
     note.foreach(System.err.println)
     if parsed.acceptAnyLogin then System.err.println(AnyLoginLine)
     LoginReports.bannerLines(
-      report, parsed.loginSelection, reachable, loginsFromFile,
+      report, parsed.loginSelection, reachableLogins, loginsFromFile,
       options.file.fold("")(OptionsFile.shown(_, os)),
     ).foreach(System.err.println)
     if !parsed.acceptAnyLogin then
-      reachable
+      reachableLogins
         .filter(login => parsed.loginSelection.brokers(login.name))
         .filter(agentNeedsLogin(_, parsed.command.headOption, credentials.map(_.binding.host).toSet))
         .flatMap: login =>

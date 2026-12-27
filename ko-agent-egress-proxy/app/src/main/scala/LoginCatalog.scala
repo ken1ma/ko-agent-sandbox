@@ -113,6 +113,21 @@ case class Login(
   def hosts: Vector[String] =
     (endpoints.map(_.host) ++ prefixes.map(_(0)) ++ apiHosts.map(_.host) ++ routes.map(_.route.host)).distinct
 
+  /** Whether the inspected scopes that `scopesOf` give allow a stored login of this login to be used or changed: any
+    * request at an API host, or a `POST` at a token or revoke endpoint. A host whose rules allow only other paths,
+    * such as documentation beside a token endpoint, allows neither. */
+  def reachableIn(scopesOf: String => Map[String, Set[String]]): Boolean =
+    apiHosts.exists(form => scopesOf(form.host).nonEmpty) || endpoints.exists(postAllowed(scopesOf))
+
+  /** Whether those scopes allow a new login: a `POST` at a token endpoint. An API host does not suffice, since a new
+    * login requires a token exchange. */
+  def exchangesIn(scopesOf: String => Map[String, Set[String]]): Boolean =
+    endpoints.filter(_.kind == EndpointKind.Token).exists(postAllowed(scopesOf))
+
+  private def postAllowed(scopesOf: String => Map[String, Set[String]])(endpoint: LoginEndpoint): Boolean =
+    val scopes = scopesOf(endpoint.host)
+    RulePath.longestMatch(scopes.keys, endpoint.path).exists(scopes(_).contains("POST"))
+
 case class LoginCatalog(logins: Vector[Login]):
   def login(name: String): Option[Login] = logins.find(_.name == name)
 
@@ -428,3 +443,23 @@ object LoginCatalog:
     s"$DigestLineHead${LogHelper.sha256Hex(RulesetHelper.tokenized(File, text).map(_.mkString(" ")).mkString("\n"))}"
 
   val DigestLine: String = digestLine(RulesetHelper.defaultText(File))
+
+  val ReachableLineHead = "reachable logins: "
+  val ExchangingLineHead = "logins with a token exchange: "
+
+  /** What --print-ruleset prints after the credential-locked hosts: the image's logins that the ruleset lets a session
+    * use (Login.reachableIn), then those that it lets a session log in to (Login.exchangesIn). So the launcher tells
+    * both without resolving the rules itself. */
+  def reachabilityLines(scopesOf: String => Map[String, Set[String]]): Vector[String] =
+    def named(head: String, reaches: Login => Boolean) =
+      s"$head${Image.logins.filter(reaches).map(_.name).mkString(" ")}"
+    Vector(
+      named(ReachableLineHead, _.reachableIn(scopesOf)),
+      named(ExchangingLineHead, _.exchangesIn(scopesOf)),
+    )
+
+  /** The image's logins that a dry run's line with `head` names, or None for output without the line. */
+  def loginsOf(dryRunOutput: String, head: String): Option[Vector[Login]] =
+    dryRunOutput.linesIterator.find(_.startsWith(head)).map: line =>
+      val names = line.drop(head.length).split(" ").toSet
+      Image.logins.filter(login => names(login.name))

@@ -17,7 +17,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path}
 
 import agentsandbox.egress.{
-  AgentEgressProxy, CredentialBinding, CredentialCatalog, LoginCatalog, LoginSelection, PresetCredential,
+  AgentEgressProxy, CredentialBinding, CredentialCatalog, Login, LoginCatalog, LoginSelection, PresetCredential,
   RepositoryDocument, RulesetHelper,
 }
 
@@ -84,14 +84,16 @@ object EgressRules:
       .distinct
 
   /** The prefixes of the lines that the proxy prints after the ruleset lines: the summary line, the widening line,
-    * the credential catalog's digest, the login catalog's, then the credential-locked hosts. These lines describe the
-    * ruleset's size, the workspace's file and the image's catalogs rather than the ruleset. Everything from the first
-    * of them on is metadata (RulesetHelper.metadataLines, CredentialCatalog.DigestLine, LoginCatalog.DigestLine,
-    * CredentialCatalog.lockedLine). */
+    * the credential catalog's digest, the login catalog's, the credential-locked hosts, then the reachable logins and
+    * those with a token exchange. These lines describe the ruleset's size, the workspace's file and the image's
+    * catalogs rather than the ruleset. Everything from the first of them on is metadata (RulesetHelper.metadataLines,
+    * CredentialCatalog.DigestLine, LoginCatalog.DigestLine, CredentialCatalog.lockedLine,
+    * LoginCatalog.reachabilityLines). */
   val MetadataPrefixes: Vector[String] =
     Vector(
       RulesetHelper.SummaryLineHead, RulesetHelper.WideningLineHead, CredentialCatalog.DigestLineHead,
-      LoginCatalog.DigestLineHead, CredentialCatalog.LockedLineHead,
+      LoginCatalog.DigestLineHead, CredentialCatalog.LockedLineHead, LoginCatalog.ReachableLineHead,
+      LoginCatalog.ExchangingLineHead,
     )
 
   /** Refuses a dry run whose image names another credential catalog than this launcher's, when `entries` select a
@@ -127,6 +129,13 @@ object EgressRules:
         "error: the proxy image's login catalog is not this launcher's, so the image could broker at hosts that " +
           s"this launch does not check\n${otherBuildImageStep(CommandLine.ProxyImageOption, proxyImageOverridden)}",
       )
+
+  /** The image's logins that the dry run's line with `head` names (LoginCatalog.reachabilityLines), or a refusal of
+    * an image that prints no such line. */
+  def dryRunLoginsOf(dryRunOutput: String, head: String, proxyImageOverridden: Boolean): Either[String, Vector[Login]] =
+    LoginCatalog.loginsOf(dryRunOutput, head).toRight(
+      s"error: the proxy image's --print-ruleset has no '$head' line\n${otherFormat(proxyImageOverridden)}",
+    )
 
   /** Removes the metadata about the workspace's file from the resolved rules. The launcher exports the
     * result in `KO_AGENT_SANDBOX_EGRESS_RULESET`, and selects the inspection certificate's hosts from it. */
@@ -592,7 +601,8 @@ object EgressRules:
     EgressCredentials.effectivePresetLines(entries, inspected, tunnels, locked).foreach(println)
     logins.allowed(LoginCatalog.Image).foreach: (login, allowed) =>
       println(LaunchMessages.allowedLoginLine(login, allowed, locked, color = false))
-    LaunchMessages.refusedLoginsLine(logins.withoutAccount(LoginCatalog.Image).filter(_.hosts.exists(inspected)))
+    val reachable = dryRunLoginsOf(resolved.text, LoginCatalog.ReachableLineHead, overridden).fold(fail(_), identity)
+    LaunchMessages.refusedLoginsLine(logins.withoutAccount(LoginCatalog.Image).filter(reachable.contains))
       .foreach(println)
     resolved.err.linesIterator.filter(_.startsWith("warning:")).foreach(line => System.err.println(emphasized(line)))
 
@@ -601,10 +611,14 @@ object EgressRules:
 
   /** The dry run's output as `--egress-effective` prints it. The locked line names each catalog host that the rules
     * would lock for a selected entry, so it stays out: the preset credential lines name the hosts that the
-    * selection locks (EgressCredentials.effectivePresetLines). */
+    * selection locks (EgressCredentials.effectivePresetLines). The login lines stay out too: the refused-logins line
+    * follows from them. */
   def effectiveRulesetText(dryRunOutput: Array[Byte]): String =
     String(dryRunOutput, StandardCharsets.UTF_8).linesWithSeparators
-      .filterNot(_.startsWith(CredentialCatalog.LockedLineHead)).mkString
+      .filterNot(line =>
+        Vector(CredentialCatalog.LockedLineHead, LoginCatalog.ReachableLineHead, LoginCatalog.ExchangingLineHead)
+          .exists(line.startsWith),
+      ).mkString
 
   /**
    * Reports one host's ruleset decision and current DNS resolution. A one-shot proxy container answers

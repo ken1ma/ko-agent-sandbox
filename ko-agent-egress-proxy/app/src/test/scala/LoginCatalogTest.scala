@@ -22,6 +22,38 @@ class LoginCatalogTest extends munit.FunSuite:
     assertEquals(LoginCatalog.digestLine(s"# a comment\n${text.replace(" ", "  ")}"), LoginCatalog.DigestLine)
     assertNotEquals(LoginCatalog.digestLine(text.replace("sk-ant-oat01-", "sk-ant-oat02-")), LoginCatalog.DigestLine)
 
+  test("a stored login is reachable at an API host or a token endpoint, and a new login needs the token exchange"):
+    def resolved(preset: String, rule: String) = RulesetHelper.resolveRuleset(
+      Some("deny-unless-allowed"), Option(preset).filter(_.nonEmpty), Option(rule).filter(_.nonEmpty),
+    )
+    /** The names of the logins that the rules let a session use, then of those that they let it log in to. */
+    def reaches(preset: String = "", rule: String = "") =
+      val scopesOf = resolved(preset, rule).scopesOf
+      def named(reaches: Login => Boolean) = Catalog.logins.filter(reaches).map(_.name)
+      (named(_.reachableIn(scopesOf)), named(_.exchangesIn(scopesOf)))
+    // The catalog alone inspects platform.claude.com for its documentation, which serves no request of the login.
+    assert(resolved("", "").inspected("platform.claude.com"))
+    assertEquals(reaches(), (Vector.empty, Vector.empty))
+    assertEquals(reaches("anthropic"), (Vector("claude"), Vector("claude")))
+    assertEquals(reaches("openai"), (Vector("codex", "opencode"), Vector("codex", "opencode")))
+    // The API hosts alone serve a stored login, and no new one: both token endpoints are at auth.openai.com.
+    assertEquals(reaches("openai", "deny https://auth.openai.com/"), (Vector("codex", "opencode"), Vector.empty))
+    // A token exchange needs a write at the endpoint's path: a read there serves neither.
+    assertEquals(reaches(rule = "allow https://platform.claude.com/v1/oauth/ read"), (Vector.empty, Vector.empty))
+    val exchange = "allow https://platform.claude.com/v1/oauth/ method=POST"
+    assertEquals(reaches(rule = exchange), (Vector("claude"), Vector("claude")))
+    // Without the API host, the token exchange at platform.claude.com keeps both.
+    assertEquals(reaches("anthropic", "deny https://api.anthropic.com/"), (Vector("claude"), Vector("claude")))
+    val lines = LoginCatalog.reachabilityLines(resolved("openai", "deny https://auth.openai.com/").scopesOf)
+    assertEquals(
+      lines,
+      Vector(s"${LoginCatalog.ReachableLineHead}codex opencode", LoginCatalog.ExchangingLineHead),
+    )
+    val dryRun = ("allow https://a.example/ read" +: lines).mkString("\n")
+    assertEquals(LoginCatalog.loginsOf(dryRun, LoginCatalog.ReachableLineHead), Some(Vector(Codex, OpenCode)))
+    assertEquals(LoginCatalog.loginsOf(dryRun, LoginCatalog.ExchangingLineHead), Some(Vector.empty))
+    assertEquals(LoginCatalog.loginsOf("allow https://a.example/ read", LoginCatalog.ReachableLineHead), None)
+
   test("a login is every line that names it"):
     assertEquals(Catalog.logins.map(_.name), Vector("claude", "codex", "opencode"))
     assertEquals(Claude.endpoints.map(endpoint => (endpoint.kind, endpoint.host)), Vector(

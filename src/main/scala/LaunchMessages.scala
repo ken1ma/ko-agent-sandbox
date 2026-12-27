@@ -182,15 +182,16 @@ object LaunchMessages:
         s"  $line",
       )
 
-  /** Why an --accept-any-login launch could accept no login, or None. */
-  def nothingToAccept(selection: LoginSelection, inspected: Set[String]): Option[String] =
-    val reachable = LoginCatalog.Image.logins.filter(_.hosts.exists(inspected))
+  /** Why an --accept-any-login launch could accept no login, or None. `reachable` are the logins whose token exchange
+    * the launch's rules allow (LoginCatalog.ExchangingLineHead). */
+  def nothingToAccept(selection: LoginSelection, reachable: Vector[Login]): Option[String] =
     val named = reachable.map(_.name).mkString(", ")
     Option.when(!selection.withoutAccount(LoginCatalog.Image).exists(reachable.contains)):
       s"error: ${LoginSelection.AnyOption} has no login to accept: " + (
         if reachable.isEmpty then
-          "this launch's rules allow no host of a login that the proxy brokers. Give the agent as the command, or " +
-            s"its provider with ${CommandLine.PresetOption}"
+          "this launch's rules allow no token exchange of a login that the proxy brokers. Give the agent as the " +
+            s"command, or its provider with ${CommandLine.PresetOption}, and drop a workspace deny line for the " +
+            "provider's login hosts"
         else
           s"this launch already has an ${LoginSelection.OptionName} setting for $named. Log in without " +
             s"${LoginSelection.AnyOption} to an allowed account, or add ${LoginSelection.OptionName}= to drop the " +

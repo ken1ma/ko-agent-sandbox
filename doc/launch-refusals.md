@@ -70,7 +70,8 @@ a failure of the host or of a step has no reason beyond its message.
 - `--accept-any-login asks whether the session's login is yours, and this launch has no terminal to
   ask on`: launch from a terminal.
 - `--accept-any-login has no login to accept: …`: give the agent as the command, or its provider
-  with `--egress-preset`; for a login with an allowed account, log in without `--accept-any-login`.
+  with `--egress-preset`, and drop a workspace `deny` line for the provider's login hosts; for a
+  login with an allowed account, log in without `--accept-any-login`.
 - `<file>:<line>: <reason>` for the options file: fix that line as the message says
   ([README.md](../README.md#options-file)).
 - `the launcher's options file <file> is inside the workspace root <root> …`: point
@@ -288,6 +289,8 @@ a failure of the host or of a step has no reason beyond its message.
   - `the proxy image's --print-ruleset has no 'egress profile' line …`
   - `the proxy image's --print-ruleset names no preset under the <profile> profile …`
   - `the proxy image's --print-ruleset has no 'ruleset summary:' line with both host counts …`
+  - `the proxy image's --print-ruleset has no 'reachable logins: ' line …`
+  - `the proxy image's --print-ruleset has no 'logins with a token exchange: ' line …`
   - `the egress proxy reported no transport line before listening, so its image is not this
     launcher's build`
   - `the egress proxy image does not settle the persistent volume's layout, so it is not this

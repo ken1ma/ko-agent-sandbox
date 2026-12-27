@@ -388,14 +388,22 @@ class EgressCredentialsTest extends munit.FunSuite:
       val parsed = CommandLine.parseArguments(spelled.split(' ').toList).fold(fail(_), identity)
       assertEquals((parsed.acceptAnyLogin, parsed.command.head), (true, login.name))
       assert(readme.contains(s"`$spelled`"), spelled)
-    def nothing(settings: String, inspected: String*) = LaunchMessages.nothingToAccept(
-      agentsandbox.egress.LoginSelection.parse(s"any $settings", agentsandbox.egress.LoginCatalog.Image).toOption.get,
-      inspected.toSet,
+    val catalog = agentsandbox.egress.LoginCatalog.Image
+    def nothing(settings: String, reachable: String*) = LaunchMessages.nothingToAccept(
+      agentsandbox.egress.LoginSelection.parse(s"any $settings", catalog).toOption.get,
+      catalog.logins.filter(login => reachable.contains(login.name)),
     )
-    assertEquals(nothing("claude:email=me@example.com", "chatgpt.com"), None)
-    val named = nothing("claude:email=me@example.com", "api.anthropic.com")
+    assertEquals(nothing("claude:email=me@example.com", "codex"), None)
+    val named = nothing("claude:email=me@example.com", "claude")
     assert(named.exists(_.contains("--egress-login setting for claude")), named.toString)
-    assert(nothing("", "github.com").exists(_.contains("--egress-preset")))
+    assert(nothing("").exists(_.contains("--egress-preset")))
+    // The dry run's lines decide, and an image without them is refused.
+    val head = agentsandbox.egress.LoginCatalog.ExchangingLineHead
+    val docs = "allow https://platform.claude.com/docs read"
+    assertEquals(EgressRules.dryRunLoginsOf(s"$docs\n$head", head, proxyImageOverridden = false), Right(Vector.empty))
+    val old = EgressRules.dryRunLoginsOf(docs, head, proxyImageOverridden = false)
+    assert(old.left.exists(_.contains(s"no '$head' line")), old.toString)
+    assert(old.left.exists(_.contains("Rebuild the image with --build")), old.toString)
     assert(brokeredParagraph(Vector.empty, Vector(github)).contains("`GH_TOKEN` (`GH_TOKEN@github`: "))
     // A run-on-host proxy is given the targets that its program allows, and the pipe carries the entry once.
     val forProgram = EgressCredentials.bindingsFor(credentials, Set("github.com"))

@@ -100,14 +100,14 @@ class LoginReportsTest extends munit.FunSuite:
       banner(stored, settings, fromFile = Set("codex")),
       Vector("logins:", lines(0), s"${lines(1)} (from F)", lines(2)),
     )
-    // An allowed account shows also where the rules allow none of the login's hosts, since the options file gave it.
+    // An allowed account shows also where the rules allow none of the login's requests, since the options file gave it.
     assertEquals(banner(Some(Map.empty), ""), Vector.empty)
     assertEquals(
       banner(stored, "codex:email=c@example.com", reachable = Hosts.filter(_.name == "claude")),
       Vector(
         "logins:",
         "  claude: refused, no account allowed; the store has a@example.com (user ID user-1, organization Org)",
-        "  codex: c@example.com, unused: this launch allows none of the login's hosts",
+        "  codex: c@example.com, unused: this launch allows none of the login's requests",
       ),
     )
     assertEquals(banner(stored, "", reachable = Vector.empty), Vector.empty)
