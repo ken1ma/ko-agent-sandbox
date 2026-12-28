@@ -114,8 +114,8 @@ object EgressRules:
         )
 
   /**
-   * Refuses a dry run whose image has another login catalog than this launcher's. The launch checks the tunnels
-   * and shows the logins of its own catalog, while the image brokers at the hosts of the image's. An image from before
+   * Refuses a dry run whose image has another login catalog than this launcher's. The launch shows the logins of
+   * its own catalog, while the image checks the tunnels and brokers at the hosts of the image's. An image from before
    * the catalog prints no digest, and is refused too.
    *
    * Unlike the credential catalog's check, this one applies whatever the launch selects: the image brokers by

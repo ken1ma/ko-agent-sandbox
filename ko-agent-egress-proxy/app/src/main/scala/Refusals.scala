@@ -50,8 +50,9 @@ case class Refusal(
  *   allow, except the request's own (hostNotAllowed). forRefusedPost checks before naming a host.
  * - A host command's proxy sends these bodies too (doc/run-on-host-internals.md, "The command's egress proxy"). So a
  *   step that is the user's says "outside the sandbox": a refused host command already runs on the host.
- * - A body holds fixed text plus what the request itself named, so a body never carries workspace data or a
- *   credential. An allowed login's refusals also show two accounts, the launch's and the login's
+ * - A step holds fixed text, what the request itself named, and the session's own profile and rules (hostNotAllowed,
+ *   pathOutside). The reason above the step can also quote a deny line of the rule file. So a body carries no other
+ *   workspace data and no credential. An allowed login's refusals also show two accounts, the launch's and the login's
  *   (loginOtherAccount, loginToOtherAccount), which no audit line has.
  * - This object is the whole table, with one member per refusal. The audit line keeps only the short reason.
  */
@@ -143,8 +144,8 @@ object RefusalAdvice:
 
   val credentialMissing =
     "This host is credential-locked: a write here carries the credential from the variable that the sandbox sets " +
-      "for the launch's --egress-preset-cred, or the token of a login to the account that --egress-login allows. " +
-      "Send it."
+      "for the launch's --egress-preset-cred or --egress-cred, or the token of a login to the account that " +
+      "--egress-login allows. Send it."
 
   /** The step names the option with a placeholder in the account's place (LoginSelection.allowingOption). */
   def loginNotAllowed(login: Login): String =
@@ -237,8 +238,9 @@ object RefusalAdvice:
     s"This host is allowed under ${paths.toVector.sorted.mkString(" and ")} only. " +
       "Ask the user; do not look for another route."
 
-  /** The ClientHello stage answers after the 200, so this step reaches no client; the agent instructions contain the
-    * sentence. The step exists all the same, because the constructor requires one. */
+  /** The ClientHello stage comes after the 200, so this step reaches no client; the agent instructions say which
+    * connections are closed (AGENTS-SANDBOX.md, "Network"). The step exists all the same, because the constructor
+    * requires one. */
   val clientHello = "Send SNI naming the CONNECT host, without Encrypted ClientHello."
 
   /**
@@ -283,8 +285,8 @@ case class ResponseRefused(
   advice: String = RefusalAdvice.loginResponse,
 ) extends RuntimeException(message)
 
-/** A read or a write of the persistent volume's store that failed while a request waited on it. The message names
-  * the store's path, so it goes only to the log. */
+/** A read or a write of the persistent volume's store that failed. The message names the store's path, so it goes only
+  * to the log. */
 case class StoreFailure(message: String) extends RuntimeException(message)
 
 object Refusals:
@@ -304,7 +306,8 @@ object Refusals:
    * that it relays.
    *
    * - `error` is the registered proxy error type, which also tells a client that the origin did not send this
-   *   response. `details` is the audit line's `<why>`.
+   *   response. `details` is the audit line's `<why>`, without the `id=`, `origin:` or `client:` before it. A `500`
+   *   names only the exception's class, and a `503` has no `details`.
    * - The status goes in a header, because clients that discard a failed CONNECT's body still show its header
    *   section (`curl -v`). The run-on-host supervisor reads the header too (RunOnHostProxy.unwritableProxyLog).
    * - A Structured Fields String holds only printable ASCII, so any other character is sent as `?`.

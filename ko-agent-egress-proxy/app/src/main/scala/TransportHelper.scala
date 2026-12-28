@@ -327,8 +327,9 @@ object TransportHelper:
           case ex: BadRequest          => throw IOException(s"upstream proxy response head: ${ex.getMessage}")
       HttpResponseHead.parse(bytes, "upstream proxy response head")
 
-    /** The endpoint's own TLS, verified against the image's public roots for the name or literal that HTTPS_PROXY
-      * spelled. The verification happens before any byte is sent, the credential included. */
+    /** The endpoint's own TLS, verified for the name or literal that HTTPS_PROXY spelled, against the default trust
+      * store: the image's public roots, or for a run-on-host proxy the roots of the launcher's own runtime. The
+      * verification happens before the CONNECT is sent, the credential included. */
     private def secure(socket: Socket): SSLSocket =
       verifiedClient(
         socket, endpoint.host, endpoint.port, autoClose = true, sni = endpoint.literal.isEmpty,

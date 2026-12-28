@@ -5,7 +5,7 @@
 package agentsandbox.egress
 
 /** The one login that the launch can hold. The state is `Closed` once that login was revoked, stored or discarded, and
-  * the launch then accepts no other login. */
+  * the launch then holds no other login. */
 enum HoldState:
   case Open
   case Held(name: String, login: StoredLogin)

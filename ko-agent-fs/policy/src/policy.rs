@@ -1,19 +1,20 @@
 //! The policy core: a position and raw bytes go in, a decision comes out. It makes no syscalls,
 //! uses no FUSE, and holds an entry's name in no `String` (Linux names are byte sequences).
 //!
-//! - Every per-operation FUSE authorization rule is here, except two that `fs.rs` decides from
-//!   what it reads of the backing tree: the symlink-target refusals (`allow_symlink_target`,
-//!   `symlink`) and the FIFO refusals (`mknod`, `setattr`). This is the part to audit closely.
+//! - Every per-operation FUSE authorization rule is here, except two that `fs.rs` decides: the
+//!   symlink-target refusals (`allow_symlink_target`, `symlink`) and the FIFO refusals (`mknod`,
+//!   `setattr`). This is the part to audit closely.
 //! - `doc/git-metadata.md` is the reasoning it transcribes. Two parts have their reasoning
 //!   elsewhere: the rule that protects the launcher's own `.ko-agent-sandbox`
 //!   ([`is_sandbox_config_name`]), and the file rules ([`FileRules`]), whose reasoning is
 //!   `../../doc/file-rules.md`, "Why these files", and `../../SECURITY.md`.
 //!
-//! The FUSE layer never derives protection from a path string again. It caches one [`GitContext`]
-//! per inode, computed once at lookup from the parent's context and the child's name
-//! ([`child_context`], O(1)). It then asks this module to [`classify`] or [`authorize`] against
-//! that context. Nearly all files in a build are outside any gitdir, so their context is a single
-//! `NotGit` tag, and every operation on them is allowed at once.
+//! The FUSE layer derives protection from a path string only for a new symlink's target
+//! ([`symlink_target_paths`]). It caches one [`GitContext`] per inode, computed at lookup from the
+//! parent's context and the child's name ([`child_context`]). It then asks this module to
+//! [`authorize`] against that context. Nearly all files in a build are outside any gitdir, so their
+//! context is a single `NotGit` tag, and [`authorize`] allows every operation on them at once. The
+//! file rules then decide from the [`RuleContext`] cached beside it ([`authorize_rule`]).
 
 /// A filesystem-mutating operation the workspace policy may authorize. Reads are never routed here.
 ///
@@ -249,8 +250,9 @@ pub fn has_short_name_shape(name: &[u8]) -> bool {
         && base.iter().chain(extension).all(allowed)
 }
 
-/// Compute a child's context from its parent's context and the child's raw name. It is O(1), called
-/// once per lookup, and cached on the inode.
+/// Compute a child's context from its parent's context and the child's raw name. Outside a gitdir
+/// its cost does not grow with the path; inside one it copies the components below the gitdir's
+/// root. The FUSE layer caches the result on the inode.
 ///
 /// The subtle case is nested gitdirs. `<gitdir>/modules/<name>` and `<gitdir>/worktrees/<name>` are
 /// gitdirs themselves, so classification must restart at `<name>`. Otherwise a submodule's writable
@@ -562,8 +564,8 @@ fn is_immovable_within_gitdir(context: &GitContext) -> bool {
     }
 }
 
-/// The temporary index and shallow files git names after its process or a random suffix beside
-/// their permanent ones: `index.stash.<pid>` (`git stash`), `next-index-<pid>` (`git commit
+/// The index and shallow files that git names after its process, a random suffix or a content hash,
+/// beside `index` and `shallow`: `index.stash.<pid>` (`git stash`), `next-index-<pid>` (`git commit
 /// <pathspec>`), `sharedindex.<hash>` and `sharedindex_XXXXXX` (a split index), `shallow_XXXXXX`
 /// (a fetch into a shallow repository).
 fn is_operational_scratch_name(name: &[u8]) -> bool {
@@ -739,7 +741,7 @@ pub struct RuleContext {
     /// ancestors match, short of the whole line, and which could still decide an entry below
     /// or make it immovable.
     partial: Vec<(u32, u32)>,
-    /// The last line whose name matches the entry or one of its ancestors.
+    /// The last `read-only` or `writable` line whose name matches the entry or one of its ancestors.
     deciding: Option<u32>,
     /// An `immovable-path` line names this entry.
     immovable_path: bool,
@@ -932,7 +934,8 @@ pub fn child_rule_context(
 
 /// The rule context of a workspace-relative path, walked from the root as lookups would, or
 /// `None` where the path enters a `.git` or `.ko-agent-sandbox` entry, which the rules do not
-/// decide. For a symlink's target ([`authorize_symlink_target`]) and for tests.
+/// decide. For a symlink's target ([`authorize_symlink_target`]), for the guard, which skips an
+/// addition that a rule line already covers, and for tests.
 pub fn rule_context_of_path(rules: &FileRules, components: &[&[u8]]) -> Option<RuleContext> {
     let mut rule = RuleContext::root();
     for (depth, component) in components.iter().enumerate() {
@@ -1024,7 +1027,8 @@ pub fn authorize_region_move(
 }
 
 /// The workspace-relative paths a symlink `target` passes through, resolved as text from the link's
-/// directory `from`: one after each component that names an entry, the end included.
+/// directory `from`: one after each component that is a name. The end is among them only when the
+/// target's last component is a name: `..` and `x/..` give no path for where they end.
 ///
 /// Each of these paths is checked, not only the end. The host resolves a symlink it meets on the
 /// way, so a `..` after that symlink goes up from wherever the symlink leads. As text,

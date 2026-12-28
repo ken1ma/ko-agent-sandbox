@@ -317,7 +317,7 @@ The last two are the exception. They are listed anyway, because this list is the
 the implementation:
 
 - `setxattr` and `removexattr` are not implemented, so nothing reaches the backing store through
-  them, and no policy has to run (`fs.rs`'s mutation-coverage note has what a caller sees).
+  them, and no policy has to run (`fs.rs`'s mutation-coverage note says what a caller sees).
 - `policy::Mutation` deliberately has no xattr variant until that changes
   (`../../fuse/doc/TODO.md`, "Non-TODOs"). Whoever implements them adds the variants and their
   policy checks in the same change.
@@ -451,14 +451,16 @@ classifies as writable.
   - Outside git state, a name that is ordinary data as spelled but reads as `.git` or
     `.ko-agent-sandbox` in ASCII refuses (`policy.rs`, `ascii_reading`). A backing that ignores
     U+FE0F resolves `.gi<U+FE0F>t` to `.git`.
-- A component spelled like an NTFS 8.3 short name refuses, as a symlink target spelled so does
-  (`fs.rs`, `allow_symlink_target`). The drive mount resolves the name to whichever entry holds it
-  when the host reads the path, so no entry the guard finds shows where the host's read leads.
+- A component inside the workspace spelled like an NTFS 8.3 short name refuses, as a symlink target
+  spelled so does (`fs.rs`, `allow_symlink_target`). The drive mount resolves the name to whichever
+  entry holds it when the host reads the path, so no entry the guard finds shows where the host's
+  read leads.
 - A component that may be git state more than 64 components deep refuses (`guard.rs`,
   `MAX_GIT_STATE_DEPTH`). The BPF backend's walk denies a write there too.
 - Whether an entry exists cannot weaken the answer: a missing operational name is one the sandbox
   can create.
-  - Only NotFound means absent. An unreadable step, or a config that is not UTF-8, refuses the
+  - Only NotFound means absent, and a file where the guard lists a directory, since git finds no
+    hook or submodule gitdir there. An unreadable step, or a config that is not UTF-8, refuses the
     mount.
   - Absent in the guard's view means absent on the host only where the guard sees the host's
     objects. So a step outside them refuses too (below).
@@ -474,7 +476,8 @@ The same recognition covers the layout with no `.git` name at all:
 
 - A workspace root that is itself laid out as a gitdir is refused. Ascending discovery would adopt
   it, and its config and hooks have ordinary writable names.
-  - The layout is a valid `HEAD` plus `objects/` and `refs/`: git's own `is_git_directory` triple.
+  - The layout is a valid `HEAD` plus `objects/` and `refs/`, after git's `is_git_directory`. Git
+    accepts more forms (`../../../doc/TODO.md`, "The guard's bare-layout check").
     Reftable repositories keep it precisely so that old gits recognize them.
 - Check the triple against git's discovery rules again on each git upgrade (P5).
 
@@ -642,7 +645,17 @@ The two conclusions this policy rests on are below.
 
 ## Test list (each vector → a test through the real FUSE mount)
 
-Policy unit tests cover only the classifier; these tests run against a mounted filesystem.
+The policy package's tests mount nothing; these tests run against a mounted filesystem.
+
+`../../fuse/tests/mounted_*.rs` does not test these rows, or parts of rows:
+
+- name rule: `RENAME_EXCHANGE` onto a `.git` name, a folded spelling by any call but `mkdir`, and
+  the controls `.git<newline>` and a non-UTF-8 name;
+- pointer rewrite: any call but a write, a truncation and an unlink;
+- hooks: `pwrite`, `ftruncate`, `chown` and `rmdir`, any call under `worktrees/<n>/hooks`, and any
+  but a creation under `modules/<n>/hooks`;
+- config: `core.fsmonitor`, `include.path`, the filter and the `!command`;
+- operational writability: `fetch`, `am` and a ranged `cherry-pick`.
 
 **Name rule / creation (group 3a):**
 
@@ -723,8 +736,8 @@ classifier's correctness rests on would change with it.
 **Observed under `git 2.47.3`.** `probe/observe-git.sh` derives them again:
 
 - It drives a real git through init, commit, branch, switch, merge, rebase, tag, stash, fetch, gc,
-  `worktree add` and `submodule add`, and classifies everything written under `.git` with the
-  actual policy.
+  `worktree add` and `submodule add`, and classifies every file under `.git` that a command after
+  the first two commits wrote with the actual policy.
 - Run it after a git upgrade, compare the result with the premises below, and record the new
   version here.
 
@@ -785,7 +798,7 @@ command leaves.
     the name rule and of freezing the pointer entry.
   - A directory that is itself a gitdir is the bare layout: a valid `HEAD`, `objects/` and `refs/`,
     git's `is_git_directory` triple. Reftable repositories keep it so that old gits recognize them.
-    The guard's bare-root check mirrors this form, and the bare-layout gap is recorded for it.
+    The guard's bare-root check looks for this form, and the bare-layout gap is recorded for it.
   - Check again on each upgrade that git adds no third form of discovery and does not change the
     triple.
 

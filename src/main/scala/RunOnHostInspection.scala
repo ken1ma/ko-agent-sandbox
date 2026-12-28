@@ -16,8 +16,8 @@ object RunOnHostInspection:
 
   /** A path beside the proxy's log, where the proxy's profile also lies (RunOnHostProxy.proxyProfileFile). A
     * command that attaches to a runtime thus derives the proxy's two directories from the path of the runtime's log.
-    * The proxy has two directories because each directory is the grant of one profile: the proxy's profile grants
-    * `leaf`, and the command's profile grants `trust`. */
+    * The proxy has two directories because each serves one profile: the proxy's profile grants `leaf`, and the
+    * command's profile grants the two files in `trust`. */
   private[launcher] def sibling(proxyLog: Path, suffix: String): Path =
     proxyLog.resolveSibling(proxyLog.getFileName.toString.stripSuffix(".log") + suffix)
 

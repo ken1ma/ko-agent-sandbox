@@ -894,8 +894,8 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
 
   test("containment folds case where the filesystem does"):
     PosixPaths.assume()
-    // The probe reports this host's workspace volume as case-insensitive. A comparison that does not fold would call
-    // the two paths unrelated, although the filesystem treats one as inside the other.
+    // A workspace's volume on macOS can be case-insensitive. A comparison that does not fold would call the two paths
+    // unrelated, although the filesystem treats one as inside the other.
     assert(startsWith(Paths.get("/Users/K/P/.GIT/config"), Paths.get("/Users/k/p/.git"), Os.Mac))
     assert(!startsWith(Paths.get("/Users/K/P/.GIT/config"), Paths.get("/Users/k/p/.git"), Os.Linux))
 

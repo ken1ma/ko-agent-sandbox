@@ -145,7 +145,7 @@ pub fn compile(rules: &FileRules, guarded: &[GuardedPath]) -> Result<Records, St
                 .map(|(line, _)| spelled(&lines[*line as usize]))
                 .collect();
             return Err(format!(
-                "the file rules cover more than {ALIASES} symlinks into the workspace, and the BPF \
+                "the file rules reach more than {ALIASES} places in the workspace through symlinks, and the BPF \
                  backend holds at most {ALIASES}. They lead to {}. Replace some of these symlinks \
                  with the files or directories they name, on the host, then relaunch.",
                 ends.join(", "),
@@ -577,7 +577,7 @@ mod tests {
 
     #[test]
     fn the_policy_suite_rules_compile_as_its_controller_read_them() {
-        // The controller's line on 2026-10-23 (out-macos/transcript.log):
+        // The controller's line in the policy suite's macOS run of 2026-10-23:
         // `alias index=0 path=.claude deciding=-1 immovable_path=0 partial_lines=1:2,2:2,3:2,4:2,5:2,`
         let records = compile(&policy_suite_rules(), &[]).unwrap();
         assert_eq!(records.rules.len(), 12);
@@ -720,7 +720,7 @@ mod tests {
             rules.push_alias(&format!("end{i}"), claude.clone());
         }
         let err = compile(&rules, &[]).unwrap_err();
-        assert!(err.contains("more than 16 symlinks"), "{err}");
+        assert!(err.contains("more than 16 places"), "{err}");
         assert!(
             err.contains("They lead to end0, end1,") && err.contains(", end16."),
             "{err}"

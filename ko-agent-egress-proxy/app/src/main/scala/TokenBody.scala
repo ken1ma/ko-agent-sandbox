@@ -60,12 +60,16 @@ case class ParsedBody(format: BodyFormat, text: String, root: BodyValue.Members)
 
 object TokenBody:
 
-  /** The longest body that the proxy reads whole. The largest measured token response is 4,080 bytes, and the
-    * largest token request 2,126 (ko-agent-egress-proxy/doc/preset/openai-evidence.md). */
+  /** The longest token or revoke request, and the longest response to a write under a checked prefix, that the proxy
+    * reads whole. LoginExchange.IssuedMaxBytes bounds the other answers that it reads whole. The largest measured token
+    * response is 4,080 bytes, and the largest token request 2,126
+    * (ko-agent-egress-proxy/doc/preset/openai-evidence.md). */
   val MaxBytes: Int = 64 * 1024
 
-  /** The most objects and arrays that a body nests. The measured bodies nest two objects, and a bound keeps a
-    * hostile body from exhausting the reader's stack. */
+  /** The most objects and arrays that a body nests. The measured token responses nest two objects. The claims
+    * of Codex's ID token, which this reader parses too, nest four objects and arrays, with an entry of `organizations`
+    * the innermost (ko-agent-egress-proxy/doc/preset/openai-evidence.md). A bound keeps a hostile body from exhausting
+    * the reader's stack. */
   val MaxDepth = 16
 
   /** The format that a `Content-Type` names: JSON, a `+json` type such as `application/problem+json`, or a form.
@@ -331,7 +335,7 @@ object TokenBody:
   /** A form value encoded: RFC 3986's unreserved characters as they are, and every other byte as `%XX`. */
   def formEncoded(value: String): String = CredentialRewrite.percentEncoded(value)
 
-  /** A JSON string with its quotes. Every character outside visible ASCII is a `\\u` escape, so the spelling is
+  /** A JSON string with its quotes. Every character outside printable ASCII is a `\\u` escape, so the spelling is
     * ASCII whatever the value holds. */
   def jsonString(value: String): String =
     val spelled = StringBuilder("\"")

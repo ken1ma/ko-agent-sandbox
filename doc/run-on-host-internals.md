@@ -88,7 +88,8 @@ The filesystem rules define what a host command can access:
   - Tests routinely write and run stubs.
   - A build may run a native tool that it fetched into a cache.
 - **Seatbelt has no mount namespace**, so the profile cannot replace `$HOME` with an empty
-  directory the way a container image would. The profile denies `$HOME` instead.
+  directory the way a container image would. The profile denies `$HOME` instead, apart
+  from the paths that it grants, such as the JDK and the run-on-host caches.
   - A command cannot create `$HOME/.netrc`, a Coursier mirror file, or any other configuration a
     later step would read. The denied write protects these files, not a bare directory.
 - **Seatbelt matches the path after resolving it, and on a case-insensitive volume the lowercase
@@ -146,28 +147,31 @@ The filesystem rules define what a host command can access:
 
 The command's only egress is its proxy (below):
 
-- Seatbelt permits connections to the proxy's port and nothing else. The grant reaches the port at
-  every address of this host, and the proxy listens on the loopback address.
+- Seatbelt permits connections to the proxy's port and, under `mill` and Gradle, to the ports in the
+  table below. The grant reaches the port at every address of this host, and the proxy listens on
+  the loopback address.
 - UNIX-domain sockets are permitted only inside the command's temporary directory. An sbt client
   is also permitted them inside the runner's temporary directory, where the sbt server listens.
-- A port grant reaches this host's other services the same way, so no other port is granted.
-- No listener is granted except the mill daemon's and Gradle's. A test suite that binds a listener
-  gets `EPERM` on the host under sbt and Maven, and runs in the container. The proxy's wire-relay
-  tests bind a listener.
+- A port grant reaches this host's other services the same way, so only Gradle, which needs it, is
+  granted every port.
+- No listener is granted except the mill daemon's (from Mill 1.2 on, the `mill` command's) and
+  Gradle's. A test suite that binds a listener gets `EPERM` on the host under sbt and Maven, and
+  runs in the container. The proxy's wire-relay tests bind a listener.
   - Under `mill` and `gradle`, such a suite runs on the host. The daemon's listener grant covers
     every port at every address of this host, and everything the daemon forks inherits the grant
     (`SECURITY.md` "Run on host" states that cost).
 
-Every profile grants binding and connecting UNIX sockets under the command's own `tmp/`, or under
-the runner's `tmp/` for a server or daemon that the runner starts. The table lists each program's
-grants beyond that. `SeatbeltProfile.Network` encodes the table as a type:
+Every profile but the proxy's grants binding and connecting UNIX sockets under the command's own
+`tmp/`, or under the runner's `tmp/` for a server or daemon that the runner starts and for every
+`mill` and `gradle` command. The table lists each program's grants beyond that.
+`SeatbeltProfile.Network` encodes the table as a type:
 
 | process | network |
 |---|---|
 | sbt server | the proxy's port |
 | sbt client | the proxy's port, plus connects under the runner's `tmp/` |
-| `mill` daemon | the proxy's port; listeners, any port, any address of this host (below) |
-| `mill` client | the proxy's port, and the daemon's one port |
+| `mill` daemon; from Mill 1.2 on, the `mill` command | the proxy's port; listeners, any port, any address of this host (below) |
+| `mill` client, before Mill 1.2 | the proxy's port, and the daemon's one port |
 | `gradle`, client and daemon | the proxy's port; listeners and connects on any port of this host |
 | Maven | the proxy's port |
 
@@ -247,9 +251,9 @@ The refusals and denials take these forms:
       earlier denials are not reported as this command's.
     - The supervisor never adds the host to a rule file itself.
   - A request that the proxy refuses inside a tunnel, such as a `PUT`, a `POST` or a `GET` with a
-    body, gets a `403`. The programs need not print the `403`'s body, so the supervisor reports
-    each request with the audit line's reason ("Command sent requests the host command sandbox
-    refuses: …", `RunOnHostProxy.refusedRequests`).
+    body, gets a `403`, and a malformed one a `400`. The programs need not print the body, so the
+    supervisor reports each request with the audit line's reason ("Command sent requests the host
+    command sandbox refuses: …", `RunOnHostProxy.refusedRequests`).
     - The command can fix some refusals by changing the request: a body framing header on a
       `GET`, a `Host` header naming another host, `Upgrade`, an absolute target, or a path spelled
       with percent-encoding. Those refusals also get the step that the `403` body had
@@ -292,8 +296,8 @@ The executable is the `sbt` that `cs install sbt` produced ([run-on-host.md](run
 "sbt").
 
 - The supervisor verifies that the executable belongs to the Coursier application-install
-  directory. That directory is `~/Library/Application Support/Coursier/bin`, whose space makes
-  correct shell quoting necessary.
+  directory. That directory is `COURSIER_BIN_DIR` when set, else
+  `~/Library/Application Support/Coursier/bin`, whose space makes correct shell quoting necessary.
 - That `sbt` is two files. The 1.2 KB script on `PATH` execs a second `sbt` inside an unpacked
   distribution in the archive cache.
   - The profile grants the distribution's *home*, because the distribution's `sbt` reads
@@ -332,8 +336,8 @@ The server's state follows `-Dsbt.global.base` into the workspace's run-on-host 
   sbt keeps its store in the OS cache directory, `~/Library/Caches/sbt/v2`
   (`SysProp.globalLocalCache`, sbt 2.0.12). So a tree that the user's sbt built links into a store
   the profile denies.
-  - The runner therefore sweeps the `target/` symlinks that resolve outside the granted roots
-    before it starts an sbt server.
+  - The runner therefore sweeps the `target/` symlinks that resolve outside the workspace and the
+    launch's sbt global base and Ivy home before it starts an sbt server.
   - A `target/` tree that held such a link also loses its links into the launch's own store. The
     sweep removed the build's analysis, and sbt 2.0.12 compiles without one by writing through the
     links it restored, into the store's read-only files: `AccessDeniedException` (sbt/sbt#9968,
@@ -504,17 +508,18 @@ then.
   - a client's disconnect mid-command, on which the daemon shuts itself down (measured, M5). An
     sbt server survives the same disconnect.
 
-Before each command, the runner compares those settings, with the launcher assembled afresh, since
-another Mill version grants another launcher. A stock client that met the mismatch would end the
-daemon and start a replacement from its own profile. That replacement cannot bind, and the command
-would fail.
+Before each command, the runner compares those settings. When they differ, the runner assembles the
+launcher afresh, since another Mill version grants another launcher. A stock client that met the
+mismatch would end the daemon and start a replacement from its own profile. That replacement cannot
+bind, and the command would fail.
 
 Mill's idle exit counts from the last client's disconnect, and a daemon that no client has
 connected to yet never expires (`Server.ConnectionTracker`). So a starter's daemon whose first
 command never comes lives until the launch ends.
 
 Mill owns `out/mill-daemon`. The runner neither clears nor writes it, beyond the classpath file
-below, and reads only the port candidate and that file.
+below, and reads only the port candidate, that file and the `java-home` file ("A JVM id in
+`mill-jvm-version`").
 
 - The `launcherLock` there names the ended starter until the next client.
   - `launcherLock` is a pid lock (`PidLock`, `pid:start`) that the launcher deletes on its own
@@ -571,10 +576,13 @@ does with that launch's sbt server ("The channel and the command").
 - The command attaches only to a daemon alive under the build directory's present configuration. So
   after an edit, or after the daemon's own exit, the command ends what the record still names, the
   starter's group, and starts its own daemon.
-- The reverse holds too. While the launch's daemon lives, your own `./mill` with matching settings
-  attaches to it and runs your build under the profile and the launch's proxy.
-  - Your `./mill` with different settings ends the launch's daemon, as Mill does on a fingerprint
-    mismatch. The runner then ends your daemon once idle and starts its own again.
+- What your own `./mill` does while the launch's daemon lives depends on the Mill version
+  ([run-on-host.md](run-on-host.md), "Under `mill`"):
+  - Before Mill 1.1.0, your `./mill` attaches to the daemon and runs your build under the profile
+    and the launch's proxy.
+  - From Mill 1.1.0 on, your `./mill` ends the launch's daemon, as Mill does on a fingerprint
+    mismatch: only the runner's `JAVA_OPTS` has the marker (`RunOnHostSandbox.MillDaemonMarker`).
+    The runner then ends your daemon once idle and starts its own again.
 - If only the registered leader was killed, and not the runner, the daemon remains in a group whose
   leader the scavenger cannot check, and no portfile attributes the daemon to a launch. The daemon
   exits on Mill's idle timeout.
@@ -678,6 +686,8 @@ records, under the same checks.
 
 - Before Mill 1.1.0, an unset version is refused: set `system` or an id
   (`RunOnHostPrereqs.millUnsetJvmAccepted`).
+  - Under Mill 0 an id is refused too, because its launcher records no JDK to grant
+    (`RunOnHostPrereqs.millLauncherCache`).
   - Mill 1.0.0 and 1.0.6 run `java` from `PATH` when `which java` finds one, and resolve their
     built-in id otherwise (read in their source). No file records which of the two a run took.
 - Mill's launcher resolves an unset version to the id built into it, through the call that
@@ -752,8 +762,8 @@ that environment (`DefaultProcessForkOptions`), and the runner reads it with `ps
 `_JAVA_OPTIONS` names the runner's `tmp/` as `java.io.tmpdir`. No process outside this launch's
 commands was started with that value.
 
-- No path identifies the daemon. The build writes across `tmp/` and the workspace. A file that a
-  daemon of yours holds open, the daemon log included, can be renamed into the registry under any
+- No path identifies the daemon. The build can write under `tmp/` and in the workspace. A file that
+  a daemon of yours holds open, the daemon log included, can be renamed into the registry under any
   name, and the kernel then reports the file at that name.
 - `ps -E` reads the strings from the daemon's own memory (`sysctl_procargsx`). So build code in the
   daemon can rewrite them and hide the daemon from its own launch, and from nothing else.
@@ -875,7 +885,8 @@ The supervisor constructs the command's environment from the variables listed be
 (`RunOnHostSandbox.commandEnvironment`), rather than inheriting the launcher's environment.
 SECURITY.md, "Run on host", explains why.
 
-- `SeatbeltCheck` and `BuildsCheck` supply the same closed environment.
+- `SeatbeltCheck` and `BuildsCheck` supply this environment to the programs that they run without a
+  supervisor. `SeatbeltCheck`'s `/bin/sh` rows inherit the check's own environment.
 - `CheckRun.commandEnvironment` (`src/test/scala/RunOnHostChecks.scala`) documents its deviations,
   for rows without a proxy and with one temporary directory for clients and servers.
 
@@ -1061,8 +1072,8 @@ Before starting a server, the runner checks who holds the build directory's port
   - The command attaches to that server when the server this launch would start has the same
     confinement and environment.
   - Otherwise the runner ends that server by its record and replaces it with its own (below).
-- A live socket under this launch's own directory, while this launch has no record identifying
-  that server, refuses the command, naming the socket.
+- A live server at the socket that sbt derives under this launch's own directory, while this launch
+  has no record identifying that server, refuses the command, naming the socket.
 
 Before starting a daemon, the runner checks the process table the same way ("`mill`"). The user's
 own daemon is ended once idle, after its start-time check. Another launch's daemon is attached to
@@ -1075,8 +1086,11 @@ Two conditions must hold:
 - The fingerprint of the server's or daemon's confinement and environment must equal the
   fingerprint of what this launch would start. The fingerprint covers:
   - the profile's inputs;
-  - the closed environment, forwarded values included, so the server or daemon of a launch that
-    forwards a secret never runs a command of a launch that does not;
+  - the closed environment, the values that `--env` forwards included, so the server or daemon of a
+    launch that forwards a secret this way never runs a command of a launch that does not. For a
+    brokered credential it holds the placeholder, so launches with different values of one preset
+    credential can share a server or daemon (`TODO.md`, "Smaller faults that a check of the
+    documents found");
   - the proxy's rule lines as read when that proxy was created, since a warm proxy keeps them.
 - The descriptor must name the owner's present records, and those records' processes must be alive:
   - for sbt, the server behind the directory's portfile, at the socket derived under the owner's
@@ -1086,14 +1100,14 @@ Two conditions must hold:
 The command then runs against the owner's session, proxy and daemon port, as the owner's own
 commands do, and this launch records nothing of it. What the attaching launch gives up:
 
-- A cancel is the program's own, since the server is not this launch's to retire.
+- A cancel does only what the stock program does, since this launch must not end the owner's server.
   - An sbt test that ignores interruption keeps running in the owner's server until the next command
     queues behind it, because an sbt client's disconnect cancels only the running exec
     (`CommandExchange.removeChannel`, `force = false`).
   - A `mill` client's disconnect mid-command ends the shared daemon, as stock Mill does, so the
     owner's next command starts a daemon.
-- The owner's end stops the runtime, a build of this launch included. This launch's next
-  command starts its own runtime or attaches elsewhere.
+- When the owner ends, the runtime stops, and with it a build that this launch is running there.
+  This launch's next command starts its own runtime or attaches elsewhere.
 - This launch's proxy audit lines go to the owner's proxy log.
 
 The fingerprint leaves out an sbt request's own launcher flags, its `-D` properties and value flags
@@ -1108,8 +1122,8 @@ A runtime that the command cannot attach to is taken over. The reasons:
 - the fingerprints differ;
 - the owner is ending, or died since the scavenge;
 - the owner's descriptor is missing or names other records;
-- the server or daemon is gone, the portfile does not name the server's socket, or the daemon is
-  not under the directory's present configuration.
+- the owner's proxy, server or daemon is gone, the portfile does not name the server's socket, or
+  the daemon is not under the directory's present configuration.
 
 The takeover runs under the build lock the command holds. The runner ends the group that the owner's
 record names, under the retirement lock and after the same start-time check that every process
@@ -1190,7 +1204,7 @@ The proxy is a process from the same codebase as the container's proxy.
     the commands that follow from that directory.
 - A request from another build directory gets a proxy of its own, and both proxies keep running.
 - A proxy that is gone is replaced, together with its server or daemon, before the next command.
-- The supervisor hands each proxy `deny defaults`, Maven Central, then the program's rule file
+- The starter hands each proxy `deny defaults`, Maven Central, then the program's rule file
   (`RunOnHostPrereqs.egressRuleText`). The launcher refuses a rule file outside the grammar and a
   stray entry under `run-on-host/` (`SandboxWorkspace.boundaryDirRefusal`,
   `RunOnHostPrereqs.readProgramRules`).
@@ -1221,8 +1235,8 @@ value"):
     `exec` (`RunOnHostSession.LockScript`).
 - A proxy reads the bindings once, at start, so a rule-file edit takes effect for them when it does
   for the hosts (below).
-- No proxy outlives the launch whose placeholders it holds, so a mill or Gradle daemon kept across
-  commands never meets a stale binding.
+- A later launch adopts no proxy, server or daemon of an ended one, so a mill or Gradle daemon kept
+  across commands never meets a stale binding.
 - A binding widens no proxy's grants. A hostile build's route out is that proxy's hosts, as without
   a binding.
 
@@ -1233,14 +1247,16 @@ The proxy lives as long as the session holding its record:
 
 - the runner's proxy, until the runner retires the proxy or ends with the launch;
 - the command's proxy, until the supervisor cleans up that invocation. The proxy outlives the client
-  process, since the server the client forks resolves artifacts and lives until the supervisor ends
-  it.
+  process, since under the run-on-host checks' entry the server or daemon resolves artifacts through
+  the proxy until the supervisor ends both.
 
 A rule-file edit takes effect when a proxy is next created, never by restarting a running proxy,
 which holds the lines it was created with. A proxy is next created:
 
 - at the first command from a build directory the launch has not visited;
-- after `ko-sandbox-run-on-host <program> shutdown` followed by a proxy's own end;
+- at every Maven command, which starts a proxy of its own;
+- at the next command after a proxy ended on its own. `ko-sandbox-run-on-host <program> shutdown`
+  ends the server or daemon, not the proxy;
 - at the next launch, as the session's own rule file takes effect at the next launch.
 
 Until then, a host removed from the file stays reachable from that proxy, and a host added is not.
@@ -1286,7 +1302,8 @@ profile grants:
   - the resolver's socket, `/private/var/run/mDNSResponder`, which `InetAddress.getAllByName`
     reaches, with the root link `/var` that the resolver's client spells the path through
     (measured: without that one link every lookup fails);
-  - a listener of the `localhost` class for the proxy's port;
+  - listeners of the `localhost` class on any port, since the proxy binds port 0 and no rule
+    confines such a bind to one port;
 - nothing else of the user's: no workspace, no cache, and no write anywhere;
 - of the operation families, only `sysctl-read`, and `mach-lookup` limited to the resolver's
   service ([seatbelt.md](seatbelt.md), "Mach services").
@@ -1347,7 +1364,7 @@ recorded runs):
 
 Measured through a sandbox session's proxy, which inspects the same hosts with a handshake per
 request ([evidence/run-on-host.md](evidence/run-on-host.md), "Fetches through an inspecting proxy",
-has what each program fetched):
+says what each program fetched):
 
 - Gradle and Maven fail with `PKIX path building failed` under a `javax.net.ssl.trustStore` naming
   a store without the CA. The wrapper script's distribution download and the resolver fail alike,
@@ -1372,7 +1389,8 @@ it.
 - A relative override is refused, because it would resolve against the repository being
   sandboxed. A root overlapping the workspace is refused outright.
 - A cache directory whose canonical path lies over or under the launcher's state root is refused
-  too (`RunOnHostPrereqs.cachePathClearOfStateRoot`).
+  too, except in the state root's own `run-on-host/`, where it lies when both roots are one
+  directory (`RunOnHostPrereqs.cachePathClearOfStateRoot`).
   - `XDG_STATE_HOME` or a symlinked `run-on-host` can nest the two. So the separation argued below
     is checked on every command and reset, rather than assumed.
 

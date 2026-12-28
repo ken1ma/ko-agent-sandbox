@@ -110,7 +110,7 @@ Each package's `tests/binary.rs` documents how it finds the compiled binary.
 
 - It mounts the FUSE backend over a temporary backing tree with `fs::mount_config`: the product's
   options, not a convenient subset.
-- It asserts every refusal as `EPERM` specifically, not merely as an error.
+- It asserts every refusal by the policy as `EPERM` specifically, not merely as an error.
 
 The suites that run over it:
 
@@ -118,7 +118,7 @@ The suites that run over it:
 - the adversarial set:
   - `RENAME_EXCHANGE` on protected operands, `O_TRUNC` on a hook, `mknod` in `hooks/`;
   - hard link aliasing in both directions;
-  - the full name-rule corpus;
+  - the name rule's folded spellings, by `mkdir`;
   - an existing `.git` pointer file, a symlinked `hooks/`, nested `modules/` and `worktrees/`
     protected entries;
   - a second name of a guarded entry;

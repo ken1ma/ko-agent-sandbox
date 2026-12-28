@@ -396,7 +396,7 @@ object LaunchMessages:
            |`ko-sandbox-run-on-host` is absent from this session. If sbt, `mill`, Gradle or Maven
            |builds here are slow, or memory is short, tell the user: relaunching with
            |`--run-on-host=sbt,mill,gradle,mvn` runs them on the host, at host speed, with their memory
-           |reclaimed on exit rather than left with the podman machine.
+           |reclaimed when the session ends rather than left with the podman machine.
            |""".stripMargin
       else ""
     val refused =

@@ -61,7 +61,7 @@ const TTL: Duration = Duration::ZERO;
 ///   time:
 ///   - `write` matches the backing descriptor's `O_APPEND` to the caller's without a lock;
 ///   - no request from the session runs between a name-based mutation's policy decision and its
-///     syscall (`ko-agent-fs/policy/doc/security-research.md`, "Windows 8.3 short names", has what
+///     syscall (`ko-agent-fs/policy/doc/security-research.md`, "Windows 8.3 short names", says what
 ///     that interval still allows);
 ///   - `lookup` stats a name before it takes the inode table's lock, so two lookups record their
 ///     identities in the order they read them.

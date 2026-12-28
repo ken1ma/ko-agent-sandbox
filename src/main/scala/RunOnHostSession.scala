@@ -90,7 +90,7 @@ object RunOnHostSession:
     FileHelper.readIfReadable(file).flatMap(parseRecord)
 
   /** What the scavenger observes and does about processes, injected because the tests exercise the decision
-    * protocol and a real implementation runs only on macOS. */
+    * protocol and the real implementation (HostProcesses) is written for macOS. */
   trait Processes:
     /** `ps -o lstart= -p pid`, or None when no such process exists. An observation that could not be made throws
       * IOException, and never gives None, which the callers read as absence. */
@@ -398,7 +398,7 @@ object RunOnHostSession:
     * canonical spelling. */
   def buildHash(buildDirectory: Path): String = sha256Hex(buildDirectory.toString).take(16)
 
-  /** `build-<hash>`, which holds the canonical build directory that the records of that hash serve.
+  /** `build-<hash>`, which holds the canonical build directory that the records of that hash belong to.
     *
     *   - The file is published by rename before the first record of the hash, and removed after the last record is
     *     retired.
@@ -937,7 +937,8 @@ object RunOnHostSession:
     else None
 
   /**
-   * The observations on the real host, with `ps` spellings that exist on macOS. This object runs only on macOS.
+   * The observations on the real host, with `ps` spellings that exist on macOS. A launch uses this object only on
+   * macOS. Unit tests also call `startOf` on Linux.
    *
    *   - The group gets TERM first and KILL after a grace period, because the server flushes its portfile away on TERM.
    *   - Every listing also selects this process, since ps ORs its selection criteria, and this object looks for that

@@ -110,8 +110,8 @@ The command and `--session-start` are the joining launch's own. Everything else 
 container's, fixed when it was created. A launch joins only when what it resolved equals what the
 creating launch resolved, values included. Every session therefore runs under what its own launch
 resolved: a changed rule file still applies at the next launch (`design.md`, "Design principles to
-preserve"), and a launch that forwards a secret never serves one that does not
-(`RunOnHostRuntimeDescriptor.scala`). The launch compares each of these:
+preserve"), and the runtime of a launch that forwards a secret never runs the commands of
+a launch that does not (`RunOnHostRuntimeDescriptor.scala`). The launch compares each of these:
 
 - **The options**, other than `--session-start`, spelled as the options file spells them.
 - **The forwards**: the names and the values of `--env`, and the credentials that

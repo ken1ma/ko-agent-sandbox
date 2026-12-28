@@ -340,7 +340,7 @@ object SandboxWorkspace:
    * - The reason is user-facing and names the rule that fired. Telling someone inside ~/.config to
    *   "change into a directory to use as the workspace" would send them deeper into a tree the dot
    *   rule refuses everywhere.
-   * - A workspace root at <home>/project remains valid (HomeProtection has what is refused).
+   * - A workspace root at <home>/project remains valid (HomeProtection says what is refused).
    * - The container's own home is refused at any depth. Mounted at its own path, a workspace there
    *   would sit among the session's home, the persistent volume and the agents' state.
    * - Only a POSIX host can spell the container's home; a Windows path never starts with it.
@@ -1014,7 +1014,7 @@ object SandboxWorkspace:
                 val remedy = ex match
                   case _: java.nio.file.AccessDeniedException =>
                     "Make the file readable, and its directory searchable, by your user"
-                  case _ => "Fix what the exception names"
+                  case _ => "Fix what the exception reports"
                 Left(s"error: cannot read ${shown(file.toString)}: ${shown(ex.toString)}\n$remedy, then launch again.")
 
   /** Why `dir` cannot be read as a boundary rule directory holding `names`, or None; the forms

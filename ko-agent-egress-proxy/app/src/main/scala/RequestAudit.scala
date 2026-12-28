@@ -3,7 +3,7 @@
 // a WebSocket's stream (SECURITY.md, "The audit line grammar").
 //
 // The names:
-// - `cred` is short for credential, since every inspected line can carry it and developers read the log.
+// - `cred` is short for credential, since every inspected `allow` line can carry it and developers read the log.
 // - `content-length=` is named after the header, not `send=`: the line prints before the relay sends the body, so the
 //   value is the declared upper bound, not a count. It is lower case, as HTTP/2 and HTTP/3 require field names to be
 //   on the wire (RFC 9113, 8.2.1).
@@ -100,9 +100,10 @@ object RequestAudit:
     auditLine("chunked-end", host, method, target, s"id=$id send=${relayed.payloadBytes}$incomplete")
 
   /** The line after a checked response in which the proxy replaced `replaced` real tokens of the volume's login
-    * outside their declared fields, with the `id=` of the request's `allow` line. Whoever measures a client and
-    * sees the line declares the field in the catalog (doc/login-brokering-internals.md, "The checks of a brokered
-    * login's traffic"). */
+    * outside their declared fields, those in a field named like a token not counted, with the `id=` of the request's
+    * `allow` line. When a measurement shows the line, declare the field in the catalog
+    * (doc/login-brokering-internals.md, "The checks of a brokered login's traffic").
+    * */
   def tokenEchoLine(host: String, method: String, target: String, id: Long, replaced: Int): String =
     auditLine("token-echo", host, method, target, s"id=$id replaced=$replaced")
 

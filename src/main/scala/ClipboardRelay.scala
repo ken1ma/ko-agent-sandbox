@@ -4,7 +4,7 @@
 // - the POSIX relay's shell, which runs as a job of the reaper (SandboxLifecycle);
 // - the Windows relay, which runs as a thread of the resident launcher.
 //
-// SECURITY.md, "Clipboard", has what the channel grants and withholds.
+// SECURITY.md, "Clipboard", says what the channel grants and withholds.
 
 package agentsandbox.launcher
 

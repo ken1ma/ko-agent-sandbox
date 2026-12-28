@@ -589,11 +589,12 @@ object KoAgentBpf:
    *     and proves it again.
    * - A mismatch in the proof ends the script with status 4 after `rm` of the stamp FixtureStamp, so the next launch
    *   lays the fixture out again ("Lifecycle", 3).
-   * - The proof's fixture part runs on the first launch after a boot, after `--build`, after a change of the rules or
-   *   of the hooks' settings, and after a failed proof. Otherwise the marker ProofMarker holds the passed proof's
-   *   installed tags and install id, stamp, settings and boot id, and the script prints ProofSkippedLine. While a boot
-   *   id or an install id cannot be read, every launch runs that part; each value is read on its own, since `sh` in the
-   *   podman machine runs a command substitution under `set -e` and would end a joint read at its first failure.
+   * - The proof's fixture part runs on the first launch after a boot, after `--build`, after a change of the rules, of
+   *   the guard's records or of the hooks' settings, and after a failed proof. Otherwise the marker ProofMarker holds
+   *   the passed proof's installed tags and install id, stamp, settings and boot id, and the script prints
+   *   ProofSkippedLine. While a boot id or an install id cannot be read, every launch runs that part; each value is
+   *   read on its own, since `sh` in the podman machine runs a command substitution under `set -e` and would end a
+   *   joint read at its first failure.
    *   - The script removes the marker before the attach and writes it once the proof passed or was skipped, so a
    *     failure at any step between, the read-back's included, leaves no marker.
    *   - The read-back runs at every launch. "Lifecycle", 3, gives the reason, and what a skipped proof leaves uncaught.

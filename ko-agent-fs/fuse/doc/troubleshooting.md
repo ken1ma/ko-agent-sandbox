@@ -25,18 +25,22 @@ The FUSE backend keeps all its state in the daemon user's home, per workspace:
 
 What the log holds:
 
-- It starts with a banner (`ko-agent-fs-fuse <version> source <id> t=<unix-secs> serving ...`). An
-  empty file therefore means the daemon never started, not that nothing happened.
-- Each denial is one line: `DENY t=<unix-secs> op=<op> target=<name> reason=<rule>`.
+- It starts with a banner (`ko-agent-fs-fuse <version> source <id> t=<unix-secs> serving ...`), or
+  with the error that kept the daemon from serving. An empty file therefore means the daemon never
+  started, not that nothing happened.
+- Each denial is one line: `DENY t=<unix-secs> op=<op> target=<name> reason=<rule>`. An open for
+  writing, an attribute change and a hard link's source have `target=ino=<number>` instead of a
+  name.
   Attacker-chosen names arrive escaped. File contents are never logged.
 - The log stops at 10,000 lines. After that, denials are only counted, with a running total every
   thousandth. After the cap notice, use the totals to find further refusals: single operations are
   no longer logged.
 
 Check the daemon, the mount and the latest log. The mount shows only under `podman unshare`
-([architecture.md](architecture.md#where-the-mount-is-made)):
+([architecture.md](architecture.md#where-the-mount-is-made)). `pgrep` compares at most 15 characters
+of a program's name, so it finds nothing for the whole name `ko-agent-fs-fuse`:
 
-    podman machine ssh "pgrep -a ko-agent-fs-fuse"
+    podman machine ssh "pgrep -a ko-agent-fs"
     podman machine ssh "podman unshare mount | grep ko-agent-fs"
     podman machine ssh "tail .local/share/ko-agent-sandbox/mounts/*/daemon.log"
 
@@ -323,5 +327,5 @@ container. On Windows, or after the reaper failed to start, use `--reset` instea
 removes the workspace's FUSE backend state, ends its sessions and removes saved agent state; see the
 [README.md](../../../README.md#reference).
 
-After repeated crashes, compare `pgrep -a ko-agent-fs-fuse` with the workspaces that have live
+After repeated crashes, compare `pgrep -a ko-agent-fs` with the workspaces that have live
 sessions. Report daemons left over for workspaces with no sessions.

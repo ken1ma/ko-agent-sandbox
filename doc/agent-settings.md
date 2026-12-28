@@ -148,7 +148,7 @@ its one hook draws a band above the prompt, and draws nothing where the hooks ar
 The plugin runs inside Claude Code with the session's access and no permission prompt. Before you
 name it, review it with `claude plugin validate <dir>` and read its `hooks:` and `calls:` lines
 (https://code.claude.com/docs/en/plugins/mods/admin#review-what-a-mod-can-do). A session can neither
-add nor change a plugin; [SECURITY.md](../SECURITY.md#defended), under hooks, says why.
+add nor change a managed plugin; [SECURITY.md](../SECURITY.md#defended), under hooks, says why.
 
 Mechanism:
 

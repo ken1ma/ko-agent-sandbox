@@ -25,8 +25,9 @@ object RunOnHostSbtServer:
    *
    *   - A thin client attaches to whatever server the portfile names, and then runs with that server's environment
    *     and confinement.
-   *   - Before the runner starts its own server, a live server found here is ended (RunnerRuntimes.noForeignServer).
-   *     While the runner's server runs, a live socket inside the runner's `tmp/` is that server.
+   *   - Before the runner starts its own server, RunnerRuntimes.noForeignServer ends the user's live server found
+   *     here, or refuses the start. While the runner's server runs, a live socket inside the runner's `tmp/` is that
+   *     server.
    *   - Live means connectable. A stale portfile is left for sbt, which replaces it.
    *   - The socket is wherever the portfile points. This method deliberately accepts any location, because the user's
    *     own server runs outside any sandbox. The probe only connects and closes, and writes nothing to what it reaches.
@@ -110,7 +111,7 @@ object RunOnHostSbtServer:
    *     and creating it would need a write to the last resolved prefix, which by then lies outside every writable
    *     root.
    *
-   * The roots are the profile's writable set (`SeatbeltProfile.render`):
+   * The roots are the persistent part of the profile's writable set (`SeatbeltProfile.render`):
    *
    *   - The roots are the workspace and the per-workspace caches that persist across sessions. The walk thus also
    *     catches a socket that an *earlier* agent's command planted in a cache.
@@ -231,9 +232,9 @@ object RunOnHostSbtServer:
     Seq("--supershell=", "-supershell=", "--color=", "-color=", "--autostart=", "-autostart=")
   private val EmptyBuildFlags = Set("-allow-empty", "--allow-empty", "-sbt-create", "--sbt-create")
 
-  /** Flags that name a program to run: the JVM, the launcher jar or the runner script. The profile's grants decide
-    * those programs, and no request may. The JDK is the launcher's, the script is the validated one, and
-    * `sbt.script` names what a server forks later. */
+  /** The value flags that name a program to run: the JVM or the launcher jar. The profile's grants decide those
+    * programs, and no request may. The JDK is the launcher's. serverCommand also drops the flags that name the runner
+    * script: the script is the validated one, and `sbt.script` names what a server forks later. */
   private val ProgramFlags = Set("-java-home", "--java-home", "-sbt-jar", "--sbt-jar")
 
   /**
@@ -247,7 +248,8 @@ object RunOnHostSbtServer:
    *     - `-J`, which the runner applies to the JVM it starts, the client's JVM;
    *     - the client's own no-value and `=`-form flags;
    *     - the commands, which the client sends over the socket.
-   *   - Beyond the client, this method drops the program flags (ProgramFlags).
+   *   - Beyond the client, this method drops the flags that name a program: ProgramFlags, `--sbt-script`,
+   *     `--sbt-launch-jar` and `-Dsbt.script=`.
    *   - The script reads `.sbtopts` and `.jvmopts` from the build directory as it always does.
    */
   def serverCommand(executable: Path, sbtGlobal: Path, arguments: Seq[String]): Seq[String] =

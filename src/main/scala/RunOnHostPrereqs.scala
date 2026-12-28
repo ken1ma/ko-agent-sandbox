@@ -83,12 +83,12 @@ object RunOnHostPrereqs:
     case Refusal.PrereqJvmNotCoursier(found) =>
       s"JAVA_HOME must name a JDK Coursier installed (`cs java --jvm <name> --setup`); found $found"
     case Refusal.PrereqSbtNotCoursier(found) =>
-      s"sbt must be the one `cs install sbt` produced; found ${shown(found)}"
+      s"sbt must be the one `cs install sbt` produces; ${shown(found)} is another one or is missing"
     case Refusal.PrereqMillBootstrapMissing =>
       "the build directory has no executable `mill` bootstrap script; a global mill is not used"
     case Refusal.PrereqMillVersionUnset =>
-      "no file in the build directory names a mill version: .mill-version, .config/mill-version, " +
-        "build.mill.yaml or the build script's header"
+      "the build directory gives no usable mill version: checked .mill-version, .config/mill-version, " +
+        "build.mill.yaml, the build script's header and the bootstrap script's default"
     case Refusal.PrereqMillExecutableMissing(launcherVersion, downloadDir) =>
       s"mill's JVM launcher $launcherVersion is not provisioned under ${shown(downloadDir)}; run " +
         s"`MILL_VERSION=$launcherVersion ./mill version` once on the host"
@@ -104,7 +104,7 @@ object RunOnHostPrereqs:
     case Refusal.PrereqMillJvmUnset(launcherVersion) =>
       val (major, minor) = MillResolvesUnsetJvmSince
       s"mill-jvm-version is unset and the launcher is $launcherVersion: before mill $major.$minor.0, set it to " +
-        "`system` or one JVM id such as `temurin:25`"
+        "`system` or, from mill 1.0.0, one JVM id such as `temurin:25`"
     case Refusal.PrereqMillJdkMissing(jvmId, launcherVersion) =>
       val jdk = jvmId.fold("the JDK that mill runs on while mill-jvm-version is unset")(id =>
         s"the JDK for mill-jvm-version $id")
@@ -155,7 +155,7 @@ object RunOnHostPrereqs:
       s"'$line' is outside the program's rule grammar: one `$ProgramRuleForm` per line"
     case Refusal.RuleRefusedByProxy(reason) => RunOnHostInspection.proxyRulesRefusal(reason)
 
-  /** Everything settled before a command is asked for. Every path is canonical. */
+  /** What the assembly settles before a command runs (RunOnHostSandbox.assemble). Every path is canonical. */
   case class CommandPrereqs(
     workspaceRoot: Path,
     jdkHome: Path,
@@ -354,7 +354,7 @@ object RunOnHostPrereqs:
    * subdirectory of the platform's Coursier cache directory.
    *
    *   - `COURSIER_CACHE` names the download cache itself, the `v1` directory, so it moves neither.
-   *   - Coursier takes a set variable as it is, an empty one included. A relative value resolves against the current
+   *   - Coursier uses a set variable as it is, an empty one included. A relative value resolves against the current
    *     directory of whichever program runs Coursier, so it is refused rather than guessed.
    */
   def coursierUnpacked(os: Os, env: String => Option[String]): Either[String, CoursierUnpacked] =
@@ -446,9 +446,10 @@ object RunOnHostPrereqs:
       (inArchive || inJvm) && java.exists(binary => binary.startsWith(home) && isExecutableFile(binary))
 
   /**
-   * The `sbt` that the command runs, which must be the one `cs install sbt` produced. An `sbt` found on PATH is
-   * accepted only when it canonicalizes into the Coursier install directory. A symlink from PATH into that directory
-   * therefore works, and a symlink pointing anywhere else does not.
+   * The `sbt` that the command runs, which must be the one `cs install sbt` produced. The assembly passes the `sbt` in
+   * the Coursier install directory and never looks on PATH (RunOnHostSandbox.assembled). The candidate is accepted only
+   * when it canonicalizes into that directory. A symlink into the directory therefore works, and a symlink pointing
+   * anywhere else does not.
    */
   def validateSbtExecutable(
     candidate: Path,
@@ -600,8 +601,8 @@ object RunOnHostPrereqs:
    * Whether a launcher loads JLine's native library at every start, from `MillProcessLauncher`'s static initializer
    * (read at 0.12.15, 1.0.6 and 1.1.0-RC4).
    *
-   *   - These launchers are 0.12.15 to 0.12.17, 1.0.0 to 1.0.6, and the milestones and release candidates of 1.0.0 and
-   *     1.1.0. Such a launcher needs millJLineNativeDir.
+   *   - These launchers are 0.12.15 to 0.12.17, 0.13.0-M2, 1.0.0 to 1.0.6, and the milestones and release candidates of
+   *     1.0.0 and 1.1.0. Such a launcher needs millJLineNativeDir.
    *   - Before 0.12.15 the launcher has no loader. From 1.1.0 the launcher loads the library only with a console
    *     (`getNativeTerminalSize`), which a host command lacks.
    *   - A version that does not start with three numbers is not known to load it.

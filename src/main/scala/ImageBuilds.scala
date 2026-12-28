@@ -3,7 +3,7 @@
 // - the bundled build context they run in;
 // - the lock and the cleanup journal that every image-producing action uses.
 //
-// LauncherImages.scala has what the images are called, how they are identified and which are removed.
+// LauncherImages.scala says what the images are called, how they are identified and which are removed.
 
 package agentsandbox.launcher
 
@@ -51,7 +51,7 @@ object ImageBuilds:
     System.err.println(s"build context: $root")
     root
 
-  /** `--build` (README.md has what it builds and removes). `noBpf` is KoAgentBpf.NoBpfOption, given. */
+  /** `--build` (README.md says what it builds and removes). `noBpf` is KoAgentBpf.NoBpfOption, given. */
   def build(os: Os, noBpf: Boolean): Nothing =
     withImageBuildLock(os): journal =>
       // The BPF backend builds only on the podman machines: native Linux has only the FUSE backend (doc/TODO.md,
@@ -214,7 +214,7 @@ object ImageBuilds:
             s"`${KoAgentBpf.MachineOsUpgrade}`",
         )
 
-  /** `--update` (README.md has what it rebuilds). */
+  /** `--update` (README.md says what it rebuilds). */
   def update(os: Os): Nothing =
     withImageBuildLock(os): journal =>
       // This check runs under the lock, so no other launcher replaces the base between the check and

@@ -129,8 +129,8 @@ promptly (`architecture.md`).
 - The launcher's `--self-test` share rows measure both paths a write can take, `read()` and an
   established `mmap`, across the whole stack. The launcher drives them, and the host is recorded.
 - `verification-log.md` has the macOS and Windows runs, and why the premise is about behavior, not
-  about what a setting declares. On Windows, a file the session holds refuses some host writers and
-  not others.
+  about what a setting declares. On Windows, some host programs cannot write a file that the
+  session has open, and others can.
 
 - [ ] Run `--self-test` on Linux, and after a podman or macOS upgrade. The measurement, not the
   mount table, is what notices a changed hypervisor default.
@@ -197,9 +197,9 @@ root `doc/plan-staged.md` to settle.
 
 What is left:
 
-- [ ] ext4 and NTFS, the same five rows. On NTFS, symlink creation is privileged, and a descriptor
-  the session holds already refuses some host writers (the coherency row above). Rename and unlink
-  of a held path are the unmeasured half.
+- [ ] ext4 and NTFS, the same five rows. On NTFS, symlink creation is privileged, and some host
+  programs cannot write a file that the session has open (the coherency row above). Rename and
+  unlink of a held path are the unmeasured half.
 
 ### The platform matrix itself
 
@@ -530,7 +530,7 @@ Still to fold, to that same standard:
 
 ## Deferred — writable git from a linked worktree, under the FUSE backend
 
-The root `doc/TODO.md` has what the writable form gives and the BPF backend's form ("Writable git
+The root `doc/TODO.md` says what the writable form gives and the BPF backend's form ("Writable git
 from a linked worktree, under the BPF backend"). The FUSE backend's form binds the `.git` of the
 main worktree's FUSE mount at the gitdir's target, so the FUSE backend governs that `.git`.
 

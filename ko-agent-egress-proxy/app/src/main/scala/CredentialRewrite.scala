@@ -64,8 +64,9 @@ object CredentialRewrite:
       )
 
     /** The target as the audit line prints it. Each parameter whose value is a placeholder prints that value as
-      * its binding's name, and so does each placeholder spelled out anywhere else. So no placeholder spelled as the
-      * launch issued it reaches the log. A percent-escaped spelling prints as sent. */
+      * its binding's name, and so does each placeholder spelled out anywhere else. The name of a parameter whose value
+      * is a placeholder prints as sent (doc/TODO.md has the gap). A percent-escaped spelling prints as sent, except as
+      * the whole value of a parameter. */
     def printedTarget(credentials: Seq[BrokeredCredential], logins: Seq[Substitute] = Vector.empty): String =
       def named(text: String): String =
         credentials.foldLeft(text)((printed, credential) =>

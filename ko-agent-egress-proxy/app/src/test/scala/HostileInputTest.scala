@@ -276,7 +276,7 @@ class HostileInputTest extends munit.FunSuite:
         HttpRequestHead.parse(ascii(s"GET /a${ch}b HTTP/1.1\r\nHost: github.com\r\n\r\n")),
       )
 
-    // HTAB is legal in a field value and nowhere else, so HTAB is the one character that must survive here and be
+    // Of a request, HTAB is legal only in a field value, so HTAB is the one character that must survive here and be
     // refused above.
     controls.filter(_ != '\t').foreach: ch =>
       intercept[BadRequest](

@@ -264,7 +264,7 @@ class EgressRulesTest extends munit.FunSuite:
     assertEquals(launchPresets(Vector.empty, Some("opencode"), "deny-all"), Right(None))
     assertEquals(launchPresets(Vector.empty, Some("claude"), "deny-all"), Right(Some("anthropic")))
     assert(launchPresets(Vector("aws"), Some("claude"), "deny-all").swap.exists(_.contains("deny-all")))
-    // The warning states the command and the profile's effect, under the two profiles that admit presets.
+    // The warning states the command and the profile's effect, under the two profiles that allow presets.
     assertEquals(noPresetLine(Some("bash"), "deny-all"), None)
     assert(
       noPresetLine(None, "deny-unless-selected").exists(_.startsWith("no command is given and no --egress-preset")),

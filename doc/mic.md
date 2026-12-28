@@ -317,8 +317,8 @@ The script's modules:
   - Measured with PulseAudio 17.0 on 2026-10-14 (`ko_sandbox_mic_test.py`, `DaemonTest`): no sample
     written before a stream opened, or before one stream closed and the next opened, reached the new
     stream. The count stayed zero under CPU load, through a one-page FIFO, and with the daemon
-    `SIGSTOP`ped across the switch. A count above zero would be the design's limit to record, not a
-    timing to tune.
+    `SIGSTOP`ped across the switch. A count above zero would show a limit of the design to record,
+    not a timing to tune.
   - Without the loopback, the source idles between recordings, stops reading, and delivers the end
     of one dictation at the start of the next. Draining the FIFO from outside instead would race
     the source's own reads.

@@ -34,13 +34,13 @@ named sets of default rules under `defaults/preset/`, with the reason beside eac
 
 - in the presets `anthropic`, `openai`, `google`, `aws` and `github`, one per supported model
   provider, the provider's model, authentication and control-plane endpoints:
-  - `api.anthropic.com`, `platform.claude.com`, `chatgpt.com`, `api.openai.com`,
-    `auth.openai.com`, agy's two `cloudcode-pa.googleapis.com` hosts, `oauth2.googleapis.com`,
-    Kiro's `runtime` and `management` hosts in both regions and its two login hosts, and
-    Copilot's four `githubcopilot.com` hosts inspected, with every method, and a WebSocket at Claude
-    Code's `/voice` path. At `platform.claude.com` and `auth.openai.com`, the presets allow a write
-    only under the paths of the login requests, such as `/v1/oauth/`, and a `POST` at
-    `platform.claude.com/docs/mcp`, where Claude Code searches Anthropic's documentation.
+  - `api.anthropic.com`, `platform.claude.com`, `chatgpt.com`, `api.openai.com`, `auth.openai.com`,
+    agy's two `cloudcode-pa.googleapis.com` hosts, `oauth2.googleapis.com`, Kiro's `runtime` and
+    `management` hosts in both regions and its two login hosts, and Copilot's four
+    `githubcopilot.com` hosts inspected, with bodyless reads and the four write methods, and a
+    WebSocket at Claude Code's `/voice` path. At `platform.claude.com` and `auth.openai.com`, the
+    presets allow a write only under the paths of the login requests, such as `/v1/oauth/`, and a
+    `POST` at `platform.claude.com/docs/mcp`, where Claude Code searches Anthropic's documentation.
     Each file records, beside the lines, the measurement that cleared its hosts;
   - no tunnel: a host that inspection breaks, such as agy's `/voice` host, is a workspace's own
     `tunnel` line, which the preset's file describes;
@@ -114,7 +114,7 @@ What a line grants is its words, and nothing is implied:
 
 - `read` — `GET` and `HEAD`, without a body or `Content-Length` or `Transfer-Encoding` headers.
   Even `Content-Length: 0` is refused.
-- `git-fetch` — a clone's two requests, the ref discovery
+- `git-fetch` — the two kinds of request that a clone sends: the ref discovery
   (`GET .../info/refs?service=git-upload-pack`) and the transfer (`POST .../git-upload-pack`). A
   `git-fetch` line without `read` is clonable and not browsable; a `read` line without `git-fetch`
   is browsable, and a clone fails at its first request. `git-fetch` never grants `git push`.

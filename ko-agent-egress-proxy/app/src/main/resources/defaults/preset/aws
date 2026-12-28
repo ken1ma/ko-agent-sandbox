@@ -1,5 +1,5 @@
-# Kiro CLI. Model traffic and account state go to the hosts of the profile's region. Kiro offers two regions,
-# us-east-1 and eu-central-1.
+# Kiro CLI. Model traffic and account state go to the hosts of the profile's region. Outside
+# AWS GovCloud, Kiro offers two regions, us-east-1 and eu-central-1.
 # - runtime serves inference.
 # - management serves the profile and subscription state.
 # The CLI tab of https://kiro.dev/docs/privacy-and-security/firewalls/ lists these hosts with their purposes.

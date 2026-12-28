@@ -21,8 +21,8 @@ and is off by default.
     │  │ mill or gradle client → its daemon       │    │ allows only listed hosts     │  │
     │  │ Maven starts a JVM for each command      │    │ on port 443                  │  │
     │  │ dependency downloads                     ├───→│ inspects: GET and HEAD only  │  │
-    │  │ writes workspace files, except           │    │ reads no workspace or cache  │  │
-    │  │ .git and .ko-agent-sandbox;              │    │ logs allowed/denied requests │  │
+    │  │ writes workspace files, except .git,     │    │ reads no workspace or cache  │  │
+    │  │ .ko-agent-sandbox and file-rule files;   │    │ logs allowed/denied requests │  │
     │  │ also writes its caches and temp files    │    │                              │  │
     │  └──────────────────────────────────────────┘    └──────────────────────────────┘  │
     │                                                             │                      │
@@ -56,11 +56,12 @@ On macOS, the podman machine limits a build's memory, and keeps the memory that 
 - The podman machine keeps the memory that a build used until macOS runs short of memory
   ([evidence/run-on-host.md](evidence/run-on-host.md), "Memory").
 
-On the host, the same build uses the host's memory, which macOS reclaims when the build exits. The
-build also runs at host speed. Linux gains nothing from host commands. On Windows, the podman
-machine is WSL's, which has half the host's memory by default and returns a build's memory to
-Windows, so host commands would gain less. Windows also cannot enforce the denials that host
-commands need (`run-on-host-internals.md`, "Why only macOS").
+On the host, the same build uses the host's memory, which macOS reclaims when the build's processes
+exit. A warm server or daemon keeps its memory until it ends ("Startup cost"). The build also runs
+at host speed. Linux gains nothing from host commands. On Windows, the podman machine is WSL's,
+which has half the host's memory by default and returns a build's memory to Windows, so host
+commands would gain less. Windows also cannot enforce the denials that host commands need
+(`run-on-host-internals.md`, "Why only macOS").
 
 ## Program prerequisites
 
@@ -92,10 +93,10 @@ command fails on it. The launcher checks nothing for sbt: its executable is the 
     "`mill`", "Gradle").
   - The search covers the whole workspace, except inside `.git`, `.ko-agent-sandbox` or a symlink.
   - Maven's only build directory is the workspace root, with its `mvnw` ("Maven" below).
-  - A properties file without `gradlew` beside it is reported with no run offered, because the
-    run below executes `gradlew`.
+  - A Gradle build directory without `gradlew` gets no offer of a run when its distribution is
+    missing, because the run below executes `gradlew`.
 - A Mill launcher, JDK or distribution that is not yet provisioned is a refusal that a host run
-  fixes.
+  fixes, except the JDK under Mill 0 ("`mill`" below).
   For such a refusal, the prompt shows the run and runs it on an explicit `y`, unconfined and in
   the launcher's environment. The prompt replaces the manual run that the refusal asks for with
   one answer (`SECURITY.md`, "Run on host").
@@ -105,7 +106,7 @@ command fails on it. The launcher checks nothing for sbt: its executable is the 
     startup line tints `run-on-host: sbt` the same way.
   - The launcher checks each build directory in turn. So when two directories share a version, the
     launcher asks once, about one run.
-  - The check repeats after the run, so a script that exits zero without provisioning is reported
+  - The check repeats after a run that exits zero, so a script that provisioned nothing is reported
     at once.
 - Without a start prompt, the launcher prints the refusals and runs nothing. The launcher shows no
   start prompt when it has no terminal or runs with `--session-start=immediate`.
@@ -147,6 +148,8 @@ The build directory's own `mill` bootstrap script runs. A globally installed `mi
 - Set `mill-jvm-version` to `system`, to one JVM id such as `temurin:25`, or leave it unset.
   - `system` runs the daemon on `JAVA_HOME`'s JDK.
   - Before Mill 1.1.0, an unset `mill-jvm-version` is refused.
+  - Mill 0 takes only `system`: it records no JDK that it resolves for an id, so a command with an
+    id is refused, and no host run changes that.
 - From Mill 1.2 on, each command runs without a daemon and starts its own JVM. The command's
   stderr says so.
 - A nested build directory with a bootstrap of its own is another build.
@@ -162,7 +165,7 @@ runs. A globally installed `gradle` is not used.
   what to run.
 - Keep `distributionBase` and `distributionPath` at the wrapper's defaults, and leave
   `systemProp.gradle.user.home` out of the build directory's `gradle.properties`. A build that
-  sets any of them is refused.
+  changes either default or sets that property is refused.
 - Use Gradle 8.14.4 or later: earlier releases fail on JDK 25, which the launcher requires
   ([evidence/run-on-host.md](evidence/run-on-host.md), "Gradle releases").
 - A nested build directory with a wrapper of its own is another build.
@@ -207,8 +210,8 @@ To allow artifact downloads beyond Maven Central, add repository hosts to this w
   - The launcher refuses a file outside the grammar, or a file naming a host the proxy refuses, such
     as an IP literal.
   - So you see each host that the workspace's own file grants before the agent's first command.
-- The proxy gets `deny defaults`, Maven Central, then the file's lines. So the proxy allows no
-  host from the container's default catalog.
+- The proxy gets `deny defaults`, Maven Central, then the file's lines. So the container's default
+  catalog adds no host.
 
 The file inherits the properties of `.ko-agent-sandbox`:
 
@@ -245,8 +248,8 @@ result you run outside the sandbox.
     own, and the launch starts another for its next host command. Measured with sbt 2.0.12 on macOS
     (2026-11-15): the refused `sbt dist` printed the refusal and exited 1, and the next `sbt dist`
     built in a new server.
-  - Under sbt 1, only `sbt --client` reaches the launch's server: a plain `sbt` runs a JVM of its
-    own, and builds from your caches.
+  - Under sbt 1, `sbt --client` reaches the launch's server. A plain `sbt` does not: it runs a JVM
+    of its own, and builds from your caches.
   - `KoAgentSandboxHelperTest` checks the refusal under sbt 2.1.2 and 1.13.2, in a build of its
     own, with the refused task beside a slower one.
 - A task whose result you run outside the sandbox, such as a launcher jar, needs the refusal
@@ -260,8 +263,11 @@ result you run outside the sandbox.
 Host commands get their own cache root, per workspace:
 `${XDG_CACHE_HOME:-$HOME/.cache}/ko-agent-sandbox/run-on-host/<workspaceId>/`. A poisoned artifact
 there reaches later host commands of the same workspace, and never another workspace. It reaches
-your own build only when your terminal's `sbt` runs in the launch's server: run `sbt shutdown`
-first (`SECURITY.md`, "Cache poisoning stops at the workspace").
+your own build when that build runs in the launch's server or daemon (`SECURITY.md`, "Cache
+poisoning stops at the workspace"). Before you build something that you run outside the sandbox:
+
+- under sbt, run `sbt shutdown`: your terminal's `sbt` or an IDE's BSP connection can be attached;
+- before Mill 1.1.0, run `./mill shutdown`: your terminal's `./mill` attaches to the daemon.
 
 - The root holds Coursier's `v1`, sbt's global base and Ivy home, Gradle's user home and Maven's
   local repository under one directory.
@@ -275,20 +281,23 @@ first (`SECURITY.md`, "Cache poisoning stops at the workspace").
 A host command's recurring cost is the program's start. Each program starts anew at these points:
 
 - sbt and `mill`: the runner keeps one server or daemon warm across its commands from one build
-  directory ("Where a host command deviates from the stock program"). Either program starts:
+  directory ("Where a host command deviates from the stock program"). From Mill 1.2 on, `mill` has
+  no daemon, and every command starts a JVM. Otherwise, either program starts:
   - at the first command from a directory;
   - after `ko-sandbox-run-on-host <program> shutdown`, which the agent runs before a reply ends
     where your terminal's client could otherwise run on the server or daemon ("Under sbt");
   - after your terminal's client ends it: from sbt 2.1.0-M1 and Mill 1.1.0, a client that lacks the
     launch's marker does ("Under sbt", "Under `mill`");
+  - after another launch on this workspace replaced the server or daemon with its own
+    (`run-on-host-internals.md`, "The channel and the command");
   - after the program's own idle exit: seven days for sbt (`TODO-run-on-host.md`, "an idle bound for
     the sbt server"), thirty minutes for Mill.
 - An sbt server keeps the `sbt.version` and options it started with until `shutdown`, as in a
   terminal. A cancelled sbt command leaves its server warm.
 - `mill` also starts anew after a cancel, which ends the daemon as stock Mill does.
 - `mill` starts anew after an edit to a setting that makes Mill restart its daemon: the Mill
-  version, `mill-jvm-opts`, `mill-repositories`, or anything in `build.mill.yaml`, the header Mill
-  reads them from.
+  version, `mill-jvm-version`, `mill-jvm-opts`, `mill-repositories`, or anything in the header Mill
+  reads them from, which is `build.mill.yaml`, else the `//|` lines of `build.mill`.
 - A `mill` start costs only the daemon's start, because the runner ends the starter as soon as the
   daemon listens (`run-on-host-internals.md`, "`mill`").
 - Gradle runs its own daemon (`run-on-host-internals.md`, "Gradle"). The daemon starts at the
@@ -307,7 +316,7 @@ A failed command never gets more access than its profile grants:
   fix.
 - A filesystem denial reaches the command's own stderr as the OS error.
 - A host the proxy denied is reported after the command ("Command requested network access to:
-  …"). To allow it, add the host to the program's rule file ("Configuration").
+  …"). To allow it, add the host to the program's rule file ("Configuration"), then relaunch.
 - A request the proxy refuses, such as a publishing `PUT`, is reported after the command
   ("Command sent requests the host command sandbox refuses: …"). Run that command yourself,
   outside any sandbox.
@@ -342,7 +351,7 @@ operability, since the caller is not interactive. A quoted section name in this 
     command").
 - **The command gets a closed environment — confinement.** The command sees the variables that the
   supervisor sets, not the launching shell's ("The command's lifetime and environment"):
-  - `HOME` is passed, and nothing under it is granted;
+  - `HOME` is passed, which grants nothing under it;
   - `preferIPv4Stack` is set for the loopback rule ("Network");
   - `KO_AGENT_SANDBOX_RUN_ON_HOST_COMMAND=1` marks the command for a build ("Telling a host command
     apart in a build");
@@ -407,7 +416,7 @@ operability, since the caller is not interactive. A quoted section name in this 
     running with different JVM options; restarting it" and "dropped: ko.agent.sandbox.server"
     (sbt 2.1.1 build, the `sbt` script 2.0.11 with its `sbtn` 2.1.0-6eac8efa, macOS 27.2,
     2026-11-29). The `sbtn` that the script downloads decides, not the script's own version.
-  - The client restarts the server only from `sbtn` 2.1.0, and only while `sbt.server.autostart`
+  - The client restarts the server only from `sbtn` 2.1.0-M1, and only while `sbt.server.autostart`
     and `sbt.server.autorestart` are unset or `true` (`NetworkClient.scala`, v2.1.0). The launcher
     cannot see your client, so it prints no note for an older `sbtn` or for restarts turned off.
   - Each command reads the server's portfile and prints the note when the portfile records no
@@ -419,7 +428,8 @@ operability, since the caller is not interactive. A quoted section name in this 
   ownership.** Stock sbt attaches to whatever server holds the portfile, so your command runs under
   the profile and the launch's environment. A test that runs podman fails there, unless the build
   refuses it first ("Telling a host command apart in a build").
-  - Under sbt 1, only `sbt --client` attaches ("Telling a host command apart in a build").
+  - Under sbt 1, `sbt --client` attaches and a plain `sbt` does not ("Telling a host command apart
+    in a build").
   - The launch's run-on-host lines name such a build at the workspace root. Each command in such a
     build prints a note asking the agent to run `ko-sandbox-run-on-host sbt shutdown` before its
     reply ends, and a build whose sbt version cannot be read gets the same note.
@@ -440,7 +450,7 @@ operability, since the caller is not interactive. A quoted section name in this 
 ### Under `mill`
 
 - **The runner's `./mill version` starts the daemon, not the first client — ownership.** The
-  starter's denied connect leaves the daemon in the runner's group, and the runner ends the starter
+  starter's denied connect leaves the daemon in the starter's group, and the runner ends the starter
   once the daemon listens ("`mill`").
 - **The client is the JVM launcher, never the native image — confinement.** The stock bootstrap
   runs the native image for a version with no suffix.
@@ -535,7 +545,7 @@ operability, since the caller is not interactive. A quoted section name in this 
 
 Two behaviors come from the stock program, not from the runner:
 
-- The stock program keeps one warm server or daemon per build directory, not one per program. So a
+- Stock sbt and Mill keep one warm server or daemon per build directory, not one per program. So a
   command in another directory leaves the first directory's server or daemon warm.
 - A cancel acts as the program's own cancel does, and the programs differ:
   - An sbt client's disconnect cancels only the running command and leaves the warm server. So a

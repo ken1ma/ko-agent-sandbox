@@ -268,7 +268,7 @@ object ClaudePlugins:
    *
    * - the generated marketplace root, relabeled like every launcher file;
    * - each plugin's directory under the root, never relabeled, because the directory is the user's
-   *   (resolve has what an enforcing host needs instead);
+   *   (resolve says what an enforcing host needs instead);
    * - the drop-in.
    *
    * Podman mounts a destination's parent before the destination, whatever the order here.

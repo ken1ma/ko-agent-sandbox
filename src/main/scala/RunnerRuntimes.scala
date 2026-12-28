@@ -28,9 +28,9 @@ import RunOnHostSession.{daemonRecordName, proxyRecordName, serverRecordName, Se
  *   - A server or daemon that went away on its own, by `shutdown` or the program's idle exit, is replaced under the
  *     same proxy. Each ended group's record is deleted with it, and the build file only once no record of the hash
  *     remains (discardRuntime).
- *   - A mill daemon whose configuration changed is replaced the same way. The configuration is the one Mill's
- *     launcher restarts the daemon on (RunOnHostPrereqs.millDaemonConfig). The replacement is assembled afresh,
- *     since another Mill version grants another launcher.
+ *   - A mill daemon whose configuration changed is replaced the same way. The configuration is the files whose change
+ *     makes Mill's launcher restart the daemon (RunOnHostPrereqs.millDaemonConfig). The replacement is assembled
+ *     afresh, since another Mill version grants another launcher.
  *   - On a cancel, the runner leaves the server or daemon to its program:
  *     - A cancelled sbt command's server is not retired, since stock sbt's disconnect cancels the exec and leaves the
  *       server.

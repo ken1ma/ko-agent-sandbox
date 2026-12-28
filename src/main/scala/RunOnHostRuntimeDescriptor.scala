@@ -29,8 +29,8 @@ import RunOnHostSession.{parseRecord, Record}
   *   - `proxy` and `group` are the owner's `proxy-<program>-<hash>` record and its `server-sbt-<hash>` or
   *     `daemon-mill-<hash>` record, as the records read at publication. A descriptor left from a replaced runtime
   *     therefore does not match the successor's records.
-  *   - Only a mill runtime has `daemon` and `daemonConfig`: the daemon's pid and start time, taken at the daemon's
-  *     start, and the digest of `RunOnHostPrereqs.millDaemonConfig`. */
+  *   - Only a mill runtime has `daemon` and `daemonConfig`: the daemon's pid, port and start time, taken at the
+  *     daemon's start, and the digest of `RunOnHostPrereqs.millDaemonConfig`. */
 case class RunOnHostRuntimeDescriptor(
   fingerprint: String,
   proxyPort: Int,

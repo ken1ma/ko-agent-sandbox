@@ -24,8 +24,9 @@ allow https://oauth2.googleapis.com/              read method=POST,PUT,PATCH,DEL
 allow https://www.googleapis.com/oauth2/v2/userinfo read
 allow https://lh3.googleusercontent.com/            read
 
-# The modes below have no line, since no measurement covers them, and the proxy's refusal names the host. A workspace
-# that uses one adds its hosts to .ko-agent-sandbox/egress/rule as `allow https://HOST/ tunnel` lines.
+# The modes below have no line, and the proxy's refusal names the host: /voice needs a tunnel, and no measurement covers
+# the others. A workspace that uses one adds its hosts to .ko-agent-sandbox/egress/rule as
+# `allow https://HOST/ tunnel` lines.
 # - /voice under --audio=mic streams the recording to aicode.googleapis.com over gRPC, which needs HTTP/2 and so a
 #   tunnel (TODO.md, "Deferred — an HTTP/2 relay for gRPC hosts"). Refused, /voice shows "Could not start
 #   transcription" (agy 1.3.4). agy 1.5.8 also asks the host for its flags at each start, logs "AICode FetchConfig
@@ -39,7 +40,7 @@ allow https://lh3.googleusercontent.com/            read
 #     global businessaicode and cloudcode-pa hosts at login in every location, for the licenses and the model
 #     catalog, then sends inference to the location's rep host. The allowlist also names Discovery Engine hosts and
 #     mTLS variants for the Antigravity App, CLI and IDEs together.
-#   - SECURITY.md, "Not defended", has what an aiplatform tunnel opens to the logged-in credential.
+#   - SECURITY.md, "Not defended", says what an aiplatform tunnel opens to the logged-in credential.
 #   - Advanced WIF login also exchanges tokens at sts.googleapis.com and iamcredentials.googleapis.com.
 # The Business and API-key modes come from agy's changelog entries 1.1.10 and 1.1.13:
 # https://github.com/google-antigravity/antigravity-cli/blob/main/CHANGELOG.md

@@ -359,7 +359,7 @@ object SeatbeltProfile:
 
   /**
    * The profile that every run-on-host proxy runs under, or the first reason it cannot be built. Nothing of the user's
-   * is granted:
+   * is granted beyond `inputs`:
    *
    *   - no workspace and no cache;
    *   - no write anywhere, since the proxy's log is its inherited stderr;

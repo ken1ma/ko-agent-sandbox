@@ -2948,7 +2948,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       RefusalAdvice.pathOutside(Set("/o/", "/p/")),
     )
 
-  test("read is GET and HEAD, bodyless; git-fetch is the clone's two requests; method= its list; nothing else"):
+  test("read is GET and HEAD, bodyless; git-fetch is the clone's two kinds of request; method= its list; nothing else"):
     def request(request: String, scopes: Map[String, Set[String]], host: String = "github.com"): Unit =
       authorizeInspectedRequest(host, head(request), scopes)
     def refused(request: String, scopes: Map[String, Set[String]], host: String = "github.com"): String =

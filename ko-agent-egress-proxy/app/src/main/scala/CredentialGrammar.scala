@@ -87,7 +87,8 @@ object CredentialGrammar:
   private val MaxLineBytes = MaxBindingBytes + 2 * MaxValueBytes + 2
 
   /** Set to StdinValue in a proxy's environment, this variable tells the proxy that its bindings follow on its
-    * standard input. Without the variable, the proxy reads nothing from its standard input. */
+    * standard input. Without the variable, the proxy reads its standard input only under --accept-any-login, for the
+    * user's answer (LoginBrokering.settleHeld). */
   val StdinVariable = "EGRESS_CREDS"
   val StdinValue = "stdin"
 

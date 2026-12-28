@@ -183,9 +183,9 @@ object RunOnHostChannel:
   // ---------------------------------------------------------------------------
 
   /**
-   * How the runner runs a script in the sandbox. The transport is data, so that ChannelCheck and the tests can
-   * substitute a local shell for `podman exec` (Podman.ExecWithInput). The tests stub the transport, never the
-   * protocol.
+   * How the runner runs a script in the sandbox. The transport is data, so that the tests can substitute a local
+   * shell for `podman exec` (Podman.ExecWithInput). ChannelCheck gives the runner a stub podman instead. The tests stub
+   * the transport, never the protocol.
    */
   final case class Transport(
     execPrefix: Seq[String],
@@ -384,8 +384,9 @@ object RunOnHostChannel:
       stream.close()
     catch case _: IOException => ()
 
-  /** Bounded, and safe to bound. This method runs only after the output writers have drained, so a live shim is
-    * already at its exit read, and a dead shim has nobody waiting. */
+  /** Bounded, and safe to bound. This method runs after the output writers have drained, so a live shim is already at
+    * its exit read, and a dead shim has nobody waiting. The one caller that does not wait for the writers is dispatch's
+    * report of a supervisor that could not start, whose output is one line. */
   private def writeExit(transport: Transport, id: String, code: Int): Unit =
     try
       val exitWriter = writer(transport, id, "exit")
@@ -595,8 +596,8 @@ object RunOnHostChannel:
     // - The values travel through this process's environment under inert carrier names
     //   (RunOnHostSandbox.carrierName). No argument below the launcher thus carries a value, and no trusted helper
     //   reads an explicit value.
-    // - A name-only forward's own variable is in this environment regardless, inherited as the launcher's whole
-    //   environment is.
+    // - A name-only forward's own variable is in this environment regardless, inherited as the launcher's environment
+    //   is. Only the variables that EgressCredentials.scrub withholds are left out.
     forwards: Vector[CommandLine.EnvForward] = Vector.empty,
     // The launch's resolved file rules. Every profile that the runner and its commands render denies writes to the
     // files they name (RunOnHostSandbox.fileRulesOf).
@@ -711,8 +712,9 @@ object RunOnHostChannel:
               ownSession = Some(session.directory),
             )
             .foreach((entry, actions) => log(s"scavenged ${entry.getFileName}: ${actions.mkString(", ")}")))
-        // The runtimes' groups end with the session, after their audit logs are appended to this log. The teardown
-        // runs under the runtimes' monitor, for the reason RunnerRuntimes gives.
+        // The runtimes' groups end with the session, before the ends of their audit logs are appended to this log. The
+        // teardown runs under the runtimes' monitor, so that it waits for a runtime still being prepared and ends that
+        // one too.
         val teardown = RunOnHostSession.Teardown: _ =>
           runtimes.synchronized:
             // A command may still run at the runner's end and may have started a daemon. That daemon is observed
@@ -754,7 +756,8 @@ object RunOnHostChannel:
           ended = programName =>
             RunOnHostPrereqs.Program.named(programName).foreach(runtimes.commandEnded),
           mount = trailing.head,
-          // A command the runner holds a runtime for uses that runtime's proxy, which the runner started.
+          // A command with a runtime uses that runtime's proxy, which this runner started, or another launch's runner
+          // when the runtime is attached to.
           credentialsFrame = (programName, runtimeArguments) =>
             RunOnHostPrereqs.Program.named(programName)
               .filter(_ => runtimeArguments.isEmpty)

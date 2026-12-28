@@ -48,8 +48,8 @@ pub struct RuleFile {
 }
 
 impl RuleFile {
-    /// No rules, and the daemon's own namespace as the host's: a FUSE backend daemon started
-    /// without `--file-rules`, as the self-test and the mounted suites start it.
+    /// No rules, and this program's own namespace as the host's: `--resolve` or a FUSE backend daemon
+    /// run without `--file-rules`, as each crate's `tests/binary.rs` runs them.
     pub fn none() -> RuleFile {
         RuleFile {
             rules: FileRules::default(),

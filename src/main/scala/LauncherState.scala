@@ -31,8 +31,9 @@ object LauncherState:
 
   // Every launcher-made name of a workspace ends with a generated tail: the folded directory slug, the twelve-hex path
   // hash (SandboxWorkspace.workspaceIdOf), and, for per-run resources, the eight-hex run suffix.
-  // - `--reset-all` matches whole names against these patterns rather than bare prefixes. The reset force-removes what
-  //   it matches, and a match on the prefix would also remove a user's own `ko-agent-sandbox-persistent-backup`.
+  // - `--reset-all` matches whole names against these patterns rather than bare prefixes. The reset removes what it
+  //   matches, containers by force, and a match on the prefix would also remove a user's own
+  //   `ko-agent-sandbox-persistent-backup`.
   // - A name that matches a pattern does not prove that the launcher made the object, so the patterns are a reserved
   //   namespace, and SECURITY.md states them as such ("Silent changes to what you own"). The reset removes an object
   //   that a user gave a matching name, as it removes the launcher's own objects.
@@ -121,7 +122,7 @@ object LauncherState:
           case None        => Right(rest.toVector)
 
   /**
-   * `--reset` (README.md has what the reset removes). The reset leaves every other workspace's state and the built
+   * `--reset` (README.md says what the reset removes). The reset leaves every other workspace's state and the built
    * images alone.
    * - The reset checks the roots against the current directory whichever workspaces are named, as `--reset-all` checks
    *   them, because the deletions happen under the roots either way.

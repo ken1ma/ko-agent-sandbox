@@ -117,7 +117,8 @@ object RulePath:
   def requireUnambiguousPath(path: String): Unit =
     decodedSpelling(path).foreach(problem => throw Refusal(s"$problem in the path", RefusalAdvice.ambiguousPath))
 
-  /** Refuses, on every method, a path whose longest match is a line other than the root, and a WebSocket handshake's
-    * path under any line, for any spelling that literalPathProblem names. */
+  /** Refuses a path for any spelling that literalPathProblem names. The callers apply it to a path whose longest match
+    * is a line other than the root, on every method, and under any line to a WebSocket handshake's path and to a
+    * write at a brokered login's host (LoginBrokering.Request.checkRoute, which adds some reads). */
   def requireLiteralPath(path: String): Unit =
     literalPathProblem(path).foreach(problem => throw Refusal(s"$problem in the path", RefusalAdvice.ambiguousPath))

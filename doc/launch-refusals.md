@@ -78,7 +78,7 @@ a failure of the host or of a step has no reason beyond its message.
   `XDG_CONFIG_HOME`, or `APPDATA` on Windows, outside the workspace, or pass `--no-options-file`
   ([design.md](design.md#host-resources-are-granted-by-launch-options-not-variables)).
 - `cannot read the options file <file>: <exception>`: make the file readable by your user, move a
-  directory at that path away, or fix what the exception names; or skip the file with
+  directory at that path away, or fix what the exception reports; or skip the file with
   `--no-options-file`.
 - An unset or relative `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `HOME`, `APPDATA` or `LOCALAPPDATA`:
   set that variable to an absolute directory (`LauncherState.userRootOf`).
@@ -135,7 +135,7 @@ a failure of the host or of a step has no reason beyond its message.
     delete it and run `--build` or `--update`.
   - `cannot inspect the seccomp profile for --nesting=none: <exception>`: for an
     `AccessDeniedException`, make the directories above it searchable by your user; otherwise fix
-    what the exception names.
+    what the exception reports.
   - `the seccomp profile's directory, <directory>, is not a directory`: remove what is in its
     place, then run `--build` or `--update`.
   - `the seccomp profile for --nesting=none, <file>, is not a regular file`: remove what is in its
@@ -212,14 +212,14 @@ a failure of the host or of a step has no reason beyond its message.
   - `<path> is not a regular file …`
 - `<file> is not UTF-8 text`: save the file as UTF-8.
 - `cannot read <file>: <exception>`, for a rule file: for an `AccessDeniedException`, make the file
-  readable, and its directory searchable, by your user; otherwise fix what the exception names.
+  readable, and its directory searchable, by your user; otherwise fix what the exception reports.
 - `<path> was listed, then missing when inspected`, for an entry of a rule directory: launch
   again once nothing changes the directory during the launch.
 - `cannot list <directory>: <exception>`, for a boundary configuration directory: make the
   directory readable and searchable by your user.
 - `cannot inspect <path>: <exception>`, for an entry of the boundary configuration: for an
   `AccessDeniedException`, make the directories above it searchable by your user; otherwise fix
-  what the exception names.
+  what the exception reports.
 - `.ko-agent-sandbox/file/rule: <line>: <reason>`: correct the line
   ([file-rules.md](file-rules.md#the-rule-file)).
 - `this workspace's egress rules are not valid`, followed by the proxy's refusal: correct the line
@@ -334,8 +334,8 @@ a failure of the host or of a step has no reason beyond its message.
   - A line about a bound of the policy's records: follow the remedy that ends the line; no remedy
     removes a gitdir (`ko-agent-fs/policy/src/bpf_records.rs`).
     - `the resolved file rules hold <n> lines, and the BPF backend holds at most <max> …`
-    - `the file rules cover more than <max> symlinks into the workspace, and the BPF backend
-      holds at most <max> …`
+    - `the file rules reach more than <max> places in the workspace through symlinks, and the BPF
+      backend holds at most <max> …`
     - `the file rule line <line> has <n> components and the BPF backend holds at most <max> …`
     - `the file rule line <line> has the component <name> of <n> bytes and the BPF backend holds
       at most <max> …`
@@ -357,9 +357,9 @@ a failure of the host or of a step has no reason beyond its message.
     session under --workspace=<value> beside it would apply another policy to the shared files`
 - The persistent volume's layout
   ([design.md](design.md#the-persistent-volumes-store)):
-  - `<containers> uses the persistent volume <volume> and comes from a launcher from before the
-    volume's layout, which mounts the volume's root, where the egress proxy's store lies`: end that
-    session, or remove the container, as the message says.
+  - `<containers> uses the persistent volume <volume> without the label of the volume's layout, as a
+    container of an older launcher does. It can mount the volume's root, where the egress proxy's
+    store lies`: end that session, or remove the container, as the message says.
   - `the persistent volume <volume> needs a change by hand: <reason>`, where the reason names
     entries of the volume, such as a root entry that a session of a launcher from before the
     layout wrote after the move: make the change in the shell on the volume that the message

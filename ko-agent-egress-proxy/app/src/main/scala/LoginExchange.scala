@@ -49,14 +49,16 @@ enum Exchange:
 
 enum ResponseOutcome:
   /** Forwarded as `body`. `echoes` counts the real tokens that the response repeated outside a declared field, each
-    * replaced by its placeholder. The count is for the audit line, so that whoever measures a client can declare the
-    * field in the catalog. */
+    * replaced by its placeholder. The repeats of an issued token in fields named like a token do not count
+    * (LoginExchange.issued). The count is for the audit line, so that whoever measures a client can declare the field
+    * in the catalog. */
   case Forward(body: Array[Byte], echoes: Int)
 
   /** Not forwarded: the client gets the proxy's refusal in its place, with the next step. */
   case Refuse(reason: String, advice: String = RefusalAdvice.loginResponse)
 
-/** `store` is the login that the proxy writes to the store, before it forwards or refuses the response. */
+/** `store` is the login that the proxy writes to the store, or under --accept-any-login holds in memory (LoginHold),
+  * before it forwards or refuses the response. */
 case class ResponseDecision(store: Option[(String, StoredLogin)], outcome: ResponseOutcome)
 
 /** `issued` is the token that the proxy stores before it forwards the response. */
@@ -227,8 +229,8 @@ object LoginExchange:
    *   passes: it holds no token.
    * - An error status with a field named like a token, or with a field that the catalog declares for the path, is
    *   refused, and stores nothing, so a failed exchange never replaces a working credential.
-   * - A refusal's reason names no member of the response: the names are the provider's text, and one could hold a
-   *   token.
+   * - A refusal's reason names a field only as the catalog spells it: the response's own names are the provider's
+   *   text, and one could hold a token.
    * - A field named like a token (TokenBody.tokenLike) that the catalog does not declare for the path is refused, at
    *   any depth, also in a response that holds a declared field.
    * - The response to a login grant replaces the stored login, behind new placeholders. A refused login stores
@@ -238,8 +240,9 @@ object LoginExchange:
    *   the refresh token by then. A refresh stores nothing unless it names the user, the org and the
    *   project that the login named, and scopes within the login's. An answer that leaves one of them out is
    *   refused as one that names another is: the proxy could not tell whose tokens it holds.
-   * - Each declared token becomes its placeholder, by its field. Any other string that holds a real token of the
-   *   login becomes the placeholder too, so an echo, as in an error's description, shows the client what it sent.
+   * - Each declared token becomes its placeholder, by its field, except an ID token that a `pass` line of the catalog
+   *   names, which passes as sent. Any other string that holds a real token of the login becomes the placeholder too,
+   *   so an echo, as in an error's description, shows the client what it sent.
    */
   def response(
     exchange: Exchange,

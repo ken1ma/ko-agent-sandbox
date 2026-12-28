@@ -73,11 +73,13 @@ Inode { parent: u64, name: OsString, nlookup: u64, git: GitContext, rule: RuleCo
 
 - **Resolution.** To act on an inode, the FUSE backend:
   - walks its parent chain to the root, collecting names (the depth is small: tens at most);
-  - opens the parent directory with `openat2(root_fd, relative_path, RESOLVE_IN_ROOT | O_PATH)`;
-  - performs the last component's operation with an `*at` call on that parent fd and the name.
+  - opens the rebuilt path with `openat2(root_fd, relative_path, RESOLVE_IN_ROOT)`: the inode itself
+    for an operation on it, such as `open` or `getattr`, and the parent directory with `O_PATH` for
+    an operation on a name, such as `lookup` or `unlink`;
+  - performs an operation on a name with an `*at` call on that parent fd and the name.
 
-  The kernel walk never resolves the last component. So a final symlink is not followed, and the
-  `.git` name rule sees the exact name.
+  Neither follows a symlink at the last component (`fs.rs`, `open_ino`), and an operation on a name
+  gives the `.git` name rule the exact name.
 - **Why this is TOCTOU-safe, not a naive path join.** `RESOLVE_IN_ROOT` makes the kernel resolve
   the walk in between atomically, with containment that cannot be escaped: `..` stops at the
   backing root. No `backing_root.join(user_path)` string is ever passed to an ordinary syscall.
@@ -264,7 +266,8 @@ A workspace has one daemon and one mount, shared by all its sessions:
 - Concurrent sessions read and write the same files, and can overwrite each other's changes.
 - If the daemon dies, the workspace mount returns `ENOTCONN` in every attached session, so none
   can keep using the files through the mount.
-- When the workspace's last session ends, the daemon unmounts and exits.
+- When the workspace's last session ends, its teardown unmounts the workspace, and the daemon exits
+  (`KoAgentFs.koAgentFsReapScript`).
 
 The other two modes:
 
@@ -335,7 +338,7 @@ This section is the build and installation steps:
 The digest's construction, and why the algorithm exists only on the launcher side, are with the
 code: `LauncherImages.bundleSourceId`.
 
-**All steps run from `--build`** (`ImageBuilds.buildCommands`, `KoAgentFs.koAgentFsSourceId` and
+**Steps 2 to 5 run from `--build`** (`ImageBuilds.buildCommands`, `KoAgentFs.koAgentFsSourceId` and
 `installKoAgentFs`). **The mount lifecycle runs in every `--workspace=live,fuse` session**;
 `--workspace=read-only` binds the tree read-only without it.
 
@@ -383,7 +386,7 @@ The policy decisions are in `../../policy/src/policy.rs`, which has no dependenc
 positions only.
 
 - Everything else here is the untrusted FUSE layer around it: the inode table, the resolver, the
-  fuser bindings, passthrough, cache tuning.
+  fuser bindings, cache tuning.
 - The FUSE layer decides *where* an operation is. `policy.rs` decides *whether* it is allowed,
   except for the refusals that `fs.rs` makes from what it reads of the backing tree, which the
   header of `policy.rs` lists.

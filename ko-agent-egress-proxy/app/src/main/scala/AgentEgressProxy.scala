@@ -4,16 +4,20 @@
 //
 // - RulesetHelper.scala: the ruleset and its decisions;
 // - LogHelper.scala: the audit log's form; RequestAudit.scala: an inspected request's fields past the target;
-// - Refusals.scala: the refusal types, advice and response wording;
+// - RulePath.scala: a rule's path, and the spelling of a request path that is compared with it;
+// - Refusals.scala: the refusal types, advice and response wording; RepositoryDocument.scala: how a message names a
+//   document of the repository;
 // - HTTPHelper.scala: HTTP handling;
-// - TLSHelper.scala: TLS handling;
+// - TLSHelper.scala: TLS handling; CertificateHelper.scala: the certificates as PEM text;
 // - GitHelper.scala: git protocol knowledge;
-// - CredentialGrammar.scala: brokered credentials; CredentialRewrite.scala: their rewrite;
+// - CredentialGrammar.scala: brokered credentials; CredentialRewrite.scala: their rewrite; CredentialCatalog.scala:
+//   the preset credentials; CredentialLock.scala: the refusal at a credential-locked host;
 // - VolumeLayout.scala: the persistent volume's layout, which SettleFlag settles, and the store;
 // - LoginCatalog.scala: the agents' logins; LoginStore.scala: a volume's logins; TokenBody.scala and
 //   LoginExchange.scala: a token request's and response's body, and what the proxy decides about each;
-//   LoginBrokering.scala: what a run does with those decisions; LoginSelection.scala: the launch's setting per login;
-//   LoginReport.scala: the report of a volume's logins;
+//   LoginBrokering.scala: what a run does with those decisions; LoginHold.scala: the login that a run holds until the
+//   user confirms it; LoginSelection.scala: the launch's setting per login; LoginReport.scala: the report of a
+//   volume's logins;
 // - IPAddrHelper.scala: hostname and address vetting;
 // - TransportHelper.scala: how a vetted address is reached, directly or through the upstream proxy that
 //   HTTPS_PROXY names.
@@ -210,8 +214,8 @@ object AgentEgressProxy:
    *   --print-ruleset without the variable refuses for every login of the catalog.
    *
    * The dry run receives no inspection material, so these counts describe the configured treatments. serve()
-   * reports actual inspection separately: a host-command proxy or a standalone image without material forwards even
-   * the configured inspected hosts without inspection.
+   * reports actual inspection separately: a standalone image without material forwards even the configured inspected
+   * hosts without inspection.
    */
   def printRuleset(provenance: Boolean): Unit =
     try
@@ -337,7 +341,7 @@ object AgentEgressProxy:
      *   written serves nothing more (Run.requireAuditLog).
      * - Where a file is set, the file is the log. stderr is then a copy that podman removes with the container, and
      *   stderr's failed writes are not kept.
-     * - Without a file, stderr is the log: the run-on-host supervisor redirects stderr into a file.
+     * - Without a file, stderr is the log: a run-on-host proxy's starter redirects stderr into a file.
      * - The sink is the descriptor, not System.err: that PrintStream catches the failure before keepingFirstFailure
      *   could keep it.
      */
@@ -356,9 +360,10 @@ object AgentEgressProxy:
     /*
      * The ruleset resolves before the port is bound. A malformed ruleset or bind address is then a container that
      * fails to start with the one-line reason; a stack trace would read as a proxy bug.
-     * Launches never get here, since the launcher dry-runs the same variables first. The branch runs for the
-     * standalone image, or when the inspection material cannot be read or names a set other than the one this ruleset
-     * inspects.
+     * A launch gets no ruleset refusal here, since the launcher dry-runs the ruleset's variables first. The standalone
+     * image does. A launch still ends here for what the dry run does not read: an HTTPS_PROXY that does not parse, a
+     * store that the proxy cannot read, or inspection material that cannot be read or names a set other than the one
+     * this ruleset inspects.
      */
     val (run, bind) =
       try
@@ -367,7 +372,8 @@ object AgentEgressProxy:
         val credentials = keepStoredPlaceholders(
           readCredentials(resolved, inspection.isDefined, FileInputStream(java.io.FileDescriptor.in)),
         )
-        // Last, so a variable's refusal is reported before an endpoint that the proxy cannot resolve.
+        // After the ruleset, the inspection material and the credentials, so that their refusals are reported before an
+        // endpoint that the proxy cannot resolve.
         val transport =
           try originTransport(variable => Option(System.getenv(variable)))
           catch
@@ -457,9 +463,10 @@ object AgentEgressProxy:
     acceptForever(server, run)
 
   /*
-   * The leaf and its key are present exactly when the ruleset inspects a host.
+   * A launch supplies the leaf and its key exactly when the ruleset inspects a host.
    *
-   * - Both absent means that the image runs on its own, with inspection off, and says so.
+   * - Both absent, with a ruleset that inspects a host, means that the image runs on its own, with inspection off, and
+   *   says so.
    * - Material for a ruleset that inspects nothing is an error, not a narrower ruleset. The launcher never issues a
    *   leaf for such a ruleset, so supplied material means that the two disagree about what this ruleset is
    *   (SECURITY.md, "Who holds the CA key").
@@ -605,8 +612,8 @@ object AgentEgressProxy:
      *
      * - The proxy calls this before it authorizes a connection, and again after the connection's `allow` line and
      *   before its first relayed byte. So no connection is served whose line was not written.
-     * - A connection already past that point writes at most an `error` line at its end, and continues
-     *   (SECURITY.md, "Egress proxy").
+     * - A connection already past that point continues to its end, and the log may lack its later lines, such as an
+     *   `error` or a `chunked-end` line (SECURITY.md, "Egress proxy").
      */
     def requireAuditLog(): Unit =
       auditLogFailure().foreach: ex =>
@@ -658,7 +665,7 @@ object AgentEgressProxy:
   def handle(client: Socket, run: Run): Unit =
     // The audit context, filled in as the proxy parses the request: a `-` in the line marks a value that the proxy did
     // not read, because the connection ended first or the request was malformed. The host is the target as the sandbox
-    // requested it: what was asked for, not necessarily a hostname that the ruleset allows. auditLine has the grammar.
+    // requested it until the ruleset allows it, and the normalized name from then on. auditLine has the grammar.
     var host = "-"
     var addresses = Vector.empty[InetAddress]
     try
@@ -690,8 +697,8 @@ object AgentEgressProxy:
         System.err.println(auditLine("error", host, "-", "", "client closed before sending a request"))
 
       case ex: BadRequest =>
-        // Parse failures keep `-` in the method field: the field never holds a token that the proxy did not allow, so
-        // a refused method appears only in the text.
+        // Parse failures keep `-` in the method field: outside a tunnel, the field holds only `-` or CONNECT, so a
+        // refused method appears only in the text.
         System.err.println(auditLine("deny", host, "-", "", ex.getMessage))
         // After a failed log write, every request is answered with that reason, this one included. The run-on-host
         // supervisor asks with a request that is not a CONNECT, so a proxy that is still logging records no refused
@@ -826,7 +833,8 @@ object AgentEgressProxy:
    * - The exception is a granted WebSocket handshake: its checked 101 hands the connection to relayStream, which
    *   parses nothing more.
    *
-   * The cost is a handshake per request; a `git fetch` costs two.
+   * The cost is a handshake per request. Under git's protocol v2, a `git fetch` costs one for the discovery, one for
+   * the list of refs when git asks for it, and one for each round of negotiation.
    */
   def runInspectedConnection(
     client: Socket,

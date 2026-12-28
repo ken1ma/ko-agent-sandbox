@@ -23,8 +23,9 @@ The code:
 ## The mechanism
 
 The source read is Linux 7.2.5 (`linux-7.2.tar.xz` with `patch-7.2.5.xz` from
-https://cdn.kernel.org/pub/linux/kernel/v7.x/). The podman machine on macOS runs it as Fedora's
-`7.2.5-200.fc44.aarch64`. The WSL kernel is Microsoft's `6.18.58.1`, on which every suite ran except
+https://cdn.kernel.org/pub/linux/kernel/v7.x/). On macOS, the one-hook and every-hook suites ran on
+Fedora's build of it, `7.2.5-200.fc44.aarch64`, and the other suites on `7.2.7-200.fc44`
+(`evidence.md`). The WSL kernel is Microsoft's `6.18.58.1`, on which every suite ran except
 the every-hook suite, which ran on Microsoft's `6.18.54.1`. Of both, only the source for the item on
 sleepable programs below was read.
 
@@ -35,8 +36,9 @@ sleepable programs below was read.
     `__cgroup_bpf_attach` turns into the `EINVAL` that the attach returns (measured, "One hook on
     macOS").
   - So ten hooks serve any number of sandboxes.
-  - Everything under the podman machine's kernel shares the slots, so the controller reads which
-    are free before it attaches, rather than assuming them free.
+  - Everything under the podman machine's kernel shares the slots. Neither the controller nor the
+    launcher counts the free ones first: where other programs hold too many, an attach fails and
+    ends the launch. `controller query` prints the hooks in use.
 - A program's nonzero return grants (`cgroup.c`, `bpf_prog_run_array_cg`).
   - Zero becomes `-EPERM` on a hook that returns only an errno (`cgroup_bpf_hook_returns_errno`),
     as all eight hooks do.
@@ -75,7 +77,7 @@ sleepable programs below was read.
 ### The hooks
 
 Eight hooks take eight of the ten slots `CGROUP_LSM_NUM` gives. `unix-socket`, a value of
-`--workspace` ("The launcher's side"), adds `file_receive` as a ninth (below). Whatever the backing
+`--workspace` ("Launches"), adds `file_receive` as a ninth (below). Whatever the backing
 filesystem, the hooks control, at the VFS layer:
 
 - every write;
@@ -166,7 +168,7 @@ What refuses them instead:
   - `file_setattr`.
 - In the first version the rule does not refuse `ioctl` by its command argument, by the user's
   decision of 2026-10-26 (`../../../doc/TODO.md`, "Attribute routes as `--workspace` values,
-  spending the free hook slots", has what reopens it). The reason is the rule's size:
+  spending the free hook slots", says what reopens it). The reason is the rule's size:
   - libseccomp refuses some commands of a syscall, and allows the rest, only when the allowed
     commands are spelled out. An unconditional rule for a syscall clears the argument rules
     before it (`src/db.c`, `db_rule_add`, v2.6.0: "the new filter has no chains so we need to
@@ -177,9 +179,9 @@ What refuses them instead:
   - For the 19 commands of rows 17 and 18 that makes 255 rules beside the 19 refusals, in a filter
     the kernel bounds at 4,096 instructions (`BPF_MAXINSNS`).
 - On the podman machines the shares close rows 17 and 18 instead. virtiofs and 9p answer
-  `FS_IOC_SETFLAGS`, `FS_IOC_FSSETXATTR` and the row 18 commands with `ENOTTY` before any hook
-  ("Every hook on macOS", "Every hook on WSL podman", `share`). The 64-bit register's high bits are
-  ignored, since the kernel reads `cmd` as `unsigned int`.
+  `FS_IOC_SETFLAGS`, `FS_IOC_FSSETXATTR` and the row 18 commands with `ENOTTY`, after `file_ioctl`,
+  which the backend does not attach ("Every hook on macOS", "Every hook on WSL podman", `share`).
+  The 64-bit register's high bits are ignored, since the kernel reads `cmd` as `unsigned int`.
 - Native Linux ("Native Linux"), whose filesystems implement these commands, needs `file_ioctl`
   and `file_ioctl_compat` as hooks, or the `--workspace` value `../../../doc/TODO.md` plans for
   them.
@@ -259,9 +261,9 @@ Hooks that the policy does not need, each with the reason:
       `podman create` arguments);
     - the clipboard and run-on-host relays communicate through FIFOs, which `podman exec` processes
       in the cgroup create;
-    - what two containers have in common is a volume, the raw tree where a
-      `--workspace=read-only` session binds it (`AgentSandboxLauncher`, `workspaceBind`), and a
-      linked worktree's main gitdir, bound read-only into its container.
+    - what two containers have in common is a volume, the raw tree, which a live session binds
+      writable and a `--workspace=read-only` session read-only (`AgentSandboxLauncher`,
+      `workspaceVolume`), and a linked worktree's main gitdir, bound read-only into its container.
   - By default the session opens no channel to another container, and the hook is not attached.
     The policy refuses a socket inode on a superblock of the root's type, beneath a recorded root
     and beneath the persistent volume's root, by `inode_mknod`, `inode_rename` and `inode_link`
@@ -369,8 +371,8 @@ Hooks that the policy does not need, each with the reason:
     mount judges only what it opens by path: an `openat` through a received directory descriptor
     resolves on the sender's writable mount. Without a policy of its own, the session could open
     the live session's `.git/config` for writing, judged by nothing.
-    - So it runs under a policy that records no root ("The policy"), and that is why its launch
-      runs the controller as a live launch does.
+    - So it runs under a policy that records no workspace root ("The policy"), and that is why its
+      launch runs the controller as a live launch does.
     - The FUSE backend admits what a passed descriptor widens, since the live session's mount judged
       the open. Here nothing arrives by default, and under the option `file_receive` refuses the
       writable file.
@@ -390,8 +392,8 @@ Hooks that the policy does not need, each with the reason:
       - the gitdir bind lies under the main worktree's root, so a worktree session under the other
         backend or setting is refused beside the main worktree's session, whatever its volume.
     - Each sandbox container carries labels naming its backend, its option, its volume and, for
-      each raw mount, the host path and the `(superblock, inode)` identity the controller's `stat`
-      in the podman machine gave before the container was created ("The policy"). A path alone
+      each raw mount, the host path and the `(device, inode)` identity that `stat` in the podman
+      machine gave before the container was created (`KoAgentBpf.identScript`). A path alone
       goes stale: a host rename leaves a live session's mount on the renamed directory (the
       one-hook suite's identity test), while a new launch spells the new name.
     - The launcher lists every sandbox container by the name pattern each of its versions has used
@@ -401,8 +403,11 @@ Hooks that the policy does not need, each with the reason:
       - For ancestry it first re-reads each live session's recorded paths in the podman machine,
         and refuses beside one whose path no longer names its recorded identity. Then it compares
         the paths.
-    - A listing or a `stat` that fails refuses the launch, as does a live container without the
-      labels, from a launcher that predates them. The refusal names each one.
+    - A listing that fails refuses the launch, as does a failed `stat` of a path that the launch
+      mounts or that a session under another backend or option recorded.
+    - A live container without the labels, from a launcher that predates them, refuses a launch
+      under `bpf`: that launcher ran the FUSE backend. A launch under `fuse` runs beside it.
+    - The refusal names the first such session, not each one.
     - The launcher holds one launch lock per podman machine (`FileHelper.withFileLock`, like the
       per-workspace `.lock` under the TLS state directory) from the listing until its container
       exists. So of two racing launches, one sees the other's container.
@@ -433,7 +438,8 @@ The program classifies by object and position, never by a path string:
 
 - The sandbox's policy names its workspace root as `(superblock, inode)`, with the root's
   filesystem type name. The controller records it from its own `statx` of the bind source in the
-  podman machine. A `--workspace=read-only` session's policy records the type and no root.
+  podman machine. A `--workspace=read-only` session's policy records the type and the volume's
+  root, and no workspace, gitdir or fixture root.
   - The program walks `d_parent` up from the target dentry, with a bound, folding each name as
     `policy.rs` folds (`../../policy/doc/git-metadata.md`, "The name rule"). It stops when it meets
     a recorded workspace or volume root, or the filesystem root.
@@ -451,8 +457,9 @@ The program classifies by object and position, never by a path string:
     `SandboxWorkspace`). So another workspace's object is of the root's type.
   - On that type, the session may write nothing outside the recorded roots. The container's other
     host binds of that type are read-only: a linked worktree's main gitdir
-    (`SandboxWorkspace.linkedGitdirBind`), and on Windows the `.git` pointer file the launch writes
-    for it (`SandboxWorkspace.GitdirBind`). The rest is volumes and the container's own filesystems.
+    (`SandboxWorkspace.linkedGitdirBind`); on Windows, the `.git` pointer file the launch writes
+    for it (`SandboxWorkspace.GitdirBind`); and the run's own files, such as the proxy's CA and the
+    trust stores. The rest is volumes and the container's own filesystems.
     What the rule denies:
     - another workspace's directory, reached through a descriptor a sandbox passed ("The hooks",
       `file_receive`);
@@ -548,8 +555,10 @@ The program classifies by object and position, never by a path string:
     the lines and compiles them into fixed-size map records, in the layout of the C header it
     generates (`../../policy/include/records.h`). The controller loads those records and parses no
     text from the workspace.
-  - The records are bounded, and the guard refuses a launch whose rules exceed a bound:
+  - The records are bounded, and the guard refuses a launch that exceeds a bound of the first three:
     - 128 lines of at most 7 components of 63 bytes;
+    - 62 guarded objects: the workspace root, its `.git` and `.ko-agent-sandbox`, and each
+      submodule's gitdir and `.git` pointer file;
     - 16 alias contexts. An alias context is the context of a symlink whose end an anchored
       `immovable-path` line names; every entry below the end has it too (`RuleContext::also`);
     - at most 2 alias contexts live at one position; a third denies the mutation.
@@ -590,9 +599,9 @@ The program classifies by object and position, never by a path string:
     write through `VSCODE~1` is refused ("Policy on WSL podman", short name).
   - What neither rule covers is a residual, recorded here beside
     `../../policy/doc/git-metadata.md`'s for host-made hard links to protected inodes: a hard link
-    the host makes to the `.git` pointer file of a nested repository that is not a submodule, or to
-    any guarded file after launch. The walk sees it as ordinary data, and a rewrite of the pointer
-    through it is a change that the property forbids.
+    the host makes to a guarded file whose identity the launch did not record, such as `.git/config`
+    or the `.git` pointer file of a nested repository that is not a submodule. The walk sees it as
+    ordinary data, and a rewrite of the pointer through it is a change that the property forbids.
     - The session cannot make such a link, since `inode_link` refuses a guarded source.
     - The FUSE backend catches only a link beside its target, by comparing siblings.
     - A scan of the whole tree at launch would cover the launch-time half, at the cost of a walk of
@@ -693,19 +702,18 @@ The programs enforce; the controller only loads them.
 - The controller is an ordinary process, run on the machine whose kernel enforces. It makes the
   `bpf` syscalls, which need `CAP_BPF` with `CAP_PERFMON`, or `CAP_SYS_ADMIN`.
 - In a podman machine the launcher runs it for the launch through `podman machine ssh`, under the
-  machine's `sudo`. On native Linux it runs directly under the host's `sudo` (the sudoers drop-in
-  "Native Linux" names). It exits once the links are pinned.
+  machine's `sudo`. On native Linux, a later version runs it directly under the host's `sudo` (the
+  sudoers drop-in "Native Linux" names). The run that attaches exits once the links are pinned.
   - A pin is a file in the BPF filesystem (`bpffs`, mounted at `/sys/fs/bpf`) that keeps a BPF
     program, map or link alive with no process holding it. Deleting the file releases the object
     (`BPF_OBJ_PIN` in the kernel's `include/uapi/linux/bpf.h`).
-- The session never has those privileges, and the controller never reads the workspace. Its input
-  is the launcher's fixed-size records, made by the unprivileged guard ("The policy"); its output
-  is links and maps.
+- The session never has those privileges, and the controller reads no file of the workspace. Its
+  input is the launcher's fixed-size records, made by the unprivileged guard ("The policy"), and the
+  identities of the paths they name, which it opens with `O_PATH`. Its output is links and maps.
 
 `--build` installs the BPF object and the controller into the podman machine, as it installs the
-FUSE backend. The controller then runs at every launch, restart and recreate, since each attaches to
-a new cgroup and only a privileged caller can attach: one `sudo -n` per launch, in the podman
-machine or on the host.
+FUSE backend. The controller then runs through `sudo -n` at every launch, since each attaches to a
+new cgroup and only a privileged caller can attach.
 
 The verifier checks a sandbox's nine programs within 0.5s on the macOS podman machine and 1.3s on
 the WSL one ("Lifecycle on macOS", "Lifecycle on WSL podman"). A launch waits for that only when no
@@ -780,7 +788,9 @@ each session:
      native Linux ("Native Linux"). It refuses any other cgroup before the attach.
 3. Prove the enforcement without trusting step 2's report. The proof has two parts, both before any
    container process runs.
-   - A read-back by a separate program, with the controller's privileges and none of its code.
+   - A read-back by a separate program, with the controller's privileges. The two share
+     `../backend.h` and `../loader.h`. `expect_policy` in the first derives the expected records for
+     both, so the read-back cannot find a defect in that function.
      - It checks each hook of the session's set: the eight of "The hooks", the ninth under
        `unix-socket`, and those a later `--workspace` value adds.
      - `BPF_PROG_QUERY` on the attach cgroup with `BPF_LSM_CGROUP` lists the attached programs by
@@ -793,9 +803,11 @@ each session:
        (`kernel/bpf/syscall.c`, `bpf_prog_get_info_by_fd`). Then:
        - the ids must name each hook of the set once, and nothing else;
        - the tag must equal the installed object's;
-       - every map, opened by id (`BPF_MAP_GET_FD_BY_ID`, which needs `CAP_SYS_ADMIN`), must have
-         the record format's type, key and value sizes and entry count, and hold the records the
-         guard produced;
+       - the maps, opened by id (`BPF_MAP_GET_FD_BY_ID`, which needs `CAP_SYS_ADMIN`), must be the
+         program's eight and the string literals' one, each of the eight with its type, key size
+         and entry count (`../backend.h`, `policy_maps`);
+       - the four record maps must also have their value sizes, and hold the records the guard
+         produced and the identities the read-back reads for itself;
        - the four record maps must be frozen, which the descriptor's fdinfo shows (`frozen:`,
          `bpf_map_show_fdinfo`) and `bpf_map_info` does not;
        - the string literals' read-only map must hold the installed object's bytes, since the tag
@@ -812,31 +824,35 @@ each session:
        `.ko-agent-sandbox`, and one entry per line of the guard's records. The sandbox's policy
        records that tree's root as a second root.
      - The launch writes the tree once. It lays the entries out again, keeping the root's identity,
-       only after a failed proof or when the resolved rules changed. A passed proof changes nothing
+       only after a failed proof, when the rules, the guard's records or the backend's source
+       changed, or when the tree or its stamp `laid` is missing. A passed proof changes nothing
        in the tree but the writable entries' content, and each entry costs a round trip of the
        share.
      - The launcher places a process of its own in the attach cgroup, and runs one refused
-       operation per hook of that set against the fixture: `creat`, `mkfifo`, `symlink`, `link`
-       and `rename` to a guarded name; an `unlink` of a guarded entry; an open for writing and a
-       `chmod` of a guarded file; a `bind` of a socket in the fixture or, with `unix-socket`, in
-       its `.git`; and one operation per hook a decision adds. Then it makes one write per rule-line
-       entry, or a rename for an `immovable-path` line; one write to each of two ordinary entries;
-       and one to `.ko-agent-sandbox/file/rule`.
+       operation per hook of that set against the fixture: `creat`, `symlink`, `link` and `rename`
+       to a guarded name; a `mkfifo` at an ordinary name, which the FIFO rule refuses by type; an
+       `unlink` of a guarded entry; an open for writing and a `chmod` of a guarded file; a `bind`
+       of a socket in the fixture or, with `unix-socket`, in its `.git`; and one operation per hook
+       a decision adds. Then it makes one write per rule-line entry, or a rename for an
+       `immovable-path` line; one write to each of two ordinary entries; and one to
+       `.ko-agent-sandbox/file/rule`.
      - Each write's expected answer is derived from the whole ordered rule set, as the FUSE backend
        decides it (`../../../doc/file-rules.md`, "The rule file"): refused under a `read-only`
        line, allowed under a `writable` line such as the defaults' `writable node_modules`, and the
        later line's answer where lines overlap. The lifecycle suite's rules hold an overlapping pair
-       on purpose. Every answer must be the expected one.
+       on purpose. Every answer must be the expected one, except that a share may refuse the
+       `mkfifo` itself: its `EACCES` or `EOPNOTSUPP` is counted and passes (`../fixture.c`,
+       `record`).
    - A difference in either part ends the launch.
    - Together the parts catch a controller that attached nothing, attached a subset, attached
      another build, loaded the wrong records, or whose program uses another map. They do not catch
      a defect the program shares with the fixture's expectations; the policy suite's corpus is for
      that, and `--self-test` runs it on the user's kernel (`BpfSelfTest.scala`).
    - The read-back runs at every launch. The fixture runs on the first launch after a boot, after
-     `--build`, after a change of the rules or of the settings that choose the hooks, and after a
-     failed proof (`KoAgentBpf.launchScript`).
-     - Why: the fixture costs 389 to 464ms on WSL in the lifecycle suite's fixture and 344 to
-       417ms in the launcher suite's ("Lifecycle on WSL podman", "Launcher on WSL podman"). The
+     `--build`, after a change of the rules, of the guard's records or of the settings that choose
+     the hooks, and after a failed proof (`KoAgentBpf.launchScript`).
+     - Why: the fixture costs 389 to 464ms on WSL in the lifecycle suite's fixture and 316 to
+       416ms in the launcher suite's ("Lifecycle on WSL podman", "Launcher on WSL podman"). The
        user, 2026-10-26: 0.4s on Windows matters.
      - The marker `proved`, beside the fixture's tree, holds the passed proof's installed tags and
        install id, rules, records, hook settings and boot id. `--build` writes a new install id.
@@ -853,7 +869,7 @@ each session:
    - `podman init` makes the container first, and the start waits for the podman machine to confirm
      the placement. A watcher, which the script of steps 1 to 3 leaves behind, reads the cgroup of
      the process `State.Pid` names and reports it in the run's directory, on the share
-     (`KoAgentBpf.PlacementWatcher`; `KoAgentBpf.placementFile` has what removes the report). The
+     (`KoAgentBpf.PlacementWatcher`; `KoAgentBpf.placementFile` says what removes the report). The
      launch ends unstarted when that cgroup does not lie below the attach cgroup, or cannot be read
      (`KoAgentBpf.placementVerdict`).
    - Why: the proof runs the launcher's own fixture in the attach cgroup, not the container. So the
@@ -892,6 +908,9 @@ each session:
    - A pinned program of another tag or over other records, as after `--build` or a rule change, is
      unpinned, and the step loads and verifies fresh ones as at launch.
    - Step 3 then proves the attached set as at launch.
+   - The launcher restarts and recreates no container: each launch creates one of a new name, and a
+     `podman restart` ends the session (`SandboxLifecycle.ReaperScript`). The lifecycle suite takes
+     this step, through `controller attach-pinned` and `readback check-pins`.
    - A stop of the container does not detach. `podman exec` joins the container's cgroup and needs
      nothing.
    - Only the launcher's steps 1–4 start a container with a writable workspace. The launcher
@@ -899,11 +918,17 @@ each session:
      `always` or `unless-stopped` when the podman machine boots, never starts one whose pins the
      restart lost. A start by a unit or by hand outside the launcher is outside the supported
      lifecycle.
-6. On teardown, end every task under the cgroup, then detach and unpin the sandbox's links and
-   programs, whose release frees the programs and maps, and remove the cgroup.
+6. On teardown, once podman answers that the container is gone, unpin the sandbox's links and
+   programs, which detaches the links and frees the programs and maps, then remove the cgroup. A
+   container still there, or a podman that cannot answer, keeps the pins, the cgroup and the record
+   (`KoAgentBpf.teardownScript`).
+   - Once the container is gone, the teardown deletes the record even when the unpinning or the
+     cgroup's removal failed. The reconcile below finds sessions by their records, so it does not
+     retry the failed step, and what that step left stays (`../../../doc/TODO.md`, "Smaller faults
+     that a check of the documents found").
 7. Reconcile at every launch under `bpf` whose capability probe passes ("The launcher's side"),
-   under the launch lock per podman machine ("The hooks", `file_receive`). List the pinned links,
-   programs and attach cgroups beside podman's containers.
+   under the launch lock per podman machine ("The hooks", `file_receive`). Match the recorded
+   sessions, each with its attach cgroup, with podman's containers.
    - The preloaded set's pin directory is kept while its tags are the installed object's, and
      unpinned otherwise.
    - A directory named for a session that the lock holder is not launching, and that no container
@@ -927,8 +952,8 @@ each session:
    - A record whose session has no container, no attach cgroup and no pins, as a podman machine
      restart leaves a live session, is dropped by the launcher's reconcile script without running
      the controller (`KoAgentBpf.reconcileScript`).
-   - A listing or a label that cannot be read leaves every pin in place, and the reconcile reports
-     each by name.
+   - A listing or a label that cannot be read leaves every pin in place. The launch then prints that
+     the reconcile did not finish, without naming the sessions.
    - A refused session keeps its pins and cgroup, and each later reconcile reports the session
      again. No reset removes them; a podman machine restart clears both, and the next reconcile then
      drops the record as above.
@@ -943,14 +968,21 @@ What a failure before step 4 leaves, and why the policy cannot lapse during a se
 
 ## The launcher's side
 
-At every launch under `bpf`, a capability probe (`KoAgentBpf.checksScript`) checks:
+At every launch under `bpf`, a capability probe (`KoAgentBpf.checksScript`,
+`KoAgentBpf.requirementFailures`) checks:
 
-- `bpf` in the active LSM list;
-- cgroup v2 with the user's delegated subtree under the manager podman reports;
+- `sudo` without a password;
 - `bpffs` and `securityfs` mounted, which the launcher mounts where the podman machine does not
   ("Environment evidence", Windows);
+- `bpf` in the active LSM list;
+- cgroup v2, and the user's systemd manager running;
 - the share's type among the measured ones;
-- a container placed below the attach cgroup; where that fails, the message names the WSL setting.
+- the backend and `ko-agent-fs` installed from this launcher's build, with the tags recorded under
+  the running kernel.
+
+The probe starts no container. The placement of the session's container below the attach cgroup is
+checked after `podman init` ("Lifecycle", 4). On Windows, a `podman create` that fails over a cgroup
+gets a note naming the WSL setting (`KoAgentBpf.createFailureNote`).
 
 What a failed probe leaves: `../../../doc/bpf-lsm-cgroup.md`, "Launches".
 
@@ -991,10 +1023,12 @@ The inventory compares the program with `fuse/ko-agent-fs` at commit
 reopens the rows it touches. The program may refuse more than the FUSE backend, which it is meant to
 replace (`../../../doc/bpf-lsm-cgroup.md`, "What is gained and what is lost").
 
-The macOS and WSL columns hold the answer under the attached programs:
+The macOS and WSL columns hold the answer under the every-hook suite's programs, which it attached
+to every hook listed ("Suites"). The backend attaches only the hooks of "The hooks". Of the other
+rows, "Directories" says what holds for 3 and 9, and "Attributes, flags and ioctls" for 15 to 18.
 
 - `yes`: the hooks listed are called, and a program there refuses the operation;
-- `none`: the share answers before any hook;
+- `none`: the operation is refused before any hook, or reaches none: see the row's text;
 - `note`: see the row with this row's number in "Every hook on macOS" or "Every hook on WSL podman".
 
 | #  | syscalls                  | FUSE              | hooks 7.2.5 calls            | macOS | WSL  |
@@ -1036,7 +1070,7 @@ The rows, where the table does not say it all:
 - Row 5: `AT_EMPTY_PATH`, a `/proc/self/fd` source and an `O_TMPFILE` file (row 19) included.
 - Row 7: `security_inode_rename` calls the hook twice for `RENAME_EXCHANGE`, operands swapped
   (`security/security.c`); `path_rename` receives the flags.
-- Row 9: "Directories" has what removing a protected directory allows; read in `policy.rs`.
+- Row 9: "Directories" says what removing a protected directory allows; read in `policy.rs`.
 - Row 11: `do_dentry_open` calls `security_file_open` before it clears `O_TRUNC` from `f_flags`
   (`fs/open.c`), so `file_open` sees an `O_RDONLY | O_TRUNC` open, which has no `FMODE_WRITE`;
   `handle_truncate` then reaches `inode_setattr`. The FUSE backend counts it as a write.

@@ -236,7 +236,9 @@ object LoginCatalog:
     val lines = RulesetHelper.tokenized(file, text).map: tokens =>
       tokens match
         case _ +: name +: _ if !loginName(name) =>
-          refuseLine(tokens)(s"names the login '$name', which is not a lower-case letter, then letters, digits and -")
+          refuseLine(tokens)(
+            s"names the login '$name', which is not a lower-case letter, then lower-case letters, digits and -",
+          )
         case _ +: AllLogins +: _ =>
           refuseLine(tokens)(s"names the login '$AllLogins', which --reset-login=$AllLogins reserves for every login")
         case _ +: name +: _ => (name, tokens, parseLine(refuseLine(tokens), tokens))
@@ -437,8 +439,8 @@ object LoginCatalog:
 
   /** The line that identifies a catalog's text in --print-ruleset's output and in the proxy's log: a digest of its
     * lines' words, in order, so a comment or a space changes nothing. The launcher compares the dry run's line with its
-    * own before a launch brokers a login (EgressRules.checkLoginCatalog): the launch checks the tunnels and shows the
-    * logins of its own catalog, while the image brokers at the hosts of the image's. */
+    * own before a launch brokers a login (EgressRules.checkLoginCatalog): the launch reads --egress-login
+    * and shows the logins by its own catalog, while the image refuses tunnels and brokers by the image's. */
   def digestLine(text: String): String =
     s"$DigestLineHead${LogHelper.sha256Hex(RulesetHelper.tokenized(File, text).map(_.mkString(" ")).mkString("\n"))}"
 

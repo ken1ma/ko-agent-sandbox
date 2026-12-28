@@ -164,7 +164,7 @@ object KoAgentFs:
   //   it touches the mount.
   // - The reaper, or the resident path, collects the marker after `podman wait`.
   // - The two orderings and the workspace lock that the scripts share keep a concurrent reap off a
-  //   live session; koAgentFsReapScript has what each covers.
+  //   live session; koAgentFsReapScript says what each covers.
   // - The resets remove whatever a crashed launcher leaves.
   //
   // A daemon that dies mid-session leaves the container's bind on a dead FUSE superblock. Every

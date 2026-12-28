@@ -986,8 +986,8 @@ class GroupRows(run: CheckRun, emitted: Map[String, Emitted], ch: Channel):
 
     // A daemon of yours that stays busy past the bound (RunOnHostMillDaemons.ForeignIdleDeadlineMillis): the runner
     // refuses the command, naming the daemon, and leaves the daemon and its build alone. The row shuts the runner's
-    // daemon down first: a ./mill of yours with matching settings attaches to a live daemon of the launch's, and the
-    // row needs a daemon of its own to be busy.
+    // daemon down first: before Mill 1.1.0, a ./mill of yours with matching settings attaches to a live daemon of the
+    // launch's, and later it ends that daemon. The row needs a daemon of its own to be busy.
     mill("shutdown3", 300, "shutdown")
     val bound = foreignStart(s"foreign-run2-$id", workspace, "./mill", "run", "sleep", tag)
     within(300, intervalMillis = 500)(bound.output.contains("fixture-main"))

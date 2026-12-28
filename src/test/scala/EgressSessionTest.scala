@@ -174,7 +174,7 @@ class EgressSessionTest extends munit.FunSuite:
     requireTestWithPodman()
 
     // github.com is `read git-fetch` in the defaults: inspected reads, plus the clone's two
-    // requests. One deny line takes the clone back host-wide and leaves the reads.
+    // kinds of request. One deny line takes the clone back host-wide and leaves the reads.
     val clone = Vector(
       "git", "clone", "--depth", "1", "--quiet",
       "https://github.com/octocat/Hello-World.git", "/tmp/hello",

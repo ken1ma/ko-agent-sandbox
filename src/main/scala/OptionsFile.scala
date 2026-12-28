@@ -70,7 +70,7 @@ object OptionsFile:
       case _ if Files.isDirectory(path) => "Move the directory away, and put the options file there if you use one"
       case _: java.nio.file.AccessDeniedException =>
         "Make the file readable, and its directories searchable, by your user"
-      case _ => "Fix what the exception names"
+      case _ => "Fix what the exception reports"
     s"error: cannot read the options file ${shown(path, os)}: $ex\n$step, or launch with --no-options-file before " +
       "the command to skip the file."
 

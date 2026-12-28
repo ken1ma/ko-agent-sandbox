@@ -333,8 +333,8 @@ object RunOnHostMillDaemons:
    *     `MillLauncherMain`, `Files.exists`, 1.0.6).
    *   - Seatbelt answers an existence test for a path it denies reading. Measured: `Files.exists` gives true, and the
    *     open gives `EPERM`.
-   *   - A file from an unconfined run, or from this directory served as another workspace's build directory, would
-   *     therefore start a daemon on jars its JVM cannot open. That daemon dies before it listens.
+   *   - A file from an unconfined run, or from a time when this directory was another workspace's build directory,
+   *     would therefore start a daemon on jars its JVM cannot open. That daemon dies before it listens.
    *   - This method reads and deletes the file through `confined`, and only when the file is a regular file.
    */
   def discardForeignClasspath(

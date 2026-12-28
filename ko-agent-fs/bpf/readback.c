@@ -1,9 +1,9 @@
 // The BPF cgroup-LSM backend of ko-agent-fs/bpf/doc/architecture.md: the read-back ("Lifecycle",
-// 3). It has the controller's privileges and none of its code.
+// 3). It has the controller's privileges, and shares only backend.h and loader.h with it.
 //
 // It asks the kernel what is attached to the attach cgroup and compares that with what the launch
-// intended: the hook set; each program's tag against the installed object's; and each map's shape
-// and contents against the guard's records and the identities it reads for itself. A difference
+// intended: the hook set; each program's tag against the installed object's; each map's shape; and
+// the record maps' contents against the guard's records and the identities it reads for itself. A difference
 // ends the launch.
 //
 // It also records the installed object's tags, once per installation and kernel; checks pinned

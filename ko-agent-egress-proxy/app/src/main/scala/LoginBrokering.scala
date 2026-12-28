@@ -40,7 +40,7 @@ trait OriginExchange:
 final class CheckedRequest(decide: OriginExchange => ResponseOutcome):
   private var replaced = 0
 
-  /** The real tokens that the forwarded response repeated outside their declared fields, each replaced. */
+  /** The count of real tokens that the forwarded response repeated (ResponseOutcome.Forward). */
   def echoes: Int = replaced
 
   /** Runs the exchange through `exchange` and returns the body to forward. A response that the proxy does not
@@ -60,7 +60,8 @@ final class CheckedRequest(decide: OriginExchange => ResponseOutcome):
  *   this proxy's next request (LoginStore).
  * - `refreshMillis` bounds a refresh's exchange, which runs under the store's exclusive lock.
  * - `report` logs a LoginReport's line: at the proxy's start (reportLogins), and after each write that changes the
- *   report, under the lock that the write holds.
+ *   report, under the lock that the write holds. It also logs the held login (reportHeld) and what became of it
+ *   (settleHeld).
  * - `accounts` are the accounts that the launch allows, by login. They apply only to this run: the store does not
  *   record them.
  * - For a login without an allowed account, the run refuses the login exchange and the placeholder. With `any`, the
@@ -79,7 +80,7 @@ final class LoginBrokering(
 ):
   private val hold = LoginHold()
 
-  /** The hosts that a brokered login names, where a write's path has one spelling (checkWrite). */
+  /** The hosts that a brokered login names, where a write's path has one spelling (Request.checkRoute). */
   val hosts: Set[String] = catalog.logins.flatMap(_.hosts).toSet
 
   /** A store operation, whose failure is the store's, not an origin's. A file that does not parse is refused with
@@ -112,7 +113,7 @@ final class LoginBrokering(
    *
    * - The held login is stored only where it has the confirmed account, so the login that is stored is the one that the
    *   user read.
-   * - Without a login to store, the store keeps the login that it had. The run accepts no other login either way.
+   * - Without a login to store, the store keeps the login that it had. The run holds no other login either way.
    * - The proxy logs the outcome, and the launcher reads it there.
    */
   def settleHeld(answer: Option[String]): Unit =
@@ -425,7 +426,7 @@ final class LoginBrokering(
      * forwarded: the login's placeholders then authenticate nothing, whatever the provider answers. Any other
      * token passes as sent: a retired placeholder, or a real token from before brokering.
      *
-     * A revoke of the held login drops that login and leaves the store as it is. The run then accepts no other login: a
+     * A revoke of the held login drops that login and leaves the store as it is. The run then holds no other login: a
      * process could otherwise wait for the user's login, revoke it and log in to its own account.
      */
     private def revoke(
@@ -468,7 +469,8 @@ object LoginBrokering:
     * (ko-agent-egress-proxy/doc/preset/openai-evidence.md, anthropic-evidence.md, "a failed token request"). */
   val RefreshExchangeMillis = 50_000
 
-  /** Starts the name that `inject=` prints for a login's access token. A binding's name holds no `:`. */
+  /** Starts the name that `inject=` prints for a login's access token or an issued one. A binding's name holds no
+    * `:`. */
   val InjectPrefix = "login:"
 
   /** What settleHeld logs once it has stored the held login, and the start of the line that gives the problem
@@ -480,7 +482,7 @@ object LoginBrokering:
 
   private val SecondLogin = s"a second login in a launch with ${LoginSelection.AnyOption}"
 
-  /** A request whose response the proxy may check: a method that a rule grants as a write. */
+  /** Whether the request is a write: its method is one that a `method=` word can grant. */
   def isWrite(head: HttpRequestHead): Boolean = RulesetHelper.Grant.Methods.contains(head.method)
 
   /**

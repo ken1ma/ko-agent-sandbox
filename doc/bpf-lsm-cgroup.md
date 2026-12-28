@@ -20,7 +20,7 @@ What the first version covers:
 
 - `NESTING=none` sessions on the podman machines, launched with the launcher's own seccomp profile.
   The kernel there is the podman machine's.
-- A `--workspace=read-only` session there gets a policy that records no root ("The hooks",
+- A `--workspace=read-only` session there gets a policy that records no workspace root ("The hooks",
   `file_receive`, explains why).
 - `NESTING=same-uid` and `NESTING=user-namespace` sessions (`../SECURITY.md`, "No containers inside
   the sandbox by default") and native Linux hosts need `fuse` selected (`TODO.md`, "The BPF
@@ -75,11 +75,12 @@ Under `--workspace=live,bpf` on a podman machine:
   - rename it, exchange it, hard-link it elsewhere, or replace it.
 
   Two limits:
-  - The podman machines' shares answer the filesystem ioctls before any hook runs. A share or kernel
-    that implements them reopens that route ("Attributes, flags and ioctls").
-  - A second name the host gives a guarded file after launch is ordinary data to the policy. So is
-    a second name it gives a nested repository's `.git` pointer file that belongs to no submodule
-    ("The policy", the second-name rule).
+  - The podman machines' shares answer the filesystem ioctls themselves, and the backend has no hook
+    on them. A share or kernel that implements them reopens that route ("Attributes, flags and
+    ioctls").
+  - A hard link the host makes to a guarded file is ordinary data to the policy, unless the launch
+    recorded the file's identity, as it does for the `.git` pointer file of a submodule whose gitdir
+    names its worktree ("The policy", the second-name rule).
 - The file rules apply at any depth, with the resolved `read-only-path` lines. Git's everyday
   commands work, and the commands the FUSE backend blocks stay blocked and listed.
 - Under `NESTING=none` with the launcher's profile ("Attributes, flags and ioctls", "Mounts"):
@@ -349,8 +350,9 @@ Lost, stated as what becomes possible that the FUSE backend does not allow:
     the rules into fixed-size records ("The policy"), and the controller installs them and
     attaches links.
   - What becomes possible is a defect in that installing step. Only the launcher reaches it, since
-    the sandbox has no path to the controller: the controller exits before the container starts and
-    listens on nothing.
+    the sandbox has no path to the controller, which listens on nothing. The run that attaches the
+    policy exits before the container starts; a run that verifies the next launch's program set
+    can overlap the session.
 - **A mistake in the kernel-facing glue, which no host test reaches.** The classifier itself is
   unit-tested on the host: the C program is compiled a second time into a test binary and run
   through `policy.rs`'s corpus ("The recorded decisions this answers"). The folding, the parsing
@@ -390,8 +392,8 @@ Lost, stated as what becomes possible that the FUSE backend does not allow:
   - Here nothing arrives by default. Under the option, `file_receive` refuses what another
     container passes, except a share file the session could open itself, a file of its own volume,
     or a file of another type, which reaches no share ("The hooks").
-  - The session's policy records no root, so nothing on the share can be opened for writing ("The
-    hooks", `file_receive`).
+  - The session's policy records no workspace root, so nothing on the share can be opened for
+    writing ("The hooks", `file_receive`).
   - No protection is weakened.
 - **No socket inode inside a gitdir under `unix-socket`, by creation, rename or link.** Git binds
   its one socket there at the root, under a name the FUSE backend already refuses. No protection is
@@ -489,7 +491,7 @@ reason, and its answer here:
 - Every route that "Inventory" lists is handled by the hooks, by the launcher's seccomp rules
   ("Attributes, flags and ioctls", "Mounts"), or in "Directories", as the every-hook suite's gate
   required.
-- No protection is dropped for speed. "What is gained and what is lost" has what else changes.
+- No protection is dropped for speed. "What is gained and what is lost" says what else changes.
   Whether to leave open a route that neither a hook nor the rules close is the user's decision, made
   in "Directories" or pending in `TODO.md` for the version that opens the route, never a recorded
   loss.

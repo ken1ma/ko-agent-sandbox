@@ -119,7 +119,7 @@ object SeccompProfile:
     *   - The podman machines' shares answer those commands with `ENOTTY` themselves
     *     (ko-agent-fs/bpf/doc/evidence.md, "Every hook on macOS" and "Every hook on WSL podman", `share`).
     *   - The rules stay unbuilt for the first version by the user's decision (doc/TODO.md, "Attribute
-    *     routes as `--workspace` values, spending the free hook slots", has what reopens it). */
+    *     routes as `--workspace` values, spending the free hook slots", says what reopens it). */
   val AddedRules: Vector[Json] = Vector(
     rule(
       Vector("clone", "unshare"), "SCMP_ACT_ALLOW", Vector(userNamespaceFlag(0)),

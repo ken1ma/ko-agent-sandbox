@@ -305,7 +305,7 @@ for that reason ("One hook on WSL podman").
   - the controller's refusals: two in the podman machine, one given an object path and one asked for
     a cgroup outside the invoking user's slice; and a third, a mount under the bind source, which it
     lists in the podman machine before the attach ("The policy");
-  - the launch cost of steps 2 and 3 on both podman machines, the verifier's 0.5s and 0.9s for the
+  - the launch cost of steps 2 and 3 on both podman machines, the verifier's 0.5s and 1.1s for the
     nine programs among it ("Policy on macOS", "Policy on WSL podman"), and a restart's cost with
     the pinned programs ("Lifecycle", 5). The proof's skip rule and the preloaded set rest on those
     figures ("Lifecycle", 3 and the preloaded set).

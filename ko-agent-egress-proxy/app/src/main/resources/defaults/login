@@ -14,9 +14,9 @@
 #   grant is a login, which it refuses. For a login that lists none, the proxy brokers every request at its token
 #   endpoints.
 # grant <login> <grant_type> login|refresh
-#   A grant that the login's client sends to a token endpoint. The response to a login grant replaces the stored login.
-#   A refresh sends the refresh token in `refresh_token` (RFC 6749, section 6). The proxy refuses every other grant of
-#   the login's client.
+#   A grant that the login's client sends to a token endpoint. The response to a login grant replaces the stored login,
+#   under --accept-any-login only once the user confirms the new one. A refresh sends the refresh token in
+#   `refresh_token` (RFC 6749, section 6). The proxy refuses every other grant of the login's client.
 # refuse <login> <grant_type> <field> <advice>...
 #   The proxy refuses that grant's request when its body holds <field>, and answers with the advice.
 # token <login> access|refresh|id <field> opaque|jwt [<prefix>]

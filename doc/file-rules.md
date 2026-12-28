@@ -221,7 +221,7 @@ Not listed:
 - CI definitions (`.github/workflows`): the forge executes them, not the host.
 - The commands that `devcontainer.json` runs inside the container, `onCreateCommand` through
   `postAttachCommand`. These commands reach only what the dev container can reach. You build the dev
-  container from the workspace's own configuration, as the sandbox's container is.
+  container from the workspace's own configuration.
   - `.devcontainer` is listed only for `initializeCommand`. The whole directory is listed because
     one file holds both kinds of command.
 - Editor extensions that evaluate workspace files on open or save: no list of names can cover them.

@@ -173,8 +173,9 @@ object LoginStore:
       s"  ${string(name)}: $fields"
     if entries.isEmpty then "{}\n" else entries.mkString("{\n", ",\n", "\n}\n")
 
-  /** The logins of a file's text. A text that `text` did not write is refused with IllegalArgumentException, naming
-    * the file and never a token. */
+  /** The logins of a file's text. A text that lacks a part which `text` always writes, or holds one in a form that
+    * `text` does not write, is refused with IllegalArgumentException, naming the file and never a token. A member with
+    * a name that `text` does not write is ignored, and the next write drops it. */
   def parse(file: String, text: String): Map[String, StoredLogin] =
     def refuse(problem: String): Nothing =
       throw IllegalArgumentException(s"$file: $problem; only the egress proxy writes it")

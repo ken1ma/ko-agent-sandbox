@@ -109,7 +109,8 @@ object RulesetHelper:
 
   def allowLine(host: String, path: String, grants: String): String = s"$AllowLineHead$host$path $grants"
 
-  /** The line that grants a whole host for reading: the form every refusal and launch message suggests. */
+  /** The line that grants a whole host for reading: the form that a refusal or a launch message suggests for a host
+    * that the rules do not allow. */
   def hostReadLine(host: String): String = allowLine(host, RulePath.Root, Grant.Read)
 
   /** The line that grants a clone or a fetch from every repository of a host, which `read` does not. */
@@ -358,7 +359,7 @@ object RulesetHelper:
       ++ Presets.flatMap(name => presetContributions(name, None))
 
   /** The launcher-owned defaults resolved, every preset included. deny-unless-allowed enforces these with
-    * every preset selected and no workspace rule file, and every file is validated over them. */
+    * every preset selected and no workspace rule file. Every file without `deny defaults` is validated over them. */
   val DefaultHosts: Map[String, Treatment] = hostsOf(start(DefaultContributions))
 
   /** What a launch starts from under deny-unless-allowed: the catalog and the selected presets'
@@ -589,8 +590,9 @@ object RulesetHelper:
    *   deny-unless-allowed  = the catalog and the selected presets' lines — none after
    *                          `deny defaults` — then every line
    *
-   * Refusals and warnings come from one further fold: every line over the whole defaults, every preset included.
-   * So a file that is valid under one profile and selection is valid under every one.
+   * The refusals and warnings about a line's position come from one further fold: every line over the whole defaults,
+   * every preset included, or over nothing when the file starts with `deny defaults`. So a file that is valid under
+   * one profile and selection is valid under every one.
    *
    * The internal-network denials of the security model are not rules here. The denials are IPAddrHelper's
    * address vetting, applied to every resolved destination at connection time, so no rule file can turn them off.

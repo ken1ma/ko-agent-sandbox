@@ -523,10 +523,13 @@ restore permission prompts and set the Claude Code status line.
                          Before the start prompt, offers to run the workspace's ./mill,
                          ./gradlew or ./mvnw when its launcher, JDK or
                          distribution is not yet provisioned.
-                         The session keeps one sbt/mill daemon warm per build directory.
+                         The session keeps one sbt/mill daemon warm per build directory; from
+                         Mill 1.2, mill runs without one.
                          On first use there, a daemon you started is shut down after its
-                         current build finishes; your new clients then share the session's
-                         confined daemon. Gradle's session daemons stay separate from yours.
+                         current build finishes. Some of your new clients then share the
+                         session's confined daemon, and others end it and start their own, by the
+                         version and settings of sbt or Mill (doc/run-on-host.md, "Under sbt" and
+                         "Under mill"). Gradle's session daemons stay separate from yours.
                          Linux gains nothing: container builds already use host memory and speed.
                          Windows needs a different design to enforce the filesystem restrictions.
                          See SECURITY.md "Run on host" and doc/run-on-host.md

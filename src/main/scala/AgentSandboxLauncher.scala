@@ -3563,7 +3563,7 @@ object AgentSandboxLauncher:
         KoAgentBpf.identityError(identity).foreach: error =>
           fail(
             s"error: the podman machine could not inspect $path, which this launch mounts:\n${error.strip}\n" +
-              "Fix what the error names, then launch again.",
+              "Fix what the error reports, then launch again.",
           )
         KoAgentBpf.RawMount(path, identity)
       KoAgentBpf.refusalBeside(

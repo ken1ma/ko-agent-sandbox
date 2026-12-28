@@ -1,6 +1,6 @@
 // The catalog of preset credentials, defaults/credential (doc/design.md, "The preset credential catalog"). The
 // file's header comment holds its grammar. The launcher's jar contains the catalog, as it contains the presets, so the
-// launch and every proxy read the same entries.
+// launch reads the entries of its own build. A proxy image of another build can hold other entries (digestLine).
 
 package agentsandbox.egress
 
@@ -49,7 +49,8 @@ case class Catalog(entries: Vector[PresetCredential], forms: Vector[CredentialFo
    * - A scope's writes are login requests only where its path is a login request's exact path and each write that it
    *   grants is one of the request's methods. A tree's scope, such as `/login/`, grants more than the requests
    *   under it, even when a login request's path is spelled as the tree.
-   * - A host that no scope covers is not locked: the proxy forwards nothing there.
+   * - A host without a scope is not locked: the ruleset does not allow it, or makes it a tunnel, where the proxy can
+   *   refuse no credential. The launch refuses a tunnel at a host of a selected entry or of a brokered login.
    */
   def credentialLocked(scopesOf: String => Map[String, Set[String]]): Vector[String] =
     entries.flatMap(_.hosts).distinct.filter: host =>

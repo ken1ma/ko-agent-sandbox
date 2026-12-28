@@ -127,8 +127,8 @@ object RunOnHostProvisioning:
    *     boundary is tinted (HostCommands.weakened). Only an explicit yes starts the run.
    *   - Without a reader, the warning is the whole report. A launch has no reader when it has no terminal, or when it
    *     does not pause before the agent starts.
-   *   - After a run, the finding is computed again, so a script that exits zero without provisioning is reported now
-   *     rather than at the first command.
+   *   - After a run that exits zero, the finding is computed again, so a script that provisioned nothing is reported
+   *     now rather than at the first command.
    */
   def provision(
     builds: Vector[BuildDirectory],

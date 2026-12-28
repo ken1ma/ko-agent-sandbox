@@ -21,7 +21,8 @@ use crate::policy::{
     without_win32_tail,
 };
 
-/// Symlink hops before resolution refuses as a loop — the kernel's own SYMLOOP_MAX.
+/// Symlink hops before resolution refuses as a loop: Linux's own limit (`include/linux/namei.h`,
+/// `MAXSYMLINKS`).
 const MAX_SYMLINK_HOPS: usize = 40;
 
 /// The depth in components below the workspace root past which the guard refuses a chain's
@@ -47,8 +48,8 @@ impl std::fmt::Display for Refusal {
 
 /// What the guard adds to the file rules, as workspace-relative paths spelled as the host spells
 /// them:
-/// - the directories and files where a chain ends that starts at a hook setting, or at an object
-///   store entry of a gitdir outside the workspace, read-only as a whole;
+/// - the directories and files where a chain ends that starts at a hook directory, at a hook in one,
+///   or at an object store entry of a gitdir outside the workspace, read-only as a whole;
 /// - the components a chain passes through, immovable;
 /// - the end of a chain from a symlink the rules reach, with that symlink's context.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -164,7 +165,8 @@ struct Workspace {
     root_identity: (u64, u64),
     /// The submodule gitdir roots under the root repository's `.git/modules`, as workspace-relative
     /// byte paths, found by the regular `HEAD` each holds. They become guarded objects
-    /// ([`Self::collect_guarded`]), the only gitdir roots the BPF backend knows.
+    /// ([`Self::collect_guarded`]), the only gitdir roots the BPF backend knows below a `modules`
+    /// directory; it finds `.git` and `worktrees/<name>` by name.
     gitdir_roots: Vec<Vec<u8>>,
     /// `resolve`'s `host_view`.
     host_view: Vec<PathBuf>,
@@ -936,7 +938,8 @@ impl Workspace {
 
         // Every effective hooks directory, as named and as the refusal names it: where git looks
         // by default — the common gitdir's `hooks`, which is `.git/hooks` when `.git` is the
-        // gitdir — plus every directory a decidable `hooksPath` names, collected below.
+        // gitdir — plus the located gitdir's own `hooks`, and every directory a decidable
+        // `hooksPath` names, collected below.
         let mut hooks_dirs: Vec<(PathBuf, String)> = Vec::new();
         for dir in [common.join("hooks"), gitdir.join("hooks")] {
             if !hooks_dirs.iter().any(|(named, _)| *named == dir) {
@@ -1178,7 +1181,8 @@ impl Workspace {
 
     /// One directory of [`Self::walk_listed`]. `physical` is where the entries are; `context` is
     /// the rule context of the logical position.
-    /// - Below a read-only entry, every entry is walked except one a later `writable` line lifts.
+    /// - Below a read-only entry, every entry is walked except one a later `writable` line lifts and
+    ///   a `.git` or `.ko-agent-sandbox` entry, which no rule line decides.
     /// - `visited` holds each directory with the context it was walked under. A directory reached
     ///   again under another name, such as `.kiro -> .claude`, is walked again for the lines that
     ///   apply under that name.
@@ -1303,8 +1307,9 @@ impl Workspace {
     /// `git clone --bare|--mirror`, or built by hand.
     /// - Host git's upward discovery adopts such a directory. Its config and hooks have ordinary
     ///   names the workspace policy must keep writable, so the tree is refused.
-    /// - The test mirrors git's own `is_git_directory`: a valid `HEAD` (symref or detached hash),
-    ///   an `objects` directory and a `refs` directory. Reftable repositories also keep these
+    /// - The test follows git's `is_git_directory`: a valid `HEAD` (symref or detached hash), an
+    ///   `objects` directory and a `refs` directory. Git also accepts forms that this test does not:
+    ///   doc/TODO.md, "The guard's bare-layout check". Reftable repositories also keep these
     ///   three, precisely so old gits recognize them.
     fn check_bare_root(&self) -> Result<(), Refusal> {
         let head = self.root.join("HEAD");
@@ -1751,7 +1756,8 @@ mod tests {
     #[test]
     fn every_remedy_says_what_to_do_then_relaunch() {
         // A remedy that states only why the guard refuses leaves the user to guess the fix. The
-        // literals are read from this file, so the test covers a refusal added later too.
+        // literals are read from this file, so the test covers a refusal added later too, unless
+        // its remedy is built by `format!` or in a variable, as `refuse_unverifiable`'s is.
         let needle = concat!("rem", "edy:");
         let remedies: Vec<String> = include_str!("guard.rs")
             .split(needle)
@@ -2974,7 +2980,7 @@ mod tests {
         refused_with(&root, "bare");
         let _ = fs::remove_dir_all(&root);
 
-        // The recognition is git's own triple, so a partial or invalid layout stays ordinary
+        // The recognition follows git's triple, so a partial or invalid layout stays ordinary
         // workspace data: a HEAD without refs, and a HEAD git would not validate.
         let root = scratch("bare-near-miss");
         fs::write(root.join("HEAD"), b"ref: refs/heads/main\n").unwrap();

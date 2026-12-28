@@ -246,7 +246,8 @@ device codes. README's "Login" section describes the paste-back path.
 - `AGENTS-SANDBOX.md`: the list of paths into the volume.
 - `doc/agent-settings.md`: pi reads `AGENTS.md`. "Restoring permission prompts" says pi has none to
   restore, and names the example extension.
-- `doc/TODO.md`: the agents measured under the seccomp profile.
+- `SECURITY.md`, "No containers inside the sandbox by default": the agents measured under the
+  seccomp profile.
 - Check every other mention of `opencode` in the documents for whether pi joins it.
 - SECURITY.md names no agent in "What the persistent volume holds" or in the provider text. So
   pi's `auth.json` and selection need no sentence there.
@@ -284,7 +285,8 @@ device codes. README's "Login" section describes the paste-back path.
 
   `AgentEgressProxyTest` already checks that the preset names and the files under
   `defaults/preset/` match.
-- `pi` starts under the seccomp profile (`doc/TODO.md`'s list).
+- `pi` starts under the seccomp profile (`SECURITY.md`'s list, "No containers inside the sandbox by
+  default").
 - In fullscreen mode, in the terminals that `doc/plan-clipboard.md` lists: whether the conversation
   stays out of the terminal's scrollback after exit, and whether a mouse selection is copied
   through OSC 52.

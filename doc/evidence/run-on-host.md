@@ -50,9 +50,9 @@ An `sbt test` of this project takes about 2 GB inside the podman machine. That m
     6.1 GiB, so the podman machine kept the build's page cache.
 - A measurement with podman 6.1.2 on the same podman machine size (2026-09-22) showed the same
   pattern: 6.8 GiB grown, 6.6 GiB compressed under pressure, and 1.7 GiB dropped.
-- So the process keeps what a build grew until macOS is short of memory. Under pressure, growth in
-  the process's compressed memory matched most of its resident decrease, and the remainder is
-  consistent with discarded pages.
+- So the process keeps the memory that a build made it take until macOS is short of memory. Under
+  pressure, growth in the process's compressed memory matched most of its resident decrease, and the
+  remainder is consistent with discarded pages.
 - A measurement with WSL 3.0.3.0 (kernel 6.18.54.1, podman 6.1.4, Windows Server 2025,
   `autoMemoryReclaim` unset) on a freshly started podman machine
   (`src/probe/PodmanMachineMemoryReclaim.scala`, 2026-11-03):

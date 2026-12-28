@@ -1,7 +1,7 @@
 // A host command's egress proxy:
 //
 // - The proxy is the launcher, re-invoked under the proxy profile with the program's rules.
-// - The runner reads the proxy's port from the proxy's ready line.
+// - The proxy's starter, the runner or a Maven command's supervisor, reads the proxy's port from its ready line.
 // - The proxy's audit log is kept in the run's log directory.
 // - After a command, the supervisor reads the refusals back from that log.
 
@@ -340,7 +340,7 @@ object RunOnHostProxy:
     if hosts.nonEmpty then
       log((("\nCommand requested network access to:" +: hosts.map(host => s"  $host")) :+
         ("Not permitted by the host command sandbox. If the command should reach it, add an" +
-          s" `$ProgramRuleForm` line to ${programRuleFileShown(program.name)}."))
+          s" `$ProgramRuleForm` line to ${programRuleFileShown(program.name)}, then relaunch."))
         .mkString("\n"))
     val requests = refusedRequests(proxyLog, from)
     if requests.nonEmpty then

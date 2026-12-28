@@ -604,7 +604,7 @@ over an inspected connection (`agent-measurement.md`).
   and nothing tells it from a turn (SECURITY.md, "Exfiltration through allowed network traffic").
   Inspected, each request is a line with its path, size, client and credential index.
 - The proxy already reads forge tokens in plaintext on the inspected `api.github.com`, and a forge
-  token rates above a model token ("Credential brokering at the egress proxy").
+  token matters more than a model token ("Credential brokering at the egress proxy").
 - agy's control-plane writes share its model host, such as `writeTrajectoryAcls` beside
   `streamGenerateContent`. Inspected, each write is a line with its path, as Copilot's GitHub MCP
   calls are.
@@ -731,8 +731,9 @@ endpoint. The field reads `Proxy-Status: ko-agent-egress-proxy; error=<type>; de
     wasn't forwarded to the next hop".
   - The `100` carries the field without an `error`: its presence alone tells the client that the
     provider did not send it. The provider sees the request only once its whole body has arrived.
-- `details` is the audit line's `<why>`, which is also the body's first line where there is a body.
-  The next step stays only in the body: it is a sentence for the agent, not a diagnostic.
+- `details` is the audit line's `<why>`, without its `origin:` or `client:`, which is also the
+  body's first line where there is a body. The next step stays only in the body: it is a sentence
+  for the agent, not a diagnostic.
   - The `500` names the exception's class and leaves its message to the log. The message of an
     exception nobody planned for may hold what the sandbox should not read.
   - The `503` has no `details`: `connection_limit_reached` is the whole reason.
@@ -1334,8 +1335,8 @@ proxy (`TODO.md`, "Deferred — the egress proxy as a gateway, and as a publishe
   - A container that finds the staging directory without the file moves the remaining root
     entries; with the file, it creates `store` and renames the staging directory where either is
     missing. Only the move precedes the file, so a stop at any step completes at the next launch.
-  - At every run the container leaves the volume's root unwritable, mode `0555`, as its last
-    step (below).
+  - At every run that refuses nothing, the container leaves the volume's root unwritable, mode
+    `0555`, as its last step (below).
   - Before it moves any entry, the container refuses when a root entry's name is already in the
     staging directory, names both paths and says to rename one. Its own move renames each entry
     out of the root, so only a planted staging directory collides, and nothing is overwritten.
@@ -1478,7 +1479,7 @@ out.
 
 The same reason excludes a dedicated podman machine with narrower host shares, and a launch-time
 warning about broad shares. Both address container escape, which is outside the threat model.
-SECURITY.md has what an escape into the podman machine reaches ("Container, runtime and kernel
+SECURITY.md says what an escape into the podman machine reaches ("Container, runtime and kernel
 escape").
 
 - https://gvisor.dev/
@@ -1540,8 +1541,8 @@ answer:
 
 Both act at the moment the answer matters, rather than at some earlier one. Revisit if an
 unattended workflow needs a stale verification detected before its next attempted launch, and a
-failed launch is not enforcement enough. A CI failure that a person reads later is still that
-enforcement.
+failed launch is not enforcement enough. A launch that fails in CI is still that
+enforcement, although a person reads the failure later.
 
 ### No Stop hook that gates on a ko-review approval
 

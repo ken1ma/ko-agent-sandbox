@@ -158,7 +158,8 @@ short names", has the run). The check rests on these findings:
     gitdir root, whose children get no file rule.
   - `../../fuse/doc/verification-log.md`, "A second name under a reused inode number", has the
     Windows runs of the `create` test with and without the check.
-- Only the two guarded names need the check.
+- In a gitdir no name needs the check. Outside one, the two guarded names do, and the names in the
+  file rules have a check of their own (`fs.rs`, `long_name_sibling`).
   - Inside a gitdir, a name the layout does not know classifies as protected. This covers
     `CONFIG~1.WOR` for `config.worktree`, and `REBASE~1`.
   - `config` and `hooks` are 8.3 names already and have no second name.
@@ -167,9 +168,9 @@ short names", has the run). The check rests on these findings:
 - Generating short names and having them are separate. `fsutil 8dot3name set C: 1` stops new short
   names and keeps existing ones; only `fsutil 8dot3name strip` removes those. The check therefore
   does not depend on the volume's setting.
-- The checks add syscalls to every operation outside a gitdir. `../../fuse/doc/TODO.md`
-  ("Performance") lists them and keeps their measurement open. `../../fuse/doc/verification-log.md`
-  has what two `stat` calls take on the drive mount.
+- The checks add syscalls to every lookup and every change of an entry outside a gitdir.
+  `../../fuse/doc/TODO.md` ("Performance") lists them and keeps their measurement open.
+  `../../fuse/doc/verification-log.md` says what two `stat` calls take on the drive mount.
 
 What the check does not cover:
 
@@ -203,7 +204,7 @@ What the check does not cover:
   - The daemon serves one request at a time (`fs.rs`, `mount_config`), so a session cannot place an
     operation of its own inside the interval. It can repeat the mutation while the host works.
   - How long the interval lasts is not measured.
-  - `../../fuse/doc/TODO.md` ("A second name arriving during a name-based mutation") has what a fix
+  - `../../fuse/doc/TODO.md` ("A second name arriving during a name-based mutation") says what a fix
     has to achieve.
 - The check asks for the two canonical spellings only. It therefore relies on the backing resolving
   `.git` to a guarded entry spelled `.GIT`. It does not cover a directory that resolves short names,
@@ -226,7 +227,7 @@ rests on these findings:
   negotiates `AUTO_INVAL_DATA` at `init`.
 - **A readdir that re-reads the directory and pages by index skips or duplicates entries** when the
   directory changes during the scan. This is a known FUSE issue. libfuse's `passthrough_hp` avoids
-  it by keeping the directory stream in the handle. `fs.rs`, `opendir`, has what the FUSE backend
+  it by keeping the directory stream in the handle. `fs.rs`, `opendir`, says what the FUSE backend
   does instead.
 
 `../../fuse/doc/TODO.md`'s Non-TODOs record what these findings settled into: which alternatives

@@ -180,8 +180,9 @@ object RunOnHostSandbox:
    * The text of a version file at `relative` under `buildDirectory`, decoded as `charset`, read as millJavaHomeText
    * reads the java-home file: none of its directories through a link, at most BuildFileMaxBytes, within the same time.
    *
-   *   - The launch reads the workspace root's files before its prompt, and each sbt command reads its build's
-   *     `build.properties` for the terminal-client note. Neither read may block the launch or the command.
+   *   - The launch reads the workspace root's files before its prompt. For the terminal-client note, an sbt command
+   *     reads its build's portfile, and `build.properties` when the portfile records no marker. No read may block the
+   *     launch or the command.
    *   - Absent is None. A file that is not a regular file, passes the bound, is not read in time or does not decode
    *     throws Unreadable.
    */
@@ -564,9 +565,9 @@ object RunOnHostSandbox:
     *
     *   - The file is the native image binary, which is self-contained and reads no jar, or the jar form's launch entry
     *     (launchEntry).
-    *   - The value is read once, when this object initializes. Every launcher process calls in here before it serves
-    *     or spawns, so the read happens at the process's start, and the value is the file the process was loaded
-    *     from.
+    *   - The value is read once, when this object initializes. Every launcher process that re-invokes the executable
+    *     calls in here before it serves or spawns, so the read happens at the process's start, and the value is the
+    *     file the process was loaded from.
     *   - The JDK is left out, since no clean in the workspace removes it. */
   private[launcher] val launchFile: Option[Path] =
     if isNativeImage then
@@ -776,7 +777,8 @@ object RunOnHostSandbox:
     *
     *   - The logs are the proxy audit logs, the sbt servers' logs (RunOnHostSbtServer.serverLog), the mill starters'
     *     output (RunOnHostMillDaemons.starterLog), and the stderr file that a thin client leaves under `tmp/` when it
-    *     forked a server of its own. A command has one `proxy.log`, and the runner has one audit log per runtime.
+    *     forked a server of its own. A Maven command has one `proxy.log`, and the runner has one audit log per
+    *     runtime.
     *   - run-on-host-internals.md, "The channel and the command", explains why every signal keeps these logs and what a
     *     server's file holds.
     *   - `condemned` is the session directory at its condemned pathname, with its groups ended
@@ -946,8 +948,8 @@ object RunOnHostSandbox:
     *   - For mill, `daemonPort` is the one port of the daemon, which a client's profile admits. `daemonPid` is the
     *     daemon's pid, whose arguments the client's profile lets the client read (SeatbeltProfile.Network.MillClient).
     *
-    * The runtime is created with the program's rule file as read then, in the session whose records name its groups,
-    * and it ends with that session. That session is:
+    * The runtime is created with the program's rule file as it is at that moment, in the session whose records name its
+    * groups, and it ends with that session. That session is:
     *
     *   - the runner's session, for the launch's sbt, mill and gradle commands;
     *   - another launch's runner's session, when this launch attaches to that runtime (RunnerRuntimes);
@@ -964,7 +966,8 @@ object RunOnHostSandbox:
 
   /** What a runtime's server or daemon is started with: its profile's inputs and its environment.
     *
-    *   - Both are derived from the assembly, the runtime's `tmp/` and proxy port, and the launch's forwards.
+    *   - Both are derived from the assembly, the runtime's `tmp/`, proxy port and trust directory, and the launch's
+    *     forwards and file rules.
     *   - They are derived once per start (RunnerRuntimes), and carried in the RuntimeStart to the starter and to the
     *     descriptor's fingerprint.
     *   - A launch deciding whether to attach derives them again (RunOnHostRuntimeDescriptor). Equal fingerprints thus
@@ -1443,8 +1446,8 @@ object RunOnHostSandbox:
     "-D" + name + "=\"" + value.replace("\"", "\"'\"'\"") + "\""
 
   /**
-   * The command's whole environment, a closed set: `PassedThrough`, then what `--env` named, then the supervisor's
-   * own settings, which win.
+   * The command's whole environment, a closed set: `PassedThrough`, then what `--env` and `--env-aws-cred`
+   * gave, then the supervisor's own settings, which win.
    *
    *   - doc/run-on-host-internals.md, "The command's lifetime and environment", has the table of what the environment
    *     holds.
@@ -1574,9 +1577,9 @@ object RunOnHostSandbox:
    *     therefore links into a store this profile cannot reach.
    *   - zinc treats the unreadable state as an error, not as a cold start (measured: `previousCompile` fails on
    *     `inc_compile_3.zip`).
-   *   - This method removes every symlink under a `target/` directory that does not resolve inside a granted root,
-   *     dangling links included. The artifacts a link named still exist in the store of the sbt that made them,
-   *     which relinks them on its own next run.
+   *   - This method removes every symlink under a `target/` directory that does not resolve inside a root in `granted`,
+   *     dangling links included. The caller passes the workspace and the command's own sbt stores. The artifacts a
+   *     link named still exist in the store of the sbt that made them, which relinks them on its own next run.
    *   - A `target/` tree that held such a link also loses its links into `stores`, the command's own sbt stores.
    *     The removal took the build's analysis with it, and sbt 2.0.12 compiles without an analysis by writing through
    *     the links it restored, into the store's read-only files, which fails with AccessDeniedException

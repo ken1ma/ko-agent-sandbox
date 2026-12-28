@@ -191,7 +191,8 @@ What the result decides:
 ## The other agents' logins
 
 Broker the other agents' logins, each after a measurement ("Measuring a login"), in this order. A
-forge token rates above a model token (`design.md`, "Credential brokering at the egress proxy"):
+forge token matters more than a model token (`design.md`, "Credential brokering at the egress
+proxy"):
 - Copilot CLI's `copilot login`, whose OAuth token has the `repo` scope and is kept in
   plaintext under `~/.copilot` (SECURITY.md, "The web reached through the model provider").
   - The commit that brokers it rewrites `design.md`, "Credential brokering at the egress proxy",

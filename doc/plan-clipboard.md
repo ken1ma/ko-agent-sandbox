@@ -40,9 +40,9 @@ The service's socket is one more way into the same relay, and the table stays as
 ### The channel
 
 - The host relay answers `types`, `get image/png`, `set <bytes>`, `set image/png <bytes>` and
-  `primary <bytes>` on two FIFOs in the sandbox (`ClipboardRelay`). SECURITY.md has what each mode
+  `primary <bytes>` on two FIFOs in the sandbox (`ClipboardRelay`). SECURITY.md says what each mode
   grants ("Clipboard").
-- `ko-sandbox-clipboard` is installed as `xclip`, `xsel`, `wl-paste` and `wl-copy`. The shim answers
+- `ko-sandbox-clipboard` is installed as `xclip`, `xsel`, `wl-paste` and `wl-copy`. The shim accepts
   only the argument patterns in its `case`, and exits 64 on any other.
 - The launcher sets `WAYLAND_DISPLAY=ko-sandbox-clipboard` only under `bidirectional`
   (`AgentSandboxLauncher.scala`, `clipboardArgs`).
@@ -254,8 +254,8 @@ On that reading:
   - So a copy that the host refuses or fails reads as done to Codex and to Copilot's native
     module, and Codex writes no OSC 52 for it. Such a copy is one over `MaxRequestBytes`, one whose
     host program fails, or one whose relay is gone.
-  - "Documentation" has what the README says about such a copy. The shims keep reporting such a copy
-    as failed.
+  - "Documentation" says what the README says about such a copy. The shims keep reporting such a
+    copy as failed.
 - When a new source replaces the old one, the service cancels the old source. The cancellation ends
   the copying client's serving thread: arboard and clipboard-rs serve a copy from a thread until
   the copy is cancelled.

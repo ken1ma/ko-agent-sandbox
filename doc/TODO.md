@@ -393,7 +393,8 @@ its item (`../ko-agent-fs/bpf/doc/evidence.md` has the procedure).
     received file there too.
   - `KoAgentBpf.scala`: "podman info did not answer the podman machine's kernel release" should say
     "did not report", and "found the attached policy other than this launch intended" should say
-    "found an attached policy that this launch did not intend".
+    "found an attached policy that this launch did not intend", and "Fix what the error names"
+    should say "Fix what the error reports".
   - Step names in `Lifecycle.scala` and `Policy.scala`: "under --unix-socket", "in data alone", "of
     this launch alone", "alone and together" and "for want of a slot".
 - [ ] Rerun the policy suite on macOS and on Windows, and rewrite "Policy on macOS" and
@@ -404,6 +405,56 @@ its item (`../ko-agent-fs/bpf/doc/evidence.md` has the procedure).
   "Benchmark on WSL podman" from the reruns.
 - [ ] Rerun the launcher suite on macOS and on Windows, and rewrite "Launcher on macOS" and
   "Launcher on WSL podman" from the reruns.
+
+## The guard's bare-layout check
+
+At launch the guard refuses a workspace root that is itself a gitdir (`check_bare_root` in
+`../ko-agent-fs/policy/src/guard.rs`). It accepts three layouts whose config git 2.47.3 runs
+commands from, measured on 2026-12-28 with `core.fsmonitor` and `git status`:
+
+- `HEAD` is a symlink to a `refs/...` path that does not exist;
+- `HEAD` holds a commit hash and more text after it;
+- `objects` and `refs` are executable files, not directories.
+
+- [ ] Refuse the three, following git's `validate_headref` and `is_git_directory` (`setup.c`), and
+  add each to `a_bare_layout_at_the_workspace_root_is_refused_and_near_misses_are_served`.
+  - Measure a fourth form too: `objects` and `refs` below the directory that a `commondir` file
+    names. The guard accepts it; one run of git did not execute its config's command.
+
+## Refusals whose next step does not always work
+
+Each needs the code to pass or test a fact that the message lacks:
+
+- [ ] `RefusalAdvice.hostNotAllowed`, for a host of an unselected preset. With a rule file that
+  starts with `deny defaults`, only the `allow preset` line helps, not `--egress-preset`. Under
+  `deny-all`, the relaunch needs the preset as well as the profile.
+- [ ] `RefusalAdvice.webSocketNotGranted`: under `deny-unless-selected`, the proxy ignores the
+  `allow` line that the step gives.
+- [ ] Both, in a run-on-host proxy: they name the session's rule file and options, which do not
+  change that proxy. The runner's own report after the command names the right file.
+- [ ] `VolumeLayout.settleLocked`: "home is not a directory; move it into home" also appears when
+  `home` is missing, and cannot be done. `layoutOf` says to update the launcher for a version file
+  that is a directory or a symlink, where an update does not help.
+- [ ] `RunOnHostProxy.reportUnwritableProxyLog`: under Maven, running the command again is enough,
+  since each command starts its own proxy.
+- [ ] `host_path` in `guard.rs` prints a Windows path with each `\` changed to `/`.
+
+## Smaller faults that a check of the documents found
+
+- [ ] `CredentialRewrite.printedTarget`: in `?<placeholder>=<placeholder>`, the parameter's name
+  reaches the audit log as sent.
+- [ ] `RunOnHostRuntimeDescriptor.fingerprint` holds the placeholders, not the credentials' values.
+  Two launches on one volume with different values of one preset credential share a runtime, so a
+  command can use the other launch's value. Read in the code, not run.
+- [ ] `KoAgentBpf.teardownScript` deletes the session's record even when `controller unpin` or the
+  cgroup's removal failed, and `reconcileScript` finds sessions only by their records. Keep the
+  record until both succeed, so that the next launch's reconcile retries.
+- [ ] `SbtBuildVolumes.prepare` creates the missing `project` and `project/target` directories in
+  the workspace without a launch line. Print one, or keep the exception that SECURITY.md states.
+- [ ] A running host command's proxy keeps its rule lines because what a launch may reach is decided
+  at launch (`design.md`, "Design principles to preserve"). But each proxy reads the rule file when
+  it is created, so an edit during a session reaches later Maven commands and build directories not
+  yet used. Decide whether the launch hands every program's lines to the runner.
 
 ## A bare repository named as the main worktree
 
@@ -816,7 +867,7 @@ none.
     it.
   - The change revises `login-brokering-internals.md`'s statement that the rules allow writes at the
     root of `api.anthropic.com` ("The checks of a brokered login's traffic") and SECURITY.md's
-    statements that model hosts grant every method at their root.
+    statements that model hosts grant the four write methods at their root.
 
 ## Deferred — inspected-connection keep-alive
 

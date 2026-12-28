@@ -22,7 +22,8 @@ object VolumeLayout:
   val Version = "0.1"
 
   /** The label that the launcher gives every container that it creates on the volume, with Version as its value. A
-    * container without the label was created by a launcher from before the layout, which mounts the volume's root. */
+    * container without the label can mount the volume's root, as these do: one that a launcher from before the layout
+    * created, or the shell that a layout refusal tells the user to open (PersistentVolume.layoutOutcome). */
   val Label = "ko-agent-sandbox.layout"
 
   val VersionFile = "ko-agent-sandbox-volume.json"
@@ -75,8 +76,9 @@ object VolumeLayout:
    *   moves into the staging directory, then the version file is written, `store` is created, and the staging
    *   directory becomes `home`.
    * - With the version file, `store` is created and the staging directory renamed where either is missing.
-   * - The root is left unwritable, mode `0555`, at every run, then checked for entries besides the layout's own: a
-   *   session of a launcher from before the layout can seed them between the move and the mode change.
+   * - The root is left unwritable, mode `0555`, at every run that does not refuse the version file or the move, then
+   *   checked for entries besides the layout's own: a session of a launcher from before the layout can seed them
+   *   between the move and the mode change.
    * - `home` and `store` must be directories, not symlinks: podman resolves a `subpath` symlink inside the volume, so
    *   a `store` linked to `home` would show the sandbox the store.
    *
@@ -84,8 +86,9 @@ object VolumeLayout:
    *   step or refusal added here needs its check there.
    * - Paths stay as the directory listing gives them, so a name in bytes outside the filesystem encoding moves too.
    *
-   * An IOException is a failure of the run, not a refusal. When a session planted an entry under layout `0.0` that is
-   * of another kind than the layout's, such as a lock that is a directory, a step fails that way, naming the path.
+   * An IOException is a failure of the run, not a refusal. When a session planted a lock that is a directory under
+   * layout `0.0`, the run fails that way, naming the path. A planted staging entry or version file of another kind than
+   * the layout's is refused.
    */
   def settle(root: Path): Either[Refusal, Unit] =
     Using.resource(openLock(root.resolve(LockFile))): channel =>

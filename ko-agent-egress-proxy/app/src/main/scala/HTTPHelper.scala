@@ -200,8 +200,8 @@ object HTTPHelper:
       name => !drops(name)
 
     /** HTTP/1.1, with this hop's headers removed and `Connection: close` added. This hop's headers are the fixed
-      * hop-by-hop set plus whatever the message's own Connection header names. End-of-stream then frames the
-      * response. */
+      * hop-by-hop set plus whatever the message's own Connection header names, except ConnectionProtectedHeaders.
+      * End-of-stream then frames the response. */
     def toOriginBytes: Array[Byte] =
       serialized(s"$method $target HTTP/1.1", headers, ConnectionProtectedHeaders, "Connection: close\r\n")
 
@@ -398,11 +398,11 @@ object HTTPHelper:
   /**
    * The response head, parsed for status and framing only: just enough to tell a completed body from a truncated
    * one. The proxy relays the head with only its version and hop-by-hop headers replaced, and a repeated length
-   * declared once (toClientBytes).
+   * declared once (toClientBytes). A checked response's head also gets this hop's own framing (toClientBytesWhole).
    *
-   * - This proxy verifies response framing and sets its own connection's headers. The proxy never rewrites or
-   *   filters response content, because that would require the response-content rule language that this proxy
-   *   refuses to have.
+   * - This proxy verifies response framing and sets its own connection's headers. No rule rewrites or filters response
+   *   content, because that would require the response-content rule language that this proxy refuses to have. The
+   *   proxy rewrites or withholds only a checked response, for a brokered login (LoginBrokering.CheckedRequest).
    * - Origin-side malformations are IOExceptions, never BadRequests: the origin failed, and the 502 should say so.
    */
   case class HttpResponseHead(
@@ -440,7 +440,8 @@ object HTTPHelper:
     /**
      * The head of a response whose body this hop read whole and sends itself, as toClientBytes sends a head: one
      * Content-Length of `length`, and no Transfer-Encoding. Without a `length`, the head has neither: an interim
-     * head, and a final one whose status has no body, on which HTTP forbids both (RFC 9110 §8.6).
+     * head, and a final one without a body. HTTP forbids both headers on a 1xx and a 204 (RFC 9110 §8.6, RFC 9112
+     * §6.1).
      */
     def toClientBytesWhole(length: Option[Int]): Array[Byte] =
       val unframed = headers.filterNot: (name, _) =>
@@ -545,7 +546,8 @@ object HTTPHelper:
    *
    * - CR and LF are already refused above, which is what closes smuggling. But forwarding NUL or DEL into a header
    *   hands the origin's parser a decision that this proxy's parser did not make.
-   * - HTAB is the single exception, legal inside a field value and nowhere else.
+   * - HTAB is the single exception, legal inside a field value and a response's reason phrase (RFC 9112 §4), and
+   *   nowhere else.
    * - The audit log escapes controls itself (LogHelper.auditLine), including the C1 controls that this check lets
    *   through.
    */

@@ -66,8 +66,9 @@ object PersistentVolume:
     labels.collect { case (name, label) if label.trim != VolumeLayout.Version => name }
 
   def unlabeledRefusal(volume: String, names: Vector[String]): String =
-    s"error: ${names.mkString(", ")} uses the persistent volume $volume and comes from a launcher from before the " +
-      "volume's layout, which mounts the volume's root, where the egress proxy's store lies; end that session, or " +
+    s"error: ${names.mkString(", ")} uses the persistent volume $volume without the label of the volume's layout, as " +
+      "a container of an older launcher does. It can mount the volume's root, where the egress proxy's store lies; " +
+      "end that session, or " +
       s"remove the container with `podman rm --force <name>`, then launch again"
 
   private val SettledLine = "persistent volume: settled"
