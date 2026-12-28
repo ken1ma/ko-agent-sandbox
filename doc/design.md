@@ -374,6 +374,18 @@ Windows, CreateProcess's implicit current-directory search.
 - `--run-on-host` starts the macOS programs it observes processes with, `ps`, `pgrep` and
   `lsof`, by absolute path (`RunOnHostSession.HostProcesses`). The launcher starts `/bin/kill` and
   `/usr/bin/sandbox-exec` by absolute path too.
+- podman finds programs through its own `PATH`. So the launcher gives every process it starts, and
+  the podman it hands over to, a `PATH` of the real directories that the absolute entries lead to
+  outside the workspace (`HostCommands.childPath`). In podman 6.2.1:
+  - on Linux, podman runs the first `newuidmap` and `newgidmap` when it creates its user namespace
+    (`pkg/rootless/rootless_linux.go`, `tryMappingTool`);
+  - on macOS, `podman machine ssh` runs the first `ssh` (`pkg/machine/ssh.go`,
+    `localhostNativeSSH`). `/usr/bin` also comes first there.
+
+  A child searches the directories itself. So a directory outside the workspace stays, even where a
+  program in it is a symlink into the workspace, as `npm link` makes for a package's own commands.
+  A fixed `PATH` of system directories would exclude that link, and with it every helper that a user
+  installs elsewhere, such as Homebrew's.
 
 Absoluteness is not consent, and a repository must never supply the host's container runtime. So
 both halves of that filter are necessary; `findOnPath`'s comment explains why. Prior art:

@@ -45,26 +45,6 @@ class KoAgentBpfTest extends munit.FunSuite:
       "BPF backend installed: 9 programs verified; a program set for the next launch loaded in 410ms",
     )
 
-  /** The retired unit's text as a839d14 and ee8793c wrote it, with the home as `@HOME@`. RetiredUnitSha256
-    * stands for this text. */
-  private val retiredUnitText = Vector(
-    "[Unit]",
-    "Description=ko-agent-sandbox: load and verify the workspace policy's BPF programs ahead of the first launch",
-    "# Written by ko-agent-sandbox --build with your consent (KoAgentBpf.scala); remove with",
-    "# `sudo systemctl disable --now ko-agent-bpf-spare.service && " +
-      "sudo rm /etc/systemd/system/ko-agent-bpf-spare.service`.",
-    "",
-    "[Service]",
-    "Type=oneshot",
-    "ExecStartPre=/bin/sh -c 'findmnt -n /sys/kernel/security >/dev/null \\",
-    "  || mount -t securityfs securityfs /sys/kernel/security'",
-    "ExecStartPre=/bin/sh -c 'findmnt -n /sys/fs/bpf >/dev/null || mount -t bpf bpf /sys/fs/bpf'",
-    "ExecStart=@HOME@/.local/share/ko-agent-sandbox/bpf/controller prepare-spare /sys/fs/bpf/ko-agent-bpf/spare",
-    "",
-    "[Install]",
-    "WantedBy=multi-user.target",
-  ).mkString("", "\n", "\n")
-
   test("the pseudo filesystem mount fails when either mount fails, whichever comes first"):
     assume(!System.getProperty("os.name").toLowerCase.contains("win"), "the stubs are /bin/sh scripts")
     val dir = Files.createTempDirectory("pseudo-mounts").toRealPath()
@@ -84,42 +64,6 @@ class KoAgentBpfTest extends munit.FunSuite:
       assertEquals(exitOf("securityfs"), 1)
       assertEquals(exitOf("bpf"), 1)
       assertEquals(exitOf("none"), 0)
-    finally FileHelper.deleteRecursively(dir)
-
-  test("the retired boot unit is removed while its text is the one written, and kept once changed"):
-    assume(!System.getProperty("os.name").toLowerCase.contains("win"), "the stubs are /bin/sh scripts")
-    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(retiredUnitText.getBytes("UTF-8"))
-    assertEquals(digest.map("%02x".format(_)).mkString, RetiredUnitSha256)
-    val dir = Files.createTempDirectory("retired-unit").toRealPath()
-    try
-      val log = dir.resolve("systemctl.log")
-      def stub(name: String, body: String): Unit =
-        Files.writeString(dir.resolve(name), s"#!/bin/sh\n$body\n")
-        dir.resolve(name).toFile.setExecutable(true)
-      stub("sudo", "[ \"$1\" = -n ] && shift\nexec \"$@\"")
-      stub("systemctl", s"echo \"$$*\" >> $log")
-      // macOS, where the host's suite runs, has shasum where the podman machine has sha256sum.
-      if HostCommands.findOnPath("sha256sum", Os.Linux).isEmpty then stub("sha256sum", "exec shasum -a 256")
-      val unit = dir.resolve("ko-agent-bpf-spare.service")
-      def answer(): String =
-        val builder = ProcessBuilder("/bin/sh", "-c", retiredUnitScript(unit.toString)).redirectErrorStream(true)
-        builder.environment().put("HOME", dir.toString)
-        builder.environment().put("PATH", s"$dir:${System.getenv("PATH")}")
-        val process = builder.start()
-        val text = String(process.getInputStream.readAllBytes()).trim
-        process.waitFor()
-        text
-      assertEquals(answer(), "", "no unit")
-      Files.writeString(unit, retiredUnitText.replace("@HOME@", dir.toString) + "# edited\n")
-      assertEquals(answer(), "changed")
-      assert(Files.exists(unit) && !Files.exists(log), "a changed unit is left alone")
-      Files.writeString(unit, retiredUnitText.replace("@HOME@", dir.toString))
-      assertEquals(answer(), "removed")
-      assert(!Files.exists(unit))
-      assertEquals(
-        Files.readAllLines(log).toArray.toVector,
-        Vector[Object](s"disable --now $RetiredUnit", "daemon-reload"),
-      )
     finally FileHelper.deleteRecursively(dir)
 
   test("a build refuses a podman machine without the kernel prerequisites unless --no-bpf, and builds it otherwise"):

@@ -56,7 +56,6 @@ host has, and `../ko-agent-fs/fuse/doc/TODO.md` the FUSE backend's, the launcher
     (`PersistentVolume`).
   - While a launch waits at its start prompt, `podman volume rm` of its volume is refused, and
     `--force` ends the launch before its sandbox container starts.
-  - Selecting a credential leaves the selected presets unchanged.
   - A volume created again under the same name gets a new placeholder for an entry.
   - Two launches on one volume from launchers with different state roots get the same placeholder
     for an entry. `ProxyContainerTest` changes only the value between its launches.
@@ -338,18 +337,6 @@ Why the refusals cover more than the creation:
   (`../ko-agent-egress-proxy/app/src/main/scala/RepositoryDocument.scala`) to it, ending in `/`.
   Messages then name each document they cite by URL instead of by its path in the repository.
 
-## The `ssh` that `podman machine ssh` runs on macOS
-
-- [ ] Check whether a workspace can supply the `ssh` that `podman machine ssh` runs on macOS.
-  - The launcher runs it on macOS (`KoAgentFs.scala`, `SandboxStats.scala`), and podman inherits
-    the launcher's `PATH`.
-  - Under `npm run`, that `PATH` starts with `node_modules/.bin`, which `findOnPath` refuses for the
-    launcher's own programs (design.md, "No repository-controlled host executable resolution").
-  - Check with a `node_modules/.bin/ssh` in a workspace and a launch from an `npm run` script.
-  - If podman runs it, put the system `ssh`'s directory first on macOS, as `hostProcess` does
-    with Windows OpenSSH (design-win.md, "Every process the launcher starts finds Windows OpenSSH
-    first").
-
 ## `src/probe/`: the shell probes as Scala CLI scripts
 
 `development.md`, "Probes", says to write a host-side probe as a standalone Scala CLI script.
@@ -552,13 +539,6 @@ Decided 2026-10-26: the rule stays for every session, and the routes become valu
   The user's decision of 2026-10-26 left the refusal out of the first version: the shares'
   `ENOTTY` on both podman machines closes the two rows. The alternative is the value for file flags
   and the ioctls above.
-
-## The retired boot unit's removal
-
-- [ ] Before the first release, delete what removes the boot unit that a839d14 and ee8793c
-  installed with consent: `KoAgentBpf`'s "The boot unit of the builds a839d14 and ee8793c" section
-  and its call in `installKoAgentBpf`, and its test in `KoAgentBpfTest`. No release ever installed
-  the unit.
 
 ## The uid/gid mapping warm-up's retirement
 
@@ -777,8 +757,8 @@ SECURITY.md, "The supply chain", has npm's and Cargo's three-day windows and why
   - claude 2.1.332 sent each artifact request to `api.anthropic.com` under `/api/frame/`: `POST`
     `deploy/prepare` and `deploy/direct` to publish, `GET /api/frame/<id>` to read, `POST track`,
     and `DELETE /api/frame/<id>` from `/artifacts`. The defaults grant every write there.
-  - The 2.1.332 binary reads the variable and an `enableArtifact` setting. Check that Claude Code's
-    documentation names the variable before setting it.
+  - Claude Code documents the variable, and that no settings file turns the tool back on once it is
+    set (https://code.claude.com/docs/en/env-vars).
   - The variable stops the model's tool, not a process in the session: such a process can still
     write under `/api/frame/`.
 - [ ] Refuse writes under `/api/frame/` from any process only if the variable proves insufficient.
@@ -1330,8 +1310,6 @@ The published image, apart from the gateway:
     sources (`LauncherImages.bundleMismatch`).
   - ko-agent-fs faces the same choice: `--build` compiles it from source and checks the result on
     the user's host.
-- [ ] Check whether `--proxy-image` already runs a pulled image. Launches pass `--pull=never`, so
-  the user pulls the image first.
 
 ## Deferred — the egress proxy's jar from the launcher's build
 

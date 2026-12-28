@@ -101,6 +101,12 @@ class EgressCredentialsTest extends munit.FunSuite:
         .map(_.presetCredentials.map(_.spelled)),
       Right(Vector("GH_TOKEN@github", "CODEX_API_KEY@openai")),
     )
+    // An entry's preset is not selected with it: the launch selects its presets from Parsed.presets and the command
+    // (EgressRules.launchPresets).
+    Vector(Nil -> Vector.empty, List("--egress-preset=openai") -> Vector("openai")).foreach: (presets, selected) =>
+      assertEquals(
+        parseCommandLine(presets :+ "--egress-preset-cred=GH_TOKEN@github").map(_.presets), Right(selected),
+      )
     val entries = CredentialCatalog.Entries.map(_.spelled).mkString(", ")
     val noEntry = s"error: --egress-preset-cred names no entry of the catalog; the entries are $entries"
     val refusals = Vector(
@@ -601,7 +607,7 @@ class EgressCredentialsTest extends munit.FunSuite:
     assertEquals(brokeredParagraph(Vector.empty), "")
 
   test("a withheld name is gone from what a started process inherits, and from an edited environment's copy"):
-    // hostProcess edits every Windows child's environment (HostCommands.preferOnPath), so it scrubs too.
+    // hostProcess edits every child's environment (HostCommands.withPath), so it scrubs too.
     val name = "KO_AGENT_EGRESS_CREDENTIALS_TEST"
     val windows = HostCommands.currentOs == HostCommands.Os.Windows
     val linker = Linker.nativeLinker()
@@ -632,10 +638,10 @@ class EgressCredentialsTest extends munit.FunSuite:
     edited.environment.put(name, "copied")
     EgressCredentials.scrub(edited)
     assert(!edited.environment.containsKey(name))
-    val preferring = ProcessBuilder(printEnvironment*)
-    preferring.environment.put(name, "copied")
-    HostCommands.preferOnPath(preferring, Path.of("OpenSSH"))
-    assert(!preferring.environment.containsKey(name))
+    val repathed = ProcessBuilder(printEnvironment*)
+    repathed.environment.put(name, "copied")
+    HostCommands.withPath(repathed, Some("/usr/bin"), HostCommands.currentOs)
+    assert(!repathed.environment.containsKey(name))
     // Windows resolved the binding without case, so every spelling of it goes there.
     val respelled = name.toLowerCase
     val windowsEdited = ProcessBuilder(printEnvironment*)
@@ -643,7 +649,18 @@ class EgressCredentialsTest extends munit.FunSuite:
     EgressCredentials.scrub(windowsEdited, HostCommands.Os.Windows)
     assert(!windowsEdited.environment.containsKey(respelled))
 
-  test("Windows cannot withhold SystemRoot, which Java gives every child whose environment it edits"):
+  test("a binding of PATH is refused, since the launcher finds host programs through it"):
+    import HostCommands.Os
+    Vector("PATH" -> Os.Linux, "PATH" -> Os.Mac, "Path" -> Os.Windows).foreach: (name, os) =>
+      assertEquals(
+        EgressCredentials.withholdingRefusal(Vector(binding(s"$name@a.example")), os),
+        Some(
+          s"error: --egress-cred=$name@a.example:Authorization; the launcher finds host programs through PATH; " +
+            "export the value under another name",
+        ),
+      )
+    // Another variable on POSIX.
+    assertEquals(EgressCredentials.withholdingRefusal(Vector(binding("Path@a.example")), Os.Linux), None)
     assertEquals(
       EgressCredentials.withholdingRefusal(
         Vector(binding("GH_TOKEN@a.example"), binding("SYSTEMROOT@a.example")),

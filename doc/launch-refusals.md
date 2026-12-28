@@ -104,8 +104,8 @@ a failure of the host or of a step has no reason beyond its message.
   message names to the rule file it names; under `--egress=deny-unless-selected` or `deny-all`,
   which ignore the workspace's allow lines, the message names the other ways
   ([egress-proxy.md](egress-proxy.md#brokered-credentials)).
-- `--egress-cred=<binding>; Windows children always get SystemRoot`: export the value under
-  another name; the message gives the reason.
+- `--egress-cred=<binding>; Windows children always get SystemRoot` or `…; the launcher finds host
+  programs through PATH`: export the value under another name; the message gives the reason.
 - `--env <name> and --egress-cred=<binding>`: forward or bind the variable, not both
   ([egress-proxy.md](egress-proxy.md#brokered-credentials)).
 - `--env <name>; the launcher sets KO_AGENT_SANDBOX_* itself, and a forward would replace it`:

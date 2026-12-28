@@ -176,6 +176,17 @@ object FFMHelper:
         val removed: Int = handle.invokeExact(arena.allocateFrom(name))
         if removed != 0 then throw IOException(s"unsetenv could not remove $name")
 
+    /** `setenv`, replacing the variable in what execvp hands over. Throws on failure, as unsetenv does. */
+    def setenv(name: String, value: String): Unit =
+      val linker = Linker.nativeLinker()
+      val handle = linker.downcallHandle(
+        linker.defaultLookup().find("setenv").orElseThrow(),
+        FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.ADDRESS, ValueLayout.JAVA_INT),
+      )
+      Using.resource(Arena.ofConfined()): arena =>
+        val set: Int = handle.invokeExact(arena.allocateFrom(name), arena.allocateFrom(value), 1)
+        if set != 0 then throw IOException(s"setenv could not set $name")
+
     /** A restricted method: the build bakes `--enable-native-access=ALL-UNNAMED` into the manifest and
       * the run task. Returns only by throwing (SandboxLifecycle.handOver has the fallback).
       */

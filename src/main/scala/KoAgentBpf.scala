@@ -342,53 +342,7 @@ object KoAgentBpf:
     if !installed.ok then Left(s"install failed:\n${installed.err.trim}")
     else
       System.err.println(installedLine(installed.text))
-      removeRetiredUnit(podman, os)
       Right(())
-
-  // ---------------------------------------------------------------------------
-  // The boot unit of the builds a839d14 and ee8793c
-  //
-  // doc/TODO.md says when this code goes ("The retired boot unit's removal").
-  // ---------------------------------------------------------------------------
-
-  /** The unit those builds installed with the user's consent. The unit runs `controller prepare-spare`,
-    * a command the controller lacks, so the unit fails at every podman machine boot. */
-  val RetiredUnit = "ko-agent-bpf-spare.service"
-  val RetiredUnitPath = s"/etc/systemd/system/$RetiredUnit"
-  /** The SHA-256 of the unit's text as those builds wrote it, the podman machine user's home as `@HOME@`. */
-  val RetiredUnitSha256 = "3eed605caf1ee3b8789331c809b715be3d350415194f09487830cba730b8df88"
-
-  /** Disables and deletes the unit while its text is the one those builds wrote, which makes the unit the
-    * launcher's own file. A unit with changed text is not the launcher's to remove (SECURITY.md, "Silent
-    * changes to what you own"). The script prints `removed`, `failed` or `changed`, and nothing where
-    * there is no unit. */
-  def retiredUnitScript(path: String = RetiredUnitPath): String =
-    s"""set -u
-       |[ -e $path ] || exit 0
-       |if [ "$$(sed "s|$$HOME|@HOME@|g" $path | sha256sum | cut -d' ' -f1)" != $RetiredUnitSha256 ]; then
-       |  echo changed; exit 0
-       |fi
-       |sudo -n systemctl disable --now $RetiredUnit >/dev/null 2>&1 && sudo -n rm -f $path \\
-       |  && sudo -n systemctl daemon-reload && echo removed || echo failed""".stripMargin
-
-  def removeRetiredUnit(podman: String, os: Os): Unit =
-    val removal = s"podman machine ssh 'sudo systemctl disable --now $RetiredUnit && sudo rm $RetiredUnitPath'"
-    val answered = run(koAgentFsScriptCommand(podman, os, retiredUnitScript())*)
-    if !answered.ok then
-      warn(s"checking the podman machine for $RetiredUnitPath failed: ${answered.err.trim}")
-    else answered.text.trim match
-      case "removed" =>
-        System.err.println(
-          s"removed the podman machine's $RetiredUnitPath, which an earlier --build installed: it runs a controller " +
-            "command this build no longer has",
-        )
-      case "changed" =>
-        System.err.println(
-          s"note: the podman machine's $RetiredUnitPath differs from what an earlier --build wrote, so it is " +
-            s"left in place; it fails at every boot. To remove it: $removal",
-        )
-      case "" => ()
-      case _ => warn(s"removing the podman machine's $RetiredUnitPath failed. To remove it: $removal")
 
   // ---------------------------------------------------------------------------
   // The capability probe, at every launch

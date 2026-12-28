@@ -136,13 +136,13 @@ object HostDriver:
   /** Windows OpenSSH's directory, when it holds `ssh.exe`. A driver's `podman machine ssh` must find that `ssh` first:
     * Git's MSYS `ssh` writes the host keys meant for `NUL` into a file `NUL` in the driver's working directory
     * (doc/design-win.md, "Every process the launcher starts finds Windows OpenSSH first"). This file depends on the
-    * JDK alone, so it copies HostCommands.hostProcess rather than calling it. */
+    * JDK alone, so it copies the Windows part of HostCommands.childPath rather than calling it. */
   private lazy val windowsOpenSsh: Option[Path] =
     Option(System.getenv("SystemRoot")).map(Path.of(_, "System32", "OpenSSH"))
       .filter(directory => Files.isExecutable(directory / "ssh.exe"))
 
   /** Puts `directory` first on the child's Windows PATH, under the name the PATH already has: the map compares names
-    * with case, so a put under another spelling would add a second PATH (HostCommands.preferOnPath). */
+    * with case, so a put under another spelling would add a second PATH (HostCommands.withPath). */
   private def preferOnPath(environment: java.util.Map[String, String], directory: Path): Unit =
     val names = environment.keySet.asScala.filter(_.equalsIgnoreCase("PATH")).toVector
     val inherited = names.headOption.map(environment.get).filter(_.nonEmpty)

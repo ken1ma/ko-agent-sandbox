@@ -346,7 +346,7 @@ object EgressCredentials:
    * - A child started without a changed environment inherits the process's current environment, so
    *   removing the names there reaches every such start.
    * - A child whose environment a ProcessBuilder edits starts from the JVM's copy, taken at JVM start,
-   *   which still has the names (`scrub`). On Windows, `HostCommands.hostProcess` edits every child's.
+   *   which still has the names (`scrub`). `HostCommands.hostProcess` edits every child's.
    */
   def withhold(names: Seq[String], os: HostCommands.Os): Unit =
     withheldNames = withheldNames ++ names
@@ -354,13 +354,18 @@ object EgressCredentials:
       if os == HostCommands.Os.Windows then FFMHelper.kernel32.clearEnvironmentVariable(name)
       else FFMHelper.libc.unsetenv(name)
 
-  /** Why `withhold` cannot withhold one of `names`, if it cannot. Java's ProcessImpl puts its own SystemRoot into
-    * every Windows child whose environment a ProcessBuilder edits. */
+  /** Why `withhold` cannot withhold one of `bindings`' names, if it cannot.
+    * - `HostCommands.hostProcess` gives a child a PATH made from the launcher's.
+    * - Java's ProcessImpl puts its own SystemRoot into every Windows child whose environment a ProcessBuilder edits. */
   def withholdingRefusal(bindings: Seq[CredentialBinding], os: HostCommands.Os): Option[String] =
-    bindings.find(binding => os == HostCommands.Os.Windows && binding.name.equalsIgnoreCase("SystemRoot")).map:
-      binding =>
-        s"error: --egress-cred=${binding.spelled}; Windows children always get SystemRoot; export the value under " +
-          "another name"
+    def refused(name: String): Option[String] =
+      if os == HostCommands.Os.Windows && name.equalsIgnoreCase("SystemRoot") then
+        Some("Windows children always get SystemRoot")
+      else if name == "PATH" || (os == HostCommands.Os.Windows && name.equalsIgnoreCase("PATH")) then
+        Some("the launcher finds host programs through PATH")
+      else None
+    bindings.flatMap(binding => refused(binding.name).map(binding.spelled -> _)).headOption.map: (spelled, reason) =>
+      s"error: --egress-cred=$spelled; $reason; export the value under another name"
 
   @volatile private var withheldNames: Set[String] = Set.empty
 

@@ -508,26 +508,78 @@ object HostCommands:
     s"""$variable="$$(${printingCommand(text)} && printf x)" && $variable="$${$variable%x}" """ +
       s"""|| { echo "base64 could not decode $variable" >&2; exit 1; }"""
 
-  /** The ProcessBuilder for every process the launcher starts. On Windows, the child finds Windows OpenSSH's `ssh`
-    * before any other on PATH (design-win.md, "Every process the launcher starts finds Windows OpenSSH first"). */
-  def hostProcess(command: Seq[String], os: Os = currentOs): ProcessBuilder =
-    val builder = ProcessBuilder(command*)
-    if os == Os.Windows then
-      windowsOpenSsh.foreach(preferOnPath(builder, _))
-    builder
+  /** The ProcessBuilder for every process the launcher starts, whose PATH is childPath: podman runs programs that it
+    * finds there. */
+  def hostProcess(command: Seq[String]): ProcessBuilder =
+    withPath(ProcessBuilder(command*), childPath, currentOs)
 
-  /** Puts `directory` first on the Windows PATH of `builder`'s child, under the name the PATH already has.
+  /** The PATH of every process the launcher starts, or None where no entry remains. An empty PATH would not do: some
+    * programs read its one empty entry as the working directory.
+    * - outsideWorkspace drops the entries through which the workspace could supply a program.
+    * - `podman machine ssh` runs the first `ssh` on PATH, so the system's directory comes first: on Windows that of
+    *   Windows OpenSSH (design-win.md, "Every process the launcher starts finds Windows OpenSSH first"), on macOS
+    *   `/usr/bin`.
+    */
+  lazy val childPath: Option[String] =
+    val systemSsh = currentOs match
+      case Os.Windows => windowsOpenSsh
+      case Os.Mac     => Some(Paths.get("/usr/bin"))
+      case Os.Linux   => None
+    val entries =
+      systemSsh.map(_.toString).toVector ++ outsideWorkspace(env("PATH").getOrElse(""), currentOs, workingDirectory())
+    Option.when(entries.nonEmpty)(entries.mkString(pathSeparator(currentOs).toString))
+
+  private def pathSeparator(os: Os): Char = if os == Os.Windows then ';' else ':'
+
+  /** The absolute directories that `pathValue` names.
+    * - On Windows, quotes belong to no name, and a separator inside them separates nothing, as Go reads them for podman
+    *   (`filepath.SplitList`).
+    * - Only Windows drops a space at a name's end, and Java refuses such a name there. */
+  def pathDirectories(pathValue: String, os: Os): Vector[Path] =
+    val quotesBefore = pathValue.scanLeft(0)((count, char) => if char == '"' then count + 1 else count)
+    val separators = pathValue.indices.filter: index =>
+      pathValue(index) == pathSeparator(os) && (os != Os.Windows || quotesBefore(index) % 2 == 0)
+    val entries = (-1 +: separators).zip(separators :+ pathValue.length).toVector
+      .map((before, end) => pathValue.slice(before + 1, end))
+    entries
+      .map(entry => if os == Os.Windows then entry.replace("\"", "").trim else entry)
+      .filter(_.nonEmpty)
+      .flatMap: entry =>
+        try Some(Paths.get(entry))
+        catch case _: java.nio.file.InvalidPathException => None
+      .filter(_.isAbsolute)
+
+  /** Whether `path` is in `directory`, both canonical, in either of macOS's spellings of the data volume. */
+  private def isUnder(path: Path, directory: Path, os: Os): Boolean =
+    SandboxWorkspace.dataVolumeSpellings(os, Seq(directory)).exists(path.startsWith)
+
+  /** The directories of `pathValue` outside `workspace`, which is canonical, as entries of a child's PATH.
+    * A child searches the directories itself, so this method judges directories where findOnPath judges the program.
+    * - Each directory is named by its real path. A symlink that leads through the workspace could otherwise lead
+    *   elsewhere after this check.
+    * - A directory that does not resolve is left out: a symlink can lead to a workspace directory that a session has
+    *   yet to create.
+    * - On POSIX, no PATH entry can name a directory whose name has a `:`.
+    */
+  def outsideWorkspace(pathValue: String, os: Os, workspace: Path): Vector[String] =
+    pathDirectories(pathValue, os).flatMap(FileHelper.realPath).filterNot(isUnder(_, workspace, os)).map(_.toString)
+      .flatMap: directory =>
+        if !directory.contains(pathSeparator(os)) then Some(directory)
+        else Option.when(os == Os.Windows)(s"\"$directory\"")
+
+  /** Sets the PATH of `builder`'s child, or removes it, on Windows under the name the PATH already has.
     * - The edited environment starts from the JVM's copy, so the withheld credentials are removed from it too
     *   (`EgressCredentials.withhold`).
     * - ProcessBuilder's environment compares names with case even on Windows, where only `System.getenv(String)`
     *   ignores it. A put under another spelling adds a second PATH, and a child such as podman may read either one.
     */
-  def preferOnPath(builder: ProcessBuilder, directory: Path): ProcessBuilder =
+  def withPath(builder: ProcessBuilder, path: Option[String], os: Os): ProcessBuilder =
     val environment = EgressCredentials.scrub(builder).environment
-    val names = environment.keySet.asScala.filter(_.equalsIgnoreCase("PATH")).toVector
-    val inherited = names.headOption.map(environment.get).filter(_.nonEmpty)
+    val names =
+      if os == Os.Windows then environment.keySet.asScala.filter(_.equalsIgnoreCase("PATH")).toVector
+      else Vector("PATH")
     names.foreach(environment.remove)
-    environment.put(names.headOption.getOrElse("Path"), inherited.fold(directory.toString)(path => s"$directory;$path"))
+    path.foreach(environment.put(names.headOption.getOrElse("Path"), _))
     builder
 
   /** Windows OpenSSH's directory under `%SystemRoot%`, where Windows installs it, when it holds `ssh.exe`. */
@@ -739,22 +791,13 @@ object HostCommands:
 
   /** @param ignoreUnder a candidate under this path is treated as unresolved. */
   def findOnPath(name: String, pathValue: String, os: Os, ignoreUnder: Path): Option[Path] =
-    val separator = if os == Os.Windows then ';' else ':'
     val extensions =
       if os == Os.Windows then Vector(".exe", ".com", ".bat", ".cmd")
       else Vector("")
-    pathValue
-      .split(separator)
-      .iterator
-      .map(_.trim)
-      .filter(_.nonEmpty)
-      .flatMap: entry =>
-        try Some(Paths.get(entry))
-        catch case _: java.nio.file.InvalidPathException => None
-      .filter(_.isAbsolute)
+    pathDirectories(pathValue, os).iterator
       .flatMap(dir => extensions.iterator.map(ext => dir.resolve(name + ext)))
       .flatMap(FileHelper.realPath)
-      .filterNot(_.startsWith(ignoreUnder))
+      .filterNot(isUnder(_, ignoreUnder, os))
       .find(FileHelper.isExecutableFile)
 
   /**

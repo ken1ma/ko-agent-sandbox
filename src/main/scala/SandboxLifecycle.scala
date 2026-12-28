@@ -44,7 +44,10 @@ object SandboxLifecycle:
       // ends when the hook finishes, with the shutdown's own status (HostCommands.shuttingDown has the contract).
       sys.exit(1)
     if viaExec && currentOs != Os.Windows then
-      try FFMHelper.libc.execvp(command)
+      try
+        // execvp keeps this process's own environment, which hostProcess does not edit.
+        HostCommands.childPath.fold(FFMHelper.libc.unsetenv("PATH"))(FFMHelper.libc.setenv("PATH", _))
+        FFMHelper.libc.execvp(command)
       catch case NonFatal(_) => ()
     sys.exit(awaitResident(command, cleanup))
 

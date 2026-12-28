@@ -84,6 +84,8 @@ class PodmanTest extends munit.FunSuite:
     val classpath = Vector(
       PodmanResolutionProbe.getClass, Podman.getClass, HostCommands.getClass, scala.runtime.LazyVals.getClass,
       classOf[Option[?]],
+      // HostCommands.withPath scrubs through EgressCredentials, which reads the proxy's grammar.
+      agentsandbox.egress.CredentialGrammar.getClass,
     ).map(location).distinct.mkString(java.io.File.pathSeparator)
     try
       for

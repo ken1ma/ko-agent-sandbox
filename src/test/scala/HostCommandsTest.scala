@@ -423,34 +423,111 @@ class HostCommandsTest extends munit.FunSuite:
       yield s"${file.getFileName}: $hit"
     assertEquals(offenders, Vector.empty)
 
-  test("every process the launcher starts comes from hostProcess, which puts Windows OpenSSH first on PATH"):
-    // A ProcessBuilder of its own would give a Windows child the inherited PATH, where Git Bash's ssh comes first and
-    // writes podman's `NUL` into the working directory.
+  test("every process the launcher starts comes from hostProcess, which gives it childPath"):
+    // A ProcessBuilder of its own would give the child the inherited PATH. The workspace can supply a program there,
+    // and on Windows, Git Bash's ssh can come first and write podman's `NUL` into the working directory.
     val builders =
       for
         file <- directoryEntries(Paths.get("src", "main", "scala"))
         _ <- raw"\bProcessBuilder\(".r.findAllMatchIn(Files.readString(file))
       yield file.getFileName.toString
     assertEquals(builders, Vector("HostCommands.scala"))
-    val openSsh = Paths.get(raw"C:\Windows\System32\OpenSSH")
-    def environmentAfterPreferOnPath(inherited: Map[String, String]): Map[String, String] =
+    val started = hostProcess(Seq("unstarted")).environment.asScala.collectFirst:
+      case (name, value) if name == "PATH" || (isWindows && name.equalsIgnoreCase("PATH")) => value
+    assertEquals(started, childPath)
+    if currentOs == Os.Mac then assert(childPath.exists(path => path == "/usr/bin" || path.startsWith("/usr/bin:")))
+
+    def environmentWith(path: Option[String], inherited: Map[String, String], os: Os): Map[String, String] =
       val builder = ProcessBuilder("unstarted")
       builder.environment.clear()
       builder.environment.putAll(inherited.asJava)
-      preferOnPath(builder, openSsh).environment.asScala.toMap
+      withPath(builder, path, os).environment.asScala.toMap
     // Windows names it `Path`, and ProcessBuilder's environment keeps the name's case.
+    assertEquals(environmentWith(Some("new"), Map("Path" -> "old"), Os.Windows), Map("Path" -> "new"))
+    assertEquals(environmentWith(Some("new"), Map.empty, Os.Windows), Map("Path" -> "new"))
+    // A POSIX `Path` is another variable, which stays as it is.
     assertEquals(
-      environmentAfterPreferOnPath(Map("Path" -> raw"C:\Program Files\Git\usr\bin;C:\Windows\System32")),
-      Map("Path" -> raw"C:\Windows\System32\OpenSSH;C:\Program Files\Git\usr\bin;C:\Windows\System32"),
+      environmentWith(Some("new"), Map("PATH" -> "old", "Path" -> "x"), Os.Linux), Map("PATH" -> "new", "Path" -> "x"),
     )
-    assertEquals(environmentAfterPreferOnPath(Map.empty), Map("Path" -> raw"C:\Windows\System32\OpenSSH"))
+    assertEquals(environmentWith(None, Map("PATH" -> "old"), Os.Linux), Map.empty)
+
+  test("a child's PATH has no entry through which the workspace can supply a program"):
+    assume(!isWindows, "POSIX PATH strings cannot hold drive-letter directories")
+    val root = Files.createTempDirectory("child-path").toRealPath()
+    try
+      val workspace = Files.createDirectories(root.resolve("workspace"))
+      val present = Files.createDirectories(workspace.resolve("node_modules/.bin"))
+      val system = Files.createDirectories(root.resolve("system"))
+      // Shares a prefix with the workspace, and is not inside it.
+      val sibling = Files.createDirectories(root.resolve("workspace-tools"))
+      val leadingIn = Files.createSymbolicLink(root.resolve("leading-in"), present)
+      val leadingToAbsent = Files.createSymbolicLink(root.resolve("leading-to-absent"), workspace.resolve("not-made"))
+      val leadingOut = Files.createSymbolicLink(workspace.resolve("leading-out"), sibling)
+      val leadingThrough = Files.createSymbolicLink(root.resolve("leading-through"), leadingOut)
+      val dropped = Vector(
+        "", ".", "bin", present, workspace.resolve("not/made/yet"), leadingIn, leadingToAbsent,
+        // Go reads the first as workspace/bin, and the kernel reads the second as workspace/node_modules.
+        root.resolve("absent/../workspace/bin"), leadingIn.resolve(".."),
+        // No PATH entry can name the directory that this one leads to.
+        Files.createSymbolicLink(root.resolve("leading-to-colon"), Files.createDirectories(root.resolve("a:b"))),
+      )
+      dropped.foreach: entry =>
+        assertEquals(outsideWorkspace(s"$entry:$system", Os.Linux, workspace), Vector(system.toString), s"<$entry>")
+      // The child gets the real directory, which no later change to the workspace's symlink redirects.
+      Vector(sibling, leadingOut, leadingThrough, system.resolve("../workspace-tools")).foreach: entry =>
+        assertEquals(outsideWorkspace(s"$entry", Os.Linux, workspace), Vector(sibling.toString), s"<$entry>")
+      // A space at a name's end belongs to the name.
+      val spaced = Files.createDirectories(root.resolve("system "))
+      assertEquals(outsideWorkspace(s"$spaced:$system", Os.Linux, workspace), Vector(s"$spaced", s"$system"))
+      // The workspace under macOS's other spelling of the data volume, for a child's lookup and the launcher's own.
+      val respelled = Paths.get(SandboxWorkspace.MacDataVolumePrefix + workspace)
+      assertEquals(outsideWorkspace(s"$present:$system", Os.Mac, respelled), Vector(system.toString))
+      val planted = Files.createFile(present.resolve("podman"))
+      planted.toFile.setExecutable(true)
+      assertEquals(findOnPath("podman", present.toString, Os.Linux, root.resolve("absent")), Some(planted))
+      assertEquals(findOnPath("podman", present.toString, Os.Mac, respelled), None)
+    finally deleteRecursively(root)
+
+  test("a quoted PATH entry on Windows is one directory, whose separators separate nothing"):
+    assume(isWindows, "a drive-letter path is absolute only on Windows")
+    assertEquals(
+      pathDirectories(raw""""C:\Tool;Suite";C:\Other;;"C:\Quoted"""", Os.Windows),
+      Vector(raw"C:\Tool;Suite", raw"C:\Other", raw"C:\Quoted").map(Paths.get(_)),
+    )
+
+  test("the quotes of a PATH entry are Windows's alone"):
+    assume(!isWindows, "a path from the root is absolute only on POSIX")
+    // Os.Windows here checks the split and the quotes, which read no filesystem.
+    assertEquals(pathDirectories("\"/tool;suite\";/other;;\"/quoted\"", Os.Windows),
+      Vector("/tool;suite", "/other", "/quoted").map(Paths.get(_)))
+    assertEquals(pathDirectories("/\"a:/b\":/c", Os.Linux), Vector("/\"a", "/b\"", "/c").map(Paths.get(_)))
+
+  test("the podman that a launch hands over to gets childPath too"):
+    assume(!isWindows, "Windows has no execvp")
+    val workspace = Files.createTempDirectory("handover").toRealPath()
+    try
+      val builder = ownJvm(HandOverToEnv).directory(workspace.toFile)
+      builder.environment.put("PATH", s"$workspace/node_modules/.bin:bin:/bin")
+      val process = builder.start()
+      process.getOutputStream.close()
+      val printed = String(process.getInputStream.readAllBytes()).linesIterator.toVector
+      val error = String(process.getErrorStream.readAllBytes())
+      assertEquals(process.waitFor(), 0, error)
+      assert(!printed.contains("resident"), s"execvp did not replace the JVM: $error")
+      val bin = Paths.get("/bin").toRealPath()
+      val expected = if currentOs == Os.Mac then s"/usr/bin:$bin" else s"$bin"
+      assertEquals(printed.filter(_.startsWith("PATH=")), Vector(s"PATH=$expected"))
+    finally deleteRecursively(workspace)
 
   /** A JVM of its own that runs `fixture`'s main on this test's classes, with native access as the jar's manifest
     * grants it. */
   private def ownJvm(fixture: Any, args: String*): ProcessBuilder =
     def location(of: Class[?]) = Paths.get(of.getProtectionDomain.getCodeSource.getLocation.toURI).toString
-    val classpath = Vector(fixture.getClass, HostCommands.getClass, scala.runtime.LazyVals.getClass, classOf[Option[?]])
-      .map(location).distinct.mkString(java.io.File.pathSeparator)
+    val classpath = Vector(
+      fixture.getClass, HostCommands.getClass, scala.runtime.LazyVals.getClass, classOf[Option[?]],
+      // HostCommands.withPath scrubs through EgressCredentials, which reads the proxy's grammar.
+      agentsandbox.egress.CredentialGrammar.getClass,
+    ).map(location).distinct.mkString(java.io.File.pathSeparator)
     val jvm = Paths.get(sys.props("java.home"), "bin", "java").toString
     val main = fixture.getClass.getName.stripSuffix("$")
     ProcessBuilder((Vector(jvm, "--enable-native-access=ALL-UNNAMED", "-cp", classpath, main) ++ args)*)

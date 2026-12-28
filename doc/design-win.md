@@ -62,11 +62,11 @@ Bash on Windows 10.0.26100.32522 with podman 6.2.0 (2026-11-22):
   PowerShell starts (2026-11-23).
 
 Every child gets that PATH, not only podman, since a script the launcher starts can start podman
-itself. Where `ssh.exe` is missing from that directory, the inherited PATH stays as it is. A
+itself. Where `ssh.exe` is missing from that directory, the launcher puts nothing first. A
 value-less `--env PATH` is refused, since podman would fill it from that PATH
 (`CommandLine.forwardedEnvironment`).
 
-The host drivers' commands get the same PATH (`HostDriver.run`, `HostDriver.hostProcess`).
+The host drivers' commands find it first too (`HostDriver.run`, `HostDriver.hostProcess`).
 A `podman machine ssh` typed in Git Bash still finds Git's `ssh`, and leaves `NUL` in the current
 directory.
 
