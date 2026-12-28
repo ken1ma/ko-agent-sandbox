@@ -114,23 +114,18 @@ const IGNORABLE: &[&[u8]] = &[
     b"\xef\xbb\xbf", // U+FEFF zero width no-break space
 ];
 
-/// UTF-8 encodings of the letters outside ASCII that a filesystem may compare equal to an ASCII
-/// letter, with that letter. APFS resolves the last two to `k` and `s`, which `.ko-agent-sandbox`
-/// has and `.git` has not (`doc/git-metadata.md`, "The name rule").
-const FOLDS_TO_ASCII: &[(&[u8], u8)] = &[
-    (b"\xc4\xb0", b'i'),     // U+0130 latin capital letter i with dot above
-    (b"\xc4\xb1", b'i'),     // U+0131 latin small letter dotless i
-    (b"\xe2\x84\xaa", b'k'), // U+212A kelvin sign
-    (b"\xc5\xbf", b's'),     // U+017F latin small letter long s
-];
-
-/// UTF-8 encodings of the letters that full case folding turns into two or three ASCII letters,
-/// with those letters. [`fold`] leaves them out, since neither guarded name holds the sequences
-/// (`doc/security-research.md`, "Real-filesystem case-folding"); git's own names do, as
-/// `filter-repo` and `lost-found` show, so [`loosest_spelling`] folds them. With U+212A and U+017F
-/// above, they are every code point outside ASCII that NFD followed by full case folding turns into
-/// ASCII letters, by Python's `unicodedata` for Unicode 17.0.
-const FOLDS_TO_ASCII_LETTERS: &[(&[u8], &[u8])] = &[
+/// UTF-8 encodings of the letters outside ASCII that a filesystem may compare equal to one or more
+/// ASCII letters, with those letters. APFS resolves each but U+0130 and U+0131
+/// (`ko-agent-fs/fuse/doc/verification-log.md`, "Measured: letters APFS resolves to ASCII
+/// letters"). With `i` for those two, they are every code point that NFD followed by full case
+/// folding turns into ASCII letters, by Python's `unicodedata` for Unicode 17.0.
+///
+/// No entry is shorter in UTF-8 than its ASCII letters, so a folded name never outgrows the name.
+const FOLDS_TO_ASCII: &[(&[u8], &[u8])] = &[
+    (b"\xc4\xb0", b"i"),       // U+0130 latin capital letter i with dot above
+    (b"\xc4\xb1", b"i"),       // U+0131 latin small letter dotless i
+    (b"\xe2\x84\xaa", b"k"),   // U+212A kelvin sign
+    (b"\xc5\xbf", b"s"),       // U+017F latin small letter long s
     (b"\xc3\x9f", b"ss"),      // U+00DF latin small letter sharp s
     (b"\xe1\xba\x9e", b"ss"),  // U+1E9E latin capital letter sharp s
     (b"\xef\xac\x80", b"ff"),  // U+FB00 latin small ligature ff
@@ -192,7 +187,7 @@ pub fn fold(name: &[u8]) -> Vec<u8> {
         }
         for (letter, ascii) in FOLDS_TO_ASCII {
             if name[i..].starts_with(letter) {
-                folded.push(*ascii);
+                folded.extend_from_slice(ascii);
                 i += letter.len();
                 continue 'outer;
             }
@@ -201,13 +196,15 @@ pub fn fold(name: &[u8]) -> Vec<u8> {
         i += 1;
     }
 
-    let mut end = folded.len();
-    while end > 0 && (folded[end - 1] == b'.' || folded[end - 1] == b' ') {
-        end -= 1;
-    }
-    folded.truncate(end);
+    folded.truncate(without_win32_tail(&folded).len());
     folded.make_ascii_lowercase();
     folded
+}
+
+/// `name` without the trailing `.` and spaces that Win32 drops.
+pub fn without_win32_tail(name: &[u8]) -> &[u8] {
+    let kept = name.iter().rposition(|byte| !b". ".contains(byte));
+    &name[..kept.map_or(0, |last| last + 1)]
 }
 
 /// The context of a directory the FUSE layer has identified as a gitdir root in its own right. The
@@ -436,22 +433,13 @@ pub fn loosest_spelling(parent: &GitContext, name: &[u8]) -> Vec<u8> {
 }
 
 /// `name` read as ASCII, for a backing that may compare more names alike than [`fold`] predicts:
-/// each letter that [`FOLDS_TO_ASCII`] or [`FOLDS_TO_ASCII_LETTERS`] names becomes its ASCII
-/// letters, and every other byte outside ASCII is dropped, since a backing may ignore a code point
-/// [`IGNORABLE`] does not list.
+/// each letter that [`FOLDS_TO_ASCII`] names becomes its ASCII letters, and every other byte
+/// outside ASCII is dropped, since a backing may ignore a code point [`IGNORABLE`] does not list.
 pub fn ascii_reading(name: &[u8]) -> Vec<u8> {
-    let single_letters = FOLDS_TO_ASCII
-        .iter()
-        .map(|(letter, ascii)| (*letter, std::slice::from_ref(ascii)));
-    let folds: Vec<(&[u8], &[u8])> = FOLDS_TO_ASCII_LETTERS
-        .iter()
-        .copied()
-        .chain(single_letters)
-        .collect();
     let mut ascii = Vec::with_capacity(name.len());
     let mut rest = name;
     'outer: while let Some(&byte) = rest.first() {
-        for (letter, letters) in &folds {
+        for (letter, letters) in FOLDS_TO_ASCII {
             if let Some(after) = rest.strip_prefix(*letter) {
                 ascii.extend_from_slice(letters);
                 rest = after;

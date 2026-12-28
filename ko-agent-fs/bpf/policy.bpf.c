@@ -611,40 +611,60 @@ static __always_inline void walk(enum hook hook, __u64 slot, struct dentry *star
 // The fold: policy.rs, `fold`
 // ---------------------------------------------------------------------------------------------
 
+#define LETTERS(a, b, c) ((__u32)(a) | (__u32)(b) << 8 | (__u32)(c) << 16)
+
 // The sequences `fold` treats specially, matched without a loop. A byte at or above 0x80 starts
 // one of three things:
 //
 // - a code point a filesystem may ignore when comparing names, which is dropped (git's
 //   next_hfs_char: U+00AD, U+200B to U+200F, U+202A to U+202E, U+2060, U+206A to U+206F, U+FEFF);
-// - a code point a filesystem may compare equal to an ASCII letter (U+0130 and U+0131 to `i`,
-//   U+212A to `k`, U+017F to `s`);
+// - a code point a filesystem may compare equal to one to three ASCII letters (policy.rs,
+//   `FOLDS_TO_ASCII`). `ascii` gets the letters, the first in the lowest byte, and `count` how many;
 // - anything else, which is copied as it is.
 //
 // This is straight-line code because a loop over a table here would be verified at every iteration
 // of the fold's loop, and that loop at every iteration of the component loop.
-static __always_inline int special_sequence(const char *src, __u32 pos, __u32 len, __u32 *step, __u8 *ascii)
+static __always_inline int special_sequence(const char *src, __u32 pos, __u32 len, __u32 *step, __u32 *ascii,
+					    __u32 *count)
 {
 	__u8 b0 = src[BOUNDED(pos, NAME_BYTES)];
 	__u8 b1 = pos + 1 < len ? src[BOUNDED(pos + 1, NAME_BYTES)] : 0;
 	__u8 b2 = pos + 2 < len ? src[BOUNDED(pos + 2, NAME_BYTES)] : 0;
 
 	*ascii = 0;
+	*count = 0;
 	*step = 0;
 	switch (b0) {
 	case 0xc2:
 		if (b1 == 0xad)
 			*step = 2;
 		break;
+	case 0xc3:
+		if (b1 == 0x9f) {
+			*step = 2;
+			*ascii = LETTERS('s', 's', 0);
+			*count = 2;
+		}
+		break;
 	case 0xc4:
 		if (b1 == 0xb0 || b1 == 0xb1) {
 			*step = 2;
 			*ascii = 'i';
+			*count = 1;
 		}
 		break;
 	case 0xc5:
 		if (b1 == 0xbf) {
 			*step = 2;
 			*ascii = 's';
+			*count = 1;
+		}
+		break;
+	case 0xe1:
+		if (b1 == 0xba && b2 == 0x9e) {
+			*step = 3;
+			*ascii = LETTERS('s', 's', 0);
+			*count = 2;
 		}
 		break;
 	case 0xe2:
@@ -655,11 +675,22 @@ static __always_inline int special_sequence(const char *src, __u32 pos, __u32 le
 		else if (b1 == 0x84 && b2 == 0xaa) {
 			*step = 3;
 			*ascii = 'k';
+			*count = 1;
 		}
 		break;
 	case 0xef:
 		if (b1 == 0xbb && b2 == 0xbf)
 			*step = 3;
+		else if (b1 == 0xac && b2 >= 0x80 && b2 <= 0x86) {
+			*step = 3;
+			*count = b2 == 0x83 || b2 == 0x84 ? 3 : 2;
+			*ascii = b2 == 0x80 ? LETTERS('f', 'f', 0) :
+				 b2 == 0x81 ? LETTERS('f', 'i', 0) :
+				 b2 == 0x82 ? LETTERS('f', 'l', 0) :
+				 b2 == 0x83 ? LETTERS('f', 'f', 'i') :
+				 b2 == 0x84 ? LETTERS('f', 'f', 'l') :
+					      LETTERS('s', 't', 0);
+		}
 		break;
 	}
 	return *step != 0;
@@ -676,17 +707,20 @@ static __always_inline void fold_bytes(struct scratch *sc, const char *src, __u3
 	ls->fold_out = 0;
 	ls->fold_pos = 0;
 	bpf_for(i, 0, NAME_BYTES) {
-		__u32 pos = ls->fold_pos, out = ls->fold_out, step;
-		__u8 byte, ascii;
+		__u32 pos = ls->fold_pos, out = ls->fold_out, step, ascii, count;
+		__u8 byte;
 
 		if (pos >= len || out >= NAME_BYTES - 1)
 			break;
 		byte = src[BOUNDED(pos, NAME_BYTES)];
-		if (byte >= 0x80 && special_sequence(src, pos, len, &step, &ascii)) {
-			if (ascii) {
-				sc->fold[BOUNDED(out, NAME_BYTES)] = ascii;
-				ls->fold_out = out + 1;
-			}
+		if (byte >= 0x80 && special_sequence(src, pos, len, &step, &ascii, &count)) {
+			// All three bytes are written, to spare the verifier a branch per letter; the next write
+			// overwrites those past `count`. None wraps to the buffer's start: out <= pos, and
+			// pos + step <= len <= NAME_BYTES - 1.
+			sc->fold[BOUNDED(out, NAME_BYTES)] = ascii;
+			sc->fold[BOUNDED(out + 1, NAME_BYTES)] = ascii >> 8;
+			sc->fold[BOUNDED(out + 2, NAME_BYTES)] = ascii >> 16;
+			ls->fold_out = out + count;
 			ls->fold_pos = pos + step;
 			continue;
 		}

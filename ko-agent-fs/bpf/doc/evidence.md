@@ -119,7 +119,7 @@ for that reason ("One hook on WSL podman").
       loops (`bpf_iter_num_*`, Linux 6.4). The verifier checks them by the convergence of the
       loop's state rather than by simulating each iteration (`kernel/bpf/verifier.c`,
       `process_iter_next_call`).
-    - The program decides a corpus of 51 cases on a fixture laid out as a workspace, under the
+    - The program decides a corpus of cases on a fixture laid out as a workspace, under the
       defaults' rules with filler lines filling the 128-line rule map, and ordinary git in a clone
       of this repository.
     - The exerciser's open loops give the walk's cost at the clone's deepest file, at depth 32 and
@@ -256,11 +256,10 @@ for that reason ("One hook on WSL podman").
       rule match, the alias activation and the symlink judgment are each a global function,
       verified once per program. The reason: the verifier checks a loop's inlined body at every
       iteration until its states converge, and 6.18 converges slowly ("Policy on WSL podman").
-    - `exercise.c` lays out the fixtures, runs the corpus of 261 cases in eighteen groups and
-      compares each answer with the expected one, runs the race and the storm, and binds, serves
-      and receives sockets and descriptors. `--self-test` runs the same corpus under the installed
-      backend, from the rule file and roots that `../../../src/main/scala/BpfCorpus.scala` gives
-      both runners.
+    - `exercise.c` lays out the fixtures, runs the corpus and compares each answer with the
+      expected one, runs the race and the storm, and binds, serves and receives sockets and
+      descriptors. `--self-test` runs the same corpus under the installed backend, from the rule
+      file and roots that `../../../src/main/scala/BpfCorpus.scala` gives both runners.
     - The shipped controller attaches each session's policy, from records the shipped fixture
       writes in place of the guard, and the shipped read-back verifies it. So the corpus runs
       against maps filled as a launch fills them.

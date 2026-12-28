@@ -232,10 +232,14 @@ Creation is denied for any basename that equals `.git` after all of these steps:
   - the list holds every code point git's `next_hfs_char` (utf8.c) skips;
 - folding the Turkish i-family (U+0130, U+0131) to `i`: some Windows upcase tables map the dotless
   and the dotted i to `I`;
-- folding U+212A KELVIN SIGN to `k` and U+017F LATIN SMALL LETTER LONG S to `s`:
-  - APFS resolves both to the ASCII letter (`../../fuse/doc/verification-log.md`);
-  - `.git` has neither letter. `.ko-agent-sandbox`, matched through the same fold
-    (`policy::is_sandbox_config_name`), has both;
+- folding the letters that APFS resolves to one or more ASCII letters
+  (`../../fuse/doc/verification-log.md`, "Measured: letters APFS resolves to ASCII letters"):
+  - U+212A KELVIN SIGN to `k` and U+017F LATIN SMALL LETTER LONG S to `s`. `.git` has neither
+    letter. `.ko-agent-sandbox`, matched through the same fold (`policy::is_sandbox_config_name`),
+    has both;
+  - the two sharp s, U+00DF and U+1E9E, to `ss`, and the ligatures U+FB00 to U+FB06 to their two or
+    three letters. Neither guarded name has those sequences. The file rules, matched through the
+    same fold, do: `.lfscon<U+FB01>g` is `.lfsconfig`;
 - ASCII case folding;
 - stripping trailing `.` and space characters, which Win32 ignores.
 

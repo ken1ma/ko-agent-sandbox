@@ -255,6 +255,10 @@ class SeatbeltRows(run: CheckRun, folding: Boolean, jobs: Option[Int] = None):
     Files.writeString(rules / ".claude" / "settings.json", "{}\n")
     denied("write a listed file", s": >> ${q(rules / ".vscode" / "tasks.json")}")
     denied("create a listed name deeper", s"mkdir ${q(rules / "sub" / ".vscode")}")
+    // The volume resolves U+FB01 LATIN SMALL LIGATURE FI to `fi`, so host git-lfs would read this file as `.lfsconfig`.
+    val ligature = "create a listed name spelled with U+FB01"
+    if folding then denied(ligature, s": > ${q(rules / "sub" / ".lfscon\uFB01g")}")
+    else run.skip(ligature, "the workspace volume folds no case")
     denied("rename a directory a listed name passes through", s"mv ${q(rules / ".claude")} ${q(rules / "saved")}")
     denied("rename a staged directory onto a name a listed name passes through",
       s"mkdir -p ${q(rules / "staged")} && mv ${q(rules / "staged")} ${q(rules / "sub" / ".claude")}")

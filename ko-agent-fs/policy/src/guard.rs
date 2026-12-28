@@ -17,7 +17,8 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::policy::{
     FileRules, GitContext, GitPathClass, RuleContext, RuleWord, ascii_reading, child_context,
-    child_rule_context, classify, fold, gitdir_root, has_short_name_shape, loosest_spelling,
+    child_rule_context, classify, gitdir_root, has_short_name_shape, loosest_spelling,
+    without_win32_tail,
 };
 
 /// Symlink hops before resolution refuses as a loop — the kernel's own SYMLOOP_MAX.
@@ -576,8 +577,8 @@ impl Workspace {
                 let next = as_root(&walked, &root_spelled_as);
                 match self.relative_bytes(&next) {
                     Some(_) => {
-                        // `fold` strips the trailing `.` and spaces that Win32 drops.
-                        if has_short_name_shape(&fold(part.as_bytes())) {
+                        // Not `fold`ed: a letter that folds to two would lengthen the name past the shape.
+                        if has_short_name_shape(without_win32_tail(part.as_bytes())) {
                             return Err(self.refuse_short_name(subject, &next));
                         }
                         self.judge(&next, ordinary, subject, &mut traversed)?;
@@ -2836,6 +2837,8 @@ mod tests {
             (&[], "s\u{e9}lect~1.lnk"),
             // Win32 drops the trailing period, which leaves the shape.
             (&[], "PACKED~1.LNK."),
+            // The longest base and extension, each with a letter that `fold` turns into two.
+            (&[], "STRA\u{df}E~1.\u{df}XY"),
         ] {
             let root = scratch("short-name");
             fs::create_dir_all(root.join(".git")).unwrap();

@@ -66,6 +66,20 @@ Through a FUSE backend session whose daemon folds neither letter:
 - `mkdir` of each spelling succeeds, and `.ko-agent-sandbox` then resolves to the new directory;
 - `.KO-AGENT-SANDBOX` meets `EPERM`.
 
+### Measured: letters APFS resolves to ASCII letters (macOS 27.3; 2026-12-28)
+
+On the workspace's case-insensitive APFS volume, from a BPF backend session, each spelling was
+looked up with `lstat` beside files with ASCII names:
+
+- Eleven code points outside ASCII resolve to ASCII letters: U+017F to `s`, U+212A to `k`, U+00DF
+  and U+1E9E to `ss`, U+FB00 to `ff`, U+FB01 to `fi`, U+FB02 to `fl`, U+FB03 to `ffi`, U+FB04 to
+  `ffl`, and U+FB05 and U+FB06 to `st`. U+FB03 also resolves as `f` and U+FB01, and as U+FB00 and
+  `i`.
+- No other code point from U+0080 to U+10FFFF resolves to one character of `a`–`z`, `0`–`9`, `.`,
+  `_` and `-`, or to two letters. U+0130 and U+0131 do not resolve to `i`.
+  Whether another code point resolves to three letters was not measured.
+- No code point in that range is ignored between two letters, U+200B and U+FE0F included.
+
 ### Verified: the `.ko-agent-sandbox` rows, APFS case-insensitive (macOS 26.4.1; 2026-09-19)
 
 `probe/apfs-name-rule-probe.py` ran through the production stack (FUSE backend session →

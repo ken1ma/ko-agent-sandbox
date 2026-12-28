@@ -88,17 +88,21 @@ be. The rule rests on these findings:
     test covers it.
   - This holds for `.git`'s letters, not for every ASCII letter. U+212A KELVIN SIGN decomposes
     canonically to `K`, so normalization and case folding together make it the `k` of
-    `.ko-agent-sandbox`. Case folding makes U+017F LONG S its `s`. The name rule folds both by
-    name, so no library is needed.
-  - In Unicode 16, those two are the only code points outside ASCII that fold to a letter of either
-    name. The other folds into the names' characters produce `ss` (U+00DF, U+1E9E) and `st`
-    (U+FB05, U+FB06), sequences neither name contains.
+    `.ko-agent-sandbox`. Case folding makes U+017F LONG S its `s`.
+  - In Unicode 17, those two are the only code points outside ASCII that fold to a letter of either
+    name. Others fold to two or three ASCII letters: U+00DF and U+1E9E to `ss`, and the
+    ligatures U+FB00 to U+FB06 to `ff`, `fi`, `fl`, `ffi`, `ffl` and `st`. Neither name contains
+    those sequences, but names in the file rules do, such as `.lfsconfig`.
+  - The fold lists them all (`policy.rs`, `FOLDS_TO_ASCII`), so no library is needed. APFS
+    resolves each to its ASCII letters (`../../fuse/doc/verification-log.md`, "Measured:
+    letters APFS resolves to ASCII letters").
 - **Invisible and ignorable code points can make two names collapse into one.**
   - So the rule drops U+00AD, U+200B–U+200F, U+202A–U+202E, U+2060, U+206A–U+206F and U+FEFF
     before it compares.
   - This is the HFS+ half of CVE-2014-9390. The list holds every code point git's `next_hfs_char`
     skips.
-  - Whether APFS still ignores them is a table detail we should not have to know.
+  - Case-insensitive APFS on macOS ignores no code point (the same measurement). The rule drops
+    them for the backings that do.
 - **NTFS folds through a *per-volume* `$UpCase` table.**
   - The table drives the fold and belongs to the volume, so the exact set of folds *cannot be known
     in advance*.

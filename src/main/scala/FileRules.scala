@@ -169,16 +169,17 @@ object FileRules:
 
   /**
    * A name component as the workspace policy compares it with a rule line: the code points a filesystem may ignore
-   * dropped, four letters folded to ASCII, trailing `.` and space stripped, ASCII lowercased. A deliberate copy of
-   * `fold` in ko-agent-fs/policy/src/policy.rs, whose comments give each step's reason; the launcher has no binding to
-   * that crate.
+   * dropped, the letters it may compare equal to ASCII letters replaced by those, trailing `.` and space stripped,
+   * ASCII lowercased. A deliberate copy of `fold` in ko-agent-fs/policy/src/policy.rs, whose comments give each
+   * step's reason; the launcher has no binding to that crate.
    */
   def fold(name: String): String =
     val ignorable = Set(0x00ad, 0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e,
       0x2060, 0x206a, 0x206b, 0x206c, 0x206d, 0x206e, 0x206f, 0xfeff)
-    val toAscii = Map(0x0130 -> 'i', 0x0131 -> 'i', 0x212a -> 'k', 0x017f -> 's')
+    val toAscii = Map(0x0130 -> "i", 0x0131 -> "i", 0x212a -> "k", 0x017f -> "s", 0x00df -> "ss", 0x1e9e -> "ss",
+      0xfb00 -> "ff", 0xfb01 -> "fi", 0xfb02 -> "fl", 0xfb03 -> "ffi", 0xfb04 -> "ffl", 0xfb05 -> "st", 0xfb06 -> "st")
     val kept = name.codePoints.toArray.toVector.filterNot(ignorable).map: codePoint =>
-      toAscii.get(codePoint).map(_.toString).getOrElse(String(Character.toChars(codePoint)))
+      toAscii.getOrElse(codePoint, String(Character.toChars(codePoint)))
     kept.mkString.reverse.dropWhile(ch => ch == '.' || ch == ' ').reverse
       .map(ch => if ch >= 'A' && ch <= 'Z' then (ch + 32).toChar else ch)
 

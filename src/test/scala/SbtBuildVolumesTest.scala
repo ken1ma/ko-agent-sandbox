@@ -117,6 +117,10 @@ class SbtBuildVolumesTest extends munit.FunSuite:
       assert(FileRules.readOnlyByLines(Vector(spelled, "x"), lines), spelled)
     assert(!FileRules.readOnlyByLines(Vector("vscode", "x"), lines))
     assertEquals(FileRules.fold("\u212Aey\u017F"), "keys")
+    assertEquals(
+      FileRules.fold("\u0130 \u0131 \u00DF \u1E9E \uFB00 \uFB01 \uFB02 \uFB03 \uFB04 \uFB05 \uFB06"),
+      "i i ss ss ff fi fl ffi ffl st st",
+    )
 
   workspace.test("a build behind a symlink is not entered, and a linked project or project/target is skipped"):
     root =>

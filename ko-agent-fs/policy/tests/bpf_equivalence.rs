@@ -437,6 +437,21 @@ fn lock_case() -> Case {
     }
 }
 
+/// Names of 255 bytes, the longest a filesystem allows, that end in a letter folding to several: the
+/// program writes such a letter at the end of its buffer.
+fn longest_name_case() -> Case {
+    let queries = ["\u{df}", "\u{1e9e}", "\u{fb03}", "x"]
+        .iter()
+        .map(|letter| Query::Write(format!("{}{letter}", "a".repeat(255 - letter.len()))))
+        .collect();
+    Case {
+        name: "longest names".to_string(),
+        rules: file_rules(&[("read-only", "a*ss"), ("read-only", "a*ffi")]),
+        gitdir_roots: Vec::new(),
+        queries,
+    }
+}
+
 #[test]
 fn the_program_and_the_policy_decide_the_corpus_alike() {
     let mut cases = conformance_cases();
@@ -444,6 +459,7 @@ fn the_program_and_the_policy_decide_the_corpus_alike() {
     cases.push(alias_case());
     cases.push(directories_case());
     cases.push(lock_case());
+    cases.push(longest_name_case());
     let mut mismatches = Vec::new();
     let (mut allowed, mut denied) = (0, 0);
     for (index, case) in cases.iter().enumerate() {

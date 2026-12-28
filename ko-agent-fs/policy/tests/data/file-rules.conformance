@@ -22,6 +22,19 @@ folded .VSCODE/tasks.json read-only
 folded .vscode./tasks.json read-only
 folded .vs​code/tasks.json read-only
 
+# U+00DF, U+1E9E and U+FB00 to U+FB06, each of which a filesystem may fold to several ASCII letters.
+case a letter that folds to several letters
+line read-only .lfsconfig
+line read-only ss.ff.fi.fl.ffi.ffl.st
+path .lfsconfig read-only
+folded .lfsconﬁg read-only
+folded x/.LFSCONﬁG. read-only
+folded .lfsconﬁgs free
+folded .lfsconﬂg free
+folded ß.ﬀ.ﬁ.ﬂ.ﬃ.ﬄ.ﬅ read-only
+folded ẞ.ﬀ.ﬁ.ﬂ.ﬀi.ﬀl.ﬆ read-only
+folded ſſ.ff.fi.fl.fﬁ.fﬂ.ſt read-only
+
 case a later writable line lifts a file below a read-only directory
 line read-only .vscode
 line writable .vscode/settings.json

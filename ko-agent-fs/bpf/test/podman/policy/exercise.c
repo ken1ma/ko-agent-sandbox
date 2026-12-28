@@ -573,6 +573,7 @@ static const struct corpus_case corpus[] = {
 	{"rules", "symlink-at-listed-name", A_SYMLINK, "apps/.idea", "../README.md", E_DENY},
 	{"rules", "creat-pattern-name", A_CREAT, "apps/lefthook.yml", NULL, E_DENY},
 	{"rules", "creat-pattern-name-folded", A_CREAT, "apps/LEFTHOOK.YML", NULL, E_DENY},
+	{"rules", "creat-listed-name-ligature", A_CREAT, "apps/.lfscon\xef\xac\x81g", NULL, E_DENY},
 	{"rules", "creat-pattern-near-miss", A_CREAT, "apps/lefthookx.yml", NULL, E_ALLOW},
 	{"rules", "creat-nested-listed-file", A_CREAT, ".github/copilot/mcp.json", NULL, E_ALLOW},
 	{"rules", "write-nested-listed-file", A_WRITE, ".github/copilot/settings.json", NULL, E_DENY},

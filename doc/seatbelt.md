@@ -27,6 +27,11 @@ Measured with `src/probe/seatbelt-semantics.sh` on macOS 26.4.1:
   - A `.GIT` that the command creates where no `.git` exists is denied too (E9).
   - The volume resolves `.ko-agent-sandbox` spelled with U+212A KELVIN SIGN or U+017F LONG S to
     the name (E11), and the lowercase pattern denies creating either spelling (E12).
+  - A `.lfscon<U+FB01>g` that the command creates where no `.lfsconfig` exists is denied by the
+    pattern of the file rule for `.lfsconfig` (`SeatbeltCheck` on macOS 27.3, 2026-12-28). The
+    volume resolves other letters outside ASCII to two or three ASCII letters too
+    (`../ko-agent-fs/fuse/doc/verification-log.md`, "Measured: letters APFS resolves to ASCII
+    letters"). No row creates a name with those.
 - Seatbelt evaluates rules at access time, so the rules cover a `.git` created *during* the
   command.
 - One regex matches a name at every depth.

@@ -1210,7 +1210,7 @@ fn mount_with_rules(rule_lines: &str, setup: impl FnOnce(&Path)) -> TestMount {
     })
 }
 
-const DEFAULTS_LIKE: &str = "read-only .vscode\nread-only .claude/settings.json\n\
+const DEFAULTS_LIKE: &str = "read-only .vscode\nread-only .claude/settings.json\nread-only .lfsconfig\n\
                              writable node_modules\n";
 
 fn listed_files(backing: &Path) {
@@ -1258,6 +1258,10 @@ fn a_listed_file_cannot_be_written_created_or_replaced() {
     denied(
         "create a folded spelling",
         fs::create_dir(mount.at("apps/.VSCODE")),
+    );
+    denied(
+        "create a spelling with a letter that folds to two",
+        File::create(mount.at("apps/.lfscon\u{fb01}g")),
     );
     denied(
         "symlink at a listed name",
