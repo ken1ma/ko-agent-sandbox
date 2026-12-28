@@ -1290,8 +1290,9 @@ proxy (`TODO.md`, "Deferred — the egress proxy as a gateway, and as a publishe
   - `home`, which the sandbox mounts at `~/persistent-volume` with podman's `subpath` mount option,
     so the paths inside the sandbox stay as they are;
   - `store`, which only the proxy uses.
-- A volume without the file has layout `0.0`, with the sandbox's files at its root. The layout
-  above is `0.1`. The file lets a later layout change find each volume's version.
+- A volume without the file, unless its root has the mode that settling leaves (below), has layout
+  `0.0`, with the sandbox's files at its root. The layout above is `0.1`. The file
+  lets a later layout change find each volume's version.
   - A launcher refuses a volume whose layout version it does not know, and says to update the
     launcher.
 - A launch that does not find the volume settled (below) creates it before its proxy's create, with
@@ -1337,6 +1338,9 @@ proxy (`TODO.md`, "Deferred — the egress proxy as a gateway, and as a publishe
     missing. Only the move precedes the file, so a stop at any step completes at the next launch.
   - At every run that refuses nothing, the container leaves the volume's root unwritable, mode
     `0555`, as its last step (below).
+  - The container refuses a root of that mode whose version file is missing or is not a regular
+    file, and says to restore the file (`VolumeLayout.layoutOf`). Read as a `0.0` volume, it would
+    lose its store, with the login tokens, to `home`, where the sandbox reads it.
   - Before it moves any entry, the container refuses when a root entry's name is already in the
     staging directory, names both paths and says to rename one. Its own move renames each entry
     out of the root, so only a planted staging directory collides, and nothing is overwritten.

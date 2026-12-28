@@ -72,15 +72,16 @@ object VolumeLayout:
    * Settles the layout of the volume mounted at `root` under the lock. When a run stops at any step from the move to
    * the rename of the staging directory, the next run completes that step and the steps after it.
    *
-   * - On a volume without the version file (layout `0.0`), every root entry but the staging directory and the lock
-   *   moves into the staging directory, then the version file is written, `store` is created, and the staging
-   *   directory becomes `home`.
+   * - On a volume without the version file that no run has settled (layout `0.0`), every root entry but the staging
+   *   directory and the lock moves into the staging directory, then the version file is written, `store` is created,
+   *   and the staging directory becomes `home`.
    * - With the version file, `store` is created and the staging directory renamed where either is missing.
    * - The root is left unwritable, mode `0555`, at every run that does not refuse the version file or the move, then
    *   checked for entries besides the layout's own: a session of a launcher from before the layout can seed them
    *   between the move and the mode change.
    * - `home` and `store` must be directories, not symlinks: podman resolves a `subpath` symlink inside the volume, so
-   *   a `store` linked to `home` would show the sandbox the store.
+   *   a `store` linked to `home` would show the sandbox the store. A missing `home` is refused, not created: no step
+   *   here removes it, and with an empty one the session would start without the agents' state.
    *
    * - A launch skips this run where PersistentVolume.settledScript finds that it would change and refuse nothing. A
    *   step or refusal added here needs its check there.
@@ -122,26 +123,52 @@ object VolumeLayout:
           Files.setPosixFilePermissions(root, RootWritable)
           moveIntoStaging(root, staging).map(_ => writeVersionFile(root))
       _ = completeLayout(root, store, staging, home)
-      _ <- Vector(Home, Store).find(name => !isDirectory(root.resolve(name))) match
-        case Some(name) => Left(Refusal(VolumeEditExit, s"$name is not a directory; move it into $Home"))
-        case None       => Right(())
+      _ <-
+        if !present(home) then
+          Left(
+            Refusal(VolumeEditExit, s"$Home is missing; make a directory of that name, empty or with your copy of it"),
+          )
+        else if !isDirectory(home) then
+          Left(
+            Refusal(
+              VolumeEditExit,
+              s"$Home is not a directory; rename it, make a directory named $Home, and move the renamed entry into it",
+            ),
+          )
+        else if !isDirectory(store) then
+          Left(Refusal(VolumeEditExit, s"$Store is not a directory; move it into $Home"))
+        else Right(())
       _ <- strayRefusal(root, home)
     yield ()
 
-  /** Whether the volume has this layout's version file, or the refusal of a version file that names another. */
+  /** Whether the volume has this layout's version file, or the refusal of a version file that names another layout, is
+    * not a regular file, or is missing on a settled volume. An update of the launcher helps only for the first, since
+    * no launcher writes the others. The root's mode says whether a run has settled the volume: only completeLayout sets
+    * RootSettled, and the first proxy on the volume starts after it.
+    *
+    * - On a settled volume, the step restores the file. A missing file is refused too, since a user who replaces the
+    *   entry can stop after removing it. Read as layout `0.0`, the volume's store, with its login tokens, would move
+    *   into `home`, where the sandbox reads it.
+    * - On any other volume, the step renames the entry, and the next run moves it into `home` with every other root
+    *   entry. A `home` or `store` there is a session's own. */
   private[egress] def layoutOf(root: Path): Either[Refusal, Boolean] =
     val file = root.resolve(VersionFile)
-    val attributes = attributesOf(file)
-    if attributes.isEmpty then Right(false)
-    else if attributes.exists(_.isRegularFile) && Files.readString(file, StandardCharsets.UTF_8) == VersionText then
-      Right(true)
-    else
-      Left(
-        Refusal(
-          UnknownLayoutExit,
-          s"$VersionFile names a layout that this launcher does not know; update the launcher",
-        ),
-      )
+    val settled = Files.getPosixFilePermissions(root) == RootSettled
+    val restored = s"a file of the one line ${VersionText.trim}"
+    attributesOf(file) match
+      case None if !settled => Right(false)
+      case None             => Left(Refusal(VolumeEditExit, s"$VersionFile is missing; make it $restored"))
+      case Some(attributes) if !attributes.isRegularFile =>
+        val step = if settled then s"replace it with $restored" else "rename it"
+        Left(Refusal(VolumeEditExit, s"$VersionFile is not a regular file; $step"))
+      case Some(_) if Files.readString(file, StandardCharsets.UTF_8) == VersionText => Right(true)
+      case Some(_) =>
+        Left(
+          Refusal(
+            UnknownLayoutExit,
+            s"$VersionFile names a layout that this launcher does not know; update the launcher",
+          ),
+        )
 
   /** Moves every root entry but the staging directory and the lock into the staging directory, after refusing a
     * staging entry that is no directory, a symlink included, and a name that the staging directory already holds.

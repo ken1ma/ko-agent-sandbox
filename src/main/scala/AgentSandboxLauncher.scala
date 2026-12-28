@@ -1404,13 +1404,14 @@ object AgentSandboxLauncher:
     // The private actions come before the ordinary parse and appear in no usage text, because they are not launch
     // options, and nothing outside this codebase uses them. Each private action re-invokes the launcher's own
     // executable, jar or native image (RunOnHostSandbox.selfInvocation).
-    // - --serve-proxy-on-host hosts a command's egress proxy, configured by the EGRESS_* environment as in the
-    //   container.
+    // - --serve-proxy-on-host hosts the named program's egress proxy, configured by the EGRESS_* environment as in
+    //   the container.
     // - --serve-run-on-host is the session's command runner (RunOnHostChannel).
     // - --run-command-on-host runs one channel request as the runner's own child.
     args.headOption match
-      case Some("--serve-proxy-on-host") if args.length == 1 =>
-        agentsandbox.egress.AgentEgressProxy.serve()
+      case Some("--serve-proxy-on-host") if args.length == 2 =>
+        val program = RunOnHostPrereqs.Program.named(args(1)).getOrElse(fail(s"error: no host command '${args(1)}'"))
+        agentsandbox.egress.AgentEgressProxy.serve(Some(RunOnHostProxy.ruleSettings(program)))
       case Some("--serve-run-on-host")  => RunOnHostChannel.serveMain(args.toSeq.drop(1))
       case Some("--run-command-on-host")  => RunOnHostSandbox.runCommandMain(args.toSeq.drop(1))
       case _                            => launcherMain(args)

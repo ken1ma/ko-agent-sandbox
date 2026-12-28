@@ -421,24 +421,6 @@ commands from, measured on 2026-12-28 with `core.fsmonitor` and `git status`:
   - Measure a fourth form too: `objects` and `refs` below the directory that a `commondir` file
     names. The guard accepts it; one run of git did not execute its config's command.
 
-## Refusals whose next step does not always work
-
-Each needs the code to pass or test a fact that the message lacks:
-
-- [ ] `RefusalAdvice.hostNotAllowed`, for a host of an unselected preset. With a rule file that
-  starts with `deny defaults`, only the `allow preset` line helps, not `--egress-preset`. Under
-  `deny-all`, the relaunch needs the preset as well as the profile.
-- [ ] `RefusalAdvice.webSocketNotGranted`: under `deny-unless-selected`, the proxy ignores the
-  `allow` line that the step gives.
-- [ ] Both, in a run-on-host proxy: they name the session's rule file and options, which do not
-  change that proxy. The runner's own report after the command names the right file.
-- [ ] `VolumeLayout.settleLocked`: "home is not a directory; move it into home" also appears when
-  `home` is missing, and cannot be done. `layoutOf` says to update the launcher for a version file
-  that is a directory or a symlink, where an update does not help.
-- [ ] `RunOnHostProxy.reportUnwritableProxyLog`: under Maven, running the command again is enough,
-  since each command starts its own proxy.
-- [ ] `host_path` in `guard.rs` prints a Windows path with each `\` changed to `/`.
-
 ## Smaller faults that a check of the documents found
 
 - [ ] `CredentialRewrite.printedTarget`: in `?<placeholder>=<placeholder>`, the parameter's name

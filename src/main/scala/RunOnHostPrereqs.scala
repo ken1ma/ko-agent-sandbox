@@ -33,6 +33,10 @@ object RunOnHostPrereqs:
     /** The name that a launch, a request, the rule file and the shim use for the program: the executable's name. */
     def name: String = toString.toLowerCase(Locale.ROOT)
 
+    /** Whether each command starts its own proxy (RunOnHostSandbox.ownRuntime), where the runner keeps one proxy for
+      * the other programs' commands in a build directory. */
+    def proxyPerCommand: Boolean = this == Mvn
+
   object Program:
     def named(name: String): Option[Program] = values.find(_.name == name)
 

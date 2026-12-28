@@ -164,8 +164,9 @@ object AgentEgressProxy:
    * - `name` is a login of the catalog, or LoginCatalog.AllLogins for every login that the store holds.
    * - The lines name the store: a client's own credentials file can still hold real tokens, from before brokering or
    *   from a launch without it, and the action does not read that file.
-   * - A volume without the layout's version file holds no store: its root's entries are the sandbox's, a `store`
-   *   among them (doc/design.md, "The persistent volume's store"), so the action touches nothing there.
+   * - A volume of layout `0.0` holds no store: its root's entries are the sandbox's, a `store` among them
+   *   (doc/design.md, "The persistent volume's store"), so the action touches nothing there. A settled volume without
+   *   its version file is refused (VolumeLayout.layoutOf).
    * - `store` must be a directory, not a symlink, as the layout container requires.
    * - The report's instant is read under the lock of the write or of the read it reports, so it orders with the
    *   reports of the proxies on the volume (LoginReport).
@@ -183,7 +184,11 @@ object AgentEgressProxy:
       Left((RefusedExit, s"'$name' names no login of the catalog"))
     else
       try
-        VolumeLayout.layoutOf(root).left.map(refusal => (refusal.exit, refusal.reason)).flatMap: versioned =>
+        // The steps on the volume's own entries need a shell on the volume, which only a launch's refusal gives.
+        VolumeLayout.layoutOf(root).left.map: refusal =>
+          val shell = if refusal.exit == VolumeLayout.VolumeEditExit then "; launch once, which says how" else ""
+          (refusal.exit, refusal.reason + shell)
+        .flatMap: versioned =>
           val directory = root.resolve(VolumeLayout.Store)
           if !versioned then Right(none(report(Map.empty)))
           else if !VolumeLayout.isDirectory(directory) then
@@ -263,7 +268,7 @@ object AgentEgressProxy:
     // a CONNECT would get. Only for an accepted host does the check look up more: its resolved lines, one per scope.
     val decisions =
       try
-        val authorized = authorizeRequest(ConnectRequest(host, 443), resolved)
+        val authorized = authorizeRequest(ConnectRequest(host, 443), resolved, resolved.sessionSettings)
         ruleLines(authorized, resolved.hosts(authorized))
       catch case ex: Refusal => Vector(s"refused: ${ex.getMessage}")
     decisions.foreach(decision => println(s"ruleset: $host $decision"))
@@ -332,7 +337,8 @@ object AgentEgressProxy:
           catch case _: IllegalArgumentException => refuse()
         InetSocketAddress(literal, port)
 
-  def serve(): Unit =
+  /** Serves the ruleset that the environment configures. `hostCommand` is set for a host command's proxy. */
+  def serve(hostCommand: Option[RuleSettings.HostCommand] = None): Unit =
     /*
      * Everything reported goes to stderr and, with EGRESS_LOG_FILE set, to that host file too.
      *
@@ -399,7 +405,7 @@ object AgentEgressProxy:
         (
           Run(
             resolved, inspection, transport, () => logFailure, credentials, logins = logins,
-            acceptAnyLogin = selection.any,
+            acceptAnyLogin = selection.any, hostCommand = hostCommand,
           ),
           parseBind(Option(System.getenv(BindVariable))),
         )
@@ -599,7 +605,11 @@ object AgentEgressProxy:
     logins: Option[LoginBrokering] = None,
     // Whether the launch is one with --accept-any-login.
     acceptAnyLogin: Boolean = false,
+    // Set where the proxy serves a host command, not a session.
+    hostCommand: Option[RuleSettings.HostCommand] = None,
   ):
+    val rules: RuleSettings = hostCommand.getOrElse(resolved.sessionSettings)
+
     /** The refusal at each credential-locked host of this run (CredentialLock.locks). */
     lazy val locks: Map[String, CredentialLock] =
       CredentialLock.locks(
@@ -617,7 +627,7 @@ object AgentEgressProxy:
      */
     def requireAuditLog(): Unit =
       auditLogFailure().foreach: ex =>
-        throw Refusal(Refusals.auditLogFailure(ex), RefusalAdvice.auditLog, "proxy_internal_error")
+        throw Refusal(Refusals.auditLogFailure(ex), RefusalAdvice.auditLog(rules), "proxy_internal_error")
 
     def inspectionSummary: String =
       inspection match
@@ -685,7 +695,7 @@ object AgentEgressProxy:
       host = request.host
       // Before the ruleset: a failed log is a reason to refuse every host, whatever this host's rules are.
       run.requireAuditLog()
-      host = authorizeRequest(request, run.resolved)
+      host = authorizeRequest(request, run.resolved, run.rules)
       addresses = resolvePublic(host)
       val origin = run.transport.connect(addresses, request.port)
 
@@ -771,6 +781,7 @@ object AgentEgressProxy:
             client, origin, connectHost, hello, inspection,
             run.resolved.scopesOf(connectHost),
             run.resolved.allows,
+            run.rules,
             run.requireAuditLog,
             run.credentials,
             run.audit,
@@ -844,6 +855,7 @@ object AgentEgressProxy:
     inspection: TlsInspection,
     hostScopes: Map[String, Set[String]],
     allowed: String => Boolean,
+    rules: RuleSettings,
     requireAuditLog: () => Unit,
     credentials: Vector[BrokeredCredential] = Vector.empty,
     audit: RequestAudit = RequestAudit(),
@@ -884,7 +896,7 @@ object AgentEgressProxy:
         val substituted = asSent.withCredentials(host, credentials, login.fold(Vector.empty)(_.substitutes))
         val head = substituted.head
 
-        authorizeInspectedRequest(host, head, hostScopes, allowed)
+        authorizeInspectedRequest(host, head, hostScopes, allowed, rules)
         // After the authorization, so that a WebSocket handshake that no line grants keeps its 426, which sends Codex
         // to HTTP, whose refusal then shows the accounts.
         login.foreach(_.checkLogin(asSent))

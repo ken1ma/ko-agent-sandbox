@@ -12,7 +12,7 @@ import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{FileAlreadyExistsException, Files, Path}
 import java.nio.file.attribute.PosixFilePermissions
 
-import agentsandbox.egress.{BrokeredCredential, CredentialGrammar, LogHelper, Refusals}
+import agentsandbox.egress.{BrokeredCredential, CredentialGrammar, LogHelper, Refusals, RuleSettings}
 
 import RunOnHostPrereqs.*
 import RunOnHostSandbox.*
@@ -164,14 +164,22 @@ object RunOnHostProxy:
    *     `tmp/`, and the log directory.
    */
   def keptAuditLog(channelLog: Path, sessionLog: Path): Option[Path] =
+    linkedAuditLog(sessionLog).filter(_.getParent == channelLog.getParent)
+
+  /** The audit log of `sessionLog` that the session's link names, in this or another launch's log directory. */
+  private def linkedAuditLog(sessionLog: Path): Option[Path] =
     auditLogName(sessionLog).flatMap: (prefix, suffix) =>
       try
         Some(Files.readSymbolicLink(sessionLog)).filter: kept =>
           val name = kept.getFileName.toString
-          kept.getParent == channelLog.getParent && name.startsWith(prefix) && name.endsWith(suffix)
+          kept.isAbsolute && name.startsWith(prefix) && name.endsWith(suffix)
             && name.length >= prefix.length + suffix.length
             && name.substring(prefix.length, name.length - suffix.length).matches("(-[1-9][0-9]*)?")
       catch case _: (IOException | UnsupportedOperationException) => None
+
+  /** What the program's proxy names in a refusal's step. */
+  def ruleSettings(program: Program): RuleSettings.HostCommand =
+    RuleSettings.HostCommand(programRuleFileShown(program.name), program.proxyPerCommand)
 
   /** The proxy's profile, beside its log. */
   private[launcher] def proxyProfileFile(proxyLog: Path): Path = RunOnHostInspection.sibling(proxyLog, ".sb")
@@ -203,7 +211,7 @@ object RunOnHostProxy:
       // The command's environment sets the same property (RunOnHostSandbox.commandEnvironment). The proxy gets it on
       // the command line, since the proxy's environment is closed. A dual-stack JVM binds ::ffff:127.0.0.1, which the
       // profile's "localhost" class does not cover on macOS 26 (measured by the run-on-host checks' proxy rows).
-      val invocation = selfInvocation("--serve-proxy-on-host")
+      val invocation = selfInvocation("--serve-proxy-on-host", program.name)
       val command = RunOnHostSession.registeredSpawn(
         record,
         sandboxExec(profileFile, invocation.head +: "-Djava.net.preferIPv4Stack=true" +: invocation.tail),
@@ -315,15 +323,37 @@ object RunOnHostProxy:
   private[launcher] def proxyLogFile(channelLog: Option[Path], proxyLog: Path): Path =
     channelLog.flatMap(keptAuditLog(_, proxyLog)).getOrElse(proxyLog)
 
-  // The user's step is a relaunch, because a proxy that cannot log keeps running, and the runner keeps reusing its
-  // runtime (RunnerRuntimes.prepared).
+  /** The user's step to a proxy that logs, since a proxy that cannot log keeps running:
+    *
+    *   - Where each command starts its own proxy, the next command starts one.
+    *   - The runner keeps reusing the runtime of its own launch (RunnerRuntimes.prepared), so the step is a relaunch.
+    *   - A relaunch would attach to another live launch's runtime again (RunnerRuntimes.attached), so the step there
+    *     ends that launch.
+    *   - The session's link says whose proxy it is. The link cannot be read once its launch is ending, so the step
+    *     then holds for either launch. Without a channel log, no launch shares the runtime. */
+  private[launcher] def unwritableLogStep(program: Program, channelLog: Option[Path], proxyLog: Path): String =
+    if program.proxyPerCommand then
+      s"make ${proxyLogFile(channelLog, proxyLog)} writable again, then run the command again."
+    else
+      channelLog.map(channel => (channel.getParent, linkedAuditLog(proxyLog))) match
+        case None => s"make $proxyLog writable again, then relaunch."
+        case Some((directory, Some(kept))) if kept.getParent == directory =>
+          s"make $kept writable again, then relaunch."
+        case Some((_, Some(kept))) =>
+          s"this proxy belongs to another launch on this workspace. Make $kept writable again, end the launch " +
+            s"whose `log dir` line names ${kept.getParent}, then run the command again."
+        case Some((_, None)) =>
+          "this proxy's audit log is in the directory on the `log dir` line of the launch that started the proxy, " +
+            "which can be another launch on this workspace. Make the log writable again, end that launch, " +
+            "then launch again."
+
   private[launcher] def reportUnwritableProxyLog(
-    runtime: Runtime, channelLog: Option[Path], log: String => Unit,
+    program: Program, runtime: Runtime, channelLog: Option[Path], log: String => Unit,
   ): Unit =
     unwritableProxyLog(runtime.proxyPort).foreach: reason =>
       log(
         s"The host command sandbox's proxy serves no new connection: $reason.\n" +
-          s"Tell the user: make ${proxyLogFile(channelLog, runtime.proxyLog)} writable again, then relaunch.",
+          s"Tell the user: ${unwritableLogStep(program, channelLog, runtime.proxyLog)}",
       )
 
   /** Reports the denied hosts, once per refused host, and the refused requests, after the command. The report never

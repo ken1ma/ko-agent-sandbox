@@ -84,7 +84,8 @@ object RelayFixtures:
       runInspectedConnection(
         proxySide, OriginSocket(transport, transport, InetAddress.getLoopbackAddress), host,
         TlsClientHello(Array.emptyByteArray, Some(host), echPresent = false), inspection, scopes, _ => false,
-        () => (), credentials, lock = lock, logins = logins,
+        RuleSettings.Session(RulesetHelper.DefaultProfile, Vector.empty, clearsDefaults = false), () => (),
+        credentials, lock = lock, logins = logins,
       )
     finally
       javax.net.ssl.SSLContext.setDefault(savedDefault)

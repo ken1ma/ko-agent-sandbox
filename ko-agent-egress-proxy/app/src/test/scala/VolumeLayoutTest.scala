@@ -189,6 +189,95 @@ class VolumeLayoutTest extends munit.FunSuite:
       assert(refused.left.exists(_.reason.contains("update the launcher")), refused)
       assert(Files.exists(root.resolve("notes.txt")))
 
+  volume.test("a version file that is a directory or a symlink is refused with the step to rename it, not an update"):
+    root =>
+      write(root.resolve("notes.txt"), "notes")
+      write(root.resolve("target"), VersionText)
+      val versionFile = root.resolve(VersionFile)
+      for plant <- Vector(
+          () => Files.createDirectory(versionFile), () => Files.createSymbolicLink(versionFile, Path.of("target")),
+        )
+      do
+        plant()
+        val refused = settle(root)
+        assertEquals(refused.left.map(_.exit), Left(VolumeEditExit))
+        assert(refused.left.exists(_.reason.endsWith("is not a regular file; rename it")), refused)
+        assert(Files.exists(root.resolve("notes.txt")))
+        Files.delete(versionFile)
+      Files.createDirectory(root.resolve("renamed"))
+      assertEquals(settle(root), Right(()))
+      assertSettled(root)
+      assertEquals(entries(root.resolve(Home)), Vector("notes.txt", "renamed", "target"))
+
+  volume.test("a settled volume's damaged version file is refused with the step to restore it, which keeps the store"):
+    root =>
+      // The shell that a refusal gives runs as uid 0, which can change the directory whatever its mode is. So the
+      // mode stays as it was.
+      def byHand(change: => Unit): Unit =
+        val before = Files.getPosixFilePermissions(root)
+        writable(root)
+        change
+        Files.setPosixFilePermissions(root, before)
+      def damagedThenRestored(): Unit =
+        byHand:
+          Files.delete(root.resolve(VersionFile))
+          Files.createDirectory(root.resolve(VersionFile))
+        val refused = settle(root)
+        assertEquals(refused.left.map(_.exit), Left(VolumeEditExit))
+        val step = "replace it with a file of the one line {\"layout\": \"0.1\"}"
+        assert(refused.left.exists(_.reason.endsWith(step)), refused)
+        // A user who stops after the removal gets the step again, and the store stays where it is.
+        byHand(Files.delete(root.resolve(VersionFile)))
+        val stopped = settle(root)
+        assertEquals(stopped.left.map(_.exit), Left(VolumeEditExit))
+        assert(stopped.left.exists(_.reason.contains("is missing; make it a file of the one line")), stopped)
+        assertEquals(entries(root.resolve(Store)), Vector("logins"))
+        byHand(write(root.resolve(VersionFile), "{\"layout\": \"0.1\"}\n"))
+      assertEquals(settle(root), Right(()))
+      write(root.resolve(s"$Store/logins"), "token")
+      damagedThenRestored()
+      assertEquals(settle(root), Right(()))
+      assertSettled(root)
+      assertEquals(entries(root.resolve(Home)), Vector.empty)
+      assertEquals(entries(root.resolve(Store)), Vector("logins"))
+      byHand(Files.delete(root.resolve(Home)))
+      damagedThenRestored()
+      assert(settle(root).left.exists(_.reason.startsWith(s"$Home is missing")))
+      assertEquals(entries(root.resolve(Store)), Vector("logins"))
+
+  volume.test("a damaged version file on a volume from before the layout is renamed, and its home and store move too"):
+    root =>
+      legacy(root)
+      Files.createDirectory(root.resolve(VersionFile))
+      val refused = settle(root)
+      assertEquals(refused.left.map(_.exit), Left(VolumeEditExit))
+      assert(refused.left.exists(_.reason.endsWith("is not a regular file; rename it")), refused)
+      Files.move(root.resolve(VersionFile), root.resolve("renamed"))
+      assertEquals(settle(root), Right(()))
+      assertSettled(root)
+      assertEquals(entries(root.resolve(Home)), Vector(".claude", "home", "notes.txt", "renamed", "store"))
+      assertEquals(entries(root.resolve(Store)), Vector.empty)
+
+  volume.test("a missing home, and a home that is a file, are each refused with a step that settles the volume"):
+    root =>
+      assertEquals(settle(root), Right(()))
+      writable(root)
+      Files.delete(root.resolve(Home))
+      val missing = settle(root)
+      assertEquals(missing.left.map(_.exit), Left(VolumeEditExit))
+      assert(missing.left.exists(_.reason.startsWith(s"$Home is missing; make a directory")), missing)
+      writable(root)
+      write(root.resolve(Home), "kept")
+      val file = settle(root)
+      assertEquals(file.left.map(_.exit), Left(VolumeEditExit))
+      assert(file.left.exists(_.reason.startsWith(s"$Home is not a directory; rename it, make a directory")), file)
+      writable(root)
+      Files.move(root.resolve(Home), root.resolve("renamed"))
+      Files.createDirectory(root.resolve(Home))
+      Files.move(root.resolve("renamed"), root.resolve(Home).resolve("renamed"))
+      assertEquals(settle(root), Right(()))
+      assertSettled(root)
+
   volume.test("a home or a store that is not a directory, a symlink included, is refused"):
     root =>
       write(root.resolve(VersionFile), VersionText)

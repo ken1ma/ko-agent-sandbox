@@ -364,6 +364,16 @@ a failure of the host or of a step has no reason beyond its message.
     entries of the volume, such as a root entry that a session of a launcher from before the
     layout wrote after the move: make the change in the shell on the volume that the message
     gives.
+    - `home is missing`: make the directory `home`, empty or with your copy of the agents' state.
+    - `home is not a directory`: rename it, make the directory `home`, and move the renamed entry
+      into it.
+    - `store is not a directory`: move it into `home`; the next launch creates `store`.
+    - `ko-agent-sandbox-volume.json is missing`, on a volume that a launch has settled: make the
+      file with the line that the message gives.
+    - `ko-agent-sandbox-volume.json is not a regular file`: do what the message says.
+      - On a volume that a launch has settled, whose root has mode `0555`, replace the entry with a
+        file of the line that the message gives.
+      - On a volume from before the layout, rename it; the next launch moves it into `home`.
   - `the persistent volume <volume>: ko-agent-sandbox-volume.json names a layout that this launcher
     does not know`: update the launcher; a newer launcher settled the volume.
   - `could not settle the layout of the persistent volume <volume>`, followed by podman's error and,

@@ -136,7 +136,7 @@ object SeatbeltJvmProxyRule:
       * and a closed environment that passes on only the upstream proxy. */
     private def startProxy(classpath: String): Either[Int, Unit] =
       val builder = ProcessBuilder(java.toString, PreferIPv4, "-cp", classpath,
-        "agentsandbox.launcher.AgentSandboxLauncher", "--serve-proxy-on-host")
+        "agentsandbox.launcher.AgentSandboxLauncher", "--serve-proxy-on-host", "sbt")
         .redirectErrorStream(true).redirectOutput(proxyLog.toFile)
       builder.environment.clear()
       Seq("HTTPS_PROXY", "https_proxy").foreach(name => sys.env.get(name).foreach(builder.environment.put(name, _)))

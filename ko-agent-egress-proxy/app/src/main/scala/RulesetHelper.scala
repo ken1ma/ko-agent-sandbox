@@ -567,6 +567,9 @@ object RulesetHelper:
     patterns: Vector[(HostPattern, Vector[String])],
     widening: Vector[Line],
   ):
+    /** Whether a `deny defaults` line cleared the launch's defaults: only deny-unless-allowed applies the line. */
+    def clearsDefaults: Boolean = widening.exists(_.rule == Rule.DenyDefaults)
+
     /** The lines behind a host's denial, or none where the structure keeps no denial of it. */
     def denialOf(host: String): Option[Vector[String]] =
       val matched = patterns.collect { case (pattern, sources) if pattern.matches(host) => sources }.flatten.distinct
@@ -578,6 +581,10 @@ object RulesetHelper:
     warnings: Vector[String],
   ):
     export ruleset.{allows, hosts, inspected, inspectedScopes, profile, presets, scopesOf, tunnelHosts}
+
+    /** The settings of a session that enforces this ruleset. */
+    def sessionSettings: RuleSettings =
+      RuleSettings.Session(profile, selectedPresets(presets), provenance.clearsDefaults)
 
   /**
    * The variables resolved to the ruleset in force.
@@ -857,6 +864,8 @@ object RulesetHelper:
     // Which hosts this session allows. The check consults the set only where a refusal's advice would name
     // another host (RefusalAdvice.forRefusedPost); the default allows none.
     allowed: String => Boolean = _ => false,
+    // Read only for a refusal's step. The default is a session's proxy under the default profile.
+    rules: RuleSettings = RuleSettings.Session(DefaultProfile, Vector.empty, clearsDefaults = false),
   ): Unit =
     if !head.target.startsWith("/") then
       throw Refusal("only origin-form request targets are allowed", RefusalAdvice.originForm)
@@ -900,7 +909,7 @@ object RulesetHelper:
           if !grants(Grant.WebSocket) then
             throw Refusal(
               s"${Grant.WebSocket} not granted",
-              RefusalAdvice.webSocketNotGranted(host, path),
+              RefusalAdvice.webSocketNotGranted(host, path, rules),
               upgradeRequired = answersUpgradeRequired(host, path),
             )
         else if isReceivePackDiscovery(head) then
@@ -933,6 +942,7 @@ object RulesetHelper:
   def authorizeRequest(
     request: ConnectRequest,
     resolved: ResolvedEgress,
+    rules: RuleSettings,
   ): String =
     if request.port != 443 then
       throw Refusal(s"port ${request.port}", RefusalAdvice.port)
@@ -947,8 +957,6 @@ object RulesetHelper:
         case Some(sources) =>
           throw Refusal(s"host denied (${sources.mkString("; ")})", RefusalAdvice.hostDenied)
         case None =>
-          throw Refusal("host not allowed", RefusalAdvice.hostNotAllowed(
-            host, resolved.profile, selectedPresets(resolved.presets),
-          ))
+          throw Refusal("host not allowed", RefusalAdvice.hostNotAllowed(host, rules))
 
     host

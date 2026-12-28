@@ -1930,30 +1930,67 @@ class RunOnHostSandboxTest extends UnixHostSuite:
       assertEquals(logged.toList, List("recorded the gradle daemon 4242"))
     finally session.close()
 
-  test("unwritableProxyLog is the proxy's own reason after a failed log write, and nothing from a proxy still logging"):
+  /** Runs `body` with the port of a proxy that answers one connection, after `failure` if a log write failed. */
+  private def withProxyAnswering[A](failure: Option[java.io.IOException])(body: Int => A): A =
     import agentsandbox.egress.{AgentEgressProxy, RulesetHelper, TransportHelper}
-    def asked(failure: Option[java.io.IOException]): Option[String] =
-      val resolved = RulesetHelper.resolveRuleset(Some("deny-unless-allowed"), None, None)
-      val run = AgentEgressProxy.Run(resolved, None, TransportHelper.Direct, () => failure)
-      val listening =
-        try Some(java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress))
-        catch case _: java.net.SocketException => None
-      assume(
-        listening.nonEmpty, "needs a TCP listener, which sbt run on the host is not granted; the container's sbt is",
-      )
-      scala.util.Using.resource(listening.get): server =>
-        val saved = System.err
-        System.setErr(java.io.PrintStream(java.io.OutputStream.nullOutputStream()))
-        val serving = Thread.startVirtualThread(() => AgentEgressProxy.handle(server.accept(), run))
-        try unwritableProxyLog(server.getLocalPort)
-        finally
-          serving.join()
-          System.setErr(saved)
+    val resolved = RulesetHelper.resolveRuleset(Some("deny-unless-allowed"), None, None)
+    val run = AgentEgressProxy.Run(resolved, None, TransportHelper.Direct, () => failure)
+    val listening =
+      try Some(java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress))
+      catch case _: java.net.SocketException => None
+    assume(
+      listening.nonEmpty, "needs a TCP listener, which sbt run on the host is not granted; the container's sbt is",
+    )
+    scala.util.Using.resource(listening.get): server =>
+      val saved = System.err
+      System.setErr(java.io.PrintStream(java.io.OutputStream.nullOutputStream()))
+      val serving = Thread.startVirtualThread(() => AgentEgressProxy.handle(server.accept(), run))
+      try body(server.getLocalPort)
+      finally
+        serving.join()
+        System.setErr(saved)
+
+  test("unwritableProxyLog is the proxy's own reason after a failed log write, and nothing from a proxy still logging"):
     assertEquals(
-      asked(Some(java.io.IOException("No space left on device"))),
+      withProxyAnswering(Some(java.io.IOException("No space left on device")))(unwritableProxyLog),
       Some("audit log cannot be written: No space left on device"),
     )
-    assertEquals(asked(None), None)
+    assertEquals(withProxyAnswering(None)(unwritableProxyLog), None)
+
+  test("the report of an unwritable log ends with the command again under Maven, and with a relaunch elsewhere"):
+    for program <- Program.values do
+      val step = if program == Program.Mvn then "then run the command again." else "then relaunch."
+      val said = scala.collection.mutable.Buffer.empty[String]
+      withProxyAnswering(Some(java.io.IOException("No space left on device"))): port =>
+        reportUnwritableProxyLog(program, Runtime(Path.of("/s"), port, Path.of("/s/proxy.log")), None, said += _)
+      assertEquals(said.size, 1, said)
+      assert(said.head.endsWith(s"make /s/proxy.log writable again, $step"), said)
+
+  test("the report of another launch's unwritable log names that launch's log directory and ends that launch"):
+    val root = Files.createTempDirectory("shared-log")
+    def launch(name: String): (Path, Path) =
+      val logDirectory = Files.createDirectory(root.resolve(s"run-$name"))
+      val proxyLog = Files.createDirectory(root.resolve(name)).resolve("proxy-sbt-0a.log")
+      val channelLog = logDirectory.resolve("run-on-host.log")
+      assertEquals(keepAuditLog(channelLog, proxyLog), Right(()))
+      (channelLog, proxyLog)
+    val (ownerChannel, ownerLog) = launch("owner")
+    val (sharerChannel, _) = launch("sharer")
+    def report(channelLog: Path): String =
+      val said = scala.collection.mutable.Buffer.empty[String]
+      withProxyAnswering(Some(java.io.IOException("No space left on device"))): port =>
+        reportUnwritableProxyLog(Program.Sbt, Runtime(ownerLog.getParent, port, ownerLog), Some(channelLog), said += _)
+      said.mkString
+    val kept = ownerChannel.resolveSibling("proxy-sbt-0a-owner.log")
+    assert(report(ownerChannel).endsWith(s"make $kept writable again, then relaunch."), report(ownerChannel))
+    val shared = report(sharerChannel)
+    assert(shared.contains(s"Make $kept writable again, end the launch whose `log dir` line names"), shared)
+    assert(shared.endsWith(s"names ${kept.getParent}, then run the command again."), shared)
+    // A session directory that its ending launch renamed leaves no link, so the report names no directory as its own.
+    Files.move(ownerLog.getParent, root.resolve("condemned"))
+    val unknown = report(sharerChannel)
+    assert(unknown.contains("the launch that started the proxy, which can be another launch"), unknown)
+    assert(!unknown.contains(root.toString), unknown)
 
   test("deniedHosts reads the audit log's deny lines, once per host"):
     val log = Files.createTempDirectory("proxy").resolve("proxy.log")

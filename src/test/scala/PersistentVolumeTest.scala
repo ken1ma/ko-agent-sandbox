@@ -119,7 +119,7 @@ class PersistentVolumeTest extends munit.FunSuite:
       Files.move(root.resolve(VolumeLayout.VersionFile), root.resolve("home/version"))
       Files.createSymbolicLink(root.resolve(VolumeLayout.VersionFile), Path.of("home/version")): Unit
     val changes = Vector[(String, Path => Unit, Boolean)](
-      ("no version file", replaced(VolumeLayout.VersionFile)(_ => ()), true),
+      ("no version file", replaced(VolumeLayout.VersionFile)(_ => ()), false),
       ("another version", replaced(VolumeLayout.VersionFile)(Files.writeString(_, "{\"layout\": \"0.2\"}\n")), false),
       ("a version file with a NUL", replaced(VolumeLayout.VersionFile)(withNul), false),
       ("a linked version file", linkedVersion, false),

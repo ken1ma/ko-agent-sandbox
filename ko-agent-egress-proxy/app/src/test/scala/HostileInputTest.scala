@@ -36,7 +36,7 @@ class HostileInputTest extends munit.FunSuite:
     resolveRuleset(Some("deny-unless-allowed"), None, None)
 
   private def authorize(authority: Array[Byte]): String =
-    authorizeRequest(ConnectRequest.parse(connect(authority)), defaultsRuleset)
+    authorizeRequest(ConnectRequest.parse(connect(authority)), defaultsRuleset, defaultsRuleset.sessionSettings)
 
   /** "refused" for either typed refusal, the reached host otherwise. An untyped exception escapes
     * and fails the test: a parser that throws any other exception has read hostile bytes badly, which is
@@ -513,7 +513,7 @@ class HostileInputTest extends munit.FunSuite:
 
   private def production(resolved: ResolvedEgress, host: String, request: Request): String =
     try
-      authorizeRequest(ConnectRequest(host, 443), resolved)
+      authorizeRequest(ConnectRequest(host, 443), resolved, resolved.sessionSettings)
       if resolved.tunnelHosts(host) then "tunnel"
       else
         val framing = request.kind match

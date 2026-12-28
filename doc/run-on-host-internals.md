@@ -265,12 +265,24 @@ The refusals and denials take these forms:
     - After a command that exits non-zero, the supervisor asks the proxy with `OPTIONS *` and
       `Max-Forwards: 0` (`RunOnHostProxy.unwritableProxyLog`).
     - The supervisor reads the reason from the response's `Proxy-Status` field, and reports it
-      with the path of the proxy's file in the run's log directory.
+      with the path of the proxy's file in the log directory of the launch that started the proxy.
+      Once that launch is ending and has moved its session's directory, the supervisor cannot read
+      the path, and the report describes the directory instead. The user makes the file writable
+      again, then:
+      - relaunches, where this launch started the proxy;
+      - ends the launch that started the proxy, where another launch did: a relaunch would attach to
+        the same runtime again. The user runs the command again after that launch ends;
+      - runs the command again under Maven, where each command starts its own proxy.
     - A proxy still logging answers `400` and logs `deny - - OPTIONS non-CONNECT request`.
     - sbt 2.0.9 and mill 1.0.6 print only the status line, measured against a proxy answering `403`
       with a marked `Proxy-Status` and body. Gradle and Maven are not measured:
 
           Unable to tunnel through proxy. Proxy returns "HTTP/1.1 403 Forbidden"
+
+In the `403` body of a host command's proxy, the step for a refused host names the program's own
+rule file. The session's rule file, profile and presets do not change that proxy (`RuleSettings`
+in the proxy). The program's rule file accepts only `read`, so a user who needs a WebSocket must run
+the command outside the sandbox.
 
 ## How each program runs
 

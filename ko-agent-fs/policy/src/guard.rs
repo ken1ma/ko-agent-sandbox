@@ -753,8 +753,8 @@ impl Workspace {
         let Some(drives) = &self.host_drives else {
             return Ok(resolve_against(base, value));
         };
-        let value = value.replace('\\', "/");
-        let mut chars = value.chars();
+        let path = value.replace('\\', "/");
+        let mut chars = path.chars();
         let first = chars.next();
         let drive_prefix = chars.next() == Some(':');
         let rest = chars.as_str();
@@ -768,10 +768,11 @@ impl Workspace {
                 let drive = drives.join(letter.to_ascii_lowercase().to_string());
                 Ok(lexical_below(&drive, Path::new(rest)))
             }
-            _ if drive_prefix || value.starts_with('/') || value.contains(':') => Err(Refusal {
+            _ if drive_prefix || path.starts_with('/') || path.contains(':') => Err(Refusal {
                 reason: format!(
-                    "{origin} names {value:?}, a Windows path that the workspace policy cannot \
-                     place in the podman machine"
+                    "{origin} names {}, a Windows path that the workspace policy cannot place in \
+                     the podman machine",
+                    quoted_windows_path(value),
                 ),
                 remedy: "Spell the path from its drive letter (C:/...), or relative to the \
                          directory git resolves it from, then relaunch."
@@ -779,10 +780,10 @@ impl Workspace {
             }),
             _ => Ok(match drive_of(drives, base) {
                 Some(drive) => {
-                    let below = base.strip_prefix(&drive).unwrap_or(base).join(&value);
+                    let below = base.strip_prefix(&drive).unwrap_or(base).join(&path);
                     lexical_below(&drive, &below)
                 }
-                None => base.join(value),
+                None => base.join(path),
             }),
         }
     }
@@ -1443,6 +1444,16 @@ fn link_target(directory: &Path, target: &Path) -> PathBuf {
             _ => return base.join(rest),
         }
     }
+}
+
+/// `value` quoted as `{:?}` quotes it, except that a backslash stays single, as the file that names
+/// the path spells it.
+fn quoted_windows_path(value: &str) -> String {
+    let parts: Vec<String> = value
+        .split('\\')
+        .map(|part| part.escape_debug().to_string())
+        .collect();
+    format!("\"{}\"", parts.join("\\"))
 }
 
 /// The drive directory below `drives` that holds `path`, such as `/mnt/c` for `/mnt/c/work`.
@@ -2596,6 +2607,16 @@ mod tests {
             );
             assert!(refusal.remedy.contains("drive letter"), "{name}: {refusal}");
         }
+        // The refusal shows the path as the file spells it, so that the user finds it there.
+        let pointer = "gitdir: C:work\\main\\.git\\worktrees\\wt\n";
+        let (with_drives, _) = windows_worktree("drive-spelled", pointer, "../..\n", "");
+        let refusal = with_drives.expect_err("a drive-relative pointer was served");
+        assert!(
+            refusal
+                .reason
+                .contains(r#"names "C:work\main\.git\worktrees\wt", a Windows path"#),
+            "{refusal}"
+        );
     }
 
     #[test]

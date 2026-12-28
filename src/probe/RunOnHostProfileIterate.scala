@@ -652,9 +652,9 @@ object RunOnHostProfileIterate:
       // the proxy resolve a name and connect.
       def serveUnder(profile: Path): Boolean =
         val proxyCommand = image match
-          case Some(binary) => Seq(binary.toString, "-Djava.net.preferIPv4Stack=true", "--serve-proxy-on-host")
+          case Some(binary) => Seq(binary.toString, "-Djava.net.preferIPv4Stack=true", "--serve-proxy-on-host", "sbt")
           case None => Seq(s"$javaHome/bin/java", "-Djava.net.preferIPv4Stack=true", "-cp", classpath.get,
-            "agentsandbox.launcher.AgentSandboxLauncher", "--serve-proxy-on-host")
+            "agentsandbox.launcher.AgentSandboxLauncher", "--serve-proxy-on-host", "sbt")
         val builder = ProcessBuilder(("/usr/bin/sandbox-exec" +: "-f" +: profile.toString +: proxyCommand)*)
           .directory(Path.of("/").toFile).redirectOutput(ProcessBuilder.Redirect.DISCARD)
           .redirectError(proxyLog.toFile)

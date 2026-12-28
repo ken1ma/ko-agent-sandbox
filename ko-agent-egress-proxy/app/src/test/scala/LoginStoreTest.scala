@@ -263,3 +263,9 @@ class LoginStoreTest extends munit.FunSuite:
     assertEquals(lines.last, s"logins reported: $at {}")
     Files.writeString(root.resolve(VolumeLayout.VersionFile), """{"layout": "9.9"}""")
     assertEquals(dropped("claude").left.map(_(0)), Left(VolumeLayout.UnknownLayoutExit))
+    // The reset gives no shell on the volume, so its step is the launch, whose refusal gives one.
+    Files.delete(root.resolve(VolumeLayout.VersionFile))
+    Files.createDirectory(root.resolve(VolumeLayout.VersionFile))
+    val irregular = dropped("claude")
+    assertEquals(irregular.left.map(_(0)), Left(VolumeLayout.VolumeEditExit))
+    assert(irregular.left.exists(_(1).endsWith("; launch once, which says how")), irregular)

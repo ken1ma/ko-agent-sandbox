@@ -42,6 +42,17 @@ case class Refusal(
   upgradeRequired: Boolean = false,
 ) extends RuntimeException(message)
 
+/** Where the user changes the rules that a proxy enforces, which decides the steps of RefusalAdvice that name an option
+  * or a rule file. */
+enum RuleSettings:
+  /** A session's proxy. `clearsDefaults` says whether a `deny defaults` line of the workspace's rule file is in
+    * force. */
+  case Session(profile: String, selectedPresets: Vector[String], clearsDefaults: Boolean)
+
+  /** A host command's proxy, whose hosts come from the program's own `ruleFile`. `perCommand` says whether each
+    * command starts a proxy of its own. */
+  case HostCommand(ruleFile: String, perCommand: Boolean)
+
 /**
  * The next step that each refusal gives the agent reading the 403 body inside the sandbox. The step is one the
  * agent can take there, or the one instruction to pass to the user.
@@ -50,17 +61,22 @@ case class Refusal(
  *   allow, except the request's own (hostNotAllowed). forRefusedPost checks before naming a host.
  * - A host command's proxy sends these bodies too (doc/run-on-host-internals.md, "The command's egress proxy"). So a
  *   step that is the user's says "outside the sandbox": a refused host command already runs on the host.
- * - A step holds fixed text, what the request itself named, and the session's own profile and rules (hostNotAllowed,
- *   pathOutside). The reason above the step can also quote a deny line of the rule file. So a body carries no other
- *   workspace data and no credential. An allowed login's refusals also show two accounts, the launch's and the login's
- *   (loginOtherAccount, loginToOtherAccount), which no audit line has.
+ * - A step holds fixed text, what the request itself named, the proxy's RuleSettings (hostNotAllowed,
+ *   webSocketNotGranted, auditLog) and the paths of the host's rules (pathOutside). The reason above the step can also
+ *   quote a deny line of the rule file. So a body carries no other workspace data and no credential. An allowed
+ *   login's refusals also show two accounts, the launch's and the login's (loginOtherAccount, loginToOtherAccount),
+ *   which no audit line has.
  * - This object is the whole table, with one member per refusal. The audit line keeps only the short reason.
  */
 object RefusalAdvice:
-  /** The step depends on why the host is refused.
+  /** The step depends on whose rules refuse the host, and why.
     *
-    * - A host that only unselected presets' rules name needs one of those presets, under either profile that
-    *   admits presets. The rule file's `allow preset` line counts only under deny-unless-allowed.
+    * - A host command's proxy reads neither the session's profile nor its rule file, so the step names the program's
+    *   rule file.
+    * - A host that only unselected presets' rules name needs one of those presets. The rule file's `allow preset`
+    *   line counts only under deny-unless-allowed. There, a leading `deny defaults` also clears the selected presets'
+    *   rules, so only the line helps. The step under deny-all names deny-unless-selected, where a file's
+    *   `deny defaults` clears nothing.
     * - The rule file's allow lines count only under deny-unless-allowed (resolveRuleset). So under deny-all or
     *   deny-unless-selected, the step is a relaunch, named as necessary and never as sufficient. This session's
     *   resolution says nothing about what that profile would apply from the workspace's file, a denial of this
@@ -68,28 +84,41 @@ object RefusalAdvice:
     * - Under the default profile, a defaults host that a selected preset or the catalog names reaches this refusal
     *   only through `deny defaults`, so the step names `deny defaults`. A host that a deny line emptied is refused as
     *   denied instead, and that refusal names the line. */
-  def hostNotAllowed(host: String, profile: String, selected: Seq[String]): String =
-    val default = RulesetHelper.DefaultProfile
-    val defaults = RulesetHelper.DefaultHosts.contains(host)
-    val addition = s"'${RulesetHelper.hostReadLine(host)}' in ${RulesetHelper.WorkspaceRuleFile}"
-    val presets = RulesetHelper.presetsAlone(host)
-    val unselected = presets.nonEmpty && !presets.exists(selected.contains)
-    if unselected && profile != RulesetHelper.DenyAll then
-      val names = presets.mkString(" or ")
-      val options = presets.map(name => s"--egress-preset=$name").mkString(" or ")
-      val lines = presets.map(name => s"'allow preset $name'").mkString(" or ")
-      val ruleFile = RulesetHelper.WorkspaceRuleFile
-      s"Only the $names preset's rules allow it, and this launch does not select it. Ask the user to " +
-        (if profile == default then s"relaunch with $options, or to add $lines to $ruleFile on the host."
-         else s"relaunch with $options.")
-    else if profile == default then
-      if defaults then
-        "This workspace's rule file starts with a `deny defaults` line, and no later line allows it. Ask the user; " +
-          "do not look for another route."
-      else s"Not in this session's egress rules. Ask the user to add $addition on the host."
-    else
-      s"This session's egress profile, $profile, allows no workspace hosts. Ask the user; a relaunch under " +
-        (if defaults then s"$default can allow it." else s"$default with $addition can allow it.")
+  def hostNotAllowed(host: String, rules: RuleSettings): String =
+    val line = s"'${RulesetHelper.hostReadLine(host)}'"
+    rules match
+      case RuleSettings.HostCommand(ruleFile, _) =>
+        s"Not in this host command's egress rules. Ask the user to add $line in $ruleFile on the host, " +
+          "then relaunch."
+      case RuleSettings.Session(profile, selected, clearsDefaults) =>
+        val default = RulesetHelper.DefaultProfile
+        val defaults = RulesetHelper.DefaultHosts.contains(host)
+        val ruleFile = RulesetHelper.WorkspaceRuleFile
+        val addition = s"$line in $ruleFile"
+        val presets = RulesetHelper.presetsAlone(host)
+        if presets.nonEmpty && !presets.exists(selected.contains) then
+          val names = presets.mkString(" or ")
+          val options = presets.map(name => s"--egress-preset=$name").mkString(" or ")
+          val lines = presets.map(name => s"'allow preset $name'").mkString(" or ")
+          if profile == RulesetHelper.DenyAll then
+            s"This session's egress profile, $profile, allows no host. Ask the user; a relaunch under " +
+              s"${RulesetHelper.DenyUnlessSelected} with $options can allow it."
+          else if clearsDefaults then
+            s"Only the $names preset's rules allow it, and this workspace's rule file starts with a `deny defaults` " +
+              s"line, which overrides --egress-preset. Ask the user to add $lines to $ruleFile on the host, " +
+              "then relaunch."
+          else
+            s"Only the $names preset's rules allow it, and this launch does not select it. Ask the user to " +
+              s"relaunch with $options" +
+              (if profile == default then s", or to add $lines to $ruleFile on the host and relaunch." else ".")
+        else if profile == default then
+          if defaults then
+            "This workspace's rule file starts with a `deny defaults` line, and no later line allows it. Ask the " +
+              "user; do not look for another route."
+          else s"Not in this session's egress rules. Ask the user to add $addition on the host, then relaunch."
+        else
+          s"This session's egress profile, $profile, allows no workspace hosts. Ask the user; a relaunch under " +
+            (if defaults then s"$default can allow it." else s"$default with $addition can allow it.")
 
   // The body's first line already names the deny line (`host denied (<line>)`). A `**.domain` pattern repeated here
   // would name a host that the ruleset does not allow.
@@ -97,11 +126,19 @@ object RefusalAdvice:
 
   val port = "Only port 443 is reachable."
 
-  // The step names the directory, not the file: a host command's proxy sends this body too, and that proxy's log
-  // has its session's name.
-  val auditLog =
-    "This proxy serves no new connection for the rest of the session. Tell the user: this proxy's audit log " +
-      "is in the directory on the launch's `log dir` line; make it writable again, then relaunch."
+  /** The step names the directory, not the file, since a host command's proxy log has its session's name. Several
+    * launches' commands can use one sbt or mill proxy (RunnerRuntimes.attached). Unless the launch that started the
+    * proxy ends, a relaunch of another one uses the same proxy again. */
+  def auditLog(rules: RuleSettings): String =
+    val step = rules match
+      case RuleSettings.HostCommand(_, false) =>
+        "the directory on the `log dir` line of the launch that started the proxy, which can be another launch on " +
+          "this workspace; make the log writable again, end that launch, then launch again."
+      case RuleSettings.HostCommand(_, true) =>
+        "the directory on the launch's `log dir` line; make it writable again, then run the command again."
+      case RuleSettings.Session(_, _, _) =>
+        "the directory on the launch's `log dir` line; make it writable again, then relaunch."
+    s"This proxy serves no further connection. Tell the user: this proxy's audit log is in $step"
 
   val ipLiteral = "Connect by hostname; addresses are refused."
 
@@ -131,10 +168,21 @@ object RefusalAdvice:
 
   val upgrade = "Only a WebSocket GET can upgrade, at a path a line grants. Use a plain request."
 
-  /** The line gives the whole refused path, so the user reads the one path it opens. */
-  def webSocketNotGranted(host: String, path: String): String =
-    s"No line grants a WebSocket here. Use a plain request; if the work needs this WebSocket, ask the user to add " +
-      s"'${RulesetHelper.allowLine(host, path, RulesetHelper.Grant.WebSocket)}' to ${RulesetHelper.WorkspaceRuleFile}."
+  /** The line gives the whole refused path, so the user reads the one path it opens. A host command's rule file
+    * accepts no such line, and a session reads it only under deny-unless-allowed. */
+  def webSocketNotGranted(host: String, path: String, rules: RuleSettings): String =
+    val line = s"'${RulesetHelper.allowLine(host, path, RulesetHelper.Grant.WebSocket)}'"
+    rules match
+      case RuleSettings.HostCommand(_, _) =>
+        "A host command's rules cannot grant a WebSocket. Use a plain request, or ask the user to run the command " +
+          "themselves, outside the sandbox."
+      case RuleSettings.Session(RulesetHelper.DefaultProfile, _, _) =>
+        s"No line grants a WebSocket here. Use a plain request; if the work needs this WebSocket, ask the user to " +
+          s"add $line to ${RulesetHelper.WorkspaceRuleFile} and relaunch."
+      case RuleSettings.Session(profile, _, _) =>
+        s"This session's egress profile, $profile, reads no allow line. Use a plain request; if the work needs this " +
+          s"WebSocket, ask the user; a relaunch under ${RulesetHelper.DefaultProfile} with $line in " +
+          s"${RulesetHelper.WorkspaceRuleFile} can allow it."
 
   val credentialForeign =
     "This host is credential-locked: send one credential, from the variable that the sandbox sets for the launch's " +

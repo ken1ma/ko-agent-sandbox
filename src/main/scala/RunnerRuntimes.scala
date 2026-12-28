@@ -113,7 +113,7 @@ final class RunnerRuntimes(
       // check here is therefore the executable's last check before that exec, Maven's included
       // (RunOnHostSandbox.selfPresent explains why).
       executable().flatMap: _ =>
-        if program == Program.Mvn then Right(None)
+        if program.proxyPerCommand then Right(None)
         else
           val hash = RunOnHostSession.buildHash(buildDirectory)
           val key = (program, hash)

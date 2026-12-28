@@ -1131,7 +1131,7 @@ object RunOnHostSandbox:
         val found = RunOnHostGradleDaemons.daemons(runtime.tmp, processes)
         RunOnHostGradleDaemons.record(session.records, found, processes).foreach(log)
       reportDenied(runtime.proxyLog, reportFrom, program, log)
-      if exit != 0 then reportUnwritableProxyLog(runtime, channelLog, log)
+      if exit != 0 then reportUnwritableProxyLog(program, runtime, channelLog, log)
       if exit != 0 && assembled.millWithoutDaemon then reportMillOutLockTaken(buildDirectory, log)
       exit
 

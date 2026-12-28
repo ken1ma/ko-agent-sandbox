@@ -106,6 +106,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
         authorizeRequest(
           ConnectRequest.parse(ascii(s"CONNECT $authority HTTP/1.1\r\n\r\n")),
           defaultsRuleset,
+          defaultsRuleset.sessionSettings,
         )
 
   test("an allowed host authorizes to one canonical form however it is spelled"):
@@ -121,6 +122,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
         authorizeRequest(
           ConnectRequest.parse(ascii(s"CONNECT $authority HTTP/1.1\r\n\r\n")),
           defaultsRuleset,
+          defaultsRuleset.sessionSettings,
         ),
         "github.com",
       )
@@ -3677,6 +3679,14 @@ class AgentEgressProxyTest extends munit.FunSuite:
         allowed,
       )
 
+  /** A WebSocket handshake at github.com that no line grants, to a proxy with these settings. */
+  private def webSocketUnder(rules: RuleSettings): () => Unit =
+    () =>
+      authorizeInspectedRequest(
+        "github.com", head(s"GET /x HTTP/1.1\r\nHost: github.com\r\nUpgrade: websocket\r\n$WebSocketKey\r\n"),
+        whole("read"), rules = rules,
+      )
+
   private lazy val refusalRows: Vector[RefusalRow] =
     import RefusalAdvice.*
     val github = "github.com"
@@ -3703,38 +3713,51 @@ class AgentEgressProxyTest extends munit.FunSuite:
       ),
       RefusalRow(
         "authorizeRequest not allowed", "tracker.example",
-        hostNotAllowed("tracker.example", DefaultProfile, Vector.empty),
+        hostNotAllowed("tracker.example", session()),
         () => authorize("tracker.example", 443),
       ),
       // A defaults host under the default profile reaches this refusal only through `deny defaults`.
       RefusalRow(
-        "authorizeRequest not allowed", github, hostNotAllowed(github, DefaultProfile, Vector.empty),
+        "authorizeRequest not allowed", github, hostNotAllowed(github, session(clearsDefaults = true)),
         () => authorize(github, 443, rulesetOf(rule = "deny defaults\nallow https://pypi.org/ read")),
       ),
       // A host that only an unselected preset's rules name needs that preset, under either profile that uses
       // presets.
       RefusalRow(
-        "authorizeRequest not allowed", copilot, hostNotAllowed(copilot, DefaultProfile, Vector("anthropic")),
+        "authorizeRequest not allowed", copilot, hostNotAllowed(copilot, session(selected = Vector("anthropic"))),
         () => authorize(copilot, 443, rulesetOf(preset = "anthropic")),
       ),
       RefusalRow(
-        "authorizeRequest not allowed", copilot, hostNotAllowed(copilot, "deny-unless-selected", Vector("anthropic")),
+        "authorizeRequest not allowed", copilot, hostNotAllowed(copilot, session(clearsDefaults = true)),
+        () => authorize(copilot, 443, rulesetOf(rule = "deny defaults")),
+      ),
+      RefusalRow(
+        "authorizeRequest not allowed", copilot, hostNotAllowed(copilot, session("deny-all")),
+        () => authorize(copilot, 443, rulesetOf(profile = "deny-all")),
+      ),
+      RefusalRow(
+        "authorizeRequest not allowed", "tracker.example", hostNotAllowed("tracker.example", SbtRules),
+        () => authorizeRequest(ConnectRequest("tracker.example", 443), defaultsRuleset, SbtRules),
+      ),
+      RefusalRow(
+        "authorizeRequest not allowed", copilot,
+        hostNotAllowed(copilot, session("deny-unless-selected", Vector("anthropic"))),
         () => authorize(copilot, 443, rulesetOf(profile = "deny-unless-selected", preset = "anthropic")),
       ),
       // Under a profile the rule file cannot widen, the step is the relaunch.
       RefusalRow(
-        "authorizeRequest not allowed", github, hostNotAllowed(github, "deny-all", Vector.empty),
+        "authorizeRequest not allowed", github, hostNotAllowed(github, session("deny-all")),
         () => authorize(github, 443, rulesetOf(profile = "deny-all")),
       ),
       // The same step with the workspace's file denying the host: the advice gives the relaunch as necessary, not
       // as sufficient, and the user has to find the denial that the default profile would apply.
       RefusalRow(
-        "authorizeRequest not allowed", github, hostNotAllowed(github, "deny-all", Vector.empty),
+        "authorizeRequest not allowed", github, hostNotAllowed(github, session("deny-all")),
         () => authorize(github, 443, rulesetOf(profile = "deny-all", rule = "deny https://github.com/")),
       ),
       RefusalRow(
         "authorizeRequest not allowed", "tracker.example",
-        hostNotAllowed("tracker.example", "deny-unless-selected", Vector("anthropic")),
+        hostNotAllowed("tracker.example", session("deny-unless-selected", Vector("anthropic"))),
         () =>
           authorize("tracker.example", 443, rulesetOf(profile = "deny-unless-selected", preset = "anthropic")),
       ),
@@ -3752,8 +3775,17 @@ class AgentEgressProxyTest extends munit.FunSuite:
         () => inspected("GET /x HTTP/1.1\r\nHost: github.com\r\nUpgrade: h2c\r\n\r\n"),
       ),
       RefusalRow(
-        "authorizeInspectedRequest WebSocket", github, webSocketNotGranted(github, "/x"),
+        "authorizeInspectedRequest WebSocket", github, webSocketNotGranted(github, "/x", session()),
         () => inspected(s"GET /x HTTP/1.1\r\nHost: github.com\r\nUpgrade: websocket\r\n$WebSocketKey\r\n"),
+      ),
+      RefusalRow(
+        "authorizeInspectedRequest WebSocket", github,
+        webSocketNotGranted(github, "/x", session("deny-unless-selected")),
+        webSocketUnder(session("deny-unless-selected")),
+      ),
+      RefusalRow(
+        "authorizeInspectedRequest WebSocket", github, webSocketNotGranted(github, "/x", SbtRules),
+        webSocketUnder(SbtRules),
       ),
       RefusalRow(
         "authorizeInspectedRequest Host header", github, hostHeader,
@@ -3847,10 +3879,18 @@ class AgentEgressProxyTest extends munit.FunSuite:
           ),
       ),
       RefusalRow(
-        "Run.requireAuditLog", github, auditLog,
+        "Run.requireAuditLog", github, auditLog(session()),
         () =>
           Run(defaultsRuleset, None, Direct, () => Some(java.io.IOException("No space left on device")))
             .requireAuditLog(),
+      ),
+      RefusalRow(
+        "Run.requireAuditLog", github, auditLog(MvnRules),
+        () =>
+          Run(
+            defaultsRuleset, None, Direct, () => Some(java.io.IOException("No space left on device")),
+            hostCommand = Some(MvnRules),
+          ).requireAuditLog(),
       ),
       RefusalRow(
         "validateTlsIdentity ECH", github, RefusalAdvice.clientHello,
@@ -4051,9 +4091,9 @@ class AgentEgressProxyTest extends munit.FunSuite:
     import RefusalAdvice.hostNotAllowed
     val addition = "'allow https://tracker.example/ read' in .ko-agent-sandbox/egress/rule"
     Vector(DefaultProfile, "deny-all", "deny-unless-selected").foreach: profile =>
-      assert(hostNotAllowed("tracker.example", profile, Vector.empty).contains(addition), profile)
+      assert(hostNotAllowed("tracker.example", session(profile)).contains(addition), profile)
       Vector("github.com", "api.githubcopilot.com").foreach: host =>
-        assert(!hostNotAllowed(host, profile, Vector.empty).contains("allow https://"), s"$profile $host")
+        assert(!hostNotAllowed(host, session(profile)).contains("allow https://"), s"$profile $host")
     assertEquals(
       authorize("tracker.example", 443, rulesetOf(rule = "allow https://tracker.example/ read")),
       "tracker.example",
@@ -4061,20 +4101,20 @@ class AgentEgressProxyTest extends munit.FunSuite:
     assertEquals(authorize("github.com", 443, rulesetOf()), "github.com")
     Vector("deny-all", "deny-unless-selected").foreach: profile =>
       Vector("github.com", "tracker.example").foreach: host =>
-        val advice = hostNotAllowed(host, profile, Vector.empty)
+        val advice = hostNotAllowed(host, session(profile))
         assert(advice.contains(s"a relaunch under $DefaultProfile"), advice)
         assert(advice.endsWith("can allow it."), advice)
-    assert(hostNotAllowed("github.com", DefaultProfile, Vector("github")).contains("`deny defaults`"))
+    assert(hostNotAllowed("github.com", session(clearsDefaults = true)).contains("`deny defaults`"))
 
     // A host that only an unselected preset names: the option under both profiles that use presets, and the
     // rule file's line where that file's allow lines count.
     val copilot = "api.githubcopilot.com"
-    val byDefault = hostNotAllowed(copilot, DefaultProfile, Vector("anthropic"))
+    val byDefault = hostNotAllowed(copilot, session(selected = Vector("anthropic")))
     assert(byDefault.contains("relaunch with --egress-preset=github"), byDefault)
     val line = "add 'allow preset github' to .ko-agent-sandbox/egress/rule on the host"
     assert(byDefault.contains(line), byDefault)
     assert(!byDefault.contains("deny defaults"), byDefault)
-    val byModel = hostNotAllowed(copilot, "deny-unless-selected", Vector("anthropic"))
+    val byModel = hostNotAllowed(copilot, session("deny-unless-selected", Vector("anthropic")))
     assert(byModel.contains("relaunch with --egress-preset=github."), byModel)
     assert(!byModel.contains("allow preset"), byModel)
     assertEquals(authorize(copilot, 443, rulesetOf(preset = "anthropic,github")), copilot)
@@ -4083,9 +4123,58 @@ class AgentEgressProxyTest extends munit.FunSuite:
       copilot,
     )
     assertEquals(authorize(copilot, 443, rulesetOf(profile = "deny-unless-selected", preset = "github")), copilot)
-    assert(hostNotAllowed(copilot, "deny-all", Vector.empty).contains(s"a relaunch under $DefaultProfile"))
+    // Under deny-all the relaunch names the preset with a profile that ignores the file's `deny defaults`.
+    val byDenyAll = hostNotAllowed(copilot, session("deny-all"))
+    val relaunch = "a relaunch under deny-unless-selected with --egress-preset=github can allow it"
+    assert(byDenyAll.contains(relaunch), byDenyAll)
+    assertEquals(
+      authorize(
+        copilot, 443, rulesetOf(profile = "deny-unless-selected", preset = "github", rule = "deny defaults"),
+      ),
+      copilot,
+    )
+    // With `deny defaults` in the file, the option adds nothing, so the step names only the line.
+    val byClearedDefaults = hostNotAllowed(copilot, session(clearsDefaults = true))
+    assert(byClearedDefaults.contains(line), byClearedDefaults)
+    assert(!byClearedDefaults.contains("relaunch with"), byClearedDefaults)
+    intercept[Refusal](authorize(copilot, 443, rulesetOf(preset = "github", rule = "deny defaults")))
+    assertEquals(authorize(copilot, 443, rulesetOf(rule = "deny defaults\nallow preset github")), copilot)
     // With the preset selected, the host is refused under the default profile only through `deny defaults`.
-    assert(hostNotAllowed(copilot, DefaultProfile, Vector("github")).contains("`deny defaults`"))
+    val bySelectedPreset = hostNotAllowed(copilot, session(selected = Vector("github"), clearsDefaults = true))
+    assert(bySelectedPreset.contains("`deny defaults`"), bySelectedPreset)
+
+  test("a host command's refusals name its own rule file and never the session's settings"):
+    import RefusalAdvice.{auditLog, hostNotAllowed, webSocketNotGranted}
+    Vector("tracker.example", "github.com", "api.githubcopilot.com").foreach: host =>
+      val advice = hostNotAllowed(host, SbtRules)
+      val step = s"'allow https://$host/ read' in ${SbtRules.ruleFile} on the host, then relaunch."
+      assert(advice.contains(step), advice)
+      assert(!advice.contains(WorkspaceRuleFile) && !advice.contains("--egress"), advice)
+    // A program's rule file accepts no WebSocket grant.
+    val webSocket = webSocketNotGranted("github.com", "/x", SbtRules)
+    assert(!webSocket.contains("allow https://") && webSocket.contains("outside the sandbox"), webSocket)
+    // Only a proxy that outlives its command needs a new launch, after the end of the launch that started the proxy.
+    assert(auditLog(SbtRules).endsWith("end that launch, then launch again."), auditLog(SbtRules))
+    assert(auditLog(MvnRules).endsWith("then run the command again."), auditLog(MvnRules))
+    assert(auditLog(session()).endsWith("then relaunch."), auditLog(session()))
+
+  test("the WebSocket step is a line where the profile reads lines, else a relaunch with the line"):
+    import RefusalAdvice.webSocketNotGranted
+    val line = "allow https://api.anthropic.com/ws upgrade=websocket"
+    val handshake =
+      head(s"GET /ws HTTP/1.1\r\nHost: api.anthropic.com\r\nUpgrade: websocket\r\n$WebSocketKey\r\n")
+    def request(profile: String, rule: String): Unit =
+      val resolved = rulesetOf(profile = profile, preset = "anthropic", rule = rule)
+      authorizeInspectedRequest(
+        "api.anthropic.com", handshake, resolved.scopesOf("api.anthropic.com"), rules = resolved.sessionSettings,
+      )
+    val byDefault = intercept[Refusal](request(DefaultProfile, "")).advice
+    assertEquals(byDefault, webSocketNotGranted("api.anthropic.com", "/ws", session()))
+    assert(byDefault.contains(s"add '$line'"), byDefault)
+    // The line does nothing under deny-unless-selected, so the step names the profile too.
+    val bySelected = intercept[Refusal](request("deny-unless-selected", line)).advice
+    assert(bySelected.contains(s"a relaunch under $DefaultProfile with '$line'"), bySelected)
+    request(DefaultProfile, line)
 
   test("a refusal inside the tunnel has the reason and the step in a text/plain body, and no body for a HEAD"):
     val (client, server) = socketPair()
@@ -4144,7 +4233,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
         System.setErr(saved)
         client.close()
 
-    val advice = RefusalAdvice.hostNotAllowed("tracker.example", DefaultProfile, Vector.empty)
+    val advice = RefusalAdvice.hostNotAllowed("tracker.example", session())
     val body = s"ko-agent-egress-proxy: host not allowed\n$advice\n"
     assertEquals(
       exchange("CONNECT tracker.example:443 HTTP/1.1\r\nHost: tracker.example:443\r\n\r\n"),
@@ -4160,7 +4249,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     // the proxy consults the ruleset and before it dials anything. The body has the reason.
     val unwritable = "audit log cannot be written: No space left on device"
     val unwritableStatus = s"Proxy-Status: ko-agent-egress-proxy; error=proxy_internal_error; details=\"$unwritable\""
-    val unwritableBody = s"ko-agent-egress-proxy: $unwritable\n${RefusalAdvice.auditLog}\n"
+    val unwritableBody = s"ko-agent-egress-proxy: $unwritable\n${RefusalAdvice.auditLog(session())}\n"
     val failed = Run(defaultsRuleset, None, Direct, () => Some(java.io.IOException("No space left on device")))
     for host <- Seq("github.com", "tracker.example") do
       assertEquals(
@@ -4242,8 +4331,17 @@ class AgentEgressProxyTest extends munit.FunSuite:
     ConnectRequest.parse(ascii(value))
 
   private def authorize(host: String, port: Int, resolved: ResolvedEgress = defaultsRuleset): String =
-    authorizeRequest(ConnectRequest(host, port), resolved)
+    authorizeRequest(ConnectRequest(host, port), resolved, resolved.sessionSettings)
 
+  private def session(
+    profile: String = DefaultProfile, selected: Vector[String] = Vector.empty, clearsDefaults: Boolean = false,
+  ): RuleSettings =
+    RuleSettings.Session(profile, selected, clearsDefaults)
+
+  private val SbtRules: RuleSettings.HostCommand =
+    RuleSettings.HostCommand(".ko-agent-sandbox/run-on-host/sbt/egress/rule", perCommand = false)
+  private val MvnRules: RuleSettings.HostCommand =
+    RuleSettings.HostCommand(".ko-agent-sandbox/run-on-host/mvn/egress/rule", perCommand = true)
 
   private def clientHello(
     serverName: String,
