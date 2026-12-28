@@ -10,8 +10,8 @@ no `--device`.
 
 What to read next, and what works:
 
-- README's Reference names what each host needs. SECURITY.md states what the grant allows and
-  when the microphone is open (`../SECURITY.md`, "Mic").
+- README's Reference lists what each host needs. SECURITY.md states what the grant allows and when
+  the microphone is open (`../SECURITY.md`, "Mic").
 - Measured on macOS on 2026-10-13 and 2026-10-14:
   - Claude Code dictates through `/voice` in hold and tap mode. In tap mode, Claude Code sends the
     prompt itself, and stops a silent recording after about 15s with "No speech detected".
@@ -41,10 +41,10 @@ What to read next, and what works:
   (`design.md`, "Host resources are granted by launch options, not variables").
 - **No device passthrough.**
   - `/dev/snd` would give every process in the sandbox the microphone, with no host-side gate. On
-    Linux, the missing host-side gate alone decides against passthrough.
+    Linux, the missing host-side gate by itself decides against passthrough.
   - The macOS and Windows podman machines offer no microphone to pass. That absence is measured for
     Windows ("Windows, measured") and unverified for macOS.
-- **A host recorder program on every OS**, read by a relay that runs where the launcher lives:
+- **A host recorder program on every OS**, read by a relay that runs on the host too:
   - On macOS and Linux, the relay is a shell job of the reaper, as the clipboard relay is, since
     the launcher hands over to the agent and no JVM stays for the session.
   - On Windows, the relay is threads of the resident launcher.
@@ -53,8 +53,8 @@ What to read next, and what works:
     ("Windows, measured").
   - The relay does not use Java Sound (`javax.sound.sampled`), in the launcher thread on Windows
     or as a session job on macOS:
-    - Java Sound would be a second capture implementation to own.
-    - A native-image launcher cannot carry Java Sound (`TODO.md`).
+    - Java Sound would be a second capture implementation to maintain.
+    - A native-image launcher cannot include Java Sound (`TODO.md`).
     - Java Sound's measurements show nothing that a program on `PATH` lacks.
   - The relay does not use WSLg's PulseAudio server, which the podman machine on the WSL provider
     mounts. That server needs a helper container beside the socket, serves no Hyper-V podman
@@ -75,8 +75,8 @@ What to read next, and what works:
     documentation prescribes for WSL.
   - Codex's helper records through ALSA's PulseAudio plugin, the path the helper takes on WSLg.
   - agy records through `parec`.
-  - A stock daemon and a configuration file serve all three agents, where a shim would answer one
-    agent's command lines.
+  - A stock daemon and a configuration file work for all three agents, where a shim would handle the
+    command lines of only one.
   - The daemon's microphone is a FIFO that the relay writes, so the daemon needs no device.
   - The alternative is a null sink's monitor as the microphone, fed by `pacat --playback` from the
     writer. The alternative applies if a boundary measurement ever finds samples crossing between
@@ -107,8 +107,8 @@ What to read next, and what works:
     `pipewire-alsa`, at the delay above ("Codex").
 - **No playback to the host.** Codex's helper must open a speaker, and the daemon's speaker is a
   null sink.
-  - Codex's spoken replies would reach nothing, and the user would read each reply in the
-    transcript that the TUI shows (unverified).
+  - Nobody would hear Codex's spoken replies, and the user would read each reply in the transcript
+    that the TUI shows (unverified).
   - One direction keeps the relay as it is. Playback would add a pipe sink and a second relay
     direction, without changing the first direction.
   - Playback would be its own `--audio` value, never a default:
@@ -119,8 +119,8 @@ What to read next, and what works:
 
 ### Codex
 
-The sandbox serves Codex only once Codex's helper is shown to accept the daemon. The README says
-what Codex's `/voice` does.
+The sandbox supports Codex's `/voice` only once Codex's helper is shown to accept the daemon. The
+README says what Codex's `/voice` does.
 
 - The helper lists ALSA cards, and the sandbox has none.
 - openai/codex#47370 shows the helper failing without an ALSA-to-PulseAudio bridge (exit code 25),
@@ -137,8 +137,8 @@ What the measurements show:
   - The call's setup passed the proxy. The likely cause, unverified, is the call's media
     connection: WebRTC opens that connection to the server directly rather than through an HTTP
     proxy, and the sandbox has no direct route.
-  - Whether the helper would accept the daemon is unmeasured. `TODO.md` says what serving Codex
-    needs (`TODO.md`, "Codex's `/voice`").
+  - Whether the helper would accept the daemon is unmeasured. `TODO.md` says what supporting Codex's
+    `/voice` needs (`TODO.md`, "Codex's `/voice`").
 - `-c 'realtime.transport="websocket"'` leaves `/voice` on the same WebRTC client, which fails the
   same way. Codex's binary defines the key (`RealtimeToml`'s `transport`, `webrtc` or
   `websocket`), and Codex's config reference does not list it.
@@ -210,11 +210,11 @@ Read from the image's binaries on 2026-10-09.
 - Codex 0.162.0: `/voice` is a two-way realtime conversation, microphone and speaker, through its
   bundled helper `codex-resources/voice/bin/codex-voice-host`, a glibc build with its own GStreamer
   (`manifest.json`: `voiceTarget` gnu beside the musl `appTarget`).
-  - The helper opens ALSA PCMs itself: it carries libasound, lists cards through
+  - The helper opens ALSA PCMs itself: it contains libasound, lists cards through
     `/dev/snd/controlC%i`, and names `hw` and `plughw`. `[realtime] audio` takes device names.
   - openai/codex#47370 reports the same helper failing on WSLg through the ALSA PulseAudio plugin,
     on its playback stream.
-- agy 1.3.2: `/voice` dictates into the prompt, under a permission that the login must carry.
+- agy 1.3.2: `/voice` dictates into the prompt, under a permission that the login must have.
   - On Linux, agy records with `parec --raw` when `PULSE_SERVER` is set.
   - agy can instead read a microphone that `agy mic-serve` serves on another computer, at
     `127.0.0.1:4713`, through agy's own protocol over an SSH forward.
@@ -246,12 +246,12 @@ Read from the image's binaries on 2026-10-09.
 - On macOS, a denied permission records exact digital silence ("macOS, measured"). So do a muted
   input and a microphone with a noise gate before anyone speaks, and the recorder cannot tell these
   cases apart.
-  - The probe reads its moment with dither off, so silence is exact zeros.
+  - The probe makes its short recording with dither off, so silence is exact zeros.
   - All-zero samples print a warning that names the permission and the input setting, and do not
     fail the launch. In Ghostty, whose permission was denied, a `--audio=mic` launch raised no
     prompt, warned, and started the agent (2026-10-14).
-  - A launch can warn and then dictate: on macOS, at ten reads and again at fifty, some launches'
-    first moment was exact silence while the microphone worked (2026-10-14). The cause is
+  - A launch can warn and then dictate: on macOS, at ten reads and again at fifty, the start of some
+    launches' recordings was exact silence while the microphone worked (2026-10-14). The cause is
     unmeasured.
     - Sharing the device is not the cause. One launch beside another `--audio=mic` session warned,
       and the next launch did not. A `rec` run from the shell beside that session delivered sound
@@ -262,16 +262,16 @@ Read from the image's binaries on 2026-10-09.
   - In a session without a capture endpoint, and under each permission value that stops the
     recorder, the recorder fails within about 350ms with a message that names neither cause
     ("Windows, measured").
-  - A recorder that fails ends the launch with the diagnostics' reading. A launch whose recorder
-    records proceeds.
+  - When the recorder fails, the launch ends and prints what the diagnostics found. A launch whose
+    recorder records proceeds.
   - Capture endpoints: a PowerShell script calls
     `IMMDeviceEnumerator::EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)` and
     `GetDefaultAudioEndpoint(eCapture, eCommunications)` through `Add-Type` COM interop, and prints
     the count and whether a default exists (`E_NOTFOUND` when none).
     - The API filters by direction and state itself; an endpoint's instance id is a string whose
       format Microsoft leaves undefined.
-    - The API answers for the session. A Remote Desktop session with sound on the client shows its
-      programs no capture endpoint, while the device store under
+    - The API reports the endpoints of the session. A Remote Desktop session with sound on the
+      client shows its programs no capture endpoint, while the device store under
       `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Capture` holds the host's own
       endpoint at `DeviceState` 1. So the device store is not the check.
   - Permissions: the three `Value`s under `CapabilityAccessManager\ConsentStore` in
@@ -280,7 +280,7 @@ Read from the image's binaries on 2026-10-09.
     - `microphone\NonPackaged` under `HKCU` ("Let desktop apps access your microphone");
     - `microphone` under `HKLM` (the machine-wide policy).
     - The diagnosis names the switch, under Settings > Privacy & security > Microphone, of the
-      first value that stops the recorder. "Windows, measured" has which values stop it.
+      first value that stops the recorder. "Windows, measured" says which values stop it.
     - The values explain a failure and decide nothing: what they mean on other Windows builds is
       unmeasured.
 - Inside the sandbox the launcher sets `KO_AGENT_SANDBOX_AUDIO=mic`, `PULSE_SERVER`, the three
@@ -288,8 +288,8 @@ Read from the image's binaries on 2026-10-09.
 
 ## The daemon
 
-Under `--audio=mic`, `ko-sandbox-entrypoint` starts PulseAudio before the agent, from the image's
-`mic.pa` alone. The comments in `mic.pa` give each module's reason.
+Under `--audio=mic`, `ko-sandbox-entrypoint` starts PulseAudio before the agent, only from the
+image's `mic.pa`. The comments in `mic.pa` give each module's reason.
 
 - `-n` skips the default script, and `--disallow-module-loading` applies once the script's
   modules are loaded. The script loads no D-Bus and no TCP module.
@@ -336,10 +336,10 @@ The script's modules:
   `PULSE_SERVER` names, with no cookie.
   - A client makes a cookie file where it finds none: `~/.config/pulse/cookie` by default,
     whatever `PULSE_CONFIG_PATH` says (measured with Debian 13's PulseAudio 17.0). So the launcher
-    also sets `PULSE_COOKIE` to a path in `pulse-config`. The file that the clients make then lands
-    in the relay's directory, and nothing checks its contents.
+    also sets `PULSE_COOKIE` to a path in `pulse-config`. The file that the clients make is then in
+    the relay's directory, and nothing checks its contents.
 - No `module-suspend-on-idle`: a suspended source or sink would stop the loopback, and resuming
-  either is a delay that the first syllables pay.
+  either would add a delay that loses the first syllables.
 
 The daemon and the controller end with the agent:
 
@@ -358,9 +358,10 @@ that turns autospawn off.
 `ko-sandbox-mic` is a Python program (the image runs its status line with `python3 -I` already).
 The program has two roles.
 
-**The controller**, started by the entrypoint beside the daemon, is the one holder of the recording
-state inside the sandbox. The controller keeps two facts current and acts on their difference. The
-controller acts on every stream event, and when its timer is due, five seconds after its last check.
+**The controller**, started by the entrypoint beside the daemon, is the only process inside the
+sandbox that holds the recording state. The controller keeps two facts current and acts on their
+difference. The controller acts on every stream event, and when its timer is due, five seconds after
+its last check.
 
 - The controller writes its own pid file, with its pid and start time as in the writer's (below),
   so that the writer can watch the controller.
@@ -399,7 +400,7 @@ controller acts on every stream event, and when its timer is due, five seconds a
     So a slow exec gets one request, and a recorder that died while a stream is open gets a new
     `start`. A `start` that is not delivered begins no wait.
   - Requests that the relay has not read yet queue in the FIFO. So the relay can read a `start`, or
-    several, after their stream has closed. The writer's first step settles what a stale `start`
+    several, after their stream has closed. The writer's first step limits what a stale `start`
     costs.
   - A request that is stale when the writer checks forwards nothing. If the stream closes between
     that check and `ready`, the relay forwards for at most one round trip, until the controller
@@ -413,10 +414,10 @@ controller acts on every stream event, and when its timer is due, five seconds a
 steps:
 
 - The writer lists the source outputs once, and counts them as the controller does. With no
-  demand, the writer exits without a word, so a `start` read after its stream closed costs one exec
+  demand, the writer exits without output, so a `start` read after its stream closed costs one exec
   and no microphone.
 - The writer writes its pid file, and requires a live controller, by the controller's pid file and
-  the same start-time check. The controller alone ends a forwarding when the last stream closes.
+  the same start-time check. Only the controller ends a forwarding when the last stream closes.
   Without the controller, the writer would forward the host microphone, with no stream open, until
   the session's end.
 - The writer checks that the pipe source's path is a FIFO (`S_ISFIFO`, without following links),
@@ -424,7 +425,7 @@ steps:
 - Only then does the writer write `ready`, the host's signal to forward, to its stdout with
   `os.write`.
   - The writer writes `ready` after the FIFO is open, so the host never forwards into a writer that
-    cannot take PCM.
+    cannot accept PCM.
   - The writer never writes `ready` through Python's stdout, which a non-interactive process
     block-buffers.
 - The writer copies its stdin to the FIFO until its stdin ends, `SIGTERM` arrives, or the
@@ -444,22 +445,23 @@ steps:
       assertion off, a half frame shifts every later sample.
 
 No `timeout` wraps a stream: `timeout` bounds a whole command, which would cut a dictation at the
-bound. The clipboard's `timeout 10 sh -c "cat > rsp"` fits a reply read whole, not a stream.
+bound. The clipboard's `timeout 10 sh -c "cat > rsp"` suits a reply that is read whole, not a
+stream.
 
 ## The relay
 
 The channel is `~/.local/state/ko-agent-sandbox/mic/req`, which the relay's first exec makes,
-with the daemon's FIFO `mic` beside it. The clipboard relay reads its request and its reply each
-whole. A recording is a stream that runs until a stop, so this relay's forwarding is an exec that
+with the daemon's FIFO `mic` beside it. The clipboard relay reads its whole request and its whole
+reply. A recording is a stream that runs until a stop, so this relay's forwarding is an exec that
 lasts the recording.
 
 - POSIX relay: a job of the reaper beside the clipboard's job, with the candidate recorders in
   probe order and the launcher's environment. The job runs the launch probe. The recorder that the
   probe keeps is the job's child for the session, and writes into a FIFO of the job's own. The job
   accepts only the line `start`, and logs and skips any other line.
-  - The job makes its FIFOs with mode 0600, in a directory it makes with mode 0700, since the
-    microphone's audio flows through the FIFOs all session. The job removes the directory when it
-    ends, and the reaper removes the directory after a `KILL`.
+  - The job makes its FIFOs with mode 0600, since the microphone's audio flows through them all
+    session. The reaper makes their directory with mode 0700, and removes it once the job has ended
+    or been `KILL`ed.
   - The job holds its FIFOs open read-write, since a read-only open of a FIFO blocks until a writer
     exists.
     - The job holds the recorder's FIFO for the session, so the recorder never meets a closed pipe.
@@ -474,7 +476,7 @@ lasts the recording.
     with its stdin FIFO, which nothing writes yet, and waits, with a bound, for `ready` on the
     exec's stdout.
     - An exec that ends before `ready` was a stale `start`. Anything else before `ready`, or the
-      bound passing, is a failure, logged with what arrived. In both cases the drain resumes.
+      bound passing, is a failure, and the log says which. In both cases the drain resumes.
     - The recorder's FIFO is never the exec's stdin. podman reads the stdin it is given as soon as
       bytes arrive, whether or not the contained process reads them (podman-exec(1),
       `--interactive`). So audio handed to podman before `ready` would reach the sandbox on a stale
@@ -494,9 +496,9 @@ lasts the recording.
   - the exec ends: the controller ended the writer, or the writer or the controller died, or the
     daemon is gone;
   - the recorder ends, or delivers no bytes for five seconds; silence is bytes too. The relay logs
-    the recorder's exit status and its stderr's last line to the launcher's log, where a reader
-    finds a permission refusal or a device that disappeared. The relay starts the recorder again at
-    the next request, which then pays the recorder's start;
+    the recorder's exit status and its stderr's last line to `mic.log`, where a reader finds a
+    permission refusal or a device that disappeared. The relay starts the recorder again at the next
+    request, which then waits for the recorder's start;
   - the container stops, as the clipboard's loop ends;
   - the session ends: the reaper `KILL`s the job's tree, recorder included.
 
@@ -521,15 +523,15 @@ Every recorder delivers raw signed 16-bit little-endian mono at 16000 Hz.
 command lines in probe order, and the reasons for SoX's `--buffer 640` and `-D` ("Windows,
 measured" and "macOS, measured" have the measurements).
 
-- macOS: SoX `rec`. `brew install sox_ng` installs the `rec` name; `brew install sox` serves too,
-  and Homebrew refuses to install both. macOS has no built-in recorder command.
+- macOS: SoX `rec`. `brew install sox_ng` installs the `rec` name; `brew install sox` works too, and
+  Homebrew refuses to install both. macOS has no built-in recorder command.
 - Windows: `sox_ng` with `-d`, the Sound control panel's default recording device through the
   `waveaudio` driver. winget's manifests trail the release (14.7.1.2 against 14.8.1 on
   2026-10-11).
 - Linux: `arecord` on ALSA's `default` PCM first, then `parecord`.
   - `arecord` is one command whichever server owns the microphone, if each host's desktop edition
     routes `default` to that server (unmeasured).
-  - `parecord` serves a host whose `default` does not reach that server, as on WSLg.
+  - `parecord` is for a host whose `default` does not reach that server, as on WSLg.
   - `parecord` runs with a `PULSE_CLIENTCONFIG` that sets `autospawn = no`, so the probe starts no
     daemon of its own. A server that the host's systemd starts on its socket is the host's
     configuration, not the probe's.
@@ -545,11 +547,11 @@ controller's event and one FIFO write.
 - The round trip, one `podman exec` of 100 to 120ms on the Mac's podman machine, delays the first
   bytes and loses none ("macOS, measured").
 - The daemon and SoX add their own buffers.
-- The source itself is already running, so no resume is paid.
-- A recorder started per dictation would pay its own start first: 550 to 700ms on macOS, and
-  125ms on Windows.
-  - On macOS, about 450ms of that start is the device setup after the process start, and every
-    start pays it.
+- The source itself is already running, so resuming it adds no delay.
+- A recorder started per dictation would add its own start first: 550 to 700ms on macOS, and 125ms
+  on Windows.
+  - On macOS, about 450ms of that start is the device setup after the process start, and every start
+    takes that time.
   - With the round trip, a per-dictation relay would lose about 660 to 810ms of each dictation on
     macOS.
 - Measured on macOS on 2026-10-14: `rec` in the sandbox recorded room audio through the relay, and
@@ -579,8 +581,8 @@ Measured on 2026-10-11 with this setup:
 - Oracle JDK 25.0.2 and sox_ng 14.8.1 (win64 release zip);
 - VB-CABLE 3.3.1.7 as the capture device, since the instance has no microphone (below).
 
-A 440 Hz tone at 0.3 of full scale, played into the cable, stood for speech. So the timings
-include the cable's buffer and are not a microphone's.
+A 440 Hz tone at 0.3 of full scale, played into the cable, was used in place of speech. So the
+timings include the cable's buffer and are not a microphone's.
 
 - `sox_ng -q --buffer 640 -d -t raw -r 16000 -e signed -b 16 -c 1 -` records the default recording
   device at the tone's exact level (RMS 0.211, 128000 bytes for 4s). Its process start takes
@@ -640,7 +642,7 @@ include the cable's buffer and are not a microphone's.
 ## macOS, measured
 
 Measured on 2026-10-11 on an Apple silicon Mac (Homebrew's `arm64_tahoe` bottles) with sox_ng
-14.8.1 from Homebrew and the Mac's microphone, speaking.
+14.8.1 from Homebrew and speech into the Mac's microphone.
 
 - `brew install sox_ng` installs the `rec` and `sox` names, with `coreaudio` as the one audio device
   driver. Claude Code's own `/voice` dictates with the `sox` formula uninstalled. That result says
@@ -659,15 +661,15 @@ Measured on 2026-10-11 on an Apple silicon Mac (Homebrew's `arm64_tahoe` bottles
   output is 16000 Hz (128106 bytes for 4.003s). The relay treats stderr as a log, not as a
   failure. Speech arrived at RMS 0.0089, peak 0.068.
 - Timing, from the process start to the first bytes on the pipe, then between pieces:
-  - `rec --version` alone takes 100ms.
+  - `rec --version` by itself takes 100ms.
   - 48000 Hz with `--buffer 1920`, one 20ms period: first bytes at 540 to 570ms, then exactly
     every 20ms.
   - 16000 Hz with `--buffer 640`: 560 to 710ms, then 1280- and 640-byte pieces alternating every
     30ms.
   - 16000 Hz with `--buffer 1280`: 720ms.
   - 16000 Hz with the default 8192: 1000ms, then every 256ms.
-  - So about 450ms lies between the process start and the first period. Runs back to back all
-    paid the 450ms, so it is not a hardware wake-up.
+  - So about 450ms lies between the process start and the first period. Runs back to back all took
+    the 450ms, so it is not a hardware wake-up.
     - In unmeasured proportion, the 450ms goes to SoX's CoreAudio driver and to macOS's
       microphone permission check for the new process. The driver queries the device and tries to
       set its format, creates the I/O proc, starts the device and fills the first buffer.
@@ -681,7 +683,7 @@ Measured on 2026-10-11 on an Apple silicon Mac (Homebrew's `arm64_tahoe` bottles
 - Live checks whose result would change no code or message: what agy's `/voice` says without its
   permission, `--egress=deny-all`, a real microphone on Windows and a disabled capture endpoint, and
   the first word and word endings against the CLI's own path.
-- agy's `mic-serve` protocol: its `parec` path is served instead.
+- agy's `mic-serve` protocol: its `parec` path is supported instead.
 - Sessions whose profile excludes an agent's transcription host: the agent's stream, not the relay,
   fails.
 

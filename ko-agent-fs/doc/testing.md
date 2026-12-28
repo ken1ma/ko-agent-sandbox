@@ -45,15 +45,15 @@ What the launcher does:
   `CAP_SYS_ADMIN` and no host bind mounts. The container is removed on exit.
 - It ends the suites' output with a summary: the total counts, then one row per test binary.
 - It keeps the current self-test and compile-cache images, and removes the ones they replace.
-- The image carries the BPF classifier's host build. Its builder stage compiles it, and
-  `KO_AGENT_FS_POLICY_HOST` names it to `policy/tests/bpf_equivalence.rs`. The suite therefore
+- The image contains the BPF classifier's host build. Its builder stage compiles it, and
+  `KO_AGENT_FS_POLICY_HOST` gives its path to `policy/tests/bpf_equivalence.rs`. The suite therefore
   needs neither a C compiler nor the sources in the container.
 
-On macOS and Windows, whatever the suites' result, it makes the policy suite's corpus of
-operations under the BPF backend that `--build` installed, on the podman machine's own kernel, and
-compares each answer with the expected one (`../../src/main/scala/BpfSelfTest.scala`):
+On macOS and Windows, whatever the suites' result, it runs the policy suite's corpus of operations
+under the BPF backend that `--build` installed, on the podman machine's own kernel, and compares
+each answer with the expected one (`../../src/main/scala/BpfSelfTest.scala`):
 
-- It loads the policies that launches load: `short-names` on Windows alone, then `unix-socket` off
+- It loads the policies that launches load: `short-names` only on Windows, then `unix-socket` off
   and on. Under each policy it runs the groups whose answers the policy suite measured under that
   policy (`../bpf/doc/evidence.md`, "Suites").
 - The corpus runs in containers of the self-test image, under the attach cgroup, on a scratch
@@ -129,9 +129,11 @@ The suites that run over it:
   - the everyday commands must pass;
   - `rebase`, `config --local` and `init` must **fail**, so a later widening of the allowlist
     cannot quietly reopen them;
-  - the host's own hook must still run;
+  - a commit through the mount must succeed beside a hook that the host installed. No test checks
+    that the hook runs;
 - the concurrency tests:
-  - the rename pair, the only tests that reach `openat2`'s `EAGAIN` path;
+  - the rename pair, where the host renames a directory on the path that the sandbox reads or
+    writes;
   - the create pair, where the host makes an entry between the kernel's lookup and the backing
     open.
 

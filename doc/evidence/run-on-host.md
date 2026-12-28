@@ -17,20 +17,20 @@ Temurin 25.0.5.1, sbt 2.1.2, Mill 1.4.1 and 1.1.10, Gradle 9.9.4 and 8.14.9, Mav
 | `CommandLifecycleCheck.scala` | 6 | 58s | 2026-12-11 |
 | `ChannelCheck.scala` | 45 | 6min 21s | 2026-12-11 |
 
-- Each time runs from the host block to the totals, the setup's emitting included. Scala CLI's
-  compile of the driver comes before it.
-- In `ChannelCheck`, the mill 1.1.10 group is the longest: Mill's bound for a busy daemon of
-  yours (`RunOnHostMillDaemons.ForeignIdleDeadlineMillis`) holds one of its rows for two minutes.
+- Each time is measured from the host block to the totals. It includes the setup, which emits the
+  profiles, and excludes Scala CLI's compile of the driver.
+- In `ChannelCheck`, the mill 1.1.10 group takes the longest: one of its rows waits two minutes,
+  the runner's limit for a busy daemon of yours (`RunOnHostMillDaemons.ForeignIdleDeadlineMillis`).
 
 ## Memory
 
 An `sbt test` of this project takes about 2 GB inside the podman machine. That measurement is why
 `--run-on-host` exists ([run-on-host.md](../run-on-host.md), "Why use it").
 
-- The podman machine's total memory is fixed when the machine is created, and every other session on
-  the machine shares it.
+- Every session on the podman machine shares the machine's total memory.
   - podman's built-in default for a macOS podman machine is 2 GiB. containers.conf (`[machine]`
-    `memory`) or `--memory` changes it.
+    `memory`) or `podman machine init --memory` sets another size for a new machine, and
+    `podman machine set --memory` changes a stopped machine's size.
   - A WSL podman machine has WSL's memory, half the host's by default.
 - A session gets the podman machine's memory minus 1 GiB (README, `--memory`): about 1 GiB on
   podman's default, and 3 GiB on a 4 GiB machine. The agent, the build and the session's other
@@ -93,8 +93,8 @@ checks also run the Gradle rows on a copy whose wrapper names the last Gradle 8 
 "The run-on-host checks" above has the totals.
 
 - Gradle 8.14 through 8.14.3 fail on JDK 25, the JDK the launcher requires. Each fails compiling
-  the build script with "Unsupported class file major version 69", so releases before 8.14.4 are
-  out.
+  the build script with "Unsupported class file major version 69", so `--run-on-host` needs
+  8.14.4 or later.
 - Gradle's compatibility matrix lists Java 25 only from 9.1.0
   (https://docs.gradle.org/current/userguide/compatibility.html). 8.14.4 supports Java 25 only in
   part: it moves Groovy to 3.0.25 and ASM to 9.8, and leaves full support out of scope

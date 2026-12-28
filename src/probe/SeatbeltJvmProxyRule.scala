@@ -114,7 +114,7 @@ object SeatbeltJvmProxyRule:
           if transcript.failed == 0 then 0 else 1
 
     /** Writes the profile, and gives the classpath that the emit copied. Records the command temporary directory that
-      * the emit created for this run alone (EmitRunOnHostProfile.newSessionTmp), which the cleanup removes. */
+      * the emit created only for this run (EmitRunOnHostProfile.newSessionTmp), which the cleanup removes. */
     private def emitProfile(): Either[Int, String] =
       transcript.log("emitting this repository's sbt profile")
       // --server keeps the emitter's sbt from leaving a server in this worktree (RunOnHostProfileIterate.scala,
@@ -179,7 +179,7 @@ object SeatbeltJvmProxyRule:
       lock.synchronized:
         closed = true
         stopProxy()
-      // The pattern keeps the cleanup to a directory that the emit made, as MillJvmId.scala's cleanup does.
+      // The pattern limits the cleanup to a directory that the emit made, as MillJvmId.scala's cleanup does.
       sessionTmp.filter(_.toString.matches("/private/tmp/ko-agent-[^/]*-accept/[^/]+/tmp"))
         .foreach(tmp => removeTree(tmp.getParent))
       removeTree(work)

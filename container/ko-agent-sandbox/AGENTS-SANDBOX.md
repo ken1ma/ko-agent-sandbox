@@ -12,11 +12,13 @@ You cannot become `root`; `apt-get install` and `systemctl` fail.
 Creating a user namespace (`unshare -Ur`, `bwrap`, a browser's or a tool's own sandbox) and
 mounting fail with `Operation not permitted` unless `$KO_AGENT_SANDBOX_NESTING` is
 `user-namespace` or `same-uid`; tell the user, who chooses at launch.
+Under `user-namespace`, a sandbox that mounts a fresh `/proc`, as `bwrap --proc` does, still fails.
 `/home/nonroot`, `/tmp` and `/var/tmp` are writable. The appended "What this session may do"
 section names the workspace root and gives its workspace mode.
-`setfattr` and `setfacl` fail everywhere, `~` included, with `Operation not supported`, and
-`chattr` in the workspace with `Inappropriate ioctl for device`; `cp -a` and `tar` drop extended
-attributes and ACLs silently.
+Setting an extended attribute, or an ACL that the mode bits cannot express, always fails in the
+workspace. When `$KO_AGENT_SANDBOX_NESTING` is `none`, it fails everywhere, `~` included, with
+`Operation not supported`. `chattr` fails in the workspace with `Inappropriate ioctl for device`.
+`cp -a` and `tar` drop extended attributes and ACLs silently.
 Make a FIFO under `/tmp`, never in the workspace, where `mkfifo` fails with `Operation not
 permitted`.
 
@@ -155,7 +157,8 @@ Everything installs into `~`, and is gone next session.
 uvx <program> ...                 # Python program, without installing it
 uv run --with <package> script.py # script that needs one dependency
 npx -y <package> ...              # Node program
-cs install <program>              # JVM program -> ~/.local/share/coursier/bin, on PATH
+# JVM program -> ~/.local/share/coursier/bin, on PATH
+cs ${KO_AGENT_SANDBOX_JAVA_OPTS//-D/-J-D} install <program>
 curl -fsSL <url> -o ~/.local/bin/<program> && chmod +x ~/.local/bin/<program>
 ```
 

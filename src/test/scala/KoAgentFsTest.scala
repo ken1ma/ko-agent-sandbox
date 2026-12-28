@@ -117,7 +117,7 @@ class KoAgentFsTest extends munit.FunSuite:
       val foreign = checkedKoAgentFs(checks(Some(home.toString)), "abc")
       assert(refusedWith(foreign, "not this launcher's build\n  (ko-agent-fs-fuse 0.1.0 source other)"), foreign)
 
-      // A version that cannot be read says so, with the error, rather than claiming another build.
+      // When the version cannot be read, the refusal says so, with the error, rather than claiming another build.
       Files.delete(home.resolve(KoAgentFsFuseBinary))
       val missing = checkedKoAgentFs(checks(Some(home.toString)), "abc")
       assert(refusedWith(missing, "could not run the installed ko-agent-fs-fuse --version"), missing)
@@ -143,11 +143,10 @@ class KoAgentFsTest extends munit.FunSuite:
         stopped,
         answer,
       )
-    // A version that ran and names no build is not called another build.
     // A version that names no build is not this launcher's, with the same remedy as another build.
     val unnamed = checkedKoAgentFs(HostCommands.Run(0, "/home/me\nko-agent-fs-fuse\n".getBytes, ""), "abc")
     assert(unnamed.toString.contains("is not this launcher's build\n  (ko-agent-fs-fuse)"), unnamed.toString)
-    // A marker in a version's output is the version's, never the script's: the script reached no check.
+    // A marker in a version's output is part of that output, not the script's marker: the script reached no check.
     for output <- Vector(
         ChecksSelfTestMarker,
         s"ko-agent-fs-fuse 0.1.0 source other\n$ChecksSelfTestMarker",
@@ -202,8 +201,8 @@ class KoAgentFsTest extends munit.FunSuite:
       "d" * 64,
       // The user must not have to infer "reused" from silence.
       "echo \"reusing the existing mount\"",
-      // The previous daemon's log is the post-mortem after a crash, so the script rotates the log and
-      // never deletes it.
+      // The previous daemon's log is what explains its crash, so the script rotates the log and never
+      // deletes it.
       "mv -f \"$dir/daemon.log\" \"$dir/daemon.log.1\"",
     ).foreach(step => assert(script.contains(step), s"script missing '$step':\n$script"))
     val marker = script.indexOf(": > \"$dir/sessions/run-container-1\"")
@@ -220,7 +219,7 @@ class KoAgentFsTest extends munit.FunSuite:
     val rules = "host-view /Users /private /var/folders\nread-only .vscode\n"
     val script = koAgentFsMountScript("/Users/u/proj", "app-abc123def456", "d" * 64, "run-container-1", rules)
     val encoded = java.util.Base64.getEncoder.encodeToString(rules.getBytes("UTF-8"))
-    // The rules are user-controlled, like the backing path, so they travel only as base64.
+    // The rules are user-controlled, like the backing path, so the script contains them only as base64.
     assert(!script.contains("read-only .vscode"), script)
     assert(script.contains(s"printf %s $encoded | base64 -d > \"$$dir/file-rules.new\""), script)
     // The script compares the rules under the workspace lock, inside the reuse branch, before the
@@ -324,7 +323,7 @@ class KoAgentFsTest extends munit.FunSuite:
       Vector("/bin/sh", "-c", "script"),
     )
 
-  test("a script in podman's namespaces runs whole under podman unshare, and its status is the command's"):
+  test("all of a script in podman's namespaces runs under podman unshare, and its status is the command's"):
     val quoted = "echo \"$UNSHARED $outside it's \\\"quoted\\\" `echo $((1 + 1))`\"; echo to-stderr >&2; exit 3"
     assume(!isWindows, "the script runs under /bin/sh")
     val directory = Files.createTempDirectory("podman-namespaces")
@@ -341,7 +340,7 @@ class KoAgentFsTest extends munit.FunSuite:
       assert(!Files.exists(directory.resolve("ran")))
     finally deleteRecursively(directory)
 
-  test("entering podman's namespaces lengthens a script by its wrapper alone, however long its file rules are"):
+  test("entering podman's namespaces lengthens a script only by its wrapper, however long its file rules are"):
     // The script is one argument, whose length the host limits.
     def added(rules: String): Int =
       val script = koAgentFsMountScript("/w", "app-abc123def456", "d" * 64, "run-1", rules)
@@ -366,8 +365,8 @@ class KoAgentFsTest extends munit.FunSuite:
       val (sameExit, same) = mount("")
       assert(sameExit != 0 && !same.contains("podman's mount namespace") && same.contains("ko-agent-fs-fuse"), same)
       deleteRecursively(home.resolve(KoAgentFsInstallDir))
-      // Another directory at the path inside than outside, and none. Only the second has an error of stat's to show,
-      // which names the path in any language.
+      // First the path has another directory inside than outside, then none. Only the second has an error of stat's to
+      // show, which names the path in any language.
       for (between, refusal, reason) <- Vector(
           (s"mv '$backing' '$home/moved'; mkdir '$backing'", OtherBacking, ""),
           (s"rmdir '$backing'", UnreadBacking, backing.toString),
@@ -380,7 +379,7 @@ class KoAgentFsTest extends munit.FunSuite:
         Files.createDirectories(backing)
     finally deleteRecursively(home)
 
-  test("a podman machine shell runs its first script through the shell started ahead, whole, and the rest cold"):
+  test("a podman machine shell runs its whole first script through the shell started ahead, and the rest cold"):
     assume(!isWindows, "the podman machine side runs under /bin/sh here")
     var cold = Vector.empty[String]
     val shell = MachineShell(
@@ -450,9 +449,9 @@ class KoAgentFsTest extends munit.FunSuite:
 
   /**
    * Runs the reap script the way the reaper does, with /bin/sh and `HOME` pointing at a scratch
-   * tree, and answers which markers survived. Nothing here needs podman, a container or a mount.
+   * tree, and returns the markers that survived. Nothing here needs podman, a container or a mount.
    * The script takes its podman as an argument, so a stub that exits with `podmanExit` decides
-   * what `container exists` reports for every marker. Markers arrive as (name, age in seconds).
+   * what `container exists` reports for every marker. `markers` holds (name, age in seconds) pairs.
    */
   private def survivingMarkers(podmanExit: Int, markers: Seq[(String, Long)]): Set[String] =
     val home = Files.createTempDirectory("ko-agent-fs-reap")
@@ -476,15 +475,15 @@ class KoAgentFsTest extends munit.FunSuite:
 
   test("a reap prunes every marker whose container does not exist, whatever its age"):
     // A session creates its container before its marker is written, so a marker without a container
-    // belongs to a session that is gone. A launch in flight has a created container for `container
-    // exists` to answer for. The test is deterministic because the stub podman answers "no such
+    // belongs to a session that is gone. A launch in progress has already created the container that
+    // `container exists` finds. The test is deterministic because the stub podman answers "no such
     // container" for every marker.
     assume(!isWindows, "the stub podman is a /bin/sh script")
     assertEquals(
       survivingMarkers(podmanExit = 1, Seq("fresh" -> 5L, "crashed" -> 3600L)),
       Set(),
     )
-    // The reap's own marker goes by name, and a marker whose container exists is never touched.
+    // The reap removes its own marker by name, and never touches a marker whose container exists.
     assertEquals(
       survivingMarkers(podmanExit = 0, Seq("run-1" -> 5L, "live" -> 3600L)),
       Set("live"),
@@ -610,7 +609,7 @@ class KoAgentFsTest extends munit.FunSuite:
     finally deleteRecursively(home)
 
   test("a reset enters podman's namespaces only where the FUSE backend has state"):
-    // A rootful podman, which the resets serve too, refuses `podman unshare`.
+    // A rootful podman, with which the resets must work too, refuses `podman unshare`.
     assume(!isWindows, "the script runs under /bin/sh")
     val home = Files.createTempDirectory("ko-agent-fs-reset-rootful")
     try
@@ -663,7 +662,7 @@ class KoAgentFsTest extends munit.FunSuite:
       assert(err.contains(s"$state/workspace is still mounted or not empty; not removing $state"), err)
       assertEquals(Files.readString(state.resolve("workspace/file")), "the user's")
       assert(Files.exists(state.resolve("lock")), "the state went, although its mountpoint stayed")
-    // A mountpoint that rmdir(2) refuses though it looks empty, as one whose daemon is gone does.
+    // A mountpoint that rmdir(2) refuses though it looks empty, like a mountpoint whose daemon is gone.
     unmounting("rmdir" -> "exit 1")(_ => ()): (exit, err, state) =>
       assertEquals(exit, 1)
       assert(err.contains("still mounted or not empty") && Files.exists(state.resolve("workspace")), err)

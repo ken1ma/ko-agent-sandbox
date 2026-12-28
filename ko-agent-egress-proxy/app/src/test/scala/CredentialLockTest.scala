@@ -100,7 +100,7 @@ class CredentialLockTest extends munit.FunSuite:
       Substitute(s"login:${login.name}", login.apiHosts.head.place, token => Option.when(token == sent)("real")),
     )
 
-  test("a brokered login locks each of its API hosts, which accepts an accepted login's placeholder alone"):
+  test("a brokered login locks each of its API hosts, which accepts only an accepted login's placeholder"):
     import LoginFixtures.*
     Vector((Claude, "anthropic"), (Codex, "openai"), (OpenCode, "openai")).foreach: (login, preset) =>
       val locks = locksUnder(Vector.empty, preset, brokered = Vector(login))
@@ -125,13 +125,13 @@ class CredentialLockTest extends munit.FunSuite:
     Vector("/api/event_logging/v2/batch", "/v1/oauth/token", "/v1/oauth/token/revoke").foreach: path =>
       assertEquals(reason(claude, Api, request("POST", Api, path)), None, path)
 
-  test("a brokered login's host that grants no write has no lock, and neither has one that is not brokered"):
+  test("a brokered login's host has no lock without a write grant, and neither has the host of a login not brokered"):
     import LoginFixtures.*
     val readOnly = "deny defaults\nallow https://api.anthropic.com/ read"
     assertEquals(locksUnder(Vector.empty, "anthropic", readOnly, Vector(Claude)), Map.empty[String, CredentialLock])
     assertEquals(locksUnder(Vector.empty, "anthropic"), Map.empty[String, CredentialLock])
 
-  test("a preset entry and a login share a lock; the placeholder of a login not accepted is refused by name"):
+  test("a preset entry and a login share a lock; the refusal of an unaccepted login's placeholder says so"):
     import LoginFixtures.*
     def outcome(locks: Map[String, CredentialLock], accepted: Boolean, header: (String, String)) =
       try
@@ -166,7 +166,7 @@ class CredentialLockTest extends munit.FunSuite:
       assertEquals(reason(anthropicLocks, Api, request("POST", Api, "/v1/messages", headers*)),
         Some(CredentialLock.MoreThanOne), headers.toString)
 
-  test("the placeholder alone passes in each place that the entry substitutes"):
+  test("the placeholder by itself passes in each place that the entry substitutes"):
     Vector("x-api-key" -> "KEYPH", "Authorization" -> "Bearer KEYPH", "authorization" -> "bearer KEYPH").foreach:
       header => assertEquals(reason(anthropicLocks, Api, request("POST", Api, "/v1/files", header)), None, header._1)
 
@@ -229,7 +229,7 @@ class CredentialLockTest extends munit.FunSuite:
     val elsewhere = request("GET", chatgpt, "/backend-api/other", "Upgrade" -> "websocket")
     assertEquals(refusal(locksUnder(codex, "openai"), chatgpt, elsewhere).map(_.upgradeRequired), Some(false))
 
-  test("a key in a WebSocket subprotocol at api.openai.com counts beside the placeholder"):
+  test("a key in a WebSocket subprotocol at api.openai.com counts as a second credential beside the placeholder"):
     val api = "api.openai.com"
     val locks = locksUnder(selected("CODEX_API_KEY@openai", "sk-PH"), "openai",
       "allow https://api.openai.com/v1/realtime upgrade=websocket")
@@ -247,7 +247,7 @@ class CredentialLockTest extends munit.FunSuite:
       Some(CredentialLock.ForeignCredential))
     assertEquals(reason(tokenOnly, Api, request("POST", Api, "/v1/messages", "Authorization" -> "Bearer TOKENPH")),
       None)
-    // The token's entry substitutes in Authorization alone, so its placeholder in x-api-key is foreign.
+    // The token's entry substitutes only in Authorization, so its placeholder in x-api-key is foreign.
     assertEquals(reason(tokenOnly, Api, request("POST", Api, "/v1/messages", "x-api-key" -> "TOKENPH")),
       Some(CredentialLock.ForeignCredential))
 
@@ -319,7 +319,7 @@ class CredentialLockTest extends munit.FunSuite:
     )
     cases.foreach((head, expected) => assertEquals(reason(locks, host, head), expected, head.toString))
 
-  test("a form in the query counts each occurrence, and the placeholder passes where a binding substitutes it"):
+  test("each occurrence of a form in the query counts, and the placeholder passes where a binding substitutes it"):
     val host = "api.anthropic.com"
     val credentials = anthropicKey :+ bound("Q@api.anthropic.com?key", "QPH")
     val locks = locksUnder(credentials, "anthropic")

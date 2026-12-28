@@ -9,7 +9,7 @@
 // It also records the installed object's tags, once per installation and kernel; checks pinned
 // programs before a restart reuses them ("Lifecycle", 5); and checks the preloaded set before a
 // launch takes it. Exit status 1 is a difference; 2 is a failure; 3 is a refusal (`refused
-// reason=...`), as of a cgroup outside the user's slice.
+// reason=...`), as for a cgroup outside the user's slice.
 //
 //   readback tags OBJ OUT             load OBJ, beside this binary, and write each program's name,
 //                                     hook and tag, and the read-only data map's bytes, to OUT, under
@@ -107,7 +107,7 @@ static __u32 hook_btf_id(const char *hook)
 
 // --- tags -----------------------------------------------------------------------------------------
 
-// The tags go to a new file beside OUT, renamed onto it once whole: a launch that reads OUT meanwhile
+// The tags go to a new file beside OUT, renamed onto it once complete: a launch that reads OUT meanwhile
 // finds the old tags or the new ones, and a failed write leaves the old ones.
 static int cmd_tags(const char *name, const char *out_path)
 {
@@ -249,7 +249,7 @@ static int compare_u32s(const void *a, const void *b)
 	return x < y ? -1 : x > y;
 }
 
-// The maps that every program of the set references, by id, sorted. A sandbox has one such set.
+// The ids of the maps that the program references, sorted. A sandbox's programs share one map set.
 static int map_ids_of(int prog_fd, __u32 *ids)
 {
 	struct bpf_prog_info info = {};
@@ -334,8 +334,7 @@ static int compare_config(int fd, const struct policy_config *want)
 	return 0;
 }
 
-// Whether the kernel holds the map frozen. The descriptor's fdinfo says so; struct bpf_map_info
-// does not.
+// Whether the map is frozen. The descriptor's fdinfo says so; struct bpf_map_info does not.
 static bool map_frozen(int fd)
 {
 	char path[64], line[128];
@@ -434,8 +433,8 @@ static int verify_maps(const __u32 *ids, int count, const struct policy *policy,
 	return 0;
 }
 
-// Checks the programs, by descriptor: exactly the hook set, every tag the installed object's, and
-// one map set.
+// Checks the programs, by descriptor: their hooks are exactly the hook set, every tag is the installed
+// object's, and they share one map set.
 static int verify_programs(int *prog_fds, int count, const struct expectation *exp, const struct policy *policy,
 			   const struct tags *tags, bool records_frozen, const char *what, double start)
 {

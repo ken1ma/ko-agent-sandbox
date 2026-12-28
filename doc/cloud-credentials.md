@@ -28,7 +28,7 @@ the set, which the CLI would otherwise refresh:
   that extends a login to twelve hours needs the refresh token, which stays on the host
   (https://docs.aws.amazon.com/sdkref/latest/guide/feature-login-credentials.html).
   - An exported set fits a session of minutes.
-  - A longer session takes `aws sso login`, or a relaunch with a fresh export.
+  - A longer session needs `aws sso login`, or a relaunch with a fresh export.
 
 The login and the launch:
 
@@ -53,8 +53,8 @@ Under `egress-rule-example`:
 - [pulumi-s3-backend-ap-northeast-1/rule](egress-rule-example/pulumi-s3-backend-ap-northeast-1/rule)
   is the same stack in Tokyo, where CloudFront, Route 53 and the certificate's ACM stay in
   us-east-1.
-- [pulumi-cloud-backend/rule](egress-rule-example/pulumi-cloud-backend/rule) names the variables
-  that a Google Cloud access token and an Azure service principal travel in.
+- [pulumi-cloud-backend/rule](egress-rule-example/pulumi-cloud-backend/rule) names the variables for
+  a Google Cloud access token and an Azure service principal.
 
 A Bedrock API key is not one of the three values. The key is a bearer token: forward it as
 `--env AWS_BEARER_TOKEN_BEDROCK`, the variable the Bedrock SDKs read. No default rule names a

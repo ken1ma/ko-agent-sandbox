@@ -27,7 +27,7 @@ class FileRulesTest extends munit.FunSuite:
       ),
     )
 
-  test("every ambiguity refuses, saying what a line may hold"):
+  test("every ambiguous line is refused, and the refusal says what a line may contain"):
     refused("allow .vscode\n", "neither read-only nor writable")
     refused("read-only\n", "one word and one name")
     refused("read-only .vscode .idea\n", "one word and one name")
@@ -40,8 +40,8 @@ class FileRulesTest extends munit.FunSuite:
     refused("read-only .vs#code\n", "only a-z")
     refused("read-only naïve\n", "only a-z")
     refused("read-only [ab]\n", "only a-z")
-    refused("writable .git/hooks\n", "`.git` is the workspace policy's own")
-    refused("read-only apps/.ko-agent-sandbox\n", "`.ko-agent-sandbox` is the workspace policy's own")
+    refused("writable .git/hooks\n", "`.git` is protected by the workspace policy itself")
+    refused("read-only apps/.ko-agent-sandbox\n", "`.ko-agent-sandbox` is protected by the workspace policy itself")
 
   test("the defaults parse, protect the agents' and editors' files, and end with the dependency directory"):
     val names = Defaults.map(_.name)
@@ -52,11 +52,12 @@ class FileRulesTest extends munit.FunSuite:
     ).foreach(name => assert(names.contains(name), name))
     assertEquals(Defaults.last, Line(Word.Writable, "node_modules"))
     assertEquals(Defaults.count(_.word == Word.Writable), 1)
-    // A file that a model reads and no host program runs stays writable.
+    // A file that a model reads and no host program runs stays writable, and so does direnv's
+    // .envrc, which direnv blocks once it changes.
     Vector("CLAUDE.md", "AGENTS.md", ".cursor/rules", ".agents/skills", ".envrc")
       .foreach(name => assert(!names.contains(name), name))
 
-  test("a session gets the defaults, then the workspace's lines, and the launch names every line once"):
+  test("a session gets the defaults, then the workspace's lines, and the launch lists every line once"):
     val written = lines("writable .claude/skills\nwritable .vscode/settings.json\n")
     assertEquals(resolve(written), Defaults ++ written)
     val workspaceFile = Some(("writable .claude/skills\nwritable .vscode/settings.json", written))
@@ -129,7 +130,7 @@ class FileRulesTest extends munit.FunSuite:
       assert(readRuleFile(fileDir).swap.exists(_.contains("not a rule file")))
     finally FileHelper.deleteRecursively(dir)
 
-  test("the daemon's text leads with the host view, and the resolved set reads back"):
+  test("the daemon's text starts with the host view, and the resolved set reads back"):
     assertEquals(
       ruleFileText(Vector(Line(Word.ReadOnly, ".vscode")), hostView(HostCommands.Os.Mac, "/Users/u/p")),
       "host-view /Users /private /var/folders\nread-only .vscode\n",

@@ -241,16 +241,16 @@ Allowing a login's account:
     of its own login to the plan host that `/copilot_internal/user` returns (`github-evidence.md`,
     "the token against a synthetic server"), and those hosts would refuse it until Copilot's login
     is brokered.
-- The launch's options alone decide which placeholders the lock accepts: those of its allowed
-  logins, its entries and its bindings. Any launch on the volume can log in to another account, so
-  the proxy compares the account in a separate step, from the same read of the store as the token
+- Only the launch's options decide which placeholders the lock accepts: those of its allowed logins,
+  its entries and its bindings. Any launch on the volume can log in to another account, so the proxy
+  compares the account in a separate step, from the same read of the store as the token
   (`LoginBrokering.Request.checkLogin`).
   - That step also applies at a login's API host that is not credential-locked, so the session never
     uses another account there.
   - It comes after the authorization, so that a WebSocket handshake that no line grants keeps the
     426 that sends Codex to HTTP.
 - A refresh and a revoke pass whatever account is allowed. Refusing them would protect nothing:
-  both reach a token or revoke endpoint alone, a refresh cannot change the login's account, and the
+  both go only to a token or revoke endpoint, a refresh cannot change the login's account, and the
   refusal at the API hosts applies either way.
 - A refusal shows both accounts in its body and neither in its audit line, which contains no text
   from a body ("Any log field from a body", above).
@@ -276,8 +276,9 @@ that the proxy has accepted and the user has not confirmed yet:
 - The launcher shows the account on the host and asks the user. Without an allowed account, neither
   the launcher nor the proxy can tell the user's account from another person's. A question inside
   the session could be answered by any process there.
-  - The user chose a question without a default, `[y/n]`, which Enter alone repeats: with a default,
-    a stray Enter would allow another person's account, or discard the user's login.
+  - The user chose a question without a default, `[y/n]`, which the launcher repeats after Enter
+    without an answer: with a default, a stray Enter would allow another person's account, or
+    discard the user's login.
 - The launch mounts no workspace, and refuses each option that would give the session anything else
   from the host (`CommandLine.AcceptAnyLoginReads`): the login may be another person's until the
   user confirms it.
@@ -290,7 +291,7 @@ that the proxy has accepted and the user has not confirmed yet:
     with the token, and complete when it is refused (`anthropic-evidence.md`, "a login's requests
     against a synthetic server"). `ant auth login` exchanges its code at `api.anthropic.com` without
     a placeholder. `codex login --device-auth` and OpenCode's "Sign in with ChatGPT" send their
-    login's writes to `auth.openai.com` alone (`openai-evidence.md`).
+    login's writes only to `auth.openai.com` (`openai-evidence.md`).
   - The proxy refuses the held login's refresh too. Each measured access token lasts an hour or
     more, and the refresh works once the login is stored.
 - The launch accepts one such login. The proxy refuses a second one, also after the client revoked
@@ -320,9 +321,9 @@ What each label depends on:
     questions", lists what it leaves open: an address that an organization's single sign-on gives to
     Claude, one that an administrator changed at OpenAI, and a Google Account's third-party
     address.
-- `user=` depends on the provider's giving an ID to one user alone, under the one issuer of the
-  entry's tokens: the proxy compares the ID alone. OpenCode's entry does not accept it: OpenAI keys
-  a user by the client ID too, and OpenCode gets a client ID per login.
+- `user=` depends on the provider giving an ID to only one user, under the one issuer of the entry's
+  tokens: the proxy compares only the ID. OpenCode's entry does not accept it: OpenAI keys a user by
+  the client ID too, and OpenCode gets a client ID per login.
 
 Where each login's answers contain the account, per field of the catalog's `account` lines:
 
@@ -439,10 +440,10 @@ Bodies:
   response, a new token field and a token endpoint that a release moves within a checked prefix. It
   fails open in these cases:
   - a token under a name that does not end in `token`;
-  - a token response that a release moves out of a checked prefix at a host that takes writes at its
-    root, such as out of `/v1/oauth/` at `api.anthropic.com`. A refresh moved there still fails,
-    since the refresh placeholder resolves only at a token endpoint, but a login's exchange moved
-    there lets real tokens into the volume until the catalog lists the path.
+  - a token response that a release moves out of a checked prefix at a host where the rules allow
+    writes at the root, such as out of `/v1/oauth/` at `api.anthropic.com`. A refresh moved there
+    still fails, since the refresh placeholder resolves only at a token endpoint, but a login's
+    exchange moved there lets real tokens into the volume until the catalog lists the path.
 - A provider can add a token field without a client release, which no release's measurement shows.
   Until the catalog declares the field, the proxy stores each refresh's tokens but the client gets a
   failure, and the proxy refuses each login. The user can launch with `no-broker` meanwhile.
@@ -542,9 +543,9 @@ token, and the next refresh sends it.
   time.
 - Claude Code's provider refused a subscription login's old refresh token 17 seconds after the
   refresh (`anthropic-evidence.md`), so that login ends, and the agent logs in again.
-- The proxy retries no exchange whose outcome it does not know, as OpenShell's gateway does, which
-  requires a new login after "an uncertain rotating-token exchange"
-  (https://docs.nvidia.com/openshell/latest/how-it-works/providers/overview.md).
+- Like OpenShell's gateway, which requires a new login after "an uncertain rotating-token exchange"
+  (https://docs.nvidia.com/openshell/latest/how-it-works/providers/overview.md), the proxy retries
+  no exchange whose outcome it does not know.
 
 A revoke retires the login once the proxy has resolved its placeholder, whatever the provider
 answers: claude 2.1.326 and codex 0.169.0 delete their local credentials when the revoke fails

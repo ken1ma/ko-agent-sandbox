@@ -6,10 +6,10 @@ plan adds pi as the seventh preinstalled agent, launched as
 
 The requirement: pi runs under the boundary the other agents have.
 
-- pi's state lives in the persistent volume.
+- pi's state is kept in the persistent volume.
 - The workspace is trusted without a prompt.
 - No tool-approval prompt appears.
-- pi's network reaches the selected presets, the proxy's host catalog, and nothing else.
+- pi can connect only to the hosts of the selected presets and of the proxy's host catalog.
 
 The facts below were read on 2026-10-18 from three sources: the pi.dev documentation
 (`/docs/latest`), the npm registry entry of `@earendil-works/pi-coding-agent` 1.3.0, and the
@@ -23,7 +23,7 @@ under "Decisions". Nothing else is measured yet, and "Tests" lists each check.
 - The npm package `@earendil-works/pi-coding-agent` installs the `pi` command
   (`dist/bundle/cli.js`). The package requires Node.js 22.19.0 or newer, and the image has Node 26.
 - pi's own container example installs pi with `npm install -g --ignore-scripts`.
-  - The 1.3.0 tarball on the registry carries no `npm-shrinkwrap.json` (the tarball's file list,
+  - The 1.3.0 tarball on the registry contains no `npm-shrinkwrap.json` (the tarball's file list,
     and the registry's `_hasShrinkwrap` flag). So that install resolves every dependency range from
     the registry.
 - pi's installer API at `https://pi.dev/api/installer/releases` serves two kinds of answer:
@@ -61,7 +61,7 @@ pi calls the workspace "the project". This document uses the sandbox's word.
   - Extensions are TypeScript modules that run inside pi's process.
   - `settings.json` names packages that pi installs from npm or git.
   - pi also reads `.agents/skills` in the workspace or an ancestor.
-- Any of those files triggers a trust decision. pi takes the first answer that this list gives:
+- Any of those files triggers a trust decision. pi uses the first answer that this list gives:
   - `--approve` or `--no-approve` on the command line;
   - an extension;
   - `<agent-dir>/trust.json`, a JSON object from canonical directory path to `true`, `false` or
@@ -118,7 +118,7 @@ Each item gives a pi provider id and its hosts, from `packages/ai/src/providers/
     a login replaces the volume's Claude Code or Codex login. Its `openai-chatgpt` login uses
     the token endpoint of OpenCode's entry (`openai-chatgpt.js`), and would replace OpenCode's
     login.
-  - Open: how the proxy tells pi's logins apart, which pi's support needs once brokering is on.
+  - Open: how the proxy identifies pi's logins, which pi's support needs once brokering is on.
 - `google`: `generativelanguage.googleapis.com` with an API key, and pi has no Google OAuth. The
   `google` selection has no line for it, since agy's API-key mode is unmeasured.
 - `google-vertex`: `aiplatform.googleapis.com`, and `oauth2.googleapis.com` for the credential
@@ -153,7 +153,7 @@ device codes. README's "Login" section describes the paste-back path.
   `--ignore-scripts` is pi's own instruction. The lock's integrity hashes check every tarball. So
   TLS to `pi.dev` for the lock, and the hashes for the tarballs, are the integrity boundary, as TLS
   to github.com is for Codex.
-- The Containerfile comment carries the reasoning, decided in "Decisions":
+- The Containerfile comment gives the reasoning, decided in "Decisions":
   - The three days are the window SECURITY.md keeps for a compromised release to be noticed. The
     image applies the window to pi's own version, because pi is the one program that the image
     resolves through npm.
@@ -161,11 +161,11 @@ device codes. README's "Login" section describes the paste-back path.
     gate would instead resolve a days-old pi against today's dependencies.
   - The builtin `min-release-age=3` stays, and it costs a locked install nothing, since `npm ci`
     installs the lock's versions without resolving (SECURITY.md, "The supply chain").
-  - The route is pi's own, the managed install of https://pi.dev/install.sh, less its bypass of
+  - The route is pi's own, the managed install of https://pi.dev/install.sh, without its bypass of
     the gate. The lock makes that bypass unnecessary.
 - Smoke-test `HOME=$smoke_home pi --version`, in the throwaway HOME the other agents' smoke test
   uses, on both architectures the image builds for.
-  - The 1.3.0 lock names no platform-specific package. The 1.1.0 lock carries esbuild's platform
+  - The 1.3.0 lock names no platform-specific package. The 1.1.0 lock lists esbuild's platform
     binaries as optional packages, `linux-x64` and `linux-arm64` among them, and `npm ci` picks
     one by platform.
   - `--ignore-scripts` skips the install scripts of `@google/genai`, `protobufjs` and, in 1.1.0,
@@ -269,7 +269,7 @@ device codes. README's "Login" section describes the paste-back path.
     (`EgressCredentials.MinimumPlaceholderBits`).
     - pi 1.3.0 sends that variable as `Authorization: Bearer` only when its value contains
       `sk-ant-oat`, and in `x-api-key` otherwise (nolabs-ai/nono #1486). The binding substitutes
-      in `Authorization` alone.
+      only in `Authorization`.
     - A line without `inject=` adds `sk-ant-oat01-` to `EgressCredentials.RecognizedPrefixes`
       (`doc/TODO.md`, "Credential brokering"). The same check then shows the line with `inject=`.
 - With a `.pi/settings.json` in the workspace, no trust prompt appears, and the setting applies.
@@ -280,7 +280,7 @@ device codes. README's "Login" section describes the paste-back path.
   - a GET of `pi.dev` succeeds, and a POST to `pi.dev` is refused;
   - under `--egress-preset=aws-bedrock`, `bedrock-runtime.us-east-1.amazonaws.com` tunnels, and
     `bedrock-runtime.ap-northeast-1.amazonaws.com` is refused;
-  - under `aws` alone, both are refused.
+  - under only `aws`, both are refused.
 
   `AgentEgressProxyTest` already checks that the preset names and the files under
   `defaults/preset/` match.
@@ -299,7 +299,7 @@ device codes. README's "Login" section describes the paste-back path.
     credentials in the session can use.
   - A workspace rule line would cost every pi workspace a line.
   - The name is the first of the form vendor-service, beside five vendor names.
-  - The region is `us-east-1` alone, because pi defaults to it, and the rule's comment gives that
+  - The region is only `us-east-1`, because pi defaults to it, and the rule's comment gives that
     reason. The user on 2026-10-18: "Follow it. Make sure to comment the reasoning: pi defaults".
 - `.agents/skills` stays writable. The user on 2026-10-18: "I agree that it is not read-only as
   long as it cannot contain arbitrary command to be executed." The check of that condition, for
@@ -308,7 +308,7 @@ device codes. README's "Login" section describes the paste-back path.
     `description`, `license`, `compatibility`, `metadata`, `allowed-tools`,
     `disable-model-invocation`), and none of them names a command. Bundled scripts run only when
     the model runs them (`/docs/latest/skills`).
-    - `.claude/skills` is listed because Claude Code's skills carry hooks and `` !`command` ``
+    - `.claude/skills` is listed because Claude Code's skills contain hooks and `` !`command` ``
       lines, which pi's skills do not.
   - Codex reads `.agents/skills` from the working directory up to the repository root
     (https://developers.openai.com/codex/skills).
@@ -339,9 +339,9 @@ device codes. README's "Login" section describes the paste-back path.
   - The image's agents update by rebuilding (`--update`), and a checked-in lock would need a commit
     per pi release.
   - The installer API's lock for the chosen version is the same file, fetched at build.
-- `read-only .pi` whole, and leaving pi's trust prompt on: not taken.
+- `read-only` for the whole `.pi`, and leaving pi's trust prompt on: not taken.
   - The first exceeds the criterion that the defaults state (above).
-  - The second breaks with the four agents whose trust the entrypoint records (step 2).
+  - The second differs from the four agents whose trust the entrypoint records (step 2).
 - How the image installs pi, measured in a session on 2026-10-18 with the image's npm, three days
   after 1.3.0's release:
   - `npm install -g @earendil-works/pi-coding-agent` under a seven-day gate installs 1.1.0
@@ -351,8 +351,8 @@ device codes. README's "Login" section describes the paste-back path.
       for, on pi's own version and on every transitive range.
     - pi's installer comment does not apply to this install.
   - `npm ci` from the installer API's `package-lock.json` installs 1.3.0 and 119 packages, the same
-    with and without `--min-release-age=0`. The lock resolves, and the gate never does. That install
-    is the route that pi's comment describes, and it needs no bypass.
+    with and without `--min-release-age=0`. The lock fixes the versions, so the gate never applies.
+    That install is the route that pi's comment describes, and it needs no bypass.
 
   Settled on 2026-10-18, the user: "I would take the second. Agreed. Make sure to comment our
   reasoning."
@@ -374,7 +374,7 @@ device codes. README's "Login" section describes the paste-back path.
 ## Excluded
 
 - `install.sh` and the managed install under `~/.pi/agent/install`: the image installs pi, and the
-  volume holds state only.
+  volume holds only state.
 - Radius (`radius.pi.dev`), `/share` and `/bug`: they send data to an outside recipient. A
   workspace that wants them adds rule lines.
 - pi's own isolation extensions (Gondolin, OpenShell, Docker Sandboxes): the sandbox is the

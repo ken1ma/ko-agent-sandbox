@@ -21,7 +21,7 @@ object LauncherImages:
   /**
    * The tag of the launcher-owned base images, passed to the images built on them as IMG_TAG_VER.
    * Leaf images stay on `latest` (buildCommands).
-   * - The tag names the Debian and Temurin major versions alone, so it changes when one of them does,
+   * - The tag names only the Debian and Temurin major versions, so it changes when one of them does,
    *   and the next build removes the bases under the previous tag (staleVersionedBaseImageTags).
    * - The full versions are only in debian-temurin's Containerfile, which sets them as image labels.
    *   The "ImgTagVersion names" test fails when a major version there differs from the tag's.
@@ -51,7 +51,7 @@ object LauncherImages:
       ++ SandboxDownloadStages.map(sandboxStageImage)
       ++ Vector(graalvmImage(version), ProxyBuildImage, ProxyImage, KoAgentFsBuildImage, KoAgentFsImage)
 
-  /** The BPF backend's images, built on the podman machines alone (KoAgentBpf.buildCommands). */
+  /** The BPF backend's images, built only on the podman machines (KoAgentBpf.buildCommands). */
   val KoAgentBpfImageTags = Vector(KoAgentBpfBuildImage, KoAgentBpfImage)
 
   /** In dependency order. */
@@ -202,18 +202,17 @@ object LauncherImages:
   /**
    * The version-lock verdict for one built image: None when the image's label holds the jar's own
    * digest of that image's bundled sources.
-   * - Only --build creates a default-named image, so a mismatch means that a jar other than this one
-   *   built it, and the launch refuses the image.
+   * - Only --build and --update create a default-named image, so a mismatch means that a jar other than
+   *   this one built it, and the launch refuses the image.
    * - An explicitly overridden --image or --proxy-image only warns. A custom image is a supported
    *   case, and its interface drift still fails closed at runtime (the --print-ruleset parse, the
    *   leaf's exact names).
    *
-   * The message spells out "container image". The message's reader is upgrading the launcher, not
-   * thinking about images at all, and the bare name reads as noise until the words say it is a
-   * container image.
+   * The message says "container image", because its reader is upgrading the launcher and may not
+   * recognize the bare name as an image's.
    *
-   * Both digests are printed because the mismatch alone cannot say which side is stale: an old image,
-   * or a launch through a different jar than the one that ran --build.
+   * Both digests are printed because the mismatch by itself does not show which side is stale: an old
+   * image, or a launch through a different jar than the one that ran --build.
    */
   def bundleMismatch(image: String, expected: String, label: String): Option[String] =
     Option.when(label.trim != expected)(
@@ -248,8 +247,8 @@ object LauncherImages:
    * A build's check of what it just stamped, immediately after committing the images. The layer-cache
    * staleness that ImageBuilds.buildCommands describes is exactly the kind of silent drift the version
    * lock exists for, so the build reads the freshly committed labels back rather than assuming them.
-   * A failure here means that podman misbehaved, not that the jar is wrong: the remedy is clearing the
-   * build cache, not --build again.
+   * A failure here means that podman misbehaved, not that the jar is wrong: the remedy is removing the
+   * image before the action runs again, as the message says.
    */
   def verifyBuiltBundleLabels(expected: Seq[(String, String)], labelName: String = BundleLabel): Unit =
     expected.foreach: (image, id) =>

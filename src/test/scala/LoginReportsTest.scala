@@ -27,18 +27,18 @@ class LoginReportsTest extends munit.FunSuite:
     assertEquals(LoginReports.saved(stateRoot, "volume-b"), None)
     LoginReports.save(stateRoot, "volume-a", report(Later.plusMillis(1), "c@example.com"), existing)
     assertEquals(LoginReports.saved(stateRoot, "volume-a").flatMap(_.logins("claude").email), Some("c@example.com"))
-    // A report that is already saved asks podman nothing.
+    // Saving a report that is already saved asks podman nothing.
     val known = LoginReports.saved(stateRoot, "volume-a").get
     LoginReports.save(stateRoot, "volume-a", known, () => fail("podman was asked about a saved report"))
     // A reset that removes the volume removes its report, so a volume created again under its name shows none.
     LoginReports.forget(stateRoot, "volume-a")
     assertEquals(LoginReports.saved(stateRoot, "volume-a"), None)
     LoginReports.forget(stateRoot, "volume-a")
-    // A launch that waited at its prompt through a reset saves nothing: podman names no volume, or a later one.
+    // A launch that waited at its prompt through a reset saves nothing: podman reports no volume, or a later one.
     LoginReports.save(stateRoot, "volume-a", report(Later, "b@example.com"), () => None)
     LoginReports.save(stateRoot, "volume-a", report(Later, "b@example.com"), () => Some(Later.plusSeconds(1)))
     assertEquals(LoginReports.saved(stateRoot, "volume-a"), None)
-    // --reset-all removes every report, the lock outside them staying.
+    // --reset-all removes every report, and keeps the lock, which lies outside their directory.
     LoginReports.save(stateRoot, "volume-b", report(Later, "b@example.com"), existing)
     LoginReports.forgetAll(stateRoot)
     assertEquals(LoginReports.saved(stateRoot, "volume-b"), None)
@@ -95,12 +95,13 @@ class LoginReportsTest extends munit.FunSuite:
     )
     val stored = Some(Map("claude" -> Claude, "codex" -> Codex))
     assertEquals(banner(stored, settings, fromFile = all), "logins (allowed in F):" +: lines)
-    // Accounts from the command line and the file each say where they are from.
+    // Where the file gave only some of the accounts, each of those says that it is from the file.
     assertEquals(
       banner(stored, settings, fromFile = Set("codex")),
       Vector("logins:", lines(0), s"${lines(1)} (from F)", lines(2)),
     )
-    // An allowed account shows also where the rules allow none of the login's requests, since the options file gave it.
+    // An allowed account is shown even where the rules allow none of the login's requests, since every launch shows
+    // what the options file supplies.
     assertEquals(banner(Some(Map.empty), ""), Vector.empty)
     assertEquals(
       banner(stored, "codex:email=c@example.com", reachable = Hosts.filter(_.name == "claude")),
@@ -145,7 +146,7 @@ class LoginReportsTest extends munit.FunSuite:
     val created = LoginReports.createdAtOf("volume-a 1797674400150000000\n", "volume-a")
     assertEquals(created, Some(Instant.parse("2026-12-19T10:00:00.150Z")))
     assertEquals(LoginReports.createdAtOf("no such volume", "volume-a"), None)
-    // Podman answers for a unique partial name, so an answer about another volume stands for none.
+    // Podman answers for a unique partial name, so an answer about another volume counts as none.
     assertEquals(LoginReports.createdAtOf("volume-a-backup 1797674400150000000", "volume-a"), None)
     // Earlier is at .100, Later at .200: a report from the volume's earlier instance does not count.
     assertEquals(
@@ -155,7 +156,7 @@ class LoginReportsTest extends munit.FunSuite:
     assertEquals(LoginReports.current(Vector(report(Earlier, "a@example.com")), created), None)
     assertEquals(LoginReports.current(Vector(report(Later, "b@example.com")), None), None)
 
-  directories.test("a podman that does not answer the volume's creation costs the save, within the bound"):
+  directories.test("a podman that does not report the volume's creation prevents the save, within the bound"):
     directory =>
       assume(!scala.util.Properties.isWin, "the fake podman is a shell script")
       val podman = directory.resolve("podman")

@@ -3,7 +3,7 @@
 # - runtime serves inference.
 # - management serves the profile and subscription state.
 # The CLI tab of https://kiro.dev/docs/privacy-and-security/firewalls/ lists these hosts with their purposes.
-# Only us-east-1 was measured; eu-central-1 is inspected on the same client's evidence.
+# Only us-east-1 was measured. eu-central-1 is inspected on the evidence of the same client in us-east-1.
 allow https://runtime.us-east-1.kiro.dev/       read method=POST,PUT,PATCH,DELETE
 allow https://management.us-east-1.kiro.dev/    read method=POST,PUT,PATCH,DELETE
 allow https://runtime.eu-central-1.kiro.dev/    read method=POST,PUT,PATCH,DELETE
@@ -12,15 +12,15 @@ allow https://management.eu-central-1.kiro.dev/ read method=POST,PUT,PATCH,DELET
 # The same page lists the legacy q.<region>.amazonaws.com as required. Only the V2 engine, kiro-cli's own `acp` child,
 # sends its model calls there; V3 sent it nothing. Kiro's startup prompt says that V2 "will be removed in January",
 # and V2 is the default only for a headless run without --trust-all-tools. So the host has no line, and the proxy's
-# refusal names it. A V2 run needs --v3 in its place, or the workspace's own
+# refusal names it. A V2 run needs --v3 instead, or the workspace's own
 # `allow https://q.us-east-1.amazonaws.com/ read method=POST,PUT,PATCH,DELETE` line, under which V2's turns completed.
 
 # Login, `kiro-cli login --use-device-flow`: the CLI prints the code, and the browser approves the code. The CLI
 # then polls for the tokens and refreshes them at a host that depends on the account kind.
 # - Google and GitHub accounts use Kiro's own host. The page also lists Cognito federation for them, which the Google
 #   login did not call, so cognito-identity.us-east-1.amazonaws.com has no line.
-# - Builder ID and IAM Identity Center use AWS SSO OIDC in the instance's region. Builder ID's region is us-east-1. It
-#   is inspected on the evidence of the same client's AWS SDK at management.
+# - Builder ID and IAM Identity Center use AWS SSO OIDC in the instance's region. Builder ID's region is us-east-1. The
+#   host is inspected on the evidence of the same client's AWS SDK at management.
 # - An Identity Center in another region needs a workspace's own
 #   `allow https://oidc.<region>.amazonaws.com/ read method=POST,PUT,PATCH,DELETE` line. Without the line, the login
 #   fails with `error: dispatch failure`, and the proxy log names the refused host.

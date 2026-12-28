@@ -50,7 +50,7 @@ ENV PAGER=cat
 # the stage's result. The launcher builds the stages at once, then tags each one
 # (ImageBuilds.sandboxStageTagCommands).
 # - The final stage runs each program's smoke test after the copy, so the test loads the final image's libraries.
-# - A stage installs a program for /usr/local/bin into /out, so the copy brings that stage's programs alone.
+# - A stage installs a program for /usr/local/bin into /out, so the copy brings only that stage's programs.
 # - A stage installs a tree under /opt at its final path, and the final stage copies the tree to the same path.
 
 
@@ -58,7 +58,7 @@ ENV PAGER=cat
 # Rust
 # ---------------------------------------------------------------------------
 #
-# Rust tracks stable and moves on rebuild, like the agents.
+# The stage installs stable Rust, which a rebuild updates, as it does the agents.
 #
 # The toolchain lives in /opt/rust/rustup. A session's RUSTUP_HOME is ~/.rustup, which links the toolchain (the final
 # stage, "rustup's home"). CARGO_HOME stays unset in the image on purpose, so cargo writes its registry caches to
@@ -71,7 +71,7 @@ RUN set -euxo pipefail; \
     # uname -m (aarch64, x86_64) is the exact first component of Rust's target triple, so the URL needs no mapping.
     RUSTUP_URL="https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init"; \
     curl -fsSL -O "$RUSTUP_URL"; \
-    # The name field of the .sha256 file carries a dist path, so the check compares the digest alone.
+    # The name field of the .sha256 file has a dist path, so the check compares only the digest.
     expected="$(curl -fsSL "$RUSTUP_URL.sha256" | awk '{print $1}')"; \
     echo "$expected  rustup-init" | sha256sum -c -; \
     chmod 0755 rustup-init; \
@@ -162,8 +162,8 @@ RUN set -euxo pipefail; \
 # ---------------------------------------------------------------------------
 #
 # An IDE attaches to `code agent host` over the Agent Host Protocol.
-# Microsoft publishes the CLI through its update service, not GitHub. One call names the latest release, and a
-# second call gives that release's download URL and SHA-256, which the CDN itself does not publish.
+# Microsoft publishes the CLI through its update service, not GitHub. One call returns the latest release's version,
+# and a second call returns that release's download URL and SHA-256, which the CDN itself does not publish.
 # The image does not bundle the server release that the host runs:
 # - The server release updates independently of the CLI, through the host's own update loop.
 # - The CLI downloads the server release on the host's first start, through the proxy's default rules.
@@ -190,8 +190,8 @@ RUN set -euxo pipefail; \
 # ---------------------------------------------------------------------------
 #
 # Google distributes agy through an install script that resolves a per-platform manifest {version, url, sha512}.
-# The build reads the manifest directly, so the binary lands in the read-only image. The build keeps the sha512
-# check and skips the script's shell-profile editing.
+# The build reads the manifest directly, so that it installs the binary into the read-only image. The build keeps the
+# sha512 check and skips the script's shell-profile editing.
 # agy updates itself only where its binary is writable. /usr/local/bin is read-only, so agy updates on rebuild like
 # the others.
 
@@ -218,7 +218,7 @@ RUN set -euxo pipefail; \
 # profile. The build installs the binaries into the read-only image straight from the zip, checked against the
 # .sha256 file published beside it.
 # - The build installs all of bin/, because kiro-cli execs kiro-cli-chat for the chat and agent commands.
-# - The build takes `latest`, as for the other agents, and the glibc build, not the musl one, as for OpenCode.
+# - The build installs `latest`, as for the other agents, and the glibc build, not the musl one, as for OpenCode.
 
 FROM tools AS kiro
 
@@ -263,12 +263,12 @@ RUN set -euxo pipefail; \
 # OpenCode
 # ---------------------------------------------------------------------------
 #
-# The release ships no checksum file, so the asset `digest` in the release API is the one source.
-# One read of `releases/latest` names the asset and its digest together, so a release published mid-build cannot
-# mismatch them.
+# The release ships no checksum file, so the asset `digest` in the release API is the only source.
+# One read of `releases/latest` returns the asset's URL and its digest together, so a release published mid-build
+# cannot mismatch them.
 # The x64 build needs AVX2. The CPU that builds the image is the CPU that runs it, the podman machine's or the Linux
 # host's, so the building CPU's flag decides.
-# The build takes the glibc build, not the musl one, because Debian has glibc.
+# The build installs the glibc build, not the musl one, because Debian has glibc.
 
 FROM tools AS opencode
 
@@ -350,7 +350,7 @@ RUN set -euxo pipefail; \
 # Each step that changes the filesystem commits a layer. Each commit took 10 to 13s however little the step changed,
 # measured in a macOS podman machine under podman 6.1.2 whose image store uses a mount program: the store's
 # overlay/.has-mount-program holds `true`, and `podman info` reports `Native Overlay Diff: false`. The image
-# therefore installs in five RUNs, in the order of how often their inputs change: Python, the Debian packages, the
+# therefore installs in five RUNs, ordered by how often their inputs change: Python, the Debian packages, the
 # download stages' programs, the image's Rust programs, and the build context's files with the settings.
 # - The Rust programs have a RUN of their own, at the cost of its commit, so that an edit to another file of the
 #   context does not compile them again.
@@ -401,7 +401,7 @@ ENV PATH="/home/nonroot/.local/bin:$PATH"
 #
 # Rust's linker: gcc and libc6-dev serve as Rust's linker driver, not as a C toolchain. rustc's own LLVM emits the
 # objects and calls cc only to drive ld against glibc's crt*.o. AGENTS-SANDBOX.md's program list leaves the two
-# packages out for that reason: nothing here invites C development, though gcc compiles C if asked.
+# packages out for that reason, although gcc compiles C.
 #
 # ko-agent-fs ships and tests as static musl, and it still needs the host linker:
 # - Proc-macro dylibs always build for the host, whatever the final target. The musl target that the rust stage
@@ -444,7 +444,7 @@ RUN set -euxo pipefail; \
         libatomic1 \
         claude-code \
         # bubblewrap and socat run Claude Code's own sandbox for Bash commands, which the managed settings below
-        # turn off. The image carries them because an organization's server-managed settings override that file
+        # turn off. The image has them because an organization's server-managed settings override that file
         # and can enforce sandbox.failIfUnavailable. Without the two packages, the session then exits with the
         # reason on stderr, which the TUI discards. Enabling the sandbox in here would also need two settings
         # (measured, as for Codex below):
@@ -538,7 +538,7 @@ ENV COPILOT_ALLOW_ALL=true
 # Go 1.28's crypto/tls sends a GREASE Encrypted ClientHello extension where `tlsechgrease` is 1, as agy 1.5.30 did
 # when measured. The egress proxy closes a connection to a `tunnel` host that carries one (SECURITY.md, "Egress
 # proxy").
-# - https://github.com/golang/go/blob/master/doc/godebug.md has the setting and which programs default to 1.
+# - https://github.com/golang/go/blob/master/doc/godebug.md describes the setting and says which programs default to 1.
 # - A launch that passes its own GODEBUG replaces this value.
 ENV GODEBUG=tlsechgrease=0
 
@@ -549,12 +549,12 @@ ENV GODEBUG=tlsechgrease=0
 #
 # The RUN compiles the image's own Rust programs from the build context's programs/ directory, with the cargo and the
 # linker that the steps above install (programs/Cargo.toml).
-# - `--locked` builds the dependency tree that programs/Cargo.lock names. `--self-test` checks that tree
+# - `--locked` builds the dependency tree in programs/Cargo.lock. `--self-test` checks that tree
 #   (ko-agent-self-test/deny.toml).
 # - cargo's home and the build's output go to a directory that the RUN removes. CARGO_HOME is otherwise root's home
 #   here, and the image keeps neither a registry cache nor object files.
 # - cargo reads the image's rustup home, because the session's ~/.rustup is built below.
-# - The smoke test: the converter answers a call without its argument with its usage status.
+# - The smoke test: the converter exits with its usage status when it is called without its argument.
 
 RUN --mount=type=bind,source=programs,target=/mnt/programs \
     set -euxo pipefail; \
@@ -572,8 +572,9 @@ RUN --mount=type=bind,source=programs,target=/mnt/programs \
 # The build context's files, the settings and the persisted agent state's seed
 # ---------------------------------------------------------------------------
 #
-# One RUN installs the build context's files, which it bind-mounts at /mnt/context, and writes the settings. The RUN
-# comes last, so an edit to any file of the context reruns this RUN alone, and leaves the agents' layers cached.
+# One RUN installs the build context's files, which it bind-mounts at /mnt/context, and writes the settings. Only the
+# RUN that checks the image's home follows. So an edit to a file of the context outside programs/ reruns only these two
+# RUNs, and leaves the agents' layers cached.
 
 # The launcher mounts a per-workspace named volume at ~/persistent-volume. The volume's content starts as the seed
 # below (the RUN's first section explains the seed).
@@ -595,7 +596,7 @@ RUN --mount=type=bind,target=/mnt/context \
     # - Each agent's dot-directory is a relative symlink into the volume, so no agent needs a relocation variable.
     # - opencode's three XDG directories are linked one by one for the same reason: XDG_*_HOME variables would move
     #   every other program's directories too. opencode's data directory holds the logins (auth.json) and the
-    #   sessions, so a link for its config directory alone would lose them. opencode's cache, ~/.cache/opencode,
+    #   sessions, so a link for only its config directory would lose them. opencode's cache, ~/.cache/opencode,
     #   dies with the session like every cache.
     # - kiro-cli splits its state the same way, so both of its directories are linked: settings, agents and
     #   steering under ~/.kiro, and the logins and the rest of its data under ~/.local/share/kiro-cli.
@@ -681,16 +682,16 @@ RUN --mount=type=bind,target=/mnt/context \
     #
     # Hook commands run without the model choosing them as tool calls, so neither restored permission prompts nor
     # auto mode reviews those commands.
-    # - `allowManagedHooksOnly` blocks this path from project settings and from writable user settings in the
-    #   persistent volume. ko-sandbox-entrypoint pre-accepts workspace trust, so the trust dialog reviews neither
-    #   source. Sandbox commands can still modify persistent state (SECURITY.md, "What the persistent volume
-    #   holds").
+    # - `allowManagedHooksOnly` blocks hook commands from project settings and from writable user settings in the
+    #   persistent volume. ko-sandbox-entrypoint pre-accepts workspace trust, so the user reviews neither source in
+    #   the trust dialog. Sandbox commands can still modify persistent state (SECURITY.md, "What the persistent
+    #   volume holds").
     # - Managed hooks, SDK hooks and hooks from plugins that managed settings force-enable remain allowed:
     #   https://code.claude.com/docs/en/settings-reference#allowmanagedhooksonly
     # - The launcher's --claude-plugin-dir uses that exception. The option mounts a host plugin directory and a
     #   managed-settings.d drop-in that force-enables the plugin (ClaudePlugins.scala).
-    # - The image's own plugins below load through CLAUDE_CODE_PLUGIN_DIRS as `@inline` plugins. The key leaves
-    #   `@inline` plugins unmanaged, and the image's plugins carry no hooks.
+    # - The image's own plugins below load through CLAUDE_CODE_PLUGIN_DIRS as `@inline` plugins. The key treats
+    #   `@inline` plugins as unmanaged, and the image's plugins have no hooks.
     #
     # A host check with Claude Code 2.1.274 shows that this image blocks a project's SessionStart hook, and that a
     # variant image without the key runs it. The check uses a variant image because /etc is read-only in a session.
@@ -766,14 +767,14 @@ RUN --mount=type=bind,target=/mnt/context \
     #
     # Tool prompts are off, the counterpart of Codex's setting above.
     # - kiro-cli's own switch is the per-launch flag --trust-all-tools. The default agent is instead a seeded custom
-    #   agent whose allowedTools names every built-in tool and every tool of every MCP server. allowedTools takes
-    #   no bare "*".
+    #   agent whose allowedTools names every built-in tool and every tool of every MCP server. allowedTools does not
+    #   accept a bare "*".
     # - Like agy's settings.json, the agent file is user state in the persistent volume. Opting back into prompts
     #   is an edit there.
     # - kiro-cli 2.34 rejects an agent file without `name` as invalid and falls back to kiro_default, which
     #   prompts.
-    # - The agent has no resources entry. A custom agent inherits the global steering, where the instructions link
-    #   below lands, unless chat.disableInheritingDefaultResources is set.
+    # - The agent has no resources entry. A custom agent inherits the global steering, which includes the
+    #   instructions link below, unless chat.disableInheritingDefaultResources is set.
     # app.disableAutoupdates: updates arrive by rebuilding like the others. kiro-cli 3.3.0's TUI still asks
     # prod.download.cli.kiro.dev once at start, which the proxy refuses (preset/aws).
     install -d -o nonroot -g nonroot -m 0700 \
@@ -802,7 +803,7 @@ RUN --mount=type=bind,target=/mnt/context \
     # OpenCode settings
     #
     # /etc/opencode/opencode.json is OpenCode's managed layer. OpenCode merges it after the user's and the
-    # project's files, so neither file can turn these settings back.
+    # project's files, so neither file can override these settings.
     # - permission allow: the counterpart of Claude Code's bypassPermissions above. OpenCode reads
     #   OPENCODE_PERMISSION after this file, so a launch that forwards the variable puts the prompts back
     #   (doc/agent-settings.md, "Restoring permission prompts").
@@ -910,23 +911,24 @@ RUN --mount=type=bind,target=/mnt/context \
     #
     # Environment documentation for the agents
     #
-    # AGENTS-SANDBOX.md tells the running agent what this container is. Every link below names AGENTS.md, which
-    # links on to the file that ko-sandbox-entrypoint writes at each start: AGENTS-SANDBOX.md, then AGENTS-SESSION.md,
+    # AGENTS-SANDBOX.md tells the running agent what this container is. Every link below points to AGENTS.md, which
+    # links to the file that ko-sandbox-entrypoint writes at each start: AGENTS-SANDBOX.md, then AGENTS-SESSION.md,
     # which the launcher mounts with the session's permissions and the ruleset lookup instructions.
-    # - AGENTS.md stays the name that the agents' links hold, because a volume keeps the links it was seeded with.
+    # - The agents' links must keep pointing to AGENTS.md, because a volume keeps the links it was seeded with.
     # - The entrypoint writes under nonroot's home, the place it can write on a read-only root.
     # Without the file, an agent reads `Read-only file system` as breakage, or writes deliverables somewhere that
     # is discarded on exit.
     #
-    #   claude    /etc/claude-code/CLAUDE.md, the managed-policy location: it loads first, a project cannot
-    #             exclude it. The link is read-only like the managed settings; the file it reaches is not
+    #   claude    /etc/claude-code/CLAUDE.md, the managed-policy location: it loads first, and a project cannot
+    #             exclude it. The link is read-only like the managed settings; the file it resolves to is not
     #   codex     ~/.codex/AGENTS.md
     #   agy       ~/.gemini/GEMINI.md
     #   kiro-cli  ~/.kiro/steering/AGENTS.md
     #   copilot   ~/.copilot/copilot-instructions.md
     #   opencode  ~/.config/opencode/AGENTS.md
     #
-    # The agents after claude have no system scope, so each of their links resolves through the persistent volume.
+    # No agent after claude reads an instruction file of a fixed name under /etc, so each of their links is in the
+    # persistent volume. OpenCode's managed `instructions` key could name a file under /etc.
     # Codex's model_instructions_file would *replace* the built-in instructions, so the image does not use it.
     #
     # The links are symlinks, not copies: the entrypoint never touches a seeded directory again, and this text must
@@ -951,7 +953,7 @@ RUN --mount=type=bind,target=/mnt/context \
 # Windows. The home therefore holds only seeds, links and empty directories, and a program installs under /opt or
 # /usr/local. This step fails the build when a step above breaks that.
 # - The home volume keeps podman's copy: `nocopy` would also drop the agents' links into persistent-volume.
-# - The limits sit far above the home's few dozen entries and few kilobytes.
+# - The limits are far above the home's few dozen entries and few kilobytes.
 # - ~/.cache/coursier stays empty and nonroot's (debian-coursier's Containerfile).
 RUN set -euo pipefail; \
     home=/home/nonroot; \
@@ -980,8 +982,8 @@ RUN set -euo pipefail; \
 # Unprivileged runtime user
 # ---------------------------------------------------------------------------
 
-# No workspace directory and no WORKDIR: the launcher mounts the workspace root at its own path, which podman
-# creates in the read-only root at create, and starts the session there.
+# No workspace directory and no WORKDIR: the launcher mounts the workspace root at its own path, which podman makes in
+# the read-only root when it creates the container, and starts the session there.
 USER nonroot
 
 ENTRYPOINT ["ko-sandbox-entrypoint"]

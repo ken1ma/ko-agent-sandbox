@@ -39,10 +39,11 @@
 //   file, a relocated hook directory and a symlinked `.claude` (the alias); and on a workspace whose
 //   `.git` is a pointer file with host-made hard links;
 // - ordinary git in a clone of this repository;
+// - host git in a `.git` the session made, without HEAD;
 // - the torn-name race and the concurrency storm;
+// - the scratch slots, used up by hand;
 // - the socket rules by default;
 // - a second host share;
-// - host git in a `.git` the session made, without HEAD;
 // - the walk's cost in pairs beside a bare container, and the jited barrier;
 // - the NTFS short-name form under its flag, and on Windows the short name NTFS serves;
 // - under `unix-socket`, the socket corpus, and descriptors passed between four sandboxes: a live
@@ -145,8 +146,8 @@ object Policy:
       s"walk-pair n=$n first=$first rdwr=$rdwr rdonly=$rdonly lstat=$lstat policy_rdwr=$policyRdwr " +
         s"bare_rdwr=$bareRdwr failed=$failed"
 
-  /** The profile that "Mounts" relies on, derived from the podman machine's default profile as the TODO item
-    * plans it:
+  /** The profile that "Mounts" relies on, derived from the podman machine's default profile. It holds the part
+    * of the launcher's own profile (SeccompProfile.scala) that the `exercise namespaces` rows need:
     *
     *   - a user namespace is refused with EPERM, by the flag of clone and unshare;
     *   - clone3 answers ENOSYS;
@@ -228,8 +229,8 @@ object Policy:
     *   - the podman machine paths of the tree laid out as a workspace, of the tree whose `.git` is a pointer
     *     file, of the clone of this repository, and of the scratch directory that holds them, which is
     *     the policies' workspace;
-    *   - the records the fixture wrote: A and B over every root, under the two rule files; C over the
-    *     clone alone, under A's rules;
+    *   - the records the fixture wrote: A and B over every root, under the two rule files; C only over
+    *     the clone, under A's rules;
     *   - the clone's deepest tracked file;
     *   - the four attach cgroups, one per session;
     *   - the volume that the policy records as a root, on its superblock's type;
@@ -269,7 +270,7 @@ object Policy:
     Files.createDirectories(out)
     val transcript = Transcript(out / "transcript.log")
     val vm = Vm(transcript)
-    // Under the repository's ignored tmp/, on the share the podman machine mounts, as the benchmark suite keeps its
+    // Under the repository's ignored tmp/, on the share the podman machine mounts, as the lifecycle suite keeps its
     // fixtures.
     val name = s"ko-agent-bpftest-policy.${ProcessHandle.current().pid()}"
     val scratchDir = repoDir / "tmp" / name
@@ -451,7 +452,7 @@ object Policy:
           inodes.length == 2 && inodes(0) == inodes(1),
         )
         // The clone is made in a container, with the suite image's git, from the repository mounted
-        // read-only. That is the same path on both hosts.
+        // read-only. This way works the same on both hosts.
         val cloned = outside(s"git -c safe.directory='*' clone --quiet $repoDirVm $repoClone")
         if cloned.text.trim.nonEmpty then info(s"clone: ${cloned.text.linesIterator.mkString(" ")}")
         check(
@@ -592,7 +593,7 @@ object Policy:
       // The race ran if both renamers moved and a path the writer wrote changed its answer between
       // refused and absent, which only a move of its names causes. The torn reads that the walk caught
       // (its retries) are for information. Each dentry is validated over the read of its own name, a
-      // window that a run hits 0 to 12 times ("Policy on macOS").
+      // window that a run hits 0 to 15 times ("Policy on macOS").
       check(
         "the race ran: both renamers moved, and paths the writer wrote changed between refused and absent",
         numbers("renames", race.text).forall(_ > 0) && numbers("renames", race.text).nonEmpty &&
@@ -623,7 +624,7 @@ object Policy:
       *   - With all freed, it runs in the first again.
       *
       * The container waits for a marker that the podman machine's user makes outside the attach cgroup. It waits
-      * with shell builtins alone, since an exec's opens would meet the taken slots before the write. */
+      * only with shell builtins, since an exec's opens would meet the taken slots before the write. */
     private def slots(fixture: Fixture): Unit =
       val go = quoted(s"${fixture.tree}/slot-go")
       def slotWrite(mask: String, name: String): Output =
@@ -712,7 +713,7 @@ object Policy:
       *   - Each container times WalkCount opens for writing, opens for reading (which the hook leaves
       *     before any walk), and lstats (which no hook sees).
       *   - The share's speed can drift within a pair by more than the walk costs ("Policy on macOS"). So
-      *     the figure that resolves the walk is the program's own timer: file_open's mean over the pairs'
+      *     the figure that shows the walk's cost is the program's own timer: file_open's mean over the pairs'
       *     write opens, read after them. */
     private def walkCost(fixture: Fixture): Unit =
       val command = s"$Exercise walk-cost ${fixture.repoClone}/${fixture.deepest} $WalkCount"

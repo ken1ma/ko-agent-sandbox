@@ -33,16 +33,16 @@
   - Before the first run, provision each fixture once on the host, as SeatbeltCheck.scala says.
 
   The stubs, under the run's directory:
-  - macOS has neither flock(1) nor timeout(1). The check stubs out the shim's serialization, because a channel's
-    rows are serial, and the shim's exit-read bound runs unbounded, which only a runner that dies mid-command would
-    notice.
+  - macOS has neither flock(1) nor timeout(1), so the check stubs both. The stub flock takes no lock, because a
+    channel's rows run one at a time. The stub timeout sets no limit, so the shim's exit read can block for good, but
+    only when a runner dies mid-command.
   - The runner's writers open each FIFO with `dd conv=nocreat` (RunOnHostChannel.writer), a GNU conversion that the
     container's dd has and macOS's dd lacks (file_cmds, dd/args.c). A stand-in dd opens the existing FIFO without
     creating it.
-  - The stub podman runs S of `podman exec -i --detach-keys= C sh -c S` (Podman.ExecWithInput) here, and a file
-    that the check flips stands for the container's liveness. Each exec records its pid and start, so the rows can
-    stage "the container died, taking every exec with it", and clean up, against exactly this run's processes. A
-    pattern kill would match every live session's own `podman exec` command lines too.
+  - The stub podman runs S of `podman exec -i --detach-keys= C sh -c S` (Podman.ExecWithInput) here. A file that the
+    check rewrites tells it whether to report the container as running. Each exec records its pid and start, so the
+    rows can stage "the container died, taking every exec with it", and clean up, by ending only this run's processes.
+    A pattern kill would match every live session's own `podman exec` command lines too.
 */
 
 import agentsandbox.launcher.HostDriver.*
@@ -107,9 +107,9 @@ class ChannelGroups(run: CheckRun, emitted: Map[String, Emitted]):
   def measure(): Int =
     run.cleanup.add("end what the rows started")(run.endUnclaimed(
       run.leftovers(sbtDirectories, millWorkspaces).flatMap(_._2)))
-    // Each group's runner has a channel of its own, with a rewritten shim and stub, since the shim and the runner
-    // spell the channel's directory as one constant. The constant is under the container user's home, which this
-    // host does not have, so no group keeps it.
+    // Each group's runner has a channel of its own, with a rewritten shim and stub, since the channel's directory is
+    // one constant in the shim and in the runner. The constant is under the container user's home, which this host does
+    // not have, so no group uses it.
     val groups = Vector("sbt" -> ((rows: GroupRows) => { rows.sbtRows(); rows.twoLaunches() })) ++
       millTargets.map(target => target.target.id -> ((rows: GroupRows) => rows.millRows(target))) ++
       gradleTargets.map(target => target.target.id -> ((rows: GroupRows) => rows.gradleRows(target)))
@@ -143,10 +143,10 @@ class ChannelGroups(run: CheckRun, emitted: Map[String, Emitted]):
  *     (RunOnHostSession.publish). Telling sessions apart by which one appeared would race with the other groups'.
  *   - Its commands are the command sessions whose lock holder, a supervisor, descends from the runner, and the
  *     sessions that no process holds any more, which are mid-teardown.
- *   - Its proxies descend from the runner; its gradle daemons carry the runner's tmp/ as java.io.tmpdir in their
+ *   - Its proxies descend from the runner; its gradle daemons have the runner's tmp/ as java.io.tmpdir in their
  *     initial environment (RunOnHostGradleDaemons). Its sbt servers run in `sbtDirectories`.
- *   - Only this run's sleeping fixtures may be collected after a cancellation, and only this channel's: each channel
- *     tags the fixtures that its rows start.
+ *   - After a cancellation, the rows may end only this channel's sleeping fixtures: each channel tags the fixtures that
+ *     its rows start with this run's pid and its own name.
  */
 class Channel(run: CheckRun, val name: String, val directory: Path, sbtDirectories: Seq[Path],
     environment: Map[String, String] = Map.empty) extends AutoCloseable:
@@ -179,8 +179,8 @@ class Channel(run: CheckRun, val name: String, val directory: Path, sbtDirectori
   Channel.executable(podman, podmanScript)
   run.cleanup.add(s"end the $name runner and its execs")(close())
 
-  /** The stub podman. It rewrites the constant directory in each script that it execs. Each exec's start is the C
-    * locale's, as the check reads it. */
+  /** The stub podman. It rewrites the constant directory in each script that it execs. It records each exec's start as
+    * `ps` prints it in the C locale, as the check reads it. */
   private def podmanScript: String =
     val exec =
       s"""script=$$(printf '%s' "$$7" | sed 's|${Channel.Directory}|$directory|g')
@@ -263,10 +263,10 @@ class Channel(run: CheckRun, val name: String, val directory: Path, sbtDirectori
     process.waitFor()
 
   /** Kills only the execs that this channel's stub recorded, checked by pid and start, as the supervisor's scavenger
-    * checks. Never by pattern, which would match a real session's own `podman exec` command lines, and never by pid
-    * alone, which a recycled pid defeats. Each owned tree goes descendants first: the shell behind an exec may have
-    * forked its command, and a surviving orphan keeps the FIFO and pipe open (RunOnHostChannel.end answers the same
-    * measured behavior on the runner's side). */
+    * checks. It never kills by pattern, which would match a real session's own `podman exec` command lines, and never
+    * only by pid, which another process may have by then. In each owned tree it kills the descendants first: the shell
+    * behind an exec may have forked its command, and a surviving orphan keeps the FIFO and pipe open
+    * (RunOnHostChannel.end handles the same measured behavior on the runner's side). */
   def killExecs(): Unit =
     if Files.exists(execPids) then
       Files.readAllLines(execPids).asScala.foreach: line =>
@@ -340,7 +340,7 @@ object Channel:
   def shimFile(root: Path): Path = root / "container" / "ko-agent-sandbox" / "ko-sandbox-run-on-host"
 
   /** A channel's directory of this run's own under /tmp, with a name that is safe for the rewrites and for the shim's
-    * unquoted uses; the worktree's path may carry a space or a sed delimiter. */
+    * unquoted uses; the worktree's path may contain a space or a sed delimiter. */
   def privateDirectory(): Path = Files.createTempDirectory(Path.of("/tmp"), "ko-agent-run-on-host-channel")
 
   def executable(file: Path, text: String): Unit =
@@ -423,9 +423,9 @@ class GroupRows(run: CheckRun, emitted: Map[String, Emitted], ch: Channel):
 
   def sbtRows(): Unit =
     transcript.step("the channel and the runner's sbt server")
-    // The exit criterion's row: an `sbt test` that the agent invokes returns the command's own exit code, the passing
-    // test's 0 and the failing test's 1. The tests are fixtures/sbt's, since this repository's own bind TCP listeners,
-    // which the profile refuses.
+    // An `sbt test` that the agent invokes returns the command's own exit code, the passing test's 0 and the failing
+    // test's 1. The tests are fixtures/sbt's, since this repository's own bind TCP listeners, which the profile
+    // refuses.
     val passing = ch.run("test", worktree.sbtFixture, Seq("sbt", "testFull"), 1800)
     ch.settled()
     val failing = ch.run("test-failing", worktree.sbtFixture, Seq("sbt", "failing/testFull"), 900)
@@ -436,7 +436,7 @@ class GroupRows(run: CheckRun, emitted: Map[String, Emitted], ch: Channel):
       s"passing exit ${passing.status}, failing exit ${failing.status}; ${
           if passing.ok then failing.lastErr else passing.lastErr}")
 
-    // The runner holds one server record and one proxy record for the build directory, each unchanged after the next
+    // The runner keeps one server record and one proxy record for the build directory, each unchanged after the next
     // command of the same directory. No runtime of either kind runs in a command's own session.
     ch.run("warm", root, Seq("sbt", "about"), 900)
     ch.settled()
@@ -445,7 +445,7 @@ class GroupRows(run: CheckRun, emitted: Map[String, Emitted], ch: Channel):
     val reuse = ch.run("reuse", root, Seq("sbt", "about"), 300)
     ch.settled()
     // The record's group is still alive, and no sbt server runs outside a runner's recorded group. A second server
-    // would be a group of its own, which ch.commandServers() would name.
+    // would be a group of its own, which ch.commandServers() would list.
     run.check("channel: the runner's sbt server serves the commands of one build directory",
       rootServer.nonEmpty && alive(rootServer) && ch.record("server-sbt", root) == rootServer &&
         serverInGroup(rootServer).nonEmpty && ch.commandServers().isEmpty && thisIsSbt(reuse).nonEmpty,
@@ -478,11 +478,11 @@ class GroupRows(run: CheckRun, emitted: Map[String, Emitted], ch: Channel):
    * retire the server, so the same server, its record unchanged, serves the next command once the task finishes.
    *
    *   - The task runs on the task engine, not as `eval`, which runs on the command thread. The task writes a marker,
-   *     so that the disconnect lands while the task still runs.
-   *   - The sleep is short, so the next command waits it out rather than the check.
-   *   - The supervisor hands sbt all of its arguments as one command, so the `set` and the task invocation ride one
-   *     string joined by `;`. The task body is a single expression, with the marker written inside the sleep's
-   *     argument, so no inner `;` or newline meets sbt's command splitter. Def.uncached makes the marker and the sleep
+   *     so that the disconnect comes while the task still runs.
+   *   - The sleep is short: the next command, not the check, waits for it to end.
+   *   - The supervisor passes sbt all of its arguments as one command, so the `set` and the task invocation are one
+   *     string, joined by `;`. The task body is a single expression, with the marker written inside the sleep's
+   *     argument, so sbt's command splitter finds no inner `;` or newline. Def.uncached makes the marker and the sleep
    *     run on every invocation; otherwise sbt 2 reuses the Unit result without running either side effect.
    */
   private def cancelledSbtCommand(): Unit =
@@ -496,7 +496,7 @@ class GroupRows(run: CheckRun, emitted: Map[String, Emitted], ch: Channel):
     val cancelled = ch.startShim("cancel", root, Seq("sbt", s"$task; koRunOnHostSleep"))
     val started = within(600, intervalMillis = 500)(Files.exists(marker) || !cancelled.isAlive) && cancelled.isAlive
     if !started then
-      run.fail(label, s"no running task to cancel; see ${out / "chan-cancel.log"}{,.err}")
+      run.fail(label, s"no running task to cancel; see ${out / (ch.name + "-cancel.log")}{,.err}")
       ch.killShim(cancelled)
     else
       // The marker proves that the task runs on a server. The row records that server now, whether the task reused a
@@ -516,9 +516,9 @@ class GroupRows(run: CheckRun, emitted: Map[String, Emitted], ch: Channel):
     Files.deleteIfExists(marker)
 
   /** The report reads only what the command added to the shared proxy log (the reportFrom offset), never the whole
-    * log. fixtures/deny cannot load without its refused resolver, so every command, update and about alike,
-    * re-requests the resolver and reports its own denial. The second command's report holds only its own request, not
-    * the first's carried over, so its count never exceeds the first's. */
+    * log. `about` resolves too: it runs scalaInstance, which needs `update` (sbt's Main.aboutScala). Both commands
+    * therefore request fixtures/deny's refused resolver, and each reports its own denial. The second command's report
+    * contains only its own request, not the first's as well, so its count never exceeds the first's. */
   private def deniedHostPerCommand(): Unit =
     val first = ch.run("deny1", worktree.denyFixture, Seq("sbt", "update"), 600)
     ch.settled()
@@ -575,9 +575,9 @@ class GroupRows(run: CheckRun, emitted: Map[String, Emitted], ch: Channel):
    * start one under the same confinement and environment. Otherwise they end the first runner's server and daemon by
    * its records and start their own (RunnerRuntimes.attached, takeOver).
    *
-   *   - The second runner has a channel of its own (Channel). A name-only forward's value travels under its carrier
-   *     name in the runner's own environment (RunOnHostChannel.spawnRunner). The launcher sets that variable; here the
-   *     check sets it.
+   *   - The second runner has a channel of its own (Channel). A runner gets the value of an `--env=<name>` forward in
+   *     its own environment, as KO_AGENT_RUN_ON_HOST_ENV_<name> (RunOnHostChannel.spawnRunner). The launcher sets that
+   *     variable; here the check sets it.
    *   - Between rows, both runners settle, and the servers and proxies that either runner records are the runners'.
    */
   private def secondChannel(): Channel =
@@ -658,9 +658,9 @@ class GroupRows(run: CheckRun, emitted: Map[String, Emitted], ch: Channel):
         s"${aliveWord(takenAfter)}, root: $rootNow; ${back.lastErr}")
 
     // With the second launch owning the server again, the row ends the second runner while the first launch's command
-    // runs. The taker waits on the retirement lock that the teardown holds, finds the group ended or ends it, and
-    // starts its own server. The row expects one server, whose record is the first runner's, no signal sent twice, and
-    // the second runner's session collected.
+    // runs. That command waits for the retirement lock that the teardown holds, finds the group ended or ends it, and
+    // starts its own server. The row expects one server, whose record is the first runner's, and the second runner's
+    // session removed.
     val retake = second.run("share-retake", root, Seq("sbt", "about"), 600)
     bothSettled(second)
     val retaken = second.record("server-sbt", root)
@@ -685,8 +685,9 @@ class GroupRows(run: CheckRun, emitted: Map[String, Emitted], ch: Channel):
         s"$tornDown ${aliveWord(tornDown)}, second's session ${if sessionGone then "gone" else "kept"}, root: " +
         s"$rootNow; ${during.lastErr}")
 
-  /** The mill rows of two launches: the daemon follows as the sbt server does. The first runner's own `version` starts
-    * its daemon before each row and shuts it down after, so that the daemon rows still measure a start of their own. */
+  /** The mill rows of two launches, which share or take over the daemon as they do the sbt server. The first runner's
+    * own `version` starts its daemon before each row, and its `shutdown` ends the daemon after, so that the daemon rows
+    * still measure a start of their own. */
   private def millTwoLaunches(target: Emitted): Unit =
     val workspace = target.target.workspace
     val version = millVersion(target)
@@ -816,11 +817,12 @@ class GroupRows(run: CheckRun, emitted: Map[String, Emitted], ch: Channel):
    * The runner's daemon (doc/run-on-host-internals.md, "mill"): it serves every mill command of the build directory,
    * and each client runs under a profile that names that daemon's port and no other.
    *
-   *   - The first row also meets the `mill-daemon-classpath` file that the builds check left. The file names the
-   *     run-on-host cache of the workspace as a workspace of its own, which this runner's profile denies, because the
-   *     profile treats it as this repository's build directory. The start deletes the file
-   *     (RunOnHostMillDaemons.discardForeignClasspath), or the daemon dies unable to open its jars.
-   *   - The fixture's `run` prints the TMPDIR that the build sees and, with `sleep`, stays up for the cancel and
+   *   - The first row also finds the `mill-daemon-classpath` file that the builds check left. That check runs the
+   *     fixture as a workspace of its own, so the file names paths in that workspace's run-on-host cache. This runner's
+   *     workspace is the repository, with the fixture as a build directory in it, so its profile denies those paths.
+   *     The start deletes the file (RunOnHostMillDaemons.discardForeignClasspath); otherwise the daemon would die,
+   *     unable to open its jars.
+   *   - The fixture's `run` creates a temporary file and prints its path and, with `sleep`, stays up for the cancel and
    *     busy-daemon rows.
    */
   private def millDaemonRows(target: Emitted): Unit =
@@ -894,8 +896,9 @@ class GroupRows(run: CheckRun, emitted: Map[String, Emitted], ch: Channel):
       ready && cancelDaemon.nonEmpty && newDaemon.nonEmpty && printsMillVersion(afterCancel, version),
       s"ready to cancel: $ready; daemon before ${cancelDaemon.mkString(" ")}, after ${newDaemon.mkString(" ")}")
 
-    // A file that Mill's launcher restarts the daemon on (RunOnHostPrereqs.millDaemonConfig) replaces the daemon
-    // before the command, and removing the file replaces the daemon again. The cleanup removes the file too.
+    // Writing a file whose change makes Mill's launcher restart the daemon (RunOnHostPrereqs.millDaemonConfig) makes
+    // the runner replace the daemon before the command, and so does removing the file. The cleanup removes the file
+    // too.
     val optsFile = workspace / ".mill-jvm-opts"
     val optsRecord = ch.record("daemon-mill", workspace)
     run.cleanup.add(s"remove $optsFile")(Files.deleteIfExists(optsFile))
@@ -936,12 +939,12 @@ class GroupRows(run: CheckRun, emitted: Map[String, Emitted], ch: Channel):
 
     // A daemon of yours, started from a terminal outside any launch, is ended after its start-time check, once idle,
     // before the runner's daemon starts, and the channel log says so.
-    // - The row first shuts the runner's own daemon down through Mill's own command, because only a start meets a
-    //   foreign daemon.
+    // - The row first shuts the runner's own daemon down through Mill's own command, because the runner looks for a
+    //   foreign daemon only when it starts its own.
     // - Then an unconfined ./mill leaves a daemon, twice: once with a JAVA_OPTS other than the runner's, so that its
-    //   fingerprint differs from the runner's, and once with the runner's own, its daemon marker alone
-    //   (RunOnHostSandbox.MillDaemonMarker, which the script cannot import), so that it matches. Each time, the next
-    //   channel command ends that daemon and starts the runner's.
+    //   fingerprint differs from the runner's, and once with the runner's own JAVA_OPTS, which is only its daemon
+    //   marker (RunOnHostSandbox.MillDaemonMarker, which the script cannot import), so that it matches. Each time, the
+    //   next channel command ends that daemon and starts the runner's.
     def foreignRow(label: String, environment: Map[String, String]): Unit =
       mill("shutdown", 300, "shutdown")
       foreignCommand(workspace, environment, "./mill", "version")
@@ -995,8 +998,8 @@ class GroupRows(run: CheckRun, emitted: Map[String, Emitted], ch: Channel):
     run.command("/usr/bin/pkill", "-f", fixtureSleep)
     boundForeign.foreach(pid => within(60, intervalMillis = 500)(!isAlive(pid)))
     boundForeign.foreach(pid => ProcessHandle.of(pid).ifPresent(_.destroy()))
-    run.check(row("a mill daemon of yours busy past the bound is refused, and left alive"),
-      boundForeign.nonEmpty && refused.status == 2 && boundAlive && refused.err.contains("has been running a command"),
+    run.check(row("a mill daemon of yours busy past the bound: the command is refused, and the daemon left alive"),
+      boundForeign.nonEmpty && refused.status == 2 && boundAlive && refused.err.contains("was not seen idle"),
       s"foreign ${boundForeign.mkString} alive after: $boundAlive, exit ${refused.status}: ${refused.lastErr}")
     ch.settled()
 
@@ -1013,7 +1016,7 @@ class GroupRows(run: CheckRun, emitted: Map[String, Emitted], ch: Channel):
    * The launch's gradle daemons (doc/run-on-host-internals.md, "Gradle"): Gradle's own client starts the daemon in
    * the launch's registry under the runner's tmp/, and later clients match the daemon there. The runner records each
    * daemon after every command and ends the records' groups with its session (RunOnHostGradleDaemons). The fixture's
-   * `run` prints the TMPDIR that the forked JVM sees and, with `sleep`, stays up for the cancel and teardown rows.
+   * `run` creates a temporary file and prints its path and, with `sleep`, stays up for the cancel and teardown rows.
    */
   def gradleRows(target: Emitted): Unit =
     val workspace = target.target.workspace
@@ -1047,7 +1050,7 @@ class GroupRows(run: CheckRun, emitted: Map[String, Emitted], ch: Channel):
       native.map(path => Path.of(path).getFileName.toString)
         .getOrElse(s"nothing under a gradle-user-home/native/ mapped in daemon ${daemon.mkString}"))
 
-    // The toolchain inventory holds the launch's JDK alone, with auto-detection and auto-download off
+    // The toolchain inventory contains only the launch's JDK, with auto-detection and auto-download off
     // (RunOnHostSandbox.gradleCommand). A project that asks for another feature version fails and names the version,
     // before any denial could.
     val granted = "java.specification.version = (\\d+)".r
@@ -1060,9 +1063,9 @@ class GroupRows(run: CheckRun, emitted: Map[String, Emitted], ch: Channel):
       said.getOrElse(s"exit ${toolchain.status}: ${toolchain.lastErr}").take(70))
 
     // A daemon of yours lives in a registry that the launch does not name, so the launch's commands neither attach to
-    // it nor end it. The fixture's own gradlew starts and stops it unconfined, in a registry of this run's. The
-    // registry is not your home's, where `--stop` would stop every daemon of yours of that version
-    // (DaemonStopClient), unrelated builds' included.
+    // it nor end it. The fixture's own gradlew starts and stops it unconfined, in a registry of this run's. In your
+    // home's registry, `--stop` would stop every daemon of yours of that version (DaemonStopClient), unrelated builds'
+    // included.
     val registry = s"-Dorg.gradle.daemon.registry.base=${out / s"your-registry-${ch.name}"}"
     val started = foreignCommand(workspace, Map.empty, "./gradlew", "help", registry)
     val yours = yourGradleDaemons.headOption
@@ -1126,11 +1129,10 @@ class GroupRows(run: CheckRun, emitted: Map[String, Emitted], ch: Channel):
         s"warm server: $serverBefore ${aliveWord(serverBefore)}")
 
     // The sandbox dies, and every exec dies with it, the shim included. The runner ends the command and, with the
-    // container gone, ends itself, its session, server and proxy with it. With gradle, the command is a `run` whose
-    // forked JVM sleeps in the daemon's group, which is the group that the runner's end signals behind the daemon's
-    // record.
+    // container gone, ends its server and proxy, removes its session and exits. With gradle, the command is a `run`
+    // whose forked JVM sleeps in the daemon's group, which the runner signals by the daemon's record when it ends.
     val gradleTarget = emitted.get("gradle")
-    val gradleEnd = "channel: the runner's end takes the gradle daemon, and the JVM its build forked"
+    val gradleEnd = "channel: when the runner ends, so do the gradle daemon and the JVM that its build forked"
     val dead = gradleTarget match
       case Some(target) =>
         val started = ch.startShim("dead", target.target.workspace, Seq("gradle", "run", s"--args=sleep $tag"))
@@ -1175,9 +1177,10 @@ class GroupRows(run: CheckRun, emitted: Map[String, Emitted], ch: Channel):
    *   - KILL: nothing waits, but the supervisor's stdin is the runner's pipe, and the pipe's EOF ends the command by
    *     the same teardown. The runner's server and proxy stay, recorded in its session, until the next start scavenges
    *     them by their records; here the next start is the supervisor's recovery run.
-   *   - With gradle, TERM arrives during the launch's first gradle build. The build's daemon is unobserved and still
-   *     cancelling when the teardown looks, so the teardown must find the daemon then. On KILL nothing observes, so the
-   *     daemon is one that a completed command recorded, and the next start's scavenge ends it by that record.
+   *   - With gradle, TERM arrives during the launch's first gradle build. The runner has not recorded the build's
+   *     daemon, which is still cancelling when the teardown looks, so the teardown must find the daemon then. On KILL
+   *     nothing looks for daemons, so the daemon is one that a completed command recorded, and the next start's
+   *     scavenge ends it by that record.
    *   - The shim is left blocked on its exit read (no timeout(1) here), and the row kills it after.
    */
   private def runnerEnd(label: String, signal: String, gradleTarget: Option[Emitted]): Unit =
@@ -1224,16 +1227,16 @@ class GroupRows(run: CheckRun, emitted: Map[String, Emitted], ch: Channel):
   /**
    * A new launch adopts nothing that a portfile or a file in out/mill-daemon names.
    *
-   *   - fixtures/deny's portfile names a live socket that is not sbt's derivation for the directory, so the runner
-   *     refuses the request. The listener hears the liveness probe's connect and no byte: nothing speaks the shutdown
-   *     protocol to it.
+   *   - fixtures/deny's portfile names a live socket that is not the one sbt derives for the directory, so the runner
+   *     refuses the request. The listener gets the liveness probe's connection and no byte, so nothing asks it to shut
+   *     down.
    *   - The files in out/mill-daemon name this check's TCP listener's port and its sleep's pid. The new runner connects
-   *     to nothing that they name and signals nothing, and the client reaches the runner's own daemon.
-   *   - The listeners are the check's and record what reaches them.
+   *     to nothing that they name and signals nothing, and the client connects to the runner's own daemon.
+   *   - The listeners are the check's own and record what they receive.
    */
   def plantedRows(): Unit =
     transcript.step("planted portfile and out/mill-daemon")
-    val plantedRow = "channel: a launch adopts nothing that a planted portfile names: refused, no shutdown spoken"
+    val plantedRow = "channel: a launch adopts nothing that a planted portfile names: it refuses, and sends no shutdown"
     val plantedMillRow = "channel: a new launch adopts nothing planted in out/mill-daemon"
     // A socket path must fit macOS's 104 bytes, so it lies under /tmp rather than the run's directory.
     val socketDir = Files.createTempDirectory(Path.of("/tmp"), "run-on-host-planted")
@@ -1285,7 +1288,7 @@ class GroupRows(run: CheckRun, emitted: Map[String, Emitted], ch: Channel):
         ch.settled()
         val ours = daemonInGroup(ch.record("daemon-mill", workspace), workspace)
         run.check(plantedMillRow, adopted.ok && ours.nonEmpty && tcpConnects.get == 0 && sleeper.isAlive,
-          s"daemon ${ours.mkString(" ")}; the planted port heard ${tcpConnects.get} connects, the pid " +
+          s"daemon ${ours.mkString(" ")}; the planted port got ${tcpConnects.get} connects, the pid " +
             s"${if sleeper.isAlive then "lives" else "is gone"}")
       ch.stop("TERM")
       ch.killExecs()

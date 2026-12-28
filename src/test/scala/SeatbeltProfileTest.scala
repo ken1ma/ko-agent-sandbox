@@ -13,7 +13,7 @@ import SeatbeltProfile.*
 
 class SeatbeltProfileTest extends UnixHostSuite:
 
-  def unixHostClue = "the Seatbelt profile, macOS's alone, renders POSIX paths"
+  def unixHostClue = "the Seatbelt profile is only for macOS, and renders POSIX paths"
 
   private val home = "/Users/kenichi"
   private val workspace = Paths.get(s"$home/ko-agent-sandbox")
@@ -199,7 +199,7 @@ class SeatbeltProfileTest extends UnixHostSuite:
         assert(grants.nonEmpty, path.toString)
         assert(grants.forall(_.contains("process-exec*")), s"${profile.prereqs.program.name}: $path")
 
-  test("every ancestor of a granted path is a literal metadata read, never a listing"):
+  test("every ancestor of a granted path except the root is a literal metadata read, never a listing"):
     // Measured:
     // - A subpath grant covers what is under it, never the directories above it.
     // - Without the chain of ancestors, the JVM dies in the loader.
@@ -208,7 +208,8 @@ class SeatbeltProfileTest extends UnixHostSuite:
     for ancestor <- Seq("/Users", "/Users/kenichi", "/Users/kenichi/Library/Caches") do
       assert(clue(text).contains(s"""(allow file-read-metadata file-test-existence (literal "$ancestor"))"""), ancestor)
     val literalReads = text.linesIterator.filter(line => line.contains("(literal") && line.contains("file-read*")).toSeq
-    // A file granted alone, such as a device or the proxy's CA certificate, gets a literal read. No directory gets one.
+    // A file granted by itself, such as a device or the proxy's CA certificate, gets a literal read. No directory
+    // except the root gets one.
     val trustReads = Seq("ca.crt", "truststore.p12").map(name => s"""(allow file-read* (literal "$trust/$name"))""")
     assertEquals(literalReads, (RootComponent +: Devices.linesIterator.toSeq) ++ trustReads)
     // The root has its own line, and the chain does not repeat it.
@@ -230,7 +231,7 @@ class SeatbeltProfileTest extends UnixHostSuite:
     assertEquals(afterGrant.take(3), SeatbeltProfile.ProcessReadRule)
     assertEquals(lines.filterNot(_.startsWith(";;")).count(_.contains("process-info")), 2)
 
-  test("signals reach the command's own sandbox alone"):
+  test("signals reach only the command's own sandbox"):
     val signals = rendered().linesIterator.filter(line => !line.startsWith(";;") && line.contains("signal")).toSeq
     assertEquals(signals, Seq("(allow signal (target same-sandbox))"))
 
@@ -312,7 +313,7 @@ class SeatbeltProfileTest extends UnixHostSuite:
     assert(render(millInputs.copy(network = Network.MillClient(70000, 4321))).isLeft)
     assert(render(millInputs.copy(network = Network.MillClient(50123, 0))).isLeft)
 
-  test("a mill client reads its daemon's arguments alone, after the rule that denies every other process's"):
+  test("a mill client may read only its daemon's arguments, by a rule after the one that denies every process's"):
     // Mill's client checks its daemon with ProcessHandle.info(), which reads the daemon's arguments.
     val lines = render(millInputs.copy(network = Network.MillClient(50123, 4321))).fold(fail(_), identity)
       .linesIterator.toVector
@@ -379,7 +380,7 @@ class SeatbeltProfileTest extends UnixHostSuite:
       ),
     )
 
-  test("neither profile looks up a Mach service it does not name"):
+  test("each profile allows the lookup of one Mach service, opendirectoryd's libinfo"):
     for text <- Seq(rendered(), renderedProxy()) do
       val lookups = text.linesIterator.filter(_.contains("mach-lookup")).toSeq
       assertEquals(
@@ -425,7 +426,7 @@ class SeatbeltProfileTest extends UnixHostSuite:
 
   private def millText: String = render(millInputs).fold(reason => fail(reason), identity)
 
-  test("a mill launcher's JLine library is granted to read alone, its directory's ancestors found, and only to mill"):
+  test("a mill launcher's JLine library is granted read-only, only to mill, with metadata reads on its ancestors"):
     val jline = Paths.get(s"$home/.cache/mill/jline")
     val text = render(millInputs.copy(millJLineNative = Some(jline))).fold(fail(_), identity)
     val grants = text.linesIterator.filter(line => line.contains(s"\"$jline")).toSeq
@@ -618,7 +619,7 @@ class SeatbeltProfileTest extends UnixHostSuite:
     assert(conformanceAnswer(filters, "/Users/u/c++ (work)/p.1/src/.vscode/tasks.json") == "read-only")
     assert(conformanceAnswer(filters, "/Users/u/cxx (work)/p.1/src/.vscode/tasks.json") == "free")
 
-  /** How SBPL decides a path against the file-rule filters alone: the last filter that matches the path decides.
+  /** How SBPL decides a path against only the file-rule filters: the last filter that matches the path decides.
     * - An allow, or no match, leaves the path free.
     * - A deny keeps the path read-only when the last read-only or writable filter that matches it is read-only, since
     *   that filter's subtree is what a child sees. Otherwise the deny makes the path immovable.
@@ -640,9 +641,9 @@ class SeatbeltProfileTest extends UnixHostSuite:
       case _ if matching.filterNot(_ == Protection.Immovable).lastOption.contains(Protection.ReadOnly) => "read-only"
       case _ => "immovable"
 
-  test("the profile answers the file rules' conformance table as the workspace policy does"):
-    // The workspace policy's own test reads the same table (ko-agent-fs/policy/tests/file_rules.rs), so one contract
-    // binds both enforcement points. `folded` rows apply to the workspace policy alone.
+  test("the profile decides the file rules' conformance table as the workspace policy does"):
+    // The workspace policy's own test reads the same table (ko-agent-fs/policy/tests/file_rules.rs), so both
+    // enforcement points must meet one contract. `folded` rows apply only to the workspace policy.
     val text = Files.readString(Paths.get("ko-agent-fs/policy/tests/data/file-rules.conformance"))
     case class Case(name: String, lines: Vector[(String, String)], rows: Vector[(String, String)])
     val cases = text.linesIterator.foldLeft(Vector.empty[Case]): (cases, line) =>

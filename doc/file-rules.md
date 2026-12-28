@@ -12,8 +12,8 @@ workspace's code:
 One file names a server instead: git-lfs on your host downloads from the server that `.lfsconfig`
 names when you check out, and uploads to that server when you push.
 
-- In a writable session, the FUSE backend keeps these files read-only. Under
-  `--workspace=live,bpf`, the BPF backend keeps them read-only instead (`bpf-lsm-cgroup.md`).
+- In a writable session, the BPF backend keeps these files read-only (`bpf-lsm-cgroup.md`). Under
+  `--workspace=live,fuse`, the FUSE backend does.
 - Under `--run-on-host`, the host command's profile also keeps these files read-only.
 - Build files, scripts and `package.json` stay writable: you run those yourself, and you review
   their diff as you review any other diff (`../SECURITY.md`, "The workspace").
@@ -60,7 +60,7 @@ sees the rule lines in `$KO_AGENT_SANDBOX_FILE_RULES`.
   shows as a local modification. Run such a command on the host, or leave that file out of the
   session's commits.
 - An installer that writes a listed name outside `node_modules`, such as a scaffolder that writes
-  `.vscode/`, has that entry refused.
+  `.vscode/`, cannot create that entry.
 - A sandboxed agent's own write to a listed file fails, for example Claude Code's "Yes, and don't
   ask again" or OpenCode's install into an existing `.opencode/`. A workspace whose agent or editor
   maintains a listed file in the sandbox makes that file writable in its rule file (below).
@@ -120,7 +120,7 @@ The launch refuses every ambiguity:
 - a `#` inside a token;
 - a `.git` or `.ko-agent-sandbox` component, which the workspace policy's own rules protect.
 
-The launcher reads a file that holds only comments and blank lines as no file.
+A file that holds only comments and blank lines has the same effect as no file.
 
 The launch prints each line of the file once: first the `writable` lines, as a widening, with two
 or more joined into `writable: <name>, <name>`; then the other lines.
@@ -160,8 +160,8 @@ one limit and two stricter rules:
   - Seatbelt checks a rename's source as a removal, as it checks `rmdir` and `rm`;
   - Seatbelt checks a rename's destination as a creation, as it checks `mkdir`;
   - SBPL has no operation for a rename itself.
-- Keeping every listed name read-only inside `node_modules`, under `--run-on-host` alone, would
-  close the limit. `design.md` weighs the costs of that option in "A `--run-on-host` limit, not a
+- Keeping every listed name read-only inside `node_modules`, only under `--run-on-host`, would
+  remove the limit. `design.md` weighs the costs of that option in "A `--run-on-host` limit, not a
   stricter form".
 
 ## One mount per workspace
@@ -178,8 +178,8 @@ Under `--workspace=live,bpf` there is no mount:
 What happens after an edit of the rule file:
 
 - A launch after the edit, while other sessions of the workspace run, joins their mount under
-  their rules. The launch prints a warning that names those sessions, and the launch's start prompt
-  is the consent. The edit takes effect at a launch after those sessions end.
+  their rules. The launch prints a warning that names those sessions, and by answering the launch's
+  start prompt you accept those rules. The edit takes effect at a launch after those sessions end.
 - Without the start prompt, under `--session-start=immediate` or with no terminal, the launcher
   refuses that launch, since the running rules may be weaker than the edit.
 
@@ -197,7 +197,7 @@ and what stays open (`../SECURITY.md`, "A host program executing a workspace fil
   event: when a folder-open task runs `npm run build`, the session edits the `build` script in
   `package.json`, and the task runs the edit on the next open.
 - The host's Claude Code asks before starting a project MCP server, once per project, so the
-  `.mcp.json` line defends a changed server after that answer.
+  `.mcp.json` line protects against a server that is changed after that answer.
 - The `.lfsconfig` line keeps a session from choosing the server that a host checkout contacts.
   The egress proxy never sees that connection. SECURITY.md says what the line leaves open
   (`../SECURITY.md`, "The workspace").
@@ -220,11 +220,11 @@ Not listed:
   them, or install from them.
 - CI definitions (`.github/workflows`): the forge executes them, not the host.
 - The commands that `devcontainer.json` runs inside the container, `onCreateCommand` through
-  `postAttachCommand`. What these commands reach belongs to the dev container. You build the dev
+  `postAttachCommand`. These commands reach only what the dev container can reach. You build the dev
   container from the workspace's own configuration, as the sandbox's container is.
-  - `.devcontainer` is listed for `initializeCommand` alone. The whole directory is listed because
+  - `.devcontainer` is listed only for `initializeCommand`. The whole directory is listed because
     one file holds both kinds of command.
-- Editor extensions that evaluate workspace files on open or save: no list of names closes them.
+- Editor extensions that evaluate workspace files on open or save: no list of names can cover them.
 - Instruction files a model reads (`CLAUDE.md`, `.cursor/rules`, `.windsurf/rules`,
   `.devin/rules`, `.kiro/steering`, `.agents/skills`): no host program runs them.
 - `.codex/hooks.json` and `.gemini/commands`: their programs approve a changed hook, or each run.

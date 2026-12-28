@@ -4,12 +4,12 @@
 //   volume, the record;
 // - a --reset-run-on-host after that reset asks podman for the volume, rather than inferring the volume's
 //   absence from the state directories that the reset removed;
-// - the plain --reset then takes both.
+// - the plain --reset then removes both.
 //
 // discard covers the common case, a reset that keeps nothing, in every suite's teardown. The last test
 // covers a workspace whose root went away before any reset: --stats can only name that workspace by id,
-// and --reset takes the id. --reset-all also takes the records that launchers kept when they called the
-// workspace a project. A --reset-run-on-host or --reset that finds nothing left echoes no removal.
+// and --reset takes the id. --reset-all also removes the records that launchers kept when they called
+// the workspace a project. A --reset-run-on-host or --reset that finds nothing left echoes no removal.
 //
 // The suite runs only under testWithPodman, like the other container-launching suites (WithPodman has the
 // condition):
@@ -30,7 +30,7 @@ class ResetRecordTest extends munit.FunSuite:
 
   override val munitTimeout = scala.concurrent.duration.Duration(15, "min")
 
-  test("the record outlives a generated volume a shared one left behind, and no longer"):
+  test("the record stays while a reset under a shared volume keeps the generated volume, and no longer"):
     requireTestWithPodman()
 
     val workspaceRoot = scratchWorkspace()
@@ -66,8 +66,8 @@ class ResetRecordTest extends munit.FunSuite:
     // reset would run against the workstation's own state.
     assume(!scala.util.Properties.isWin, "the nested layout is an XDG one")
 
-    // XDG_STATE_HOME can name a directory under the tree that --reset-all removes whole. The reset
-    // must refuse rather than take the images' cleanup journal and the workspace records with that
+    // XDG_STATE_HOME can name a directory under the tree that --reset-all removes. The reset must
+    // refuse rather than remove the images' cleanup journal and the workspace records with that
     // tree. The stub podman passes the check that every podman action runs first and fails every
     // other command, and the test gives the reset a temporary home. Otherwise a reset that did not
     // refuse would sweep the workstation's containers, volumes and networks. On Linux, the reset
@@ -160,7 +160,7 @@ class ResetRecordTest extends munit.FunSuite:
         "the launch recorded the workspace root",
       )
 
-      // The test leaves a cache as a host command would, because --reset takes the cache with the rest.
+      // The test leaves a cache as a host command would, because --reset removes the cache with the rest.
       val cache = RunOnHostPrereqs.runOnHostCacheDir(
         RunOnHostPrereqs.cacheRootOf(currentOs, env).fold(refusal => fail(refusal.toString), identity), session.id,
       )
@@ -170,7 +170,7 @@ class ResetRecordTest extends munit.FunSuite:
       // The reported case: the directory is removed before any reset, so the row can only name the id.
       deleteRecursively(workspaceRoot)
       assertEquals(
-        SandboxStats.workspaceDirectories(record.getParent).get(session.id), None, "the gone directory still named",
+        SandboxStats.workspaceDirectories(record.getParent).get(session.id), None, "removed directory still named",
       )
       assert(Files.exists(record), "the record itself stays until a reset")
 

@@ -43,8 +43,8 @@ ARG BUILD_KERNEL=unknown
 #   read-back's frozen check tells it apart. The cast keeps the unused function from failing
 #   -Werror.
 #
-# The user-space binaries take the hardening of ko-agent-fs/bpf/Containerfile, so the suite runs them
-# as they ship.
+# The user-space binaries are built with the hardening of ko-agent-fs/bpf/Containerfile, so the suite
+# runs them as they ship.
 RUN set -eux; \
     mkdir -p /out; \
     test "$(uname -r)" = "$BUILD_KERNEL"; \

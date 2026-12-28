@@ -4,8 +4,8 @@
 // and reads the program's own maps through a pinned link. Policy.scala runs it through
 // `podman machine ssh` under sudo. Each subcommand prints `key=value` lines, which Policy.scala reads.
 //
-//   inspect load OBJ                  verify every program of OBJ alone, then all together, timed
-//   inspect verifier-log OBJ PROG OUT load PROG alone with the verifier's full log written to OUT
+//   inspect load OBJ                  verify every program of OBJ by itself, then all together, timed
+//   inspect verifier-log OBJ PROG OUT load only PROG, with the verifier's full log written to OUT
 //   inspect stats PIN                 the per-hook counters and times
 //   inspect reset-stats PIN           zero them
 //   inspect guard PIN MASK            mark the scratch slots of MASK (bits 0 to 3) as taken on every
@@ -370,11 +370,11 @@ static int cmd_last_decision(const char *pin)
 //
 // - arm64: `ldaddal` (LSE; 64-bit 0xf8e0xxxx, 32-bit 0xb8e0xxxx), or `dmb ish` (0xd5033bbf) on the
 //   LL/SC path;
-// - x86-64: `lock xadd` (f0 [4x] 0f c1, with any REX prefix; scanning for the `REX.W` form alone
-//   found only one of three on WSL, "Policy on WSL podman").
+// - x86-64: `lock xadd` (f0 [4x] 0f c1, with any REX prefix; scanning only for the `REX.W` form
+//   found one of three on WSL, "Policy on WSL podman").
 //
 // The xlated program is scanned for the atomic fetch-add instruction itself
-// (BPF_STX|BPF_DW|BPF_ATOMIC, imm BPF_ADD|BPF_FETCH).
+// (BPF_STX|BPF_ATOMIC with BPF_DW or BPF_W, imm BPF_ADD|BPF_FETCH).
 static int cmd_jited(const char *pin, const char *out)
 {
 	struct bpf_prog_info sizes = {}, info = {};

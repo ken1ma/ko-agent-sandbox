@@ -2,8 +2,8 @@
 // own, and starting and stopping real sessions.
 //
 // The shared code lets each suite read as its assertions rather than its setup. The shared code also
-// takes a run's resource names from the launcher's own builders rather than from a second spelling of
-// them; a second spelling is the drift that a test like this would otherwise be the first to introduce.
+// takes a run's resource names from the launcher's own builders, because names spelled a second time
+// here could drift from the launcher's.
 
 package agentsandbox.launcher
 
@@ -25,7 +25,7 @@ object WithPodman extends munit.Assertions:
 
   /** Whether this is a `testWithPodman` run, never detected from the host: these suites launch
     * containers, and an ordinary `sbt test` must never start a session. That command sets the
-    * property for its run alone (build.sbt gives the reason for a command rather than an environment
+    * property only for its run (build.sbt gives the reason for a command rather than an environment
     * variable). */
   def underTestWithPodman: Boolean = sys.props.contains("ko-agent-sandbox.testWithPodman")
 
@@ -81,8 +81,9 @@ object WithPodman extends munit.Assertions:
       LauncherImages.bundleMismatch(image, expected, label).foreach(fail(_))
 
   /** One scratch workspace as the registry records it: the id that the launcher gives its directory;
-    * the JVM that created it, by pid and start time, because a pid alone is reused; and the directory
-    * itself, so the sweep deletes the directory even when no launch ever wrote state for it. */
+    * the JVM that created it, by pid and start time, because the system reuses pids; and the
+    * directory itself, so the sweep deletes the directory even when no launch ever wrote state for
+    * it. */
   case class Scratch(id: String, ownerPid: Long, ownerStart: Long, directory: Path)
 
   /** A process as an owner: its pid and its start time in epoch milliseconds, 0 where the platform
@@ -115,7 +116,7 @@ object WithPodman extends munit.Assertions:
             for p <- pid.toLongOption; s <- start.toLongOption yield Scratch(id, p, s, Paths.get(directory))
           case _ => None
 
-  /** Reads, changes and replaces the registry whole under a lock across processes. Two runs on one
+  /** Reads, changes and replaces the whole registry under a lock across processes. Two runs on one
     * host must not lose each other's entries, and an interrupted write must not truncate the
     * evidence. */
   private def updateRegistry(change: Vector[Scratch] => Vector[Scratch]): Unit =
@@ -269,7 +270,7 @@ object WithPodman extends munit.Assertions:
     session.launcher.waitFor(Patience, java.util.concurrent.TimeUnit.SECONDS): Unit
 
   /** Runs a launch from `from` that is expected to end on its own with a refusal, and returns its exit
-    * status and output. A launch that ran instead ends with its command, `true`, and answers 0. */
+    * status and output. A launch that ran instead ends with its command, `true`, and exits with 0. */
   def launchOutcome(from: Path, log: Path, options: Vector[String] = Vector.empty): (Int, String) =
     val builder = ProcessBuilder((launchCommand ++ onThisHost(options) ++ Vector("--", "true"))*)
     builder.directory(from.toFile)
@@ -300,7 +301,7 @@ object WithPodman extends munit.Assertions:
   def resetRunOnHost(workspace: Path): (Boolean, String) =
     action(workspace, Vector("--reset-run-on-host"), Vector.empty)
 
-  /** Runs `--reset-all` from `from`, under the roots that `extra` names, never the test host's own. */
+  /** Runs `--reset-all` from `from`, under the roots that `extra` sets, never the test host's own. */
   def resetAll(from: Path, extra: (String, String)*): (Boolean, String) =
     action(from, Vector("--reset-all"), Vector.empty, extra*)
 
@@ -316,7 +317,7 @@ object WithPodman extends munit.Assertions:
   private def onThisHost(options: Vector[String]): Vector[String] =
     if options.exists(_.startsWith("--workspace=")) then options else options :+ workspaceOption("live")
 
-  /** A launch that holds nothing: the suites read its lines from the log, and no one answers the prompt. */
+  /** A launch that does not pause: the suites read its lines from the log, and no one answers the prompt. */
   val launchCommand: Vector[String] = launcherCommand :+ "--session-start=immediate"
 
   /** Runs `action` with its arguments, with the launch `options` before it. */
@@ -335,7 +336,7 @@ object WithPodman extends munit.Assertions:
     val ok = builder.start().waitFor() == 0
     (ok, Files.readString(log))
 
-  /** The file `--stats` names this workspace's root from. */
+  /** The file from which `--stats` reads this workspace's root. */
   def workspaceRecord(workspace: Path): Path =
     LauncherState.workspacesStateRoot(currentOs).resolve(launcherId(workspace))
 
@@ -371,7 +372,7 @@ object WithPodman extends munit.Assertions:
     assert(unpassable.isEmpty, s"a Windows host cannot pass these words to podman; use execSh: $unpassable")
     run((Vector(podman, "exec", session.container) ++ command)*)
 
-  /** Runs `sh -c` inside a live session, with the script crossing quote-free. */
+  /** Runs `sh -c` inside a live session, with the script passed quote-free. */
   def execSh(session: Session, script: String, arguments: String*): Run =
     exec(session, quoteFreeSh(script, arguments*)*)
 

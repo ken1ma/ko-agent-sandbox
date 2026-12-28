@@ -85,12 +85,13 @@ The login catalog, `ko-agent-egress-proxy/app/src/main/resources/defaults/login`
   `--accept-any-login claude auth login`, and log in ([README.md](../README.md#login) lists the
   commands). The session mounts no workspace, and starts in the home directory.
 - The launch refuses when its rules allow no `POST` at the token endpoint of a login without an
-  allowed account: a new login requires a token exchange, which its API hosts alone cannot give.
-  Select the provider's preset, and drop a workspace `deny` line for the endpoint's host.
+  allowed account: a new login requires a token exchange, so rules that allow only its API hosts are
+  not enough. Select the provider's preset, and drop a workspace `deny` line for the endpoint's
+  host.
 - The proxy accepts one login to any account, and keeps it in memory. Until you confirm the
   login, the proxy refuses every write that uses it, so a prompt to the model fails.
-  - A login for which the launch allows an account is outside this limit: the proxy accepts it
-    for that account alone and stores it at once, as in any launch.
+  - A login for which the launch allows an account is outside this limit: the proxy accepts it only
+    for that account and stores it at once, as in any launch.
 - Once the session ends, the launcher shows the login's email address, and its user ID and
   organization where the provider returned them, and asks whether to keep the login.
   - On `y`, the proxy writes the login to the volume's store, and the launcher adds the login's

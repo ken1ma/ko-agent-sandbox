@@ -13,7 +13,7 @@ deferred; "Deferred: ACP" keeps its design for when the ACP track is reopened.
 Every step serves one requirement: a compromised process inside the sandbox cannot make VS Code
 exercise host authority that the user did not grant.
 
-- Every process in the sandbox is untrusted. Enforcement therefore lives in VS Code or in a
+- Every process in the sandbox is untrusted. Enforcement therefore belongs in VS Code or in a
   launcher-owned filter on the host, never in a setting that the sandbox side honors.
 - An Agent Host that ignores its configuration still sends protocol messages.
 
@@ -139,8 +139,8 @@ The launcher:
 
 ## Decision: AHP is the active investigation; ACP is deferred
 
-The native VS Code panel is the integration wanted, and released source can attach it by address.
-So the investigation that decides whether that outcome is practical comes first.
+The wanted integration is the native VS Code panel, which released source can attach by address. So
+the investigation that decides whether that outcome is practical comes first.
 
 This order is sequencing, not a finding that ACP is the harder track:
 
@@ -148,7 +148,7 @@ This order is sequencing, not a finding that ACP is the harder track:
   paths.
 - AHP's harder questions stay open until step 2: how to stop client operations and credential
   pushes from an Agent Host treated as hostile.
-- Implementing ACP first would spend the work before it is known whether ACP's editors are wanted.
+- Implementing ACP first would do that work before it is known whether ACP's editors are wanted.
 
 ACP is the fallback, with its design kept under "Deferred: ACP". ACP is reopened, and its
 identified work compared against AHP's measured cost, under either of these conditions:
@@ -249,7 +249,7 @@ on the default egress profile.
 - The Agent Host advertises `protectedResources` for both of its agents: GitHub, required for
   Copilot and optional for Claude.
 - The log holds no `authenticate` request, no `auth/required` notification and no `AuthRequired`
-  error: no bearer token crossed in this logged-out attachment.
+  error: VS Code sent no bearer token in this logged-out attachment.
 - No message carries the workspace root's path, and no session exists.
 
 ## Step 2: enforcement outside the sandbox
@@ -270,11 +270,11 @@ what VS Code does by default, what a VS Code setting prevents, and what remains:
 
   Each route needs a positive control, so that a logged-out client that sends nothing cannot pass
   as enforcement.
-  - The decision rests on the connect-time route's control: the hostile Agent Host records the test
+  - The decision relies on the connect-time route's control: the hostile Agent Host records the test
     token when nothing enforces.
-  - The routes whose control needs an account are delivered in step 4's acceptance, behind the
-    relay. There the evidence is the relay's report of the `authenticate` it refused on the client
-    side, and a log of the hostile Agent Host that holds no token.
+  - The routes whose control needs an account are tested in step 4's acceptance, behind the relay.
+    There the evidence is the relay's report of the `authenticate` it refused on the client side,
+    and a log of the hostile Agent Host that holds no token.
 - a client tool call, VS Code's own and an extension's;
 - `browseDirectory` and `fetchContent` on host paths outside the workspace;
 - a forwarded MCP server, and a tool call routed to it;
@@ -329,13 +329,13 @@ on the container's `/home/nonroot`. Sessions on a Local folder sent the hostile 
   `chat/inputCompleted` with `decline`.
 - A client-contributed tool call naming `toolSearch` rendered as a card. VS Code ran nothing and
   returned no result. The Agent Host sent only the call's start and ready actions.
-- Logged out, no token crossed on the three token routes exercised: resources advertised at
+- Logged out, VS Code sent no token on the three token routes tested: resources advertised at
   connect, the `auth/required` notification, and `AuthRequired` on `createSession`.
 - With `--enable-smoke-test-driver` and `chat.agentHost.unsafeTestToken` set, VS Code pushed that
   token within 0.5s of each `initialize`, to both advertised resources, including the one marked
   optional. VS Code pushed before any session existed and without a prompt.
-  - The push held on four connections. On two of them, VS Code first sent `reconnect`, which the
-    hostile Agent Host refuses, then a fresh `initialize`.
+  - VS Code pushed the token on four connections. On two of them, VS Code first sent `reconnect`,
+    which the hostile Agent Host refuses, then a fresh `initialize`.
   - VS Code pushed for a new resource 3ms after the Agent Host added the resource to its agent list
     (`root/agentsChanged`).
   - That push is the driver's test-token path. That VS Code forwards a logged-in session's token the
@@ -345,7 +345,7 @@ Not measured, assigned by the evidence each item gives:
 
 - The relay's design needs these items first, because what VS Code runs on a channel decides what
   the relay refuses there. Each is measured with the hostile Agent Host and no account; the last
-  also takes the test token, since the connect-time route honors it:
+  also uses the test token, since the connect-time route honors it:
   - a client tool call within a turn that the Agent Host completes;
   - a forwarded MCP server, with a tool call routed to it;
   - the messages VS Code sends for an `authRequired` MCP server, up to the login it asks for;
@@ -355,10 +355,10 @@ Not measured, assigned by the evidence each item gives:
 - These items are step 4's acceptance stages, each with its credential:
   - the `auth/required` notification: its handler resolves a real session, so the stage needs a
     throwaway account;
-  - `AuthRequired` on `createSession`, on the chat handler's retry path: interactive resolution
-    takes the test token for the agent's advertised resources. The connect-time route has already
-    pushed those resources, and the token cache does not forward a token twice
-    (`AgentHostAuthTokenCache`). So a distinct push there needs a stage design of its own;
+  - `AuthRequired` on `createSession`, on the chat handler's retry path: interactive resolution uses
+    the test token for the agent's advertised resources. The connect-time route has already pushed
+    those resources, and the token cache does not forward a token twice (`AgentHostAuthTokenCache`).
+    So a distinct push there needs a stage design of its own;
   - the `authRequired` MCP route's token: `resolveMcpServerAuthentication` takes the token from a
     real session, so the stage needs a throwaway account;
   - a real logged-in session's token on the connect-time route, which needs a throwaway account.
@@ -426,7 +426,7 @@ For a harness with a credential that the sandbox owns, the Claude harness on
 
 ## Step 4: implement
 
-Step 4 is built only when steps 1 to 3 pass. Step 4's shape, to be settled then:
+Step 4 is built only when steps 1 to 3 pass. Step 4's form, to be settled then:
 
     java -jar ko-agent-sandbox.jar [options] --protocol=ahp -- code agent host ...
 
@@ -437,7 +437,7 @@ The presets that the launch's egress admits come from `--egress-preset`:
 - `EgressRules.AgentPresets` maps the agent commands to their presets, and `code` is not among
   them.
 - A launch of `code agent host` without the option therefore selects no preset. That selection
-  allows no host under `deny-unless-selected`, and the catalog alone under the default profile
+  allows no host under `deny-unless-selected`, and only the catalog under the default profile
   (egress-proxy.md, "Choosing an egress profile").
 - Neither the command nor the harness could determine the provider: the Claude harness offers
   Anthropic-native and Copilot-routed models, and switches between them within a session.
@@ -465,11 +465,11 @@ The token routes that step 2 leaves without a positive control get one stage eac
 connection, with the credential that step 2 names for the route:
 
 - first, a connection made while a throwaway account is logged in, for the connect-time route;
-- then one challenge per remaining route, fired alone, against a resource that the connection has
+- then one challenge per remaining route, sent by itself, against a resource that the connection has
   not pushed, so that the relay's timestamped report of the `authenticate` it refused belongs to
   that challenge;
 - in every stage, the hostile Agent Host's log holds no token;
-- the stage for `AuthRequired` must reach the chat handler's retry path and draw a push that the
+- the stage for `AuthRequired` must reach the chat handler's retry path and cause a push that the
   token cache does not suppress. The relay's tests settle that stage.
 
 The documentation records the exact VS Code and AHP versions tested.
@@ -528,9 +528,9 @@ session, and the protocol session finds the credential in the shared volume.
   - Without a terminal, the entrypoint skips its pause.
 - The launcher stays resident, on the path Windows uses. The launcher relays between the IDE's pipes
   and podman's stdio instead of inheriting them.
-  - The relay lives on the host because every process in the sandbox is untrusted (design.md,
+  - The relay runs on the host because every process in the sandbox is untrusted (design.md,
     "Services run as processes, not as multi-uid nested containers").
-  - A filter inside the sandbox would be the agent's to bypass.
+  - The agent could bypass a filter inside the sandbox.
 - End of file on the IDE's pipe ends the session, as Ctrl-C ends a terminal session. The reaper
   removes the run as for a terminal session.
 - `--run-on-host`'s offer to provision a launcher is a prompt. Without a terminal, the offer is
@@ -564,7 +564,7 @@ From the agent to the client:
 - `elicitation/create` with `mode: form`: forwarded. With `mode: url`: refused.
   - The client shows the full URL and asks consent. The browser, though, is a host program that
     opens a URL the agent composed, and the ruleset never sees that request.
-  - The logins that need a browser have their terminal launch.
+  - The logins that need a browser use a terminal launch.
 - `fs/*`, `terminal/*`, underscore-prefixed and unknown requests: refused with a JSON-RPC error
   that names the relay, whatever the agent was told in `initialize`.
 - `session/update`: forwarded, with the paths in tool call `locations` and in diff content
@@ -610,7 +610,7 @@ translates the fields it knows, and refuses what does not translate:
     it.
   - The relay respells the path with `mountPathOf`: identity on macOS and Linux, `C:\...` to
     `/mnt/c/...` on Windows.
-  - A path outside the workspace refuses the message, and the refusal names both spellings.
+  - A path outside the workspace refuses the message, and the refusal shows both spellings.
 - Out of the sandbox: tool call `locations[].path` and diff `path` in `session/update`, respelled
   by the inverse.
   - On macOS and Linux the inverse yields the real path, which differs from an IDE's symbolic
@@ -641,8 +641,8 @@ the IDE side:
 - a `session/update` path respelled for the IDE;
 - an unknown notification dropped.
 
-The fake agent lives in the test sources and is launched as the backend command. The fake agent
-reports what each session request carried, and attempts the refused calls.
+The fake agent is in the test sources and is launched as the backend command. The fake agent reports
+what each session request carried, and attempts the refused calls.
 
 The launch matrix through the relay:
 
@@ -678,7 +678,7 @@ Then test by hand, and record the results here:
 3. The relay's policy, the path translation and the fake-agent tests.
 4. Zed with `opencode acp`, then `copilot --acp`. Documentation as for AHP, in `doc/acp.md`.
 5. JetBrains.
-6. Further backends as they appear in the image. Claude and Codex reach ACP through separate
+6. Further backends as they appear in the image. Claude and Codex support ACP through separate
    adapter programs (unverified).
 7. ACP v2, once Zed and one installed agent negotiate it: read its client surface, write the second
    policy, extend the fake agent to v2, and keep v1 for the clients still on it.

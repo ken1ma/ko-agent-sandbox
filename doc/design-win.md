@@ -1,7 +1,7 @@
 # Design decisions on Windows
 
-The standing decisions that only Windows hosts motivate. `design.md`, "Standing design
-decisions", says what a standing decision fixes and what reopens one.
+This document records the standing decisions that only Windows hosts motivate. `design.md`,
+"Standing design decisions", says what a standing decision fixes and what reopens one.
 
 ## Standing design decisions
 
@@ -21,16 +21,16 @@ use. Measured on the podman machine `podman-machine-default` (2026-11-21):
   process of the session's podman not to be one, and removed its `pause.pid`.
 - A podman machine under the Hyper-V provider has no WSL distribution.
 
-What serves instead: `KoAgentFs.MachineShell` starts the connections of the BPF backend's
-reconcile and of the first script in the podman machine after the start prompt ahead of their
-scripts. The BPF backend's launch script then spends 0.11 to 0.23s outside its steps in the podman
-machine.
+What the launcher does instead: `KoAgentFs.MachineShell` starts the connections of the BPF
+backend's reconcile and of the first script in the podman machine after the start prompt ahead of
+their scripts. The BPF backend's launch script then spends 0.11 to 0.23s outside its steps in the
+podman machine.
 
 ### The launcher's text is ASCII
 
 Every string in the launcher's sources is ASCII, except characters it matches or writes into a
 script. `AsciiTextTest` enforces this and lists those characters. A Windows host shows any other
-character wrong wherever the text goes. Some of that text is consent or refusal text, which a
+character wrongly wherever the text goes. Some of that text is consent or refusal text, which a
 reader must be able to trust verbatim. Measured on Japanese Windows (Windows Server 2025):
 
 - In Windows Terminal, Java writes `System.out` in the console's code page, 932: `—`, which code
@@ -39,8 +39,8 @@ reader must be able to trust verbatim. Measured on Japanese Windows (Windows Ser
   podman's lines in the same file are UTF-8.
 - Written as UTF-8, `→—` shows in Windows Terminal as `竊停・`.
 
-ASCII is the same bytes in every one of these encodings. The launcher prints text it passes along
-as it is, such as a path with a non-ASCII name or podman's own lines.
+ASCII is the same bytes in every one of these encodings. The launcher does not change text that it
+passes along, such as a path with a non-ASCII name or podman's own lines.
 
 Revisit if Windows consoles default to code page 65001 (UTF-8), or if the launcher sets the
 console's code page itself (`SetConsoleOutputCP`). Every process attached to that console would
@@ -76,7 +76,7 @@ Revisit if podman runs its `ssh` by a path of its own choosing.
 
 Under `--clipboard=bidirectional`, the Windows relay stores a copied PNG as the registered `PNG`
 format and, beside it, as a `CF_DIBV5` bitmap (`ClipboardRelay.copyPng`). Paint and Edge paste
-nothing from the `PNG` format alone.
+nothing when only the `PNG` format is stored.
 
 - The image's converter, `ko-sandbox-png-to-dibv5`, decodes the PNG inside the sandbox, because
   the relay decodes no sandbox-supplied bytes on the host (SECURITY.md, "Clipboard"). The relay
@@ -85,7 +85,7 @@ nothing from the `PNG` format alone.
   (`ClipboardRelay.isStorableBitmap`). The header is the one Chromium writes, which
   `ClipboardRelay.bitmapHeader` and `copyPng` cite.
 - A bitmap may take 64 MiB (`ClipboardRelay.MaxBitmapBytes`), which holds a 5120×2880 image's
-  56.3 MiB. A PNG whose bitmap is larger, or whose conversion fails, is stored alone.
+  56.3 MiB. A PNG whose bitmap is larger, or whose conversion fails, is stored without a bitmap.
 
 Measured in sessions on a Windows host, with
 `xclip -selection clipboard -t image/png -i <file>` in the sandbox (2026-12-13):
@@ -97,8 +97,8 @@ Measured in sessions on a Windows host, with
 - Paint pasted the 3840×2160 and the 5120×2880 image, and so did Edge.
 - On 2026-12-14, a 2560×1440 copy took 2.2 to 3.4 s over six copies and read back unchanged, and
   Paint pasted the image.
-- Under a limit of 16 MiB on a bitmap, the relay stored a 3840×2160 PNG as the `PNG` format
-  alone, in 2.6 to 3.0 s. Neither Paint nor Edge pasted anything from it.
+- Under a limit of 16 MiB on a bitmap, the relay stored a 3840×2160 PNG only as the `PNG` format,
+  in 2.6 to 3.0 s. Neither Paint nor Edge pasted anything from it.
   - Under that limit, copies of a 1920×1080 and a 2560×1440 PNG took 2.6 to 2.9 s and 3.0 to
     3.5 s. Paint pasted the 2560×1440 image, and so did Edge on pasteboard.co and on
     imagepaste.org.

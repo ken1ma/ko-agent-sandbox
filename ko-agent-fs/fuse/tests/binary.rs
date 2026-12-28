@@ -156,7 +156,7 @@ fn log_of_a_served_read(name: &str, trace: bool) -> String {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     // The kernel sends a closed file's release in the background, and an unmount drops one that the
-    // daemon has not read. A release that never comes is the caller's assertion to report.
+    // daemon has not read. The caller's assertion reports a release that never comes.
     let released = |log: &str| {
         log.lines()
             .any(|line| line.starts_with("TRACE took_us=") && line.contains(" op=release "))
@@ -226,7 +226,7 @@ fn trace_writes_a_pair_of_lines_per_request_and_nothing_without_the_flag() {
 }
 
 /// Callers unmount before they reap the daemon: killing it first would leave a dead superblock
-/// that `remove_dir_all` then trips over.
+/// that `remove_dir_all` then fails on.
 fn unmount(mountpoint: &Path) {
     let unmounted = Command::new("fusermount3")
         .args(["-u"])
@@ -243,10 +243,10 @@ fn unmount(mountpoint: &Path) {
 #[test]
 #[ignore = "needs a FUSE-capable environment; run in the privileged dev rig"]
 fn the_binary_mounts_and_serves_end_to_end() {
-    // The one code path nothing else drives: main.rs itself, as the launcher runs it (argument
-    // parsing, the guard, the mount, the policy). The mounted suites build the filesystem
-    // in-process, and the self-test uses a scratch tree the binary makes itself. This test serves a
-    // tree the caller provides through a mountpoint the caller can see.
+    // This drives main.rs itself: argument parsing, the guard and the mount, with the policy
+    // refusing. The trace test only reads through such a mount, the mounted suites build the
+    // filesystem in-process, and the self-test uses a scratch tree the binary makes itself. This
+    // test serves a tree the caller provides through a mountpoint the caller can see.
     let source = scratch("mount-smoke-source");
     let mountpoint = scratch("mount-smoke-mnt");
     fs::write(source.join("seed"), b"seed\n").unwrap();

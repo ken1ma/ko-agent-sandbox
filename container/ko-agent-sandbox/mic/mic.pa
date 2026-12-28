@@ -1,5 +1,5 @@
-# The PulseAudio daemon's script under --audio=mic. ko-sandbox-entrypoint loads it with `pulseaudio -n --file=`
-# and nothing else (doc/mic.md, "The daemon").
+# The PulseAudio daemon's script under --audio=mic. The daemon loads only this script, since ko-sandbox-entrypoint
+# starts it with `pulseaudio -n --file=` (doc/mic.md, "The daemon").
 .fail
 
 # The microphone is a FIFO that the host relay's writer fills.
@@ -7,7 +7,8 @@
 #   and the writer's close is not an EOF.
 # - The module's source keeps the default name, fifo_input, which ko-sandbox-mic looks for.
 # - The module reads a relative file name under PULSE_RUNTIME_PATH, so ../mic is `mic` in MicRelay.SandboxDir, beside
-#   the launcher's pulse-runtime. The absolute path would pass 120 columns, and the script syntax continues no line.
+#   the launcher's pulse-runtime. The absolute path would pass 120 columns, and the script syntax has no line
+#   continuation.
 load-module module-pipe-source file=../mic format=s16le rate=16000 channels=1
 
 # Codex's speaker uses the source's sample spec, so the loopback converts nothing.
@@ -21,7 +22,7 @@ load-module module-loopback source=fifo_input sink=speaker adjust_time=0 source_
 # The socket that PULSE_SERVER names is the module's default, `native` under PULSE_RUNTIME_PATH.
 # The socket needs no cookie: every process in the container runs as one uid, and the socket reaches nothing outside
 # the container.
-# auth-cookie-enabled=0 stops the module from making a cookie; anonymous access alone leaves cookie handling on.
+# auth-cookie-enabled=0 stops the module from making a cookie; auth-anonymous=1 by itself leaves cookie handling on.
 load-module module-native-protocol-unix auth-anonymous=1 auth-cookie-enabled=0
 
 set-default-source fifo_input

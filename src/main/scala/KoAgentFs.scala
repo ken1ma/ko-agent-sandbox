@@ -32,9 +32,9 @@ object KoAgentFs:
    * Every bundled file the image copies counts, tests included:
    * - the digest names the source a binary was built from, which is also the source its suites
    *   covered (the developer's run and `--self-test`);
-   * - picking out which of the copied files "really" affect the binary is a judgement that can rot.
+   * - picking out which of the copied files "really" affect the binary is a judgement that can become wrong.
    *
-   * The exclusions are drawn where they cannot rot into a second opinion:
+   * The exclusions need no such judgement:
    * - the doc/ and probe/ directories are not bundled at all (build.sbt), so they are neither
    *   distributed nor digested. Editing a design document or a platform probe therefore does not
    *   invalidate every installed binary;
@@ -62,7 +62,7 @@ object KoAgentFs:
    * them where the daemon must run (ko-agent-fs/fuse/doc/architecture.md, "Build and install").
    * - On a podman machine, both the image storage and the daemon are inside that machine. The whole
    *   extraction therefore runs there through `machine ssh`; a host-side `podman cp` would put the
-   *   binary on the wrong side of the boundary.
+   *   binary on the host.
    * - The ssh script is fixed text; nothing user-controlled is interpolated into it.
    * - `--replace` clears a leftover extract container from a crashed earlier run.
    */
@@ -165,7 +165,7 @@ object KoAgentFs:
   // - The reaper, or the resident path, collects the marker after `podman wait`.
   // - The two orderings and the workspace lock that the scripts share keep a concurrent reap off a
   //   live session; koAgentFsReapScript has what each covers.
-  // - The resets remain the sweep for whatever a crashed launcher leaves.
+  // - The resets remove whatever a crashed launcher leaves.
   //
   // A daemon that dies mid-session leaves the container's bind on a dead FUSE superblock. Every
   // access then fails with ENOTCONN, and no access falls through to the tree beneath the mount.
@@ -202,13 +202,13 @@ object KoAgentFs:
 
   def koAgentFsMountDir(workspaceId: String): String = s"$KoAgentFsInstallDir/mounts/$workspaceId"
 
-  /** The mount script's error when the installed daemon is another build's, which prepareKoAgentFs checked earlier in
-    * the launch. A --build can replace the binary in between, and only this launcher's --build installs this build. */
   /** The installed ko-agent-fs-fuse, as the podman machine's scripts name it. */
   private val installedFuseBinary = s"\"$$HOME/$KoAgentFsFuseBinary\""
 
   val installedFsBinary = s"\"$$HOME/$KoAgentFsBinary\""
 
+  /** The mount script's error when the installed daemon is another build's, which prepareKoAgentFs checked earlier in
+    * the launch. A --build can replace the binary in between, and only this launcher's --build installs this build. */
   val StaleDuringLaunch =
     "the installed ko-agent-fs-fuse changed during this launch and is not this launcher's build; run --build, then " +
       "launch again"
@@ -219,7 +219,7 @@ object KoAgentFs:
    * The script is fixed text except for five values:
    * - the workspace id and the sandbox container's name, podman-safe by construction;
    * - the source id, in hex;
-   * - the backing path and the file rules, which are user-controlled and therefore travel
+   * - the backing path and the file rules, which are user-controlled and are therefore passed
    *   base64-encoded, never spliced into shell text.
    *
    * Each step fails closed.
@@ -339,8 +339,8 @@ object KoAgentFs:
       s"""${assigningCommand("podman", podman)}
        |dir="$$HOME/${koAgentFsMountDir(workspaceId)}"
        |rm -f "$$dir/sessions/$sandboxContainer"
-       |# A directory a reset removed took the markers and the mount with it, so there is nothing to
-       |# reap; recreated to take the lock in, it would name the workspace to the next reset again.
+       |# A reset that removed this directory removed the markers and the mount too, so there is nothing
+       |# to reap. Recreating it for the lock would show the workspace to the next reset again.
        |[ -d "$$dir" ] || exit 0
        |# The workspace lock (see above). A shell that cannot even open it exits here, which leaves
        |# the mount up, as every other failure in this script does.
@@ -369,7 +369,7 @@ object KoAgentFs:
    *   ScriptPath puts that podman in reach.
    * - On native Linux, the script runs on this host, and a host's podman need not be in ScriptPath's
    *   system directories at all (/opt/podman/bin is a real layout). The path findOnPath resolved is
-   *   the one this run created those containers with, so that podman can answer for them.
+   *   the one this run created those containers with, so that podman knows them.
    * - The reap prunes a marker only on podman's not-exists answer, so a podman that fails rather
    *   than answers prunes nothing.
    */
@@ -388,7 +388,7 @@ object KoAgentFs:
    * - `podman` is koAgentFsScriptPodman's.
    * - `outside` is shell text that runs first, outside the namespaces. The script sees what `outside` exports.
    * - The script is a quoted here-document, which the shell passes on as it is. Encoding it would add a third to the
-   *   argument that carries the file rules, whose length the host limits.
+   *   argument that contains the file rules, whose length the host limits.
    */
   def inPodmanNamespaces(podman: String, script: String, outside: String = ""): String =
     // Concatenated, for the reason withScriptPath states.
@@ -457,11 +457,11 @@ object KoAgentFs:
    * (koAgentFsResolveScript) leaves the state directory without a mount.
    *
    * - `-z`, because a bind may still hold the mount.
-   * - The mountpoint goes by rmdir alone, and nothing that could hold it is removed recursively. rmdir(2) refuses a
-   *   mountpoint and a directory with entries, so no removal goes through a mount into the workspace, also when a
-   *   concurrent launch mounts between two steps. The entries of an unmounted mountpoint may be a session's work
+   * - The script removes the mountpoint only with rmdir, and removes nothing that could hold it recursively. rmdir(2)
+   *   refuses a mountpoint and a directory with entries, so no removal goes through a mount into the workspace, also
+   *   when a concurrent launch mounts between two steps. The entries of an unmounted mountpoint may be a session's work
    *   (troubleshooting.md, "The launch refuses to start").
-   * - A mount of the directory in another mount namespace goes with the directory (mount_namespaces(7)).
+   * - A mount of the directory in another mount namespace is removed with the directory (mount_namespaces(7)).
    */
   private val RemoveState =
     """remove_state() {
@@ -488,7 +488,8 @@ object KoAgentFs:
        |remove_state "$$dir"""".stripMargin,
     )
 
-  /** [[koAgentFsUnmountScript]] for every workspace. A workspace whose state stays does not keep the others'. */
+  /** [[koAgentFsUnmountScript]] for every workspace. Where one workspace's state cannot be removed, the script still
+    * removes the others'. */
   def koAgentFsUnmountAllScript: String =
     withScriptPath(
       s"""$RemoveState
@@ -511,7 +512,7 @@ object KoAgentFs:
       // /bin/sh, not a PATH-resolved `sh`, for the reason findOnPath states. ReaperScript spells the
       // shell the same way.
       case Os.Linux => Vector("/bin/sh", "-c", script)
-      // The script crosses base64-encoded.
+      // The script is passed base64-encoded.
       // - Windows needs the encoding. The script is full of double quotes, which Windows argument
       //   encoding passes through unescaped, so the podman machine receives a mangled command line
       //   (LauncherImages.BundleLabelTemplate has the same problem).
@@ -528,10 +529,10 @@ object KoAgentFs:
    * ssh` started before the script is known, so the connection's setup overlaps the launch's other
    * steps. A cold `podman machine ssh` on WSL takes 0.7 to 1.1s, and a started one runs a short
    * script in 0.13s.
-   * - The script crosses on stdin as its base64 length, a newline and its base64 text
+   * - The script is passed on stdin as its base64 length, a newline and its base64 text
    *   (EarlyShellCommand). The machine then runs it as koAgentFsScriptCommand's `| sh` does.
-   * - A started shell that has already ended gives way to koAgentFsScriptCommand, and so does one
-   *   whose machine side refused the script before running any of it. An ssh configured with
+   * - `run` uses koAgentFsScriptCommand instead when the started shell has already ended, or when its
+   *   machine side refused the script before running any of it. An ssh configured with
    *   `StdinNull yes` passes the shell no input, and podman runs the user's ssh.
    * - `close` lets an unused shell's machine side read the end of its input and exit. A launcher
    *   that exits closes the input too.
@@ -612,8 +613,8 @@ object KoAgentFs:
           stdin.write(s"${encoded.length}\n$encoded".getBytes(StandardCharsets.US_ASCII))
           stdin.close()
           ""
-        // The process ended between `alive` and the write. The script did not run, since it did not
-        // arrive whole.
+        // The process ended between `alive` and the write. The script did not run, since not all of it
+        // arrived.
         catch case ex: IOException => s"\n${ex.getMessage}"
       val exit = process.waitFor()
       val stderr = String(err.get(), StandardCharsets.UTF_8).stripLineEnd
@@ -638,8 +639,8 @@ object KoAgentFs:
    *   mountpoint too late, after the create.
    * - The script runs under the workspace lock, like every decision about the mount. A live mount
    *   answers `ls` and is left alone.
-   * - The script describes a live mount that the mount script would join, one that the build
-   *   `sourceId` names serves, after RunningMountMarker: its sessions and its file rules
+   * - The script describes a live mount that the mount script would join, one that a daemon of the
+   *   build `sourceId` serves, after RunningMountMarker: its sessions and its file rules
    *   (runningMountOf).
    */
   def koAgentFsPrepareScript(workspaceId: String, sourceId: String): String =
@@ -770,8 +771,8 @@ object KoAgentFs:
    *   - koAgentFsPrepareScript makes the mountpoint one a `podman create` can bind.
    *
    * mountKoAgentFs makes the mount itself once the sandbox container exists. That method's script
-   * repeats the build check beside the daemon start, so this early check is the friendly refusal,
-   * not the binding one.
+   * repeats the build check beside the daemon start, and only that check decides; this one refuses
+   * earlier, before the launch has made anything of the run.
    */
   def prepareKoAgentFs(
     podman: String,
@@ -869,7 +870,7 @@ object KoAgentFs:
 
   /**
    * Mounts the workspace, or joins its mount. The result says whether this session reused a mount
-   * another session holds, and carries the resolved file rules the script printed.
+   * another session holds, and contains the resolved file rules the script printed.
    * - `backing` is the workspace root as the daemon's filesystem spells it
    *   (SandboxWorkspace.mountPathOf).
    * - The caller runs this method once `sandboxContainer` exists, so the marker the script writes

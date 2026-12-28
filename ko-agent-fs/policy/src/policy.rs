@@ -62,9 +62,9 @@ pub enum GitPathClass {
 pub enum GitContext {
     /// Not inside any gitdir — ordinary writable workspace data.
     NotGit,
-    /// Inside a gitdir; the path components relative to that gitdir's root. An empty vector is the
-    /// gitdir entry itself — the `.git` directory root or a `.git` pointer file — which is
-    /// protected.
+    /// Inside a gitdir; the path components relative to that gitdir's root. An empty vector is a
+    /// gitdir entry itself, which is protected: the `.git` directory or pointer file, or a gitdir
+    /// under `modules/` or `worktrees/`.
     InGit(Vec<Vec<u8>>),
     /// A directory under `<gitdir>/modules` that is not itself a gitdir root: the namespace that a
     /// submodule whose name contains a `/` creates.
@@ -148,8 +148,10 @@ pub fn is_dotgit_name(name: &[u8]) -> bool {
 
 /// Whether `name` must be refused as a new `.ko-agent-sandbox` entry. That is the launcher's own
 /// boundary configuration. A session must never write it, because the *next* launch reads it
-/// (`SECURITY.md`, "A workspace loosening its own confinement"). In a writable session this rule
-/// is the whole protection: the launcher mounts nothing over the directory.
+/// (`SECURITY.md`, "A workspace loosening its own confinement"). In a writable session the
+/// launcher mounts nothing over the directory: this rule protects it, with each backend's
+/// recognition of its second names (`fs.rs`, `policy_name`; `bpf_records.rs`,
+/// `ROOT_GUARDED_SANDBOX`).
 ///
 /// The rule applies at any depth, not only at the workspace root, because a launch takes its policy
 /// from whatever directory it starts in. A session at the repository root that plants
@@ -207,9 +209,9 @@ pub fn without_win32_tail(name: &[u8]) -> &[u8] {
     &name[..kept.map_or(0, |last| last + 1)]
 }
 
-/// The context of a directory the FUSE layer has identified as a gitdir root in its own right. The
-/// one position this core cannot derive from names ([`GitContext::ModuleNamespace`] explains why), and
-/// so the one it is told.
+/// The context of a directory the FUSE layer has identified as a gitdir root in its own right. This
+/// core cannot derive that position from names ([`GitContext::ModuleNamespace`] explains why), so
+/// the FUSE layer supplies it.
 pub fn gitdir_root() -> GitContext {
     GitContext::InGit(Vec::new())
 }
@@ -308,8 +310,8 @@ pub fn classify(context: &GitContext) -> GitPathClass {
 /// corpus exercise the same logic.
 ///
 /// `gitdir_roots` supplies the workspace-relative paths of the submodule gitdirs
-/// ([`GitContext::ModuleNamespace`]). A caller that names none is saying there are none, and every
-/// directory under `modules/` then reads as a namespace — protected, the stricter answer.
+/// ([`GitContext::ModuleNamespace`]). When it is empty, every directory under `modules/`
+/// reads as a namespace — protected, the stricter answer.
 pub fn classify_relative_path(rel: &[u8], gitdir_roots: &[&[u8]]) -> GitPathClass {
     classify(&context_of_relative_path(rel, gitdir_roots))
 }
@@ -381,7 +383,7 @@ const OPERATIONAL_FILES: &[&[u8]] = &[
     b"BISECT_HEAD",
     // The bisect state is data to git 2.34 and later: BISECT_NAMES goes to `git log`
     // after `--`, as pathspecs; BISECT_START is one argument of `git checkout` before
-    // `--`; `git bisect run` takes its command from the command line alone
+    // `--`; `git bisect run` takes its command only from the command line
     // (builtin/bisect.c, v2.51). Through 2.33 `git bisect` is a shell script that runs
     // `eval` over BISECT_NAMES, so the launcher warns on a host git that old
     // (`AgentSandboxLauncher`, `oldGitBisectWarning`).
@@ -405,9 +407,9 @@ const OPERATIONAL_FILES: &[&[u8]] = &[
 /// as `.git/objects/pack`.
 /// - In a gitdir or a submodule namespace, it starts from the [`ascii_reading`]. The cost: a name
 ///   whose ASCII remainder spells an operational name, such as `obéjects`, is judged as that name.
-/// - The reading, [`fold`]ed, is git's own spelling when it is one of [`OPERATIONAL_TREES`] or
-///   [`OPERATIONAL_FILES`], and the folded name otherwise. Every other name the classification
-///   compares is lowercase ASCII.
+/// - The result is git's own spelling when that reading, [`fold`]ed, matches one of
+///   [`OPERATIONAL_TREES`] or [`OPERATIONAL_FILES`], and the folded reading otherwise. Every other
+///   name the classification compares is lowercase ASCII.
 /// - A lock keeps its target's spelling, however many `.lock` suffixes it has, as
 ///   [`classify_within_gitdir`] strips each: `head.LOCK` is `HEAD.lock`.
 /// - Elsewhere it is `name`: [`child_context`] folds the guarded names itself, and no other
@@ -513,13 +515,14 @@ pub fn classify_within_gitdir(components: &[&[u8]]) -> GitPathClass {
 }
 
 /// Classify a path below a gitdir's `objects/info` by its components there: the allowlist of what
-/// git writes in it for itself, the commit-graph and the dumb-HTTP pack list. What it leaves out is
-/// protected, `alternates` and `http-alternates` among it:
+/// git writes in it for itself, the commit-graph and the dumb-HTTP pack list. Everything else is
+/// protected, `alternates` and `http-alternates` included:
 ///
-/// - `alternates` names further object directories, and host git opens each one — a network path on
-///   a host that reaches one by name, such as a Windows UNC path. Git writes it only when it
-///   creates a repository (`git clone --shared` or `--reference`), which the session cannot do in
-///   the workspace.
+/// - `alternates` names further object directories, and host git opens each one: also a network
+///   path, on a host where a path can name one, such as a Windows UNC path. Git writes it only when
+///   it creates a repository (`git clone --shared` or `--reference`), which the session cannot do
+///   behind a `.git` in the workspace. A bare repository that it makes there has ordinary names,
+///   outside this rule (`SECURITY.md`).
 /// - `http-alternates` names object stores by URL for a client fetching this repository over dumb
 ///   HTTP; git never writes it.
 ///
@@ -646,7 +649,7 @@ pub fn authorize(ctx: &GitContext, op: Mutation) -> Decision {
 //
 // The workspace files a host program executes on an event, not when the user builds or runs the
 // workspace (`.ko-agent-sandbox/file/rule` over the launcher's defaults). These rules decide for
-// ordinary entries only: under a `.git` or `.ko-agent-sandbox` entry, the rules above decide alone.
+// ordinary entries only: under a `.git` or `.ko-agent-sandbox` entry, only the rules above decide.
 
 /// What a line does to the entry it names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -655,7 +658,7 @@ pub enum RuleWord {
     ReadOnly,
     /// The entry and everything below it are writable: a writable region.
     Writable,
-    /// The entry itself is immovable ([`RuleContext::immovable`]); the guard's traversed components.
+    /// The entry itself is immovable ([`RuleContext::immovable`]): a component the guard traversed.
     Immovable,
 }
 
@@ -690,9 +693,9 @@ impl FileRules {
         }
     }
 
-    /// Add an anchored `immovable-path` line for `path`, which, with every entry below it, also stands
-    /// where `context` says: the directory `shared/claude` that `.claude -> shared/claude` makes
-    /// `.claude`.
+    /// Add an anchored `immovable-path` line for `path`, and give `path` and every entry below it
+    /// the position `context` as well: `.claude -> shared/claude` makes the directory
+    /// `shared/claude` also `.claude`.
     pub fn push_alias(&mut self, path: &str, context: RuleContext) {
         self.aliases.push((self.lines.len() as u32, context));
         self.lines.push(RuleLine {
@@ -709,7 +712,7 @@ impl FileRules {
         &self.lines
     }
 
-    /// The alias contexts, each with the anchored `immovable-path` line whose end carries it
+    /// The alias contexts, each with the anchored `immovable-path` line it was added with
     /// ([`Self::push_alias`]), for the BPF backend's records (`bpf_records.rs`).
     pub fn aliases(&self) -> &[(u32, RuleContext)] {
         &self.aliases
@@ -727,7 +730,7 @@ impl FileRules {
     }
 }
 
-/// Where an ordinary entry stands under the file rules. Computed once per lookup from the
+/// The position of an ordinary entry under the file rules. Computed once per lookup from the
 /// parent's and the folded name ([`child_rule_context`]) and cached on the inode, as
 /// [`GitContext`] is; no inode stores a path.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
@@ -803,8 +806,9 @@ impl RuleContext {
     }
 
     /// The rests of the `read-only` lines the entry is an interior component of, under any of its
-    /// names, as `/`-joined folded patterns: what a directory a symlink reaches under this name
-    /// protects below it. A `writable` line lifting part of a rest is ignored, which is stricter.
+    /// names, as `/`-joined folded patterns: what is protected below a directory that a symlink
+    /// reaches under this name. A `writable` line lifting part of a rest is ignored, which is
+    /// stricter.
     pub fn read_only_rests(&self, rules: &FileRules) -> Vec<String> {
         let mut rests: Vec<String> = self
             .partial
@@ -946,12 +950,14 @@ pub fn authorize_rule(rules: &FileRules, ctx: &RuleContext, op: Mutation) -> Dec
     if ctx.read_only(rules) {
         return Decision::Deny(match op {
             Mutation::Unlink | Mutation::Rmdir => {
-                "protected-file-rule: refusing to remove a file a host program executes"
+                "protected-file-rule: refusing to remove an entry that a file rule makes read-only"
             }
             Mutation::RenameFrom => {
-                "protected-file-rule: refusing to rename a file a host program executes"
+                "protected-file-rule: refusing to rename an entry that a file rule makes read-only"
             }
-            _ => "protected-file-rule: refusing to modify a file a host program executes",
+            _ => {
+                "protected-file-rule: refusing to modify an entry that a file rule makes read-only"
+            }
         });
     }
     // `rmdir` stays allowed: it removes only an empty directory, and a later `mkdir` restores
@@ -971,7 +977,7 @@ pub fn authorize_rule(rules: &FileRules, ctx: &RuleContext, op: Mutation) -> Dec
 pub fn authorize_rule_create(rules: &FileRules, child: &RuleContext, is_mkdir: bool) -> Decision {
     if child.read_only(rules) {
         return Decision::Deny(
-            "protected-file-rule: refusing to create a name a host program executes",
+            "protected-file-rule: refusing to create an entry that a file rule makes read-only",
         );
     }
     if child.immovable() && !is_mkdir {
@@ -1353,7 +1359,7 @@ mod tests {
             classify_relative_path(b".ko-agent-sandbox/.git/objects/ab/cdef", &[]),
             GitPathClass::Protected
         );
-        // The name remains writable workspace data everywhere it is not that name.
+        // Without the leading dot, the name is ordinary, writable workspace data.
         assert_eq!(
             classify_relative_path(b"docs/ko-agent-sandbox/notes.md", &[]),
             GitPathClass::Operational
@@ -1846,7 +1852,7 @@ mod tests {
 
     // --- File rules ---------------------------------------------------------
     //
-    // What each context means is the conformance table's (`tests/file_rules.rs`); these hold what
+    // The conformance table tests what each context means (`tests/file_rules.rs`); these test what
     // the FUSE layer asks of a context.
 
     fn floating(word: RuleWord, name: &str) -> RuleLine {
@@ -1932,7 +1938,7 @@ mod tests {
                 "{op:?}",
             );
         }
-        // Emptied, it may go: `mkdir` brings the name back with nothing below it.
+        // Once emptied, it may be removed: `mkdir` brings the name back with nothing below it.
         for op in [Mutation::Rmdir, Mutation::Write, Mutation::SetAttr] {
             assert_eq!(
                 authorize_rule(&rules, &claude, op),
@@ -1949,7 +1955,7 @@ mod tests {
     }
 
     #[test]
-    fn a_directory_a_symlink_reaches_under_a_line_s_name_stands_under_both_names() {
+    fn a_directory_a_symlink_reaches_under_a_line_s_name_is_judged_under_both_names() {
         // `.claude -> shared/claude` and `.vscode/claude` reached as `.claude` too.
         let mut rules = FileRules::new(vec![
             floating(RuleWord::ReadOnly, ".vscode"),
@@ -2047,7 +2053,7 @@ mod tests {
             authorize_region_move(&rules, (&ordinary, &apps), (&staged, &root)),
             Decision::Allow,
         );
-        // Without lines there is nothing to carry past.
+        // Without rule lines, no line protects a name in the directory, so the move is allowed.
         assert_eq!(
             authorize_region_move(&FileRules::default(), (&staged, &root), (&ordinary, &root)),
             Decision::Allow,
@@ -2076,7 +2082,7 @@ mod tests {
     }
 
     #[test]
-    fn a_symlink_target_is_checked_at_every_path_it_passes_not_its_lexical_end_alone() {
+    fn a_symlink_target_is_checked_at_every_path_it_passes_not_only_its_lexical_end() {
         let from = vec![b"apps".to_vec()];
         let paths = symlink_target_paths(&from, std::path::Path::new("../node_modules/s/../../x"));
         let spelled: Vec<String> = paths

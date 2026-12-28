@@ -1,6 +1,6 @@
 # TODO — Windows
 
-This file lists the remaining work that only a Windows host has (`design-win.md`), under the
+This file lists the remaining work that concerns only Windows hosts (`design-win.md`), under the
 criteria that `TODO.md` states for its own items. The Windows rows of a section that covers every
 host stay in `TODO.md`.
 
@@ -8,15 +8,15 @@ host stay in `TODO.md`.
 
 - [ ] Remove the block of `ko-sandbox-entrypoint` that exports `DISABLE_AUTOUPDATER` and
   `FORCE_AUTOUPDATE_PLUGINS` under a WSL kernel, and its test in `SandboxEntrypointTest`, once
-  Claude Code asks dpkg who owns its binary there
+  Claude Code asks dpkg which package owns its binary there
   (https://github.com/anthropics/claude-code/issues/95575). With the block removed, `claude doctor`
   in a session on podman's WSL provider reports `Running: package-manager` and `Package manager:
   deb`. Run the check on the WSL provider: the Hyper-V provider runs no WSL kernel, so the block
   never applies there.
 
-Until then, the block honours a user's update opt-outs only where it reads them: the environment
-and the user's, the workspace's and the workspace's local settings files. An opt-out in a source it
-does not read leaves `FORCE_AUTOUPDATE_PLUGINS=1` set, which turns plugin updates on against that
+Until then, the block honours a user's update opt-outs only in the sources that it reads: the
+environment and the user's, the workspace's and the workspace's local settings files. An opt-out in
+another source leaves `FORCE_AUTOUPDATE_PLUGINS=1` set, which turns plugin updates on despite that
 opt-out. Decided 2026-12-13: the block accepts these limits rather than parse Claude Code's
 arguments.
 
@@ -31,7 +31,7 @@ The user intends to move from podman's WSL provider to WSL containers, generally
 2026-09-29
 (https://blogs.windows.com/windowsdeveloper/2026/09/29/wsl-containers-now-generally-available/).
 
-- [ ] Evaluate the move once `wslc create` takes every option that a boundary rests on. At commit
+- [ ] Evaluate the move once `wslc create` takes every option that a boundary depends on. At commit
   99a6660 of microsoft/WSL (2026-12-18), `wslc network create` takes `--internal`, and `wslc create`
   takes `--network`, `--cap-drop` and `--memory`, but none of these
   (https://github.com/microsoft/WSL/blob/99a666031543363a9147557cf961933567b3cf65/src/windows/wslc/commands/ContainerCreateCommand.cpp):
@@ -47,6 +47,6 @@ The user intends to move from podman's WSL provider to WSL containers, generally
     candidates;
   - which kernel that machine runs, and whether the BPF policy loads there. A comment on issue 41503
     reports WSL's own kernel, 6.18.58.1;
-  - how a Windows folder reaches a container. The same commit mounts it over virtiofs or 9p
+  - how a container mounts a Windows folder. The same commit does this over virtiofs or 9p
     (`src/windows/wslcsession/WSLCVirtualMachine.cpp`). On Windows, the policy suite has measured
     only the 9p share of a WSL distribution.

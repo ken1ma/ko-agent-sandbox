@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  By default Maven takes its proxy from this file alone:
+  By default Maven reads its proxy only from this file:
   - Maven's resolver reads no HTTPS_PROXY.
   - The resolver reads the JVM's https.proxyHost, from conf/net.properties or a -D option, only under
     -Daether.connector.http.useSystemProperties=true in Maven 3.9, and
@@ -9,7 +9,7 @@
   A build without this entry fails resolving its first plugin with "Temporary failure in name resolution".
 
   The address is literal because Maven refuses a property in <port> ("must be an integer").
-  AgentSandboxLauncherTest holds the address equal to the launcher's. nonProxyHosts is the session's NO_PROXY.
+  AgentSandboxLauncherTest checks that the address equals the launcher's. nonProxyHosts is the session's NO_PROXY.
 -->
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
   <proxies>

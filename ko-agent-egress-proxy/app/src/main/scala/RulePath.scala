@@ -35,7 +35,7 @@ object RulePath:
    * Why `path` cannot be compared literally with a rule's path, or None. This one rule covers a rule's path and an
    * `--egress-cred` prefix at launch, and a request under either. Each path has one spelling:
    *
-   * - printable ASCII alone, as RFC 3986 spells a URI: a server that reads raw bytes above `0x7E` as text decides
+   * - only printable ASCII, as RFC 3986 spells a URI: a server that reads raw bytes above `0x7E` as text decides
    *   for itself what they become;
    * - no backslash, which a Windows-hosted or lenient server reads as `/`;
    * - no `;`, which servlet containers strip as a path parameter, `/a/..;/b` included;
@@ -45,9 +45,9 @@ object RulePath:
    *   path there;
    * - `%` only in an escape of UTF-8 text above ASCII, or of a space: a character that has a raw spelling has no
    *   second one.
-   *   - Hex case is the writer's, and the comparison checks it byte for byte, as it checks letter case. A request
-   *     spelled in the other case falls under the enclosing rule's path, which grants no more, and is not under a
-   *     prefix.
+   *   - The writer chooses the hex case, and the comparison checks it byte for byte, as it checks letter case. A
+   *     request spelled in the other case falls under the enclosing rule's path, which grants no more, and is not under
+   *     a prefix.
    * - escapes that decode as strict UTF-8, so no overlong form spells `.` or `/` (`%C0%AE`);
    * - escapes whose decoded text gains no delimiter under NFKC, the widest normalization a server or library may
    *   apply. NFKC turns U+FF0F into `/`, and NFC already turns U+037E into `;`.

@@ -68,7 +68,7 @@ object LoginReport:
             at <-
               try Some(Instant.parse(instant))
               catch case _: DateTimeParseException => None
-            // A report holds what the store holds of each login, escaped, so the store's bound bounds it.
+            // A report holds what the store holds of each login, escaped, so the store's size limit applies to it.
             parsed <- TokenBody.parse(BodyFormat.Json, json.getBytes(StandardCharsets.UTF_8), LoginStore.MaxBytes)
               .toOption
             logins <- parsed.root.fields.foldLeft(Option(Map.empty[String, ReportedLogin])):

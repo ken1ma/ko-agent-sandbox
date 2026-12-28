@@ -1,10 +1,10 @@
 #!/bin/sh
 #
-# The sandbox's apt-get takes apt-get's actions but unpacks the packages into $HOME, with dependencies resolved.
+# Runs apt-get's `update` and `install` in a session, but unpacks the packages into $HOME, with dependencies resolved.
 # A real `apt-get install` can never work on a read-only rootfs as uid 65532, which is why this script exists.
 #
 #   ko-sandbox-apt-get update           # fetches the package lists, explicitly, exactly as apt-get does
-#   ko-sandbox-apt-get install podman   # dependencies arrive too; `podman` is then on PATH
+#   ko-sandbox-apt-get install podman   # installs the dependencies too; `podman` is then on PATH
 #
 # What install does:
 # - install runs apt-get with its directories under ~/.local/deb. The image's real dpkg status stays apt's baseline, so
@@ -18,10 +18,10 @@
 # `--no-install-recommends`, `pkg=version`, `pkg:arch`) select packages as stock apt-get's do.
 # `update` and `install` are the only actions.
 #
-# What it is not: an install. No maintainer scripts run, nothing registers with dpkg, and the services, users or
+# The result is not a real install: no maintainer scripts run, nothing registers with dpkg, and the services, users or
 # setuid bits a package expects do not appear. Like everything under ~, the unpacked packages are gone when the
-# session ends. If the same program gets installed session after session, tell the user: only the image installs
-# the program for good, with one line in the Containerfile.
+# session ends. If sessions install the same program again and again, tell the user: only the image can install the
+# program permanently, with one line in its Containerfile.
 set -eu
 
 root=$HOME/.local/deb
@@ -55,7 +55,7 @@ aptc() {
 
 # apt touches the read-only system cache, and rm complains about /var/cache/apt/archives/partial. The complaint is
 # expected and harmless, so the script filters it out rather than leave it to read like a failure.
-# The filter reads a file, not a pipe: a pipeline reports its last stage, and apt's own failure must decide.
+# The filter reads a file, not a pipe: a pipeline exits with its last command's status, and apt's own status is needed.
 update_lists() {
     status=0
     # Error-Mode=any: otherwise a failed index fetch is a warning with exit 0. With one configured repository,
@@ -89,11 +89,12 @@ fi
 # --download-only resolves against the image's installed set, the default dpkg status, which stays readable. apt
 # therefore fetches only the packages that are actually missing, and their dependencies.
 # The output goes through a file for the same reason as in update above. A download that still fails after the
-# retries must fail the install here. Otherwise the stranded archive shows only much later, as an unpacked binary
-# that fails to load a library it arrived without.
+# retries must fail the install here. Otherwise the missing package shows only much later, when an unpacked binary
+# fails to load a library from it.
 if ! aptc install --download-only -y -o Acquire::Retries=3 "$@" > "$apt/install.log" 2>&1; then
     grep -E "newly installed|^Get:|^Err|^E:" "$apt/install.log" | tail -5 >&2
-    # The log moves aside, or a retry that succeeds after a transient failure overwrites the evidence of that failure.
+    # The script renames the log. Otherwise a retry that succeeds after a transient failure overwrites the evidence of
+    # that failure.
     mv "$apt/install.log" "$apt/install-failed.log"
     echo "${0##*/}: download failed; nothing unpacked (apt output kept: $apt/install-failed.log)" >&2
     exit 1
@@ -121,9 +122,9 @@ sed -n 's/^Inst \([^ ]*\) \(\[[^]]*\] \)\{0,1\}(\([^ ]*\) .*/\1 \3/p' "$apt/simu
 # The cache is the only record of what was fetched, since nothing registers with dpkg. The script deliberately
 # leaves the cache uncleaned: deleting archives would turn every repeated install of the same package into a
 # re-download.
-# A manifest per package stands in for the ownership database dpkg would have kept. The manifest is filed under the
-# name the simulation gives the package, and it names the extracted archive, its version, and every path the archive
-# holds.
+# A manifest per package replaces the ownership database dpkg would have kept. The manifest's file name is the name that
+# the simulation gives the package, and the manifest lists the extracted archive, its version, and every path in the
+# archive.
 # - A rerun of the same archive is skipped.
 # - Any other version the install resolved to extracts over $root. The loop then deletes the paths the predecessor
 #   owned that no manifest lists any more, so no command that only the replaced version shipped stays behind.
@@ -131,9 +132,9 @@ sed -n 's/^Inst \([^ ]*\) \(\[[^]]*\] \)\{0,1\}(\([^ ]*\) .*/\1 \3/p' "$apt/simu
 #   have been extracted first.
 # - An older version replaces a newer one the same way: `pkg=version` selects it, and apt reports no downgrade,
 #   because apt's baseline, the image's dpkg status, holds neither version.
-# - The loop replaces the manifest only once the extraction and the deletions are through. An aborted extraction,
-#   or a deletion that an unwritable directory refuses, leaves the old manifest, so a retry deletes what remains
-#   instead of skipping the archive as done.
+# - The loop replaces the manifest only once the extraction and the deletions are done. An aborted extraction, or a
+#   deletion that fails in an unwritable directory, leaves the old manifest, so a retry deletes what remains instead
+#   of skipping the archive as done.
 unpacked=$root/.unpacked
 mkdir -p "$unpacked"
 native=$(dpkg --print-architecture)
@@ -167,8 +168,8 @@ for archive in "$apt/cache/archives"/*.deb; do
     mv "$manifest.new" "$manifest"
 done
 
-# Prints the command that a wrapper written by this script execs, or nothing. The exec line under $root marks this
-# script's wrappers, so the image's commands and anything else in ~/.local/bin print nothing.
+# Prints the command that a wrapper written by this script execs, or nothing. An exec line under $root identifies this
+# script's wrappers, so the function prints nothing for the image's commands and for anything else in ~/.local/bin.
 wrapper_target() {
     sed -n "s|^exec \\($root/[^\"]*\\) \"\$@\"\$|\\1|p" "$1" 2>/dev/null
 }
@@ -204,7 +205,7 @@ WRAP
     done
 done
 
-# A wrapper for a command that the replacement above deleted would still answer `command -v`. This loop drops the
+# `command -v` would still find the wrapper of a command that the replacement above deleted. This loop deletes the
 # wrappers whose $root target no longer exists.
 for wrapper in "$HOME/.local/bin"/*; do
     [ -f "$wrapper" ] || continue

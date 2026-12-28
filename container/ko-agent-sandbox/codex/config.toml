@@ -11,8 +11,8 @@ fullscreen_transcript = false
 [features]
 # Codex's TUI otherwise runs its turns in an app-server daemon, a copy of Codex that it installs under
 # ~/.codex/packages in the persistent volume. --update never reaches that copy, and its self-update fails in the
-# sandbox (measured with 0.169.0: the TUI ran a 0.166.0 daemon). The daemon's gain, work that continues after the
-# TUI exits, ends with the container anyway, whose main process is the agent.
+# sandbox (measured with 0.169.0: the TUI ran a 0.166.0 daemon). The daemon's benefit is work that continues after the
+# TUI exits, but the container's main process is the agent, so that work would end with the container anyway.
 daemon_auto_start = false
 
 [shell_environment_policy.set]

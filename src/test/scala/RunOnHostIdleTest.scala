@@ -4,10 +4,10 @@ import java.nio.file.{Files, Path}
 
 class RunOnHostIdleTest extends UnixHostSuite:
 
-  def unixHostClue = "the run-on-host checks run on macOS alone, and the fixtures are POSIX paths"
+  def unixHostClue = "the run-on-host checks run only on macOS, and the fixtures are POSIX paths"
 
-  // The lock file stands in for the open descriptors that lsof observes: it holds the pids that hold it. So these
-  // cases need neither macOS nor a live runner in the developer's worktree.
+  // Each fixture's lock file lists the pids that lsof would show holding it open. So these cases need neither macOS nor
+  // a live runner in the developer's worktree.
   private def holdersInFile(lock: Path): Vector[Long] =
     Files.readString(lock).linesIterator.flatMap(_.trim.toLongOption).toVector
 
@@ -31,7 +31,7 @@ class RunOnHostIdleTest extends UnixHostSuite:
     assertEquals(RunOnHostIdle.PendingSuffix, RunOnHostSession.PendingSuffix)
     assertEquals(RunOnHostIdle.RunnerPrefix, RunOnHostSession.Kind.Runner.prefix)
 
-  test("an owning runner is refused even with no server or portfile, live or condemned"):
+  test("an owning runner, live or condemned, causes a refusal even with no server or portfile"):
     val workspace = "/Users/test/my workspace"
     for name <- Seq("r1", "condemned/r1") do
       val root = Files.createTempDirectory("idle-owner")

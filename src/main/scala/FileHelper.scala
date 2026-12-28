@@ -75,7 +75,7 @@ object FileHelper:
         catch case _: IOException => absolute
       case None => absolute
 
-  /** The real path, or None when the path does not exist, an absence the caller classifies. */
+  /** The real path, or None when the path does not exist, whose meaning the caller decides. */
   def realPath(path: Path): Option[Path] =
     try Some(path.toRealPath())
     catch case _: IOException => None
@@ -85,8 +85,8 @@ object FileHelper:
   /**
    * Runs `body` holding an exclusive inter-process lock on `lockFile`. The lock serializes
    * check-then-act over shared files. Without the lock, two launches that both find state missing or
-   * stale interleave their writes, and the surviving files need not belong together, such as a CA key
-   * from one launch beside the other launch's certificate.
+   * stale interleave their writes, and the surviving files need not belong together, such as one
+   * launch's cached CA bundle beside the other launch's stamp.
    */
   def withFileLock[A](lockFile: Path)(body: => A): A =
     Files.createDirectories(lockFile.toAbsolutePath.getParent)
@@ -106,10 +106,10 @@ object FileHelper:
 
   /**
    * A stamped cache entry: its content when the file's own first line is `stamp`, None otherwise.
-   * - The stamp travels inside the file rather than in a file beside it. Separate files are atomic
+   * - The stamp is inside the file rather than in a file beside it. Separate files are atomic
    *   individually but race as a set: a launch interleaved between writing its content and writing
-   *   its stamp leaves a pairing neither launch computed. That pairing is sticky, held until a later
-   *   launch rewrites it.
+   *   its stamp leaves a pairing neither launch computed. That pairing stays until a later launch
+   *   rewrites it.
    * - A caller reading several of these entries requires every one to match, so an interleaving is a
    *   miss that re-derives rather than a mixture that persists.
    */
@@ -124,8 +124,8 @@ object FileHelper:
     writeReadable(path, s"$stamp\n$content\n")
 
   /**
-   * Rewrites a cache whose members lie beside the stamp file, for members that cannot carry the stamp
-   * inside (stampedEntry): files mounted or copied as they are. The stamp is emptied first, so a
+   * Rewrites a cache whose members lie beside the stamp file, for members that cannot contain the stamp
+   * themselves (stampedEntry): files mounted or copied as they are. The stamp is emptied first, so a
    * writer that dies between two writes leaves a cache that no stamp matches. Otherwise a launch of
    * image A after an interrupted rewrite for image B would find A's stamp beside B's members.
    */
@@ -197,15 +197,15 @@ object FileHelper:
       try change(replace)
       finally if !moved then Files.deleteIfExists(lock)
 
-  /** For the one state file that is not text: the trust store RunOnHostInspection writes. */
+  /** For the state files that are not text: the trust stores that RunOnHostInspection and JdkTrust write. */
   def writeReadable(path: Path, content: Array[Byte]): Unit =
     writeWithMode(path, content, "rw-r--r--")
 
   /**
    * Writes beside the target and renames onto it, never writing at the target itself.
-   * - Nearly every file written through here feeds a container mount: as the shared source that the
-   *   per-run copies are taken from (AgentSandboxLauncher, the locked TLS derivation), or per run
-   *   itself, like the audit log.
+   * - Nearly every file written through here is the source of a container mount: either the shared source
+   *   that the per-run copies are taken from (AgentSandboxLauncher, the locked TLS derivation), or a
+   *   per-run file itself, like the audit log.
    * - A launch of the same workspace may be copying or assembling at this moment. A name that
    *   disappears even briefly fails that launch, and a name that holds half a file is worse. Rename
    *   leaves neither state visible.
@@ -213,8 +213,8 @@ object FileHelper:
    *
    * A write that would change neither the content nor the mode is skipped: a cache stamp that misses
    * on identical output must not replace the shared source's inode during another launch's copy.
-   * - A real change replaces the inode and reaches only the runs that copy after it, because a mount
-   *   cannot follow a file out from under it.
+   * - A real change replaces the inode and affects only the runs that copy after it, because a mount
+   *   does not follow a file that replaces its source.
    * - Measured on a macOS podman machine: a replaced source is stale in the container for about two
    *   seconds, then served without the mount's read-only option. Containers therefore mount per-run
    *   copies rather than these files.
@@ -222,7 +222,7 @@ object FileHelper:
    * The mode is requested at creation and set again after the write, and both steps are needed.
    * - Creating the file with the mode leaves no window. A file created under the umask and chmodded
    *   afterwards holds its content at 0644 for as long as the write takes, and `writePrivate` writes
-   *   the CA private key.
+   *   the private key of a leaf certificate.
    * - Setting the mode again makes it exact. umask can only clear bits, so a strict umask would
    *   otherwise leave `writeReadable` narrower than the container that reads the file needs.
    * - On Windows, the attribute is refused and the file is created plainly (the section banner
@@ -235,7 +235,7 @@ object FileHelper:
   /**
    * Whether the file at `path` already is what the write would leave, in content and mode both, so
    * that a mode planted on a bind source is still corrected. An unreadable or vanishing file does not
-   * count: another launch may be replacing this very path, and the write is the answer to that.
+   * count: another launch may be replacing this very path, and the file must then be written.
    */
   private def alreadyWritten(
     path: Path,
@@ -268,7 +268,7 @@ object FileHelper:
     finally if !moved then Files.deleteIfExists(temp)
 
   /**
-   * Uses ATOMIC_MOVE alone: it replaces an existing target on both POSIX and Windows, and some
+   * Uses only ATOMIC_MOVE: it replaces an existing target on both POSIX and Windows, and some
    * implementations refuse it paired with REPLACE_EXISTING.
    * - On Windows, the move is retried briefly on transient sharing violations. Replacing a file that a
    *   concurrent reader holds open answers AccessDenied there, and every file written through here is
@@ -338,7 +338,7 @@ object FileHelper:
    */
   def deleteRecursively(path: Path): Unit = deleteRecursively(path, _ => ())
 
-  /** deleteRecursively, with `beforeEach` called on each entry before its removal, where a test changes the tree. */
+  /** deleteRecursively, with `beforeEach` called on each entry before its removal. A test changes the tree there. */
   private[launcher] def deleteRecursively(path: Path, beforeEach: Path => Unit): Unit =
     @scala.annotation.tailrec
     def removed(walksLeft: Int): Unit =

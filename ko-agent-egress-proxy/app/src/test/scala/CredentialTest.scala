@@ -73,7 +73,7 @@ class CredentialTest extends munit.FunSuite:
       "X@h.example?a&b" -> "'a&b' is not a query parameter name: visible ASCII without &, =, # or +",
       "X@h.example?a=b" -> "'a=b' is not a query parameter name: visible ASCII without &, =, # or +",
       "X@h.example?a#b" -> "'a#b' is not a query parameter name: visible ASCII without &, =, # or +",
-      // A form parser reads "api key".
+      // A form parser reads `api+key` as "api key".
       "X@h.example?api+key" -> "'api+key' is not a query parameter name: visible ASCII without &, =, # or +",
       "X@h.example:Authorization?sig" -> "a binding names one place: :<header> or ?<param>, not both",
       "X@h.example/a/:x-api-key?sig" -> "a binding names one place: :<header> or ?<param>, not both",
@@ -110,7 +110,7 @@ class CredentialTest extends munit.FunSuite:
     val unnamed = s"X@h.example/${"a" * (MaxBindingBytes - "X@h.example//".length)}/"
     assert(CredentialGrammar.parseBinding(unnamed).isLeft)
 
-  test("a header the proxy reads or removes is refused, whatever its case: the value would never arrive as it"):
+  test("a header the proxy reads or removes is refused, whatever its case: the value would never arrive in it"):
     val names = Vector("Host", "content-length", "Transfer-Encoding", "Connection", "Keep-Alive", "Proxy-Authorization",
       "Proxy-Authenticate", "Proxy-Connection", "TE", "Trailer", "UPGRADE")
     assertEquals(names.map(_.toLowerCase(java.util.Locale.ROOT)).toSet, CredentialGrammar.RefusedHeaders)
@@ -213,7 +213,7 @@ class CredentialTest extends munit.FunSuite:
       "X@h.example:Authorization: this proxy does not inspect h.example, so nothing would be substituted there",
     )
 
-  test("a preset credential travels as one line naming its entry, and reads back as one credential per target"):
+  test("a preset credential is written as one line naming its entry, and reads back as one credential per target"):
     val credentials = bound("X@h.example", "PH", "v") +: ghPreset("GHPH", "ghvalue")
     val text = CredentialGrammar.bindingInput(credentials)
     assertEquals(text, "2\nX@h.example:Authorization PH v\npreset GH_TOKEN@github GHPH ghvalue\n")
@@ -243,7 +243,7 @@ class CredentialTest extends munit.FunSuite:
     cases.foreach: (text, reason) =>
       assertEquals(read(text), Left(reason), text.take(40))
 
-  test("a proxy keeps a preset credential's targets that it inspects, and refuses one whose hosts it inspects none of"):
+  test("a proxy keeps a preset credential's targets that it inspects, and refuses one when it inspects none of them"):
     val input = CredentialGrammar.bindingInput(ghPreset("GHPH", "ghvalue"))
     def readUnder(rules: String) =
       AgentEgressProxy.readCredentials(
@@ -289,7 +289,7 @@ class CredentialTest extends munit.FunSuite:
   // The rewrite
   // --------------------------------------------------------------------------
 
-  test("Authorization: the whole token of Bearer and token, and only Basic's password half"):
+  test("in Authorization, the rewrite replaces the whole token of Bearer and token, and only Basic's password half"):
     val cases = Vector(
       s"Bearer $GhPlaceholder" -> s"Bearer $GhValue",
       s"bearer $GhPlaceholder" -> s"bearer $GhValue",
@@ -381,7 +381,7 @@ class CredentialTest extends munit.FunSuite:
     val otherCase = underNamed.copy(target = "/%e3%81%82/x")
     assertEquals(otherCase.withCredentials("h.example", Vector(named)).injected, Vector.empty)
 
-  test("a bound parameter: its decoded value equal to the placeholder, the value written percent-encoded"):
+  test("a bound parameter whose decoded value is the placeholder gets the real value, percent-encoded"):
     val sas = bound("SAS_SIG@acct.blob.core.windows.net?sig", "PLACEHOLDERsig", "a&b=c%d#e+f/g")
     def request(target: String) = HttpRequestHead("GET", target, Vector.empty)
     def substituted(target: String) = request(target).withCredentials("acct.blob.core.windows.net", Vector(sas))
@@ -411,7 +411,7 @@ class CredentialTest extends munit.FunSuite:
     assertEquals(substituted.head.headers, request.headers)
     assertEquals(substituted.injected, Vector.empty)
 
-  test("the printed target carries no placeholder spelled as issued, wherever the request put it"):
+  test("the printed target contains no placeholder spelled as issued, wherever the request put it"):
     val request = head(s"/a/$GhPlaceholder?x=$GhPlaceholder&y=z")
     assertEquals(request.printedTarget(Vector(github)), "/a/GH_TOKEN?x=GH_TOKEN&y=z")
 

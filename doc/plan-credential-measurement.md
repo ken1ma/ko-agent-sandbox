@@ -1,8 +1,8 @@
 # Plan: measurements for the credential plans
 
-The preset credentials' measurements, the login measurements of `plan-login-brokering.md`
-("Measuring a login", "The other agents' logins"), and the brokering plan's open questions that a
-session settles, run on the host.
+This plan covers the preset credentials' measurements, the login measurements of
+`plan-login-brokering.md` ("Measuring a login", "The other agents' logins"), and the brokering
+plan's open questions that a session settles. All of them run on the host.
 
 - Record each result in the provider's evidence file, with the client's version and the date
   (`agent-measurement.md`, "Measurement"), and settle the plan item that it answers.
@@ -13,11 +13,11 @@ session settles, run on the host.
 
 - Launch every session from an empty directory, such as `~/measure-ws`. Some items write a rule to
   its `.ko-agent-sandbox/egress/rule`, which must not reach a real workspace.
-- Give each item the volume that it names with `--persistent-volume=`, so that no existing login
-  takes part. `--reset` leaves these volumes; "After the session" removes them.
-  - Before the first launch, check that none of them exists, so that no earlier login takes part
-    and the cleanup removes only this session's volumes. Launch only when the check prints nothing:
-    for a volume that exists, give that item another name in this check, in its launch and in the
+- Give each item the volume that it names with `--persistent-volume=`, so that no existing login is
+  used. `--reset` leaves these volumes; "After the session" removes them.
+  - Before the first launch, check that none of them exists, so that no earlier login is used and
+    the cleanup removes only this session's volumes. Launch only when the check prints nothing: for
+    a volume that exists, give that item another name in this check, in its launch and in the
     cleanup, or remove the old volume; after a failed check, run it again.
 
     ```sh
@@ -149,7 +149,7 @@ files record the production image's runs of brokering itself, and `plan-login-br
    - Save the profile, whose refresh token is the login's last real one:
      `cp "$f" ~/persistent-volume/profile.json`. Repeat the trial with `refresh_token` and
      `expires_at` set to `0` (`jq --arg p "$p" '.refresh_token = $p | .expires_at = 0'`), record
-     whether a token `POST` goes out, and put the saved profile back with
+     whether a token `POST` is sent, and put the saved profile back with
      `cp ~/persistent-volume/profile.json "$f"` instead of logging in again.
    - Log out as in item 4, with `profile.json` as the saved file, and record the revoke requests
      and `ls -la ~/.config/anthropic/credentials ~/.config/anthropic/configs` after each. Claude
@@ -239,7 +239,7 @@ files record the production image's runs of brokering itself, and `plan-login-br
 
       Run `codex exec --skip-git-repo-check "say ok"`. Record the `POST /oauth/token` line, which
       the item requires, and the new `cred=` index after it.
-      - Moving `last_refresh` alone forces nothing while the access token is a readable, unexpired
+      - Moving only `last_refresh` forces nothing while the access token is a readable, unexpired
         JWT: Codex checks the token's expiry first (`codex-rs/login/src/auth/manager.rs`,
         `proactive_refresh_reason`).
     - Copy the login to a scratch home, keep its claims, and replace the ID token's signature:
@@ -364,7 +364,7 @@ files record the production image's runs of brokering itself, and `plan-login-br
     ```
 
     - Expect exit 1 while the holder holds the lock, and exit 0 after it is killed.
-    - Podman's own errors exit with 125 or higher, so they do not read as either result.
+    - Podman's own errors exit with 125 or higher, so they cannot be mistaken for either result.
     - The script names its volume and container by the ids that podman returns, gives the holder
       30 seconds to take the lock, stops if setting up or the kill fails, and removes both on
       every exit.
@@ -422,7 +422,7 @@ files record the production image's runs of brokering itself, and `plan-login-br
 ## After the session
 
 1. Log out of each login that a volume still holds, so that the provider revokes it before the
-   volume goes: launch on the volume, and run `/logout` in `claude`, `codex logout` or
+   volume is removed: launch on the volume, and run `/logout` in `claude`, `codex logout` or
    `kiro-cli logout`. Items 6, 7, 12 and 17 end with one.
 2. From the measurement directory, run `<launcher> --reset`. It removes that workspace's
    containers, volume, CA and logs, and leaves the named volumes.
@@ -448,7 +448,7 @@ files record the production image's runs of brokering itself, and `plan-login-br
      logs it out. Codex names no such page, and no page documents a revoke for Claude Code's
      Console login, so items 4, 5 and 11 restore each refused logout's file and log out again;
    - the `claude setup-token` token, which lasts a year. On 2026-12-16 no entry of that list could
-     be told to be the token's, so revoke it by request: paste the token at `read`, which shows
+     be identified as the token's, so revoke it by request: paste the token at `read`, which shows
      nothing.
 
      ```sh

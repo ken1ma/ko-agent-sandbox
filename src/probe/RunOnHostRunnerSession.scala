@@ -10,7 +10,7 @@
 
     L1-L5  SBPL: a loopback listener on port 0 under (local ip "localhost:*"), its control, an exact-port outbound
            rule that reaches its port and not the neighbor's, and whether the checked descriptor scan can be complete
-    G1-G12 SBPL for Gradle (SECURITY.md, "Run on host", the per-program table) and for the reach of "localhost":
+    G1-G12 SBPL for Gradle (SECURITY.md, "Run on host", the per-program table) and for what "localhost" covers:
            - a UDP socket and a TCP listener bound to the wildcard address on port 0, reached at the loopback address;
            - what happens at this host's LAN address, inbound and outbound, TCP and UDP, under the Gradle candidate
              and under the mill daemon's rule;
@@ -39,7 +39,7 @@
   JAVA_HOME (or `cs java-home`) naming a JDK:
 
       src/probe/RunOnHostRunnerSession.scala          # every row, about ten minutes on a warm cache
-      src/probe/RunOnHostRunnerSession.scala sbpl     # the L and G rows alone, about a minute
+      src/probe/RunOnHostRunnerSession.scala sbpl     # only the L and G rows, about a minute
 
   - The probe downloads what the two sbt versions and Mill need, unconfined, into your own caches. That is the
     provisioning that the supervisor requires of you. Only the rows run confined.
@@ -56,9 +56,9 @@
   A denial row passes only on the operating system's own refusal in the process's output, or on the behavior that sbt
   documents for the denial, never on a bare failure.
 
-  The confined rows use (allow default) profiles that deny network* and then allow one rule, so each row measures the
-  network rule alone. Measuring the filesystem rules is SeatbeltCheck's job, and a deny-default profile here would
-  chase grants that the question is not about.
+  The confined rows use (allow default) profiles that deny network* and then allow one rule, so each row measures
+  only the network rule. Measuring the filesystem rules is SeatbeltCheck's job, and a deny-default profile here would
+  need grants that have nothing to do with the network rule.
 */
 
 import agentsandbox.launcher.HostDriver
@@ -91,7 +91,7 @@ object RunOnHostRunnerSession:
     * too, so that they provision and run the Mill that the confined rows use. */
   val MillOverrides = Set("MILL_VERSION", "DEFAULT_MILL_VERSION", "MILL_OUTPUT_DIR", "MILL_BSP_OUTPUT_DIR")
   val usage =
-    "usage: src/probe/RunOnHostRunnerSession.scala [all|sbpl]   (sbpl: the L and G rows alone, about a minute)"
+    "usage: src/probe/RunOnHostRunnerSession.scala [all|sbpl]   (sbpl: only the L and G rows, about a minute)"
 
   def run(args: Seq[String]): Unit =
     val os = sys.props("os.name")
@@ -115,8 +115,8 @@ object RunOnHostRunnerSession:
     try Some(HostDriver.run(Seq("cs", "java-home"), discardStderr = true)).filter(_.ok).map(_.text.trim)
     catch case _: IOException => None
 
-  /** A short path, for the budget of sbt's boot socket path: Files.createTempDirectory's random part is up to 19
-    * digits long. The directory is the owner's alone, as Files.createTempDirectory's would be: other users could
+  /** A short path, for the budget of sbt's boot socket path: Files.createTempDirectory's random part is up to 20
+    * digits long. Only the owner can open the directory, as with Files.createTempDirectory: other users could
     * otherwise read the scans of this user's processes, and a group-writable umask would let them change the scratch
     * builds that the probe runs unconfined. */
   private def scratchDirectory(): Path =
@@ -130,7 +130,7 @@ object RunOnHostRunnerSession:
         catch case _: java.nio.file.FileAlreadyExistsException => None
       .next()
 
-  /** The environment a group's leader passes to the child: the probe's own plus `variables`, or `variables` alone. */
+  /** The environment a group's leader passes to the child: the probe's own plus `variables`, or only `variables`. */
   case class Environment(variables: Map[String, String], inherit: Boolean)
   val Inherited: Environment = Environment(Map.empty, inherit = true)
 
@@ -343,7 +343,7 @@ object RunOnHostRunnerSession:
     // The checked scan lists every descriptor of every process of this user, one row each. The scan is one listing,
     // so that a server's rows and its peers' rows come from the same moment. Apple's lsof hides failures in three
     // ways:
-    // - it skips a process whose proc_pidinfo fails with EPERM or ESRCH, without a word;
+    // - it silently skips a process whose proc_pidinfo fails with EPERM or ESRCH;
     // - it reports a process whose descriptors it cannot enumerate as an entry whose fd is `err` (dproc.c);
     // - it reports one descriptor that it cannot read under the descriptor's number as `<kind>: <reason>`, with the
     //   kind from the kernel's descriptor listing. So `socket: Operation not permitted` may hide a client.
@@ -361,7 +361,7 @@ object RunOnHostRunnerSession:
     // No name that lsof writes for a readable socket has those forms: paths start with `/`, peers with `->`, and
     // addresses with a digit or `[`.
     //
-    // "This user's processes" means by effective uid on both sides, which is lsof's notion. `ps -u` selects by real
+    // "This user's processes" means by effective uid on both sides, as lsof selects them. `ps -u` selects by real
     // uid, which a setuid `login` from the terminal keeps while it runs as root; such a process is unreadable to lsof
     // and is no client of anything.
 
@@ -640,7 +640,7 @@ object RunOnHostRunnerSession:
     //   L1 covers;
     // - Gradle's file-lock socket binds the wildcard address on port 0 (DefaultFileLockCommunicator);
     // - a build's own tests bind where they like.
-    // The candidate profile grants any bind and names "localhost" for what arrives and leaves. These rows measure,
+    // The candidate profile grants any bind, and only "localhost" for inbound and outbound traffic. These rows measure,
     // under the candidate and under the mill daemon's rule, whether that class stops at loopback or covers every
     // address of this host. The mill daemon's rule admits the same binds (seatbelt.md, "Network", records the answer).
     // The LAN rows send to this host's own LAN address: the packet's addresses are the LAN's even when the route is
@@ -654,7 +654,7 @@ object RunOnHostRunnerSession:
     // - `refused`: the receive, accept or send died on the operating system's denial;
     // - `no bind`: the bind died on the denial.
     // Anything else is `failed`: the deadline of the process itself, a launch that failed, or an error that is not the
-    // denial. A row that expects a denial fails on `failed`, because an observation that did not happen approves
+    // denial. A row that expects a denial fails on `failed`, because an observation that did not happen proves
     // nothing.
 
     /** A probe of the G rows: the profile, or None for none, the destination host and an optional bind address. */
@@ -720,8 +720,8 @@ object RunOnHostRunnerSession:
       seen
 
     /** Sends one datagram from a sender under the profile to the host, at an unconfined wildcard UDP socket. The
-      * outcome is `answered`, `heard` (the sender got no answer), `nothing` when the socket's deadline passed with the
-      * sender denied, or `failed`. */
+      * outcome is `answered`, `heard` (the sender got no answer), `nothing` when the socket's deadline passed, followed
+      * by whether the sender was denied or its datagram was lost, or `failed`. */
     val udpSendProbe: Probe = (rules, host, _) =>
       val record = work / "g-uncon"
       val (leader, port) = confined(record, None, python("udp-recv.py"))
@@ -942,8 +942,8 @@ object RunOnHostRunnerSession:
       def servers(): Vector[Long] = withCwd("-Dsbt\\.script=".r, proj).filter: pid =>
         lines("/bin/ps", "-o", "comm=", "-p", pid.toString).headOption.map(_.trim)
           .exists(name => name == "java" || name.endsWith("/java"))
-      // srv is the owner's directory and holds the socket budget; tmp is the process's own. `-Dsbt.global.base` puts
-      // the sbt 2 proc registry under the global base (CommandExchange.notifyOtherServers).
+      // srv is the owner's directory, short enough for the socket's path; tmp is the process's own.
+      // `-Dsbt.global.base` puts the sbt 2 proc registry under the global base (CommandExchange.notifyOtherServers).
       def sbtOptions(tmp: Path) = s"-Djava.util.prefs.userRoot=$tmp -Dsbt.global.base=$global -Dsbt.ivy.home=$ivy"
       val serverEnvironment =
         closedEnvironment(d / "env-srv", srv, srv, sbtOptions(srv), "SBT_GLOBAL_SERVER_DIR" -> srv.toString)
@@ -1045,8 +1045,8 @@ object RunOnHostRunnerSession:
           pass("S4 server answers after a cancelled command", s"pid $server")
         else fail("S4 server answers after a cancelled command", failed(d / "after", d / "client-after.log"))
         // The third case: while a client is connected, the server holds a UNIX connection that is no client of its
-        // own, because the server's build opened it to an unrelated listener. The candidate counts both; the kept
-        // table shows what tells them apart, if anything does.
+        // own, because the server's build opened it to an unrelated listener. The detector must count only the
+        // client.
         val unrelatedSocket = d / "unrelated.sock"
         val unrelatedLeader = groupStart(d / "unrelated", d, Seq("python3", "-c",
           """import socket, sys, time
@@ -1349,7 +1349,7 @@ object RunOnHostRunnerSession:
           val connected = System.nanoTime
           if within(40, 100)(gone(pid)) then
             pass("M6 daemon exits after MILL_SERVER_TIMEOUT_MILLIS idle",
-              s"${secondsSince(connected)}s after the starter, $clientName")
+              s"${secondsSince(connected)}s after the client ended, $clientName")
           else
             fail("M6 daemon exits after MILL_SERVER_TIMEOUT_MILLIS idle", "alive after 40s; killed")
             signal("TERM", pid.toString)
@@ -1386,7 +1386,7 @@ object RunOnHostRunnerSession:
       endDaemons()
 
       // M8: the runner ends a starter early (RunOnHostMillDaemons.endStarter). Once the daemon in the starter's group
-      // listens on the port that socketPort names, the runner sends TERM to the launcher alone. The launcher is the
+      // listens on the port that socketPort names, the runner sends TERM only to the launcher. The launcher is the
       // daemon's parent, a member of the group other than the leader. The daemon stays, listens and serves a client.
       // The group's rows before and after show the topology: which pid is the launcher, and whether a shell sits
       // between the leader and the launcher.

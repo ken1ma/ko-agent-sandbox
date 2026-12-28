@@ -4,10 +4,11 @@ managed-probe is a mod with one hook. The hook draws the band
 `managed-probe draws this band: its hooks run` above Claude Code's prompt.
 
 - Under the sandbox image's `allowManagedHooksOnly`, the hook runs only when the plugin is managed.
-- So a launch with `--claude-plugin-dir` draws the band or nothing.
+- So the band shows whether `--claude-plugin-dir` made the plugin managed. If it did not, no
+  band appears.
 
 The launcher refuses a plugin directory inside the workspace, so copy this directory outside the
-workspace before naming it:
+workspace before you pass it to the option:
 
 ```sh
 mkdir -p /tmp/ko-agent-sandbox && cp -r src/test/claude-plugins/managed-probe /tmp/ko-agent-sandbox/

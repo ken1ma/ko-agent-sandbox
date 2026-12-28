@@ -43,11 +43,12 @@
 //                       [--hold NAME]... [--session NAME CGROUP ID]...
 //                                        for each recorded session whose cgroup no container names
 //                                        (--named) and whose identity no label contradicts (--hold),
-//                                        remove its pins and its cgroup, if the cgroup's identity is
-//                                        ID, it reads populated 0, and every pin names it. Check all
-//                                        of them before removing any. A session whose cgroup is gone
-//                                        is removed with its pins once every link reads detached.
-//                                        Refuse anything else.
+//                                        remove its pins and, under cgroupfs, its cgroup (under
+//                                        systemd the launcher stops the slice), if the cgroup's
+//                                        identity is ID, it reads populated 0, and no pinned link is
+//                                        attached to another cgroup. Check every pin before removing
+//                                        any. Remove the pins of a session whose cgroup is gone once
+//                                        every link reads detached. Refuse anything else.
 #define _GNU_SOURCE
 #include <ctype.h>
 #include <dirent.h>
@@ -339,8 +340,8 @@ static int cmd_unpin(const char *pindir);
 // The preloaded set ("Lifecycle"): every program of the object, loaded and verified with empty
 // maps, pinned and attached to nothing, for a launch to take by renaming PINDIR.
 //
-// - The programs are pinned under this process's own directory, PINDIR-<pid>, and published whole
-//   by one rename. So no launch or reconcile sees a set with programs still missing.
+// - The programs are pinned under this process's own directory, PINDIR-<pid>, and one rename
+//   publishes them all. So no launch or reconcile sees a set with programs still missing.
 // - If a preloaded set is already present, it wins, and this one is unpinned.
 static int cmd_preload(const char *pindir)
 {
@@ -529,7 +530,7 @@ static int cmd_statx(const char *path)
 	return 0;
 }
 
-// Empties the directory open at `dir_fd`, whose path is `path`, through descriptors alone: an entry
+// Empties the directory open at `dir_fd`, whose path is `path`, only through descriptors: an entry
 // swapped for a symlink is unlinked as itself, never followed.
 static void unpin_below(int dir_fd, const char *path)
 {
@@ -566,7 +567,7 @@ static void unpin_below(int dir_fd, const char *path)
 	closedir(stream);
 }
 
-// Removes a pin directory and everything below it, as root, so it takes only a path below the pin
+// Removes a pin directory and everything below it, as root, so it accepts only a path below the pin
 // filesystem (require_pin_dir) and walks it without following a symlink.
 static int cmd_unpin(const char *pindir)
 {
@@ -703,7 +704,7 @@ static int check_pins(int pins_fd, const char *sub, unsigned long long cgroup_id
 				return -1;
 			}
 			// A detached link reads cgroup_id 0: its cgroup is already gone. With `cgroup_id` 0, the
-			// session's cgroup is gone, and every link must read so.
+			// session's cgroup is gone, and every link must read 0.
 			if (info.cgroup.cgroup_id && info.cgroup.cgroup_id != cgroup_id) {
 				if (cgroup_id)
 					printf("reconcile session=%s action=refused reason=pin-names-another-cgroup "
@@ -835,9 +836,9 @@ static int cmd_reconcile(int argc, char **argv)
 			refused++;
 			continue;
 		}
-		// A cgroup that is gone with its pins in place is what a reconcile killed between the two
-		// removals below leaves. The kernel detached its links at the removal, so the pins alone are
-		// judged: every link must read detached.
+		// A reconcile killed between the two removals below leaves the pins of a cgroup that is gone.
+		// The kernel detached the links when the cgroup was removed, so only the pins are judged:
+		// every link must read detached.
 		cgroup_fd = open_beneath(slice_fd, cgroup_rel, O_RDONLY | O_DIRECTORY);
 		cgroup_gone = cgroup_fd < 0 && errno == ENOENT;
 		if (cgroup_fd < 0 && !cgroup_gone) {
@@ -849,7 +850,7 @@ static int cmd_reconcile(int argc, char **argv)
 		if (!cgroup_gone) {
 			if (fstat(cgroup_fd, &st))
 				die("fstat: %s", strerror(errno));
-			// The cgroup's identity is its inode number, the id its links carry.
+			// The cgroup's identity is its inode number, the cgroup id in its links' info.
 			if ((unsigned long long)st.st_ino != session->cgroup_id) {
 				printf("reconcile session=%s action=refused reason=cgroup-identity cgroup=%s "
 				       "recorded=%llu found=%llu\n", session->name, session->cgroup, session->cgroup_id,
@@ -871,7 +872,7 @@ static int cmd_reconcile(int argc, char **argv)
 				continue;
 			}
 		}
-		// No pin root at all, as after a boot. The session has no pins, and only its
+		// Without a pin root, as after a boot, the session has no pins, and only its
 		// cgroup is judged below.
 		pinroot_fd = open_beneath(bpffs_fd, pinroot_rel, O_RDONLY | O_DIRECTORY);
 		if (pinroot_fd < 0 && errno != ENOENT)

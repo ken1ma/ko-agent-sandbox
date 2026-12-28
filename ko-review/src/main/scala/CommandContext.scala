@@ -3,9 +3,8 @@ package koreview
 import java.io.PrintStream
 import java.nio.file.{Files, Path}
 
-/** What a command runs in. The helper reads no environment variable or working directory, and writes no standard
-  * stream, but these,
-  * so that the tests run commands in one JVM.
+/** What a command runs in. The helper reads no other environment variable or working directory, and writes no other
+  * standard stream, so that the tests run commands in one JVM.
   *
   * @param pluginRoot the plugin's directory, which holds prompts/ and schemas/
   * @param javaCommand the command that starts this JVM's classes, for `JoinGroup`

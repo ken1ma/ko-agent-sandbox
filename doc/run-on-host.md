@@ -1,7 +1,7 @@
 # Run on Host — sbt, Mill, Gradle and Maven commands outside the container
 
 `--run-on-host=<programs>` sends the workspace's sbt, Mill, Gradle and Maven commands to the
-host, where each command runs under a Seatbelt profile of its own. The option exists on macOS alone
+host, where each command runs under a Seatbelt profile of its own. The option exists only on macOS
 and is off by default.
 
     ┌─ macOS host ───────────────────────────────────────────────────────────────────────┐
@@ -51,9 +51,9 @@ On macOS, the podman machine limits a build's memory, and keeps the memory that 
 - An `sbt test` of this project takes about 2 GB inside the podman machine.
 - A session gets the podman machine's memory minus 1 GiB (README, `--memory`). podman's default
   machine has 2 GiB, which leaves the session about 1 GiB.
-- containers.conf (`[machine]` `memory`) or `--memory` sets the podman machine's memory when the
-  machine is created.
-- The podman machine keeps the memory that a build grew until macOS runs short of memory
+- containers.conf (`[machine]` `memory`) or `podman machine init --memory` sets the podman machine's
+  memory, and `podman machine set --memory` changes it while the machine is stopped.
+- The podman machine keeps the memory that a build used until macOS runs short of memory
   ([evidence/run-on-host.md](evidence/run-on-host.md), "Memory").
 
 On the host, the same build uses the host's memory, which macOS reclaims when the build exits. The
@@ -77,7 +77,7 @@ profile grants; the host command sandbox fetches only artifacts.**
 - Gradle's and Maven's executables are the distributions the workspace's wrappers unpacked on the
   host.
 
-A command that misses a prerequisite is refused, and the refusal names what to fix.
+A command that misses a prerequisite is refused, and the refusal says what to fix.
 
 The launcher checks `mill`'s, Gradle's and Maven's prerequisites before its start prompt. So you
 see a Mill launcher, JDK or distribution that is not yet provisioned before the agent's first
@@ -91,7 +91,7 @@ command fails on it. The launcher checks nothing for sbt: its executable is the 
     file. The supervisor identifies a build directory by those files (`run-on-host-internals.md`,
     "`mill`", "Gradle").
   - The search covers the whole workspace, except inside `.git`, `.ko-agent-sandbox` or a symlink.
-  - Maven's build directory is the workspace root alone, holding `mvnw` ("Maven" below).
+  - Maven's only build directory is the workspace root, with its `mvnw` ("Maven" below).
   - A properties file without `gradlew` beside it is reported with no run offered, because the
     run below executes `gradlew`.
 - A Mill launcher, JDK or distribution that is not yet provisioned is a refusal that a host run
@@ -110,8 +110,8 @@ command fails on it. The launcher checks nothing for sbt: its executable is the 
 - Without a start prompt, the launcher prints the refusals and runs nothing. The launcher shows no
   start prompt when it has no terminal or runs with `--session-start=immediate`.
 - The launcher cannot see a version that a build file changes during the session, or a build
-  directory created later. The first command there is refused, naming the same run. A relaunch
-  offers the run.
+  directory created later. The first command there is refused, and the refusal shows the same run. A
+  relaunch offers the run.
 
 ### The JVM
 
@@ -176,8 +176,8 @@ A globally installed `mvn` is not used.
   downloads Maven into `~/.m2/wrapper/dists`. The start prompt offers that run.
 - If the wrapper has not downloaded that Maven yet, the command is refused, and the refusal says
   what to run.
-- Only the `only-script` wrapper type is served, the default that `mvn wrapper:wrapper`
-  generates. A workspace with any other wrapper type is refused, and the refusal names the command
+- Only the `only-script` wrapper type, the default that `mvn wrapper:wrapper` generates, is
+  supported. A workspace with any other wrapper type is refused, and the refusal names the command
   that converts it.
 - An mvnd distribution is refused, because mvnd is a daemon.
 - Your `~/.m2/settings.xml` and `toolchains.xml` are denied, and Maven treats them as absent. So a
@@ -194,8 +194,8 @@ To allow artifact downloads beyond Maven Central, add repository hosts to this w
 
 - Each program has its own file, so a workspace that builds with more than one program grants each
   program only the hosts that the program resolves from.
-- The file takes a narrower grammar than the proxy's rule file: `allow https://<host>/ read` lines
-  and comments, nothing else. Validation refuses any other grant, a path, a preset or a deny,
+- The file's grammar is narrower than that of the proxy's rule file: `allow https://<host>/ read`
+  lines and comments, nothing else. Validation refuses any other grant, a path, a preset or a deny,
   rather than passing it through.
   - The full grammar would let one `allow preset` line expand into endpoints that serve no
     artifacts.
@@ -212,7 +212,7 @@ To allow artifact downloads beyond Maven Central, add repository hosts to this w
 
 The file inherits the properties of `.ko-agent-sandbox`:
 
-- the workspace policy freezes it at any depth;
+- the workspace policy keeps it read-only at any depth;
 - the launcher reads it on the host;
 - it is reviewed in a pull request like any other file;
 - `run-on-host/` accepts only recognized configuration entries, as does `.ko-agent-sandbox`. A
@@ -234,7 +234,7 @@ result you run outside the sandbox.
 - Under sbt, the build runs in the server, so the variable marks the launch's server. Your
   terminal's `sbt` that attaches to that server sees the variable too ("Under sbt").
 - Under mill, the daemon's `sys.env` holds the variable, and a task's `Task.env` holds the
-  environment of the client that asked for it. A wrapped task there tells your terminal's
+  environment of the client that asked for it. A wrapped task there recognizes your terminal's
   `./mill` on the launch's daemon by its `Task.env` (read at Mill 1.1.10).
 - The JVMs and processes that the build forks inherit the variable.
 - A value forwarded with `--env` never replaces it.
@@ -303,7 +303,8 @@ A failed command never gets more access than its profile grants:
 
 - A host command that cannot run is reported and never rerun in the container. The one exception
   is a test suite that binds a listener under sbt or Maven, which runs in the container.
-- A missing prerequisite is refused before the command starts, naming what to fix.
+- A command with a missing prerequisite is refused before it starts, and the refusal says what to
+  fix.
 - A filesystem denial reaches the command's own stderr as the OS error.
 - A host the proxy denied is reported after the command ("Command requested network access to:
   …"). To allow it, add the host to the program's rule file ("Configuration").
@@ -350,11 +351,11 @@ operability, since the caller is not interactive. A quoted section name in this 
 - **Publishing to a repository is refused — confinement.** Stock sbt, Mill, Gradle and Maven
   publish to a repository with a `PUT`.
   - A host command's proxy refuses every request but a `GET` or `HEAD` without a body ("The
-    command's egress proxy"), and the rule file takes no other grant. So you publish yourself,
+    command's egress proxy"), and the rule file allows no other grant. So you publish yourself,
     outside any sandbox.
-  - The supervisor names the refused request ("Refusals").
-  - By default, the JVM trusts the proxy's CA alone, with no public root ("The command's lifetime
-    and environment").
+  - The supervisor reports the refused request ("Refusals").
+  - By default, the JVM trusts only the proxy's CA, with no public root ("The command's lifetime and
+    environment").
 - **The runner bounds the wait for a start — operability.** sbt's thin client waits for a starting
   server with no deadline, and an interactive user ends that wait with Ctrl-C. The agent cannot
   press Ctrl-C, so an unbounded wait would hang the command for good.
@@ -444,8 +445,8 @@ operability, since the caller is not interactive. A quoted section name in this 
 - **The client is the JVM launcher, never the native image — confinement.** The stock bootstrap
   runs the native image for a version with no suffix.
   - The supervisor sets `MILL_VERSION` to `<v>-jvm`, so that the client takes the environment's
-    `preferIPv4Stack` and connects under the one-port rule. The image takes no `_JAVA_OPTIONS`,
-    and before Mill 1.2 its connect to the daemon is denied on macOS 26 ("`mill`").
+    `preferIPv4Stack` and connects under the one-port rule. The native image does not read
+    `_JAVA_OPTIONS`, and before Mill 1.2 its connect to the daemon is denied on macOS 26 ("`mill`").
   - The user provisions that launcher, and a Mill version `<v>-native` is refused with the reason.
   - From Mill 0.12.15 through 1.1.0-RC4, the launcher loads JLine's native library from
     `~/.cache/mill/jline` at every start, and writes it there when it is absent. The host run that
@@ -515,8 +516,8 @@ operability, since the caller is not interactive. A quoted section name in this 
   `systemProp.gradle.user.home` that moves the distribution to a place the workspace chooses is
   refused ("Gradle").
 - **Gradle sees the launch's JDK as its only toolchain — confinement.** The command line turns off
-  auto-detection and auto-provisioning, so a project asking for another toolchain fails naming it
-  ("Gradle").
+  auto-detection and auto-provisioning, so a project that asks for another toolchain fails with an
+  error that names it ("Gradle").
 - **Gradle's user home is the workspace's own — confinement.** The user home is under the
   run-on-host cache, where stock Gradle uses `~/.gradle` ("The run-on-host cache").
 
@@ -534,12 +535,12 @@ operability, since the caller is not interactive. A quoted section name in this 
 
 Two behaviors come from the stock program, not from the runner:
 
-- The stock program keeps one warm server or daemon per build directory, not one per program. So
-  visiting another directory leaves the first directory's server or daemon warm.
+- The stock program keeps one warm server or daemon per build directory, not one per program. So a
+  command in another directory leaves the first directory's server or daemon warm.
 - A cancel acts as the program's own cancel does, and the programs differ:
-  - An sbt client's disconnect cancels only the running command and leaves the warm server. So an
-    interruption-ignoring test lingers in the server exactly as it would in a terminal, and the next
-    command reuses the server.
+  - An sbt client's disconnect cancels only the running command and leaves the warm server. So a
+    test that ignores interruption keeps running in the server exactly as it would in a terminal,
+    and the next command reuses the server.
   - A Mill client's disconnect mid-command makes the daemon shut itself down, so the next `mill`
     command starts a daemon.
   - A Gradle client's disconnect cancels the build, and the daemon stops itself only if still busy

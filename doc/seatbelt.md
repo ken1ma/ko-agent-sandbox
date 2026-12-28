@@ -38,7 +38,7 @@ Measured with `src/probe/seatbelt-semantics.sh` on macOS 26.4.1:
 - `file-write*` already refuses a hard link to a denied target, so the explicit link clause is
   redundant. The clause stays, because the membership of a wildcard operation family is Apple's
   to change.
-- SBPL has no operation of a rename's own (E13–E17):
+- SBPL has no separate operation for a rename (E13–E17):
   - SBPL checks a rename's source as `file-write-unlink`, as it checks `rmdir` and `unlink`.
   - SBPL checks the rename's destination as `file-write-create`, as it checks `mkdir`.
   - SBPL checks a `RENAME_SWAP` exchange as both, on either operand.
@@ -79,7 +79,7 @@ Measured, and none chosen from documentation (`src/probe/SeatbeltLoopbackRule.sc
   - under `(local ip "localhost:*")`, a bind to the wildcard or to the LAN address is admitted, and
     the socket answers at the LAN address, over TCP and UDP;
   - `(remote ip "localhost:*")` connects to the LAN address too;
-  - no spelling names loopback alone, since the compiler takes no other host.
+  - no spelling names only loopback, since the compiler takes no other host.
 - `(remote ip "localhost:<port>")` reaches that port at every address of this host (G11), and is
   denied the neighboring port (L3, L4, M3).
 
@@ -98,8 +98,8 @@ proxy's. Unfiltered, `mach-lookup` reaches every Mach service of the host, and a
 for its caller outside the profile.
 
 - The one name is `com.apple.system.opendirectoryd.libinfo`, the service that the system's
-  resolver library asks. Without it the serving proxy dies of a segmentation fault; with it alone
-  the proxy serves a fetch. `java -version` and `sbt about` run with no name granted
+  resolver library asks. Without it the serving proxy dies of a segmentation fault; with only that
+  name the proxy serves a fetch. `java -version` and `sbt about` run with no name granted
   (`src/probe/RunOnHostProfileIterate.scala mach`, `mach-proxy`, macOS 26.4.1 and 27.2).
 - A command gets the same name, unmeasured. Which call of the proxy's JVM needs the name is not
   known, a build's JVM may make the same call, and the failure is a crash, not an error a build
@@ -129,7 +129,7 @@ The profile denies a command reading another process's arguments and environment
   the arguments, of a code-signing restricted target, as Apple's own binaries are, unless the
   caller is that target (xnu, `sysctl_procargsx`).
 - The call succeeds while either `sysctl-read` of its name or `process-info-pidinfo` is allowed.
-  `(deny default)` does not cover `process-info*`, so a deny of either alone leaves the call
+  `(deny default)` does not cover `process-info*`, so a deny of only one of them leaves the call
   succeeding.
 - A deny of both, with pidinfo allowed again for the same sandbox, refuses the call, arguments
   included, while the JDK runs and still lists processes. That is the rule of agent-safehouse's
@@ -169,21 +169,21 @@ system:
 
 ## Prior art: Bazel
 
-Bazel sandboxes build actions on macOS with `sandbox-exec`, which is the host commands' problem
-exactly. Bazel's generated profile is worth reading, and worth *not* copying. `writeConfig` in
+Bazel sandboxes build actions on macOS with `sandbox-exec`, which is exactly the host commands'
+problem. Bazel's generated profile is worth reading, and worth *not* copying. `writeConfig` in
 https://github.com/bazelbuild/bazel/blob/9.3.1/src/main/java/com/google/devtools/build/lib/sandbox/DarwinSandboxedSpawnRunner.java
 writes it.
 
 - Bazel's profile is a blacklist: `(allow default)`, then writes and network taken away. That is
   why Bazel never meets the findings above. With nothing denied by default, path resolution cannot
   fail, so the root entry and the ancestor chain never arise.
-- That is also why the blacklist design cannot serve here. A command under it reads the whole
+- That is also why the blacklist design cannot be used here. A command under it reads the whole
   filesystem, and "everything else user-owned inaccessible" is the property `--run-on-host` exists
   to provide.
   - Deny-by-default makes the profile harder to construct, and is what provides that property. So
     the difficulty is no reason to change the design.
-  - This section records that, because the blacklist form is the obvious simplification when the
-    whitelist will not start.
+  - This section records that, because the blacklist form is the obvious simplification when a
+    program will not start under the whitelist.
 - One setting is taken from Bazel: `(debug deny)`, which makes denials visible without the unified
   log's redaction. `src/probe/RunOnHostProfileIterate.scala` puts it at the top of every profile
   it iterates.

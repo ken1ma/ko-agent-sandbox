@@ -5,7 +5,7 @@
 #   under an unexpected license fails the self-test. Run it after changing a `Cargo.toml` or the
 #   Cargo.lock of either workspace, or this file (`doc/development.md`, "ko-agent-fs").
 # - A user's `--build` does not run the check: a workspace's manifests, its Cargo.lock and this
-#   file decide what it answers, and the builds compile with `--locked`.
+#   file decide its result, and the builds compile with `--locked`.
 # - Only permissive licenses: MIT and Apache-2.0, and another one only when a crate requires it. A
 #   crate under `Unlicense OR MIT` needs no entry for Unlicense. Extend the list when a dependency
 #   arrives that the listed licenses do not cover, and only with a permissive license.
@@ -34,7 +34,7 @@ deny = ["cc", "bindgen"]
 [advisories]
 # The self-test image's build runs `check licenses bans sources` and deliberately not `advisories`.
 # - A workspace's manifests and its Cargo.lock decide those three checks, so they give the same
-#   answer today and next year. The advisory database is an external input that keeps changing.
+#   result today and next year. The advisory database is an external input that keeps changing.
 # - Failing the build on it would make a self-test that passed yesterday fail today with no source
 #   change, on a user's host as on the developer's.
 # - Advisories belong in a scheduled run instead: the CI row in `doc/TODO.md` at the repository

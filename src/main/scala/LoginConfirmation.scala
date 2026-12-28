@@ -30,8 +30,8 @@ object LoginConfirmation:
 
   private val Unchanged = "the persistent volume's logins stay as they are"
 
-  /** The login that the session's log, given by its lines, reports as held. The launcher allows an account by its
-    * address alone, so it asks about no login without one. */
+  /** The login that the session's log, given by its lines, reports as held. The launcher allows an account here only by
+    * its address, so it asks about no login without one. */
   def heldIn(log: Iterator[String], catalog: LoginCatalog = LoginCatalog.Image): Held =
     LoginReport.lastHeldIn(log) match
       case None =>
@@ -106,7 +106,7 @@ object LoginConfirmation:
    * - `answer` writes one line to the proxy, and `discard` closes the proxy's input without one.
    * - `allow` adds the setting to the options file once the proxy has stored the login, and returns the lines to
    *   print.
-   * - Without the proxy's word that it stored the login, the store can have the earlier login or the new one: the
+   * - When the proxy does not report that it stored the login, the store can have the earlier login or the new one: the
    *   proxy writes before it logs. No later launch accepts either without an allowed account, so the user logs in
    *   again.
    */
@@ -147,8 +147,8 @@ object LoginConfirmation:
             awaitOutcome(log, size, bound) match
               case Left(problem) =>
                 Vector(
-                  s"error: the $login login may not be stored: ${shown(problem)}. The volume has it or the login " +
-                    s"from before; log in again with ${LoginSelection.AnyOption}",
+                  s"error: the $login login may not be stored: ${shown(problem)}. The volume has this login or " +
+                    s"the earlier one; log in again with ${LoginSelection.AnyOption}",
                 )
               case Right(()) => allow(login, setting)
     catch

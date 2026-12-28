@@ -2,7 +2,7 @@
 // process that no runner claims. The Scala CLI drivers under src/test/run-on-host/ and the run-on-host probes under
 // src/probe/ pull this file in with `//> using file`.
 //
-// The file depends on the JDK alone, so that a driver compiles without the launcher's sources. It therefore copies
+// The file depends only on the JDK, so that a driver compiles without the launcher's sources. It therefore copies
 // the session layout's names from RunOnHostSession, and RunOnHostIdleTest checks the copies against the originals.
 
 package agentsandbox.launcher
@@ -36,14 +36,14 @@ object RunOnHostIdle:
     commandLines("/usr/sbin/lsof", "-a", "-p", pid.toString, "-d", "cwd", "-Fn")
       .collectFirst { case line if line.startsWith("n") => Path.of(line.drop(1)) }
 
-  /** The process's start, as the JDK reports it. The value is compared for equality alone. */
+  /** The process's start, as the JDK reports it. The value is only compared for equality. */
   def startOf(pid: Long): Option[String] =
     ProcessHandle.of(pid).toScala.flatMap(_.info.startInstant.toScala).map(_.toString)
 
   /**
    * The refusal when a live runner claims one of the workspaces, or Right.
    *
-   *   - A runner keeps its claims on build directories after its sbt server ends. So ending sbt alone does not free
+   *   - A runner keeps its claims on build directories after its sbt server ends. So ending only sbt does not free
    *     a claim, and the check reads the claims, not the servers.
    *   - A runner is live while a process holds its session lock open. The check runs before a driver starts an
    *     unconfined sbt in the worktree.

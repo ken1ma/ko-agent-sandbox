@@ -27,8 +27,8 @@ set -eu
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 
-# fuse3 supplies fusermount3. fuser falls back to it when mount(2) is refused, and the harness
-# teardown and the binary-level mount test call it directly. mounted_git.rs needs git.
+# fuse3 supplies fusermount3. fuser falls back to it when mount(2) or umount(2) is refused, and the
+# binary-level mount tests call it directly to unmount. mounted_git.rs needs git.
 packages="fuse3 git"
 [ "$RIG_GLIBC" = 1 ] || packages="$packages musl-tools"
 apt-get install -y --no-install-recommends $packages >/dev/null

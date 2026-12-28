@@ -2,7 +2,7 @@
 // attach its commands to the runtime (RunnerRuntimes.attached).
 //
 // - The descriptor is the file `runtime-<program>-<hash>` in the owner's session directory.
-// - No confined process can write the descriptor, since the profiles grant `tmp/` and nothing else of the session.
+// - No confined process can write the descriptor, since the profiles grant no write in the session outside `tmp/`.
 // - The runner publishes the descriptor by rename once the server or daemon is up. The runner deletes the
 //   descriptor before it discards any record of the runtime, and so republishes it with every replacement.
 // - The owner's teardown renames the whole session out of the root, where an attaching launch never looks.
@@ -28,7 +28,7 @@ import RunOnHostSession.{parseRecord, Record}
   *
   *   - `proxy` and `group` are the owner's `proxy-<program>-<hash>` record and its `server-sbt-<hash>` or
   *     `daemon-mill-<hash>` record, as the records read at publication. A descriptor left from a replaced runtime
-  *     therefore fails against the successor's records.
+  *     therefore does not match the successor's records.
   *   - Only a mill runtime has `daemon` and `daemonConfig`: the daemon's pid and start time, taken at the daemon's
   *     start, and the digest of `RunOnHostPrereqs.millDaemonConfig`. */
 case class RunOnHostRuntimeDescriptor(
@@ -61,7 +61,7 @@ object RunOnHostRuntimeDescriptor:
       ++ descriptor.daemonConfig.map(digest => s"daemon-config $digest")
     lines.mkString("", "\n", "\n")
 
-  /** None for any other format, or for a missing or malformed line. The start times carry spaces, so each record is
+  /** None for any other format, or for a missing or malformed line. The start times contain spaces, so each record is
     * the rest of its line. */
   def parse(text: String): Option[RunOnHostRuntimeDescriptor] =
     val lines = text.linesIterator.toVector
@@ -110,7 +110,7 @@ object RunOnHostRuntimeDescriptor:
     *     Attaching across launches follows the same rule.
     *   - The flags widen nothing this fingerprint guards:
     *     - The profile is rendered from the assembly and the session, never from the request.
-    *     - The supervisor's properties ride `_JAVA_OPTIONS`, which HotSpot applies after argv. A `-D` flag therefore
+    *     - The supervisor's properties are in `_JAVA_OPTIONS`, which HotSpot applies after argv. A `-D` flag therefore
     *       moves neither the global base nor the socket directory.
     *     - A bind under the sbt profile gets EPERM, so `-jvm-debug` listens nowhere.
     *     - A cache flag that names a path outside the grants fails the server at its first write.

@@ -39,7 +39,7 @@ object PodmanTestHelper:
   /** The hosts whose podman machine the suites measure, each with the name the output uses for it; that
     * name also names its output directory. A native Linux host has no podman machine. Such a host has
     * only the FUSE backend until a later version of the backend runs on its own kernel (doc/TODO.md,
-    * "The BPF backend's later versions"; architecture.md, "Native Linux"). The host joins this list
+    * "The BPF backend's later versions"; doc/bpf-lsm-cgroup.md, "Native Linux"). The host joins this list
     * when that version's suites measure it, with the controller run under the host's `sudo -n` instead
     * of the podman machine's. */
   enum Platform(val label: String):
@@ -71,7 +71,8 @@ object PodmanTestHelper:
     case Platform.Mac => path
     case Platform.Windows => s"/mnt/${path.head.toLower}/${path.drop(3).replace('\\', '/')}"
 
-  /** The hooks a session's policy attaches, and the ninth hook that `--unix-socket` adds. */
+  /** The hooks a session's policy attaches, and the ninth hook, which the `unix-socket` value of
+    * `--workspace` adds. */
   val Hooks8 = Seq("file_open", "inode_create", "inode_mknod", "inode_symlink", "inode_link", "inode_rename",
     "inode_unlink", "inode_setattr")
   val Hooks9 = Hooks8 :+ "file_receive"
@@ -97,7 +98,7 @@ object PodmanTestHelper:
   def lines(text: String, pattern: Regex): Seq[String] =
     text.linesIterator.filter(pattern.findFirstIn(_).isDefined).toSeq
 
-  /** The rule file's lines without comments: `kind path`, as the suites' controllers read them. */
+  /** The rule file's lines without comments: `kind path`, as `fixture.c` reads them. */
   def stripRules(text: String): Seq[String] =
     text.linesIterator
       .map(_.replaceAll("#.*", "").trim.split("\\s+").toSeq)
@@ -160,8 +161,8 @@ object PodmanTestHelper:
       host(transcript, Seq("podman", "machine", "ssh", command), record = false, timeoutSeconds = timeoutSeconds)
     def line(command: String): String = apply(command).text.trim
     /** Whether root sees PATH. None when the inspection itself failed, for example by a refused sudo or a
-      * lost ssh, so that a failure never reads as absence. bpffs has mode 0700 in the podman machine, so the
-      * podman machine user's own test sees no pin. */
+      * lost ssh, so that a failure never reads as absence. The podman machine user's own test sees no pin,
+      * since the controller makes each session's pin directory with mode 0700. */
     def rootSees(path: String): Option[Boolean] =
       val answer = apply(s"sudo -n sh -c 'if [ -e $$1 ]; then echo PRESENT; else echo ABSENT; fi' sh $path")
       answer.text.trim match
@@ -376,8 +377,8 @@ object PodmanTestHelper:
     for _ <- transcript.refuse(build.ok, s"the suite image failed to build; the build log is in ${transcript.path}")
     yield digest
 
-  /** The procedure's digest, over the driver and what it runs. It says which measurement ran. It binds
-    * nothing, since the evidence document's sections name only the compiled sources' digest. */
+  /** The procedure's digest, over the driver and what it runs. It says which measurement ran. No check
+    * reads it, since the evidence document's sections name only the compiled sources' digest. */
   def procedureSha(transcript: Transcript, files: Seq[Path]): String =
     val digest = sha256(files.map(Files.readAllBytes))
     transcript.info(s"procedure sha256=$digest over ${files.map(_.getFileName).mkString(" ")}")
@@ -404,8 +405,8 @@ object PodmanTestHelper:
     Files.writeString(out / "build.txt", buildText)
     transcript.info(buildText.linesIterator.mkString(" "))
 
-  /** The installation's record of the installed object's tags, made once under the running kernel. It is
-    * the verifier pass that the launcher's --build takes (ko-agent-fs/bpf/doc/architecture.md,
+  /** The installation's record of the installed object's tags, made once under the running kernel. Making it
+    * runs the same verifier pass as the launcher's --build (ko-agent-fs/bpf/doc/architecture.md,
     * "Lifecycle", 3). */
   def recordTags(transcript: Transcript, vm: Vm, readback: String, tagsFile: String): Output =
     val tags = vm(s"sudo -n $readback tags policy.bpf.o $tagsFile")
@@ -415,8 +416,9 @@ object PodmanTestHelper:
 
   // --- The launch ------------------------------------------------------------------------------------------
 
-  /** A podman machine command that unpins every session's pins under the pin root, run as root. The podman machine
-    * mounts bpffs with mode 0700, so the podman machine user's glob of the pin root matches nothing. */
+  /** A podman machine command that unpins every session's pins under the pin root, run as root. On macOS the
+    * podman machine mounts bpffs with mode 0700, so the podman machine user's glob of the pin root matches
+    * nothing. */
   def unpinEvery(controller: String, pinRoot: String): String =
     s"sudo -n sh -c 'for d in $pinRoot/*; do [ -e $$d ] && $controller unpin $$d; done'"
 
@@ -443,7 +445,7 @@ object PodmanTestHelper:
       vm(s"mkdir -p /sys/fs/cgroup$parent")
       Cgroup(s"/sys/fs/cgroup$parent", parent)
 
-  /** Stops the hold unit under systemd, so that the hold alone does not keep the slice populated. */
+  /** Stops the hold unit under systemd, so that the hold by itself does not keep the slice populated. */
   def releaseHold(vm: Vm, manager: String, prefix: String, session: String): Unit =
     if manager == "systemd" then vm(s"systemctl --user stop $prefix-hold-$session")
 

@@ -91,8 +91,8 @@ stay as-is.
      repository's settings. Claude Code 2.1.310 logs this in its debug log: `statusLine is the
      organization's and starts without the repository settings' env of
      KO_CLAUDE_STATUSLINE_FORMAT`.
-   - A variable that the launch sets belongs to the Claude Code process itself, so it reaches the
-     command.
+   - A variable that the launch sets belongs to the Claude Code process itself, so the command
+     receives it.
 
 ## Claude Code plugins and mods
 
@@ -121,8 +121,8 @@ What to expect:
 4. A plugin that draws a status band duplicates the image's status line. Hide that line by setting
    `KO_CLAUDE_STATUSLINE_FORMAT` to `""` ([above](#claude-code-status-line)).
 5. The launch refuses these directories:
-   - a directory that holds or is inside the workspace;
-   - a directory that holds or is inside a directory `--run-on-host` commands write: the
+   - a directory that contains or is inside the workspace;
+   - a directory that contains or is inside a directory `--run-on-host` commands write: the
      launcher's cache directory, a cache a symlink redirects out of it, or
      `/private/tmp/ko-agent-<uid>`;
    - a directory with a symlink, a hard-linked file, a junction or a pipe under it;
@@ -130,8 +130,8 @@ What to expect:
    - two plugins whose manifests have the same name;
    - on an SELinux-enforcing host, a directory the container cannot read.
 6. An organization's remote managed settings replace the image's managed files, the drop-in
-   included, when the session's login receives them. The replacement holds under the default
-   `managedSourcesBehavior`, first-wins, and the plugins then do not load. `/status` names the
+   included, when the session's login receives them. The replacement applies under the default
+   `managedSourcesBehavior`, first-wins, and the plugins then do not load. `/status` lists the
    sources in use.
    - Under `merge`, the organization has opted the image's files in, and each key combines by its
      kind. The documentation's table names none of these three keys
@@ -145,7 +145,7 @@ To check the mechanism before naming a mod of your own, launch with a copy of th
 [`src/test/claude-plugins/managed-probe`](../src/test/claude-plugins/managed-probe/README.md):
 its one hook draws a band above the prompt, and draws nothing where the hooks are inert.
 
-The plugin runs inside Claude Code with the session's reach and no permission prompt. Before you
+The plugin runs inside Claude Code with the session's access and no permission prompt. Before you
 name it, review it with `claude plugin validate <dir>` and read its `hooks:` and `calls:` lines
 (https://code.claude.com/docs/en/plugins/mods/admin#review-what-a-mod-can-do). A session can neither
 add nor change a plugin; [SECURITY.md](../SECURITY.md#defended), under hooks, says why.

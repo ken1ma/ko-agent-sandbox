@@ -15,8 +15,8 @@ allow https://platform.claude.com/docs/mcp  method=POST                   # sear
 # These hosts of Claude Code's own list are absent (code.claude.com/docs/en/network-config):
 # - claude.ai serves the login pages, which open in the host's browser. No measured mode sent a request there.
 # - mcp-proxy.anthropic.com serves the claude.ai connectors, which a claude.ai login turns on by default.
-#   - The host would open a write path to third-party services through an opaque tunnel. SECURITY.md prices the
-#     same trade for Copilot's MCP.
+#   - The host would open a write path to third-party services through an opaque tunnel. SECURITY.md weighs
+#     the same choice for Copilot's MCP.
 #   - ENABLE_CLAUDEAI_MCP_SERVERS=false silences the fetch.
 # - The two Datadog intake hosts receive telemetry and error reports. Each attempt leaves a refusal in the log, or
 #   none with CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC set.

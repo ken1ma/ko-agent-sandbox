@@ -1,8 +1,8 @@
 // Tests the egress rules that a workspace ships, end to end. A session reads its rules once at startup,
 // so each test here launches its own session.
 //
-// Two tests cover refusals that no session can demonstrate about itself. Both refusals happen on the
-// proxy's *origin* leg, which inspection moves out of the client's sight:
+// One test covers two refusals that no session can demonstrate about itself. Both refusals happen on
+// the proxy's *origin* leg, which inspection moves out of the client's sight:
 //
 // - an origin whose certificate does not verify;
 // - a name that resolves into private address space.
@@ -82,7 +82,7 @@ class EgressSessionTest extends munit.FunSuite:
     *
     * badssl.com's server failed 7 of 27 tunnelled handshakes before presenting its certificate
     * (2026-11-14): it closed after the ClientHello, or the connect timed out. Such an attempt
-    * proves nothing either way, so the check repeats until the log names a certificate verdict
+    * proves nothing either way, so the check repeats until the log contains a certificate verdict
     * (EgressSessionTest.certificateVerdict).
     * - The proxy dials the origin while it answers the CONNECT (AgentEgressProxy.handle), so a failed
     *   dial is a 502 to the CONNECT, with no tunnel. That attempt repeats too.
@@ -170,7 +170,7 @@ class EgressSessionTest extends munit.FunSuite:
       // so no growth of the defaults can ever turn the sentinel into an allowed host.
       refusedAtConnect(session, "https://unlisted.invalid/", "a host the ruleset never named was allowed")
 
-  test("a deny of one grant takes that grant alone: the forge stays readable and stops being clonable"):
+  test("a deny of one grant removes only that grant: the forge stays readable and stops being clonable"):
     requireTestWithPodman()
 
     // github.com is `read git-fetch` in the defaults: inspected reads, plus the clone's two
@@ -202,7 +202,7 @@ class EgressSessionTest extends munit.FunSuite:
   test("a host-wide deny with a narrower allow beneath it allows one owner and refuses the rest, clone included"):
     requireTestWithPodman()
 
-    // The rules deny the forge whole, re-grant one owner for the clone, and re-grant the device
+    // The rules deny the whole forge, re-grant one owner for the clone, and re-grant the device
     // login's path for its POST; the raw-content host gets the same form. The proxy refuses the
     // requests outside these lines inside the tunnel, so curl reports the proxy's own status, and
     // a clone of another owner fails at ref discovery.
@@ -231,7 +231,8 @@ class EgressSessionTest extends munit.FunSuite:
         "SECURITY: a percent-encoded dot segment under the prefix was allowed",
       )
       // The device flow's first POST goes to its own path. GitHub answers with a client-id error,
-      // which is the origin speaking; the proxy's refusal would be a 403 with the proxy's own body.
+      // so the request reached the origin; the proxy's refusal would be a 403 with the proxy's own
+      // body.
       val login = curl(
         session, "-o", "/dev/null", "-w", "%{http_code}", "-X", "POST", "-d", "client_id=x",
         "https://github.com/login/device/code",
@@ -244,7 +245,7 @@ class EgressSessionTest extends munit.FunSuite:
       assert(clone("octocat/Hello-World").ok, "the clone under the owner's line fails")
       assert(!clone("github/docs").ok, "SECURITY: a clone outside the owner's line succeeded")
 
-      // The boundary refuses the clone at the clone's first request, and the log records the refusal.
+      // The proxy refuses the clone at the clone's first request, and the log records the refusal.
       val audit = run(podman, "logs", session.proxy)
       assert(
         (audit.text + "\n" + audit.err).linesIterator.exists: line =>
@@ -268,7 +269,7 @@ class EgressSessionTest extends munit.FunSuite:
     // - `--server`: a resident sbt server would keep the environment it started with, and would skip this
     //   test as if the variable were never set.
     //
-    // The URL's query string is a capability, and this run's owner-only audit log records the URL whole.
+    // The URL's query string is a capability, and this run's owner-only audit log records the whole URL.
     // The URL expires on its own, and the probe object is the owner's to delete.
     requireTestWithPodman()
     val signed = env("SIGNED_PUT_URL")
@@ -279,8 +280,8 @@ class EgressSessionTest extends munit.FunSuite:
     // The control runs from the unconfined host and shows that the URL genuinely accepts the write.
     // Without the control, the refusal below could be the origin's own answer to a stale or malformed
     // URL. The test keeps the response body, because the body is the diagnosis when the control fails:
-    // S3 names AccessDenied, ExpiredToken or SignatureDoesNotMatch there, and nowhere else.
-    // The emptied Content-Type removes the header that curl invents for a body. A SigV2-signed URL
+    // S3 reports AccessDenied, ExpiredToken or SignatureDoesNotMatch there, and nowhere else. The
+    // emptied Content-Type removes the header that curl invents for a body. A SigV2-signed URL
     // (boto3's default in older regions) covers Content-Type, and the invented header breaks the URL's
     // signature; SigV4 does not care either way.
     val control = run(
@@ -372,10 +373,10 @@ class EgressSessionTest extends munit.FunSuite:
       // platform.claude.com stays inspected.
       assert(Files.readString(session.log).contains("1 inspected, 1 tunnel"), Files.readString(session.log))
 
-  test("--egress-preset selects the presets a session reaches, over the catalog"):
+  test("--egress-preset selects the presets a session can reach, on top of the catalog"):
     requireTestWithPodman()
 
-    // The suite's command, `sleep`, selects no preset, so the option alone names one. The launcher
+    // The suite's command, `sleep`, selects no preset, so only the option selects one. The launcher
     // passes the option's value to the image as written, and the image resolves the value.
     val workspace = scratchWorkspace()
     var live: Option[Session] = None
@@ -476,7 +477,7 @@ class EgressSessionTest extends munit.FunSuite:
 object EgressSessionTest:
 
   /** Whether the proxy's log holds an origin error for the host's `GET /` whose reason holds a marker.
-    * - The reason alone counts: a host name such as expired.badssl.com holds a marker itself.
+    * - Only the reason counts: a host name such as expired.badssl.com holds a marker itself.
     * - Only the tunnelled request's origin leg counts. A CONNECT's resolution error names the host in its reason, and
     *   no certificate was presented there. */
   def certificateVerdict(log: Seq[String], host: String, markers: Seq[String]): Boolean =

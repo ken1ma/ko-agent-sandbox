@@ -170,7 +170,7 @@ class CommandLifecycleRows(run: CheckRun):
    *
    *   1. SIGKILL the supervisor mid-command;
    *   2. let the client finish its command cleanly, so that the leader publishes its exit beside the record;
-   *   3. SIGKILL the client's leader and the server's leader alone. The server survives with the portfile, its group's
+   *   3. SIGKILL only the client's leader and the server's leader. The server survives with the portfile, its group's
    *      leader gone.
    *
    * The proxy is recorded and ended, the client and server groups are leaderless and skipped, and the server is ended
@@ -199,7 +199,7 @@ class CommandLifecycleRows(run: CheckRun):
           run.skip(attributed, "no orphan was staged")
           run.command("/usr/bin/pkill", "-9", "-g", clientGroup.toString)
         else
-          // The leaders alone: the command is done, and the server stays.
+          // Only the leaders are killed: the command is done, and the server stays.
           ProcessHandle.of(clientGroup).ifPresent(_.destroyForcibly())
           serverRecord.flatMap(file => Files.readString(file).trim.takeWhile(_ != ' ').toLongOption)
             .foreach(leader => ProcessHandle.of(leader).ifPresent(_.destroyForcibly()))

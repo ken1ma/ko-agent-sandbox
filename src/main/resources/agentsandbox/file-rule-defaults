@@ -2,7 +2,7 @@
 # - files from which a program on your host runs a command when you start an agent in the
 #   workspace, commit, open the workspace in an editor, enter its directory, or reopen it in a Dev
 #   Container;
-# - the file from which git-lfs on your host takes its server when you check out or push.
+# - the file from which git-lfs on your host reads its server's URL when you check out or push.
 #
 # A session cannot change these files at any depth, except inside node_modules (the last line).
 # Build files, scripts and package.json stay writable, because you run those yourself.
@@ -83,6 +83,6 @@ read-only miserc.toml                   # .config/miserc.toml, without making ev
 # Git LFS: the server a checkout downloads from and a push uploads to.
 read-only .lfsconfig
 
-# This line comes last, so it decides inside node_modules: npm installs packages that carry listed
-# names.
+# This line comes last, so it decides inside node_modules: the packages that npm installs there
+# contain files with listed names.
 writable node_modules

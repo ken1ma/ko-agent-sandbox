@@ -3,9 +3,9 @@ ARG DEBIAN_VERSION=13.8
 FROM docker.io/library/debian:${DEBIAN_VERSION}-slim
 
 # An exact Temurin build rather than a release prefix such as 25.0.5. The build cache keeps the install's layer while
-# this value is unchanged, and --update does not rebuild this image. So a prefix would take an extra release of the same
-# update, such as 25.0.4.1, only when the cache happened to miss, and hosts with the same value could hold different
-# builds.
+# this value is unchanged, and --update does not rebuild this image. So a prefix would install an extra release of the
+# same update, such as 25.0.4.1, only when the cache happened to miss, and hosts with the same value could have
+# different builds.
 ARG TEMURIN_VERSION=25.0.5.1.0+2
 
 # Podman 5.2.0+ (Buildah 1.37.0+) populates TARGETARCH.
@@ -18,7 +18,7 @@ ENV LANG=C.UTF-8
 # It is `ENV` rather than `ARG`, so descendant images and containers inherit it.
 ENV DEBIAN_FRONTEND=noninteractive
 
-# The uid and gid that distroless :nonroot uses; USER still decides who runs.
+# The uid and gid that distroless :nonroot uses. USER still decides which user runs the container.
 # `--no-log-init`: otherwise uid 65532 would leave a large sparse faillog.
 #
 # The commands use `;`, not `&&`, throughout, because `set -e` already sequences them. Debian 13's dash supports
@@ -85,7 +85,7 @@ RUN set -euxo pipefail; \
     rm -rf /var/lib/apt/lists/*; \
     test -x "$JAVA_HOME/bin/java"
 
-# The image's tag names the major versions alone (LauncherImages.ImgTagVersion), so these labels show the two full
+# The image's tag names only the major versions (LauncherImages.ImgTagVersion), so these labels show the two full
 # versions above. The images built on this one inherit the labels.
 # The labels follow the last RUN, because podman reuses a cached LABEL step whose ARG value changed (buildah #5501).
 # A changed DEBIAN_VERSION changes FROM, and a changed TEMURIN_VERSION changes the RUN above. Either change misses

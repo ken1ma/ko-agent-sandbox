@@ -38,8 +38,8 @@ object RunOnHostChecks:
   object Program:
     def named(name: String): Option[Program] = values.find(_.name == name)
 
-  /** The last Mill with a daemon (RunOnHostPrereqs.MillDaemonReadsLauncherSince). The mill rows run on the fixture's
-    * Mill and again on a copy whose .mill-version names this release. */
+  /** The last Mill whose daemon the runner starts (RunOnHostPrereqs.MillDaemonReadsLauncherSince). The mill rows run on
+    * the fixture's Mill and again on a copy whose .mill-version names this release. */
   val DaemonMill = "1.1.10"
 
   /** The last Gradle 8 release (doc/evidence/run-on-host.md, "Gradle releases"). The gradle rows run on the fixture's
@@ -71,10 +71,10 @@ object RunOnHostChecks:
     val millFixture: Path = fixtures / "mill"
     val gradleFixture: Path = fixtures / "gradle"
     val mvnFixture: Path = fixtures / "mvn"
-    /** The unlisted-host rows' build: its resolution must reach a host that the proxy refuses. */
+    /** The unlisted-host rows' build: its resolution must request a host that the proxy refuses. */
     val denyFixture: Path = fixtures / "deny"
-    /** The inter-project row's build: resolving a dependsOn edge enters Ivy, whose lock file lives in the Ivy home,
-      * and this repository has no such edge. */
+    /** The inter-project row's build: in an sbt that has the Ivy library, resolving a dependsOn edge goes through Ivy,
+      * whose lock file lives in the Ivy home. This repository's sbt has no Ivy library. */
     val ivyFixture: Path = fixtures / "ivy"
     val millCopy: Path = root / "target" / s"run-on-host-mill-$DaemonMill"
     val gradleCopy: Path = root / "target" / s"run-on-host-gradle-$OlderGradle"
@@ -85,9 +85,9 @@ object RunOnHostChecks:
   /** One build whose profile a check emits. The id names the profile's files and the rows' sections. */
   case class Target(id: String, program: Program, workspace: Path)
 
-  /** The targets of the selected programs: the sbt rows build this repository, and each other program builds its
-    * fixture, then the copy on the older release. A mill, Gradle or Maven build of this repository would be a second
-    * build definition rather than a measurement. */
+  /** The targets of the selected programs: the sbt rows build this repository, the mill and gradle rows build their
+    * fixtures and then the copies on the older releases, and the mvn rows build their fixture. A mill, Gradle or Maven
+    * build of this repository would be a second build definition rather than a measurement. */
   def targetsOf(worktree: Worktree, programs: Set[Program]): Vector[Target] =
     Vector(
       Option.when(programs(Program.Sbt))(Target("sbt", Program.Sbt, worktree.root)),
@@ -225,12 +225,12 @@ object RunOnHostChecks:
 
   /**
    * A Unix-domain listener that counts the connections it accepts and the bytes each sends, for a row that must show
-   * that nothing spoke to a planted socket.
+   * that nothing sent a byte to a planted socket.
    *
    *   - Each connection is read for up to 5s without blocking: a Unix-domain channel has no Socket to set a read
    *     timeout on (SocketChannel.socket throws UnsupportedOperationException for it).
    *   - Any failure but the close at the end is kept, so that it fails the row instead of reading as "no bytes".
-   *   - `acceptDelayMillis` holds each accept back, for a test of `observed`.
+   *   - `acceptDelayMillis` delays each accept, for a test of `observed`.
    */
   class CountingListener(socket: Path, acceptDelayMillis: Long = 0) extends AutoCloseable:
     private val server = java.nio.channels.ServerSocketChannel.open(java.net.StandardProtocolFamily.UNIX)
@@ -409,7 +409,7 @@ object RunOnHostChecks:
 
     /** Makes the copies of the selected programs' fixtures on the older releases, and provisions the Gradle copy's
       * distribution, which `./gradlew --version` unpacks when it is missing. The cleanup removes each copy, because
-      * the next launch's provisioning would meet a build directory left under the workspace. */
+      * the next launch's provisioning would find a build directory left under the workspace. */
     def makeOlderCopies(): Either[Int, Unit] =
       if want(Program.Mill) then
         cleanup.add("remove the mill copy")(removeTree(worktree.millCopy))
@@ -447,7 +447,7 @@ object RunOnHostChecks:
      * Emits every target's profile, the classpath and the proxy's profile in one sbt run, and ends that run's sbt
      * server before any row runs: a supervisor would find the server holding this project's portfile and refuse.
      *
-     *   - The emitter first checks every target for a missing host run, and the run refuses with every one it found.
+     *   - The emitter first checks every target for a missing host run, and the run refuses, listing each one it found.
      *   - The emitter writes each profile's command temporary directory under its own root; the cleanup removes it.
      *   - sbt's command parser reads the arguments, where a `"` would end a quoted path.
      */
@@ -506,11 +506,12 @@ object RunOnHostChecks:
      *   - PATH starts with the JDK, because sbt's client starts the server by rerunning the sbt script, which takes
      *     `java` from PATH, as mill's `mill-jvm-version: system` does. /usr/bin/java is the stub that the profile
      *     denies.
-     *   - The JVM settings travel in _JAVA_OPTIONS, which the server that sbt's client forks inherits. The same -D
-     *     flags on the command line reach the client alone.
+     *   - The JVM settings are in _JAVA_OPTIONS, which the server that sbt's client forks inherits. The same -D flags
+     *     on the command line would apply only to the client.
      *   - XDG_RUNTIME_DIR and SBT_GLOBAL_SERVER_DIR keep sbt's sockets inside the command's temporary directory.
-     *   - It deviates from the supervisor's in two ways: no proxy runs behind it, and clients and servers share one
-     *     temporary directory.
+     *   - It deviates from the supervisor's in three ways: no proxy runs behind it, clients and servers share one
+     *     temporary directory, and it lacks what only mill's bootstrap, mill's daemon and a separate sbt server need
+     *     (MILL_VERSION, JAVA_OPTS, XDG_CACHE_HOME, sbt.ipcsocket.tmpdir).
      */
     def commandEnvironment(emitted: Emitted): Map[String, String] =
       val tmp = emitted.sessionTmp.toString
@@ -597,7 +598,7 @@ object RunOnHostChecks:
 
     private def javaCommand: String = (host.javaHome / "bin" / "java").toString
 
-    /** What the command prints on stdout alone: a JVM prints `Picked up _JAVA_OPTIONS` on stderr. */
+    /** What the command prints on stdout, without stderr, where a JVM prints `Picked up _JAVA_OPTIONS`. */
     def stdoutOf(command: String*): String =
       val process = ProcessBuilder(command*).redirectError(ProcessBuilder.Redirect.DISCARD).start()
       process.getOutputStream.close()
@@ -626,7 +627,7 @@ object RunOnHostChecks:
     )
 
     /** The supervisor's command line under the build lock: perl takes the lock and execs the supervisor JVM, so the
-      * process is the supervisor's, and a TERM to it reaches the supervisor's shutdown hook. */
+      * process is the supervisor's, and a TERM to it runs the supervisor's shutdown hook. */
     def supervisorCommand(program: Program, workspace: Path, arguments: Seq[String]): Seq[String] =
       Seq("/usr/bin/perl", "-e", lockScript, buildLock(program, workspace), "0", javaCommand) ++ CertificateExports ++
         Seq("-cp", classpath, "agentsandbox.launcher.RunOnHost", program.name, workspace.toString,
@@ -634,8 +635,9 @@ object RunOnHostChecks:
 
     /**
      * Runs the command through the supervisor (RunOnHost): it scavenges, publishes a command directory, starts the
-     * command's proxy and, for sbt, its server, runs the program under the generated profile, ends what it started,
-     * and preserves the exit code. Its output, the supervisor's own lines included, goes to `<name>.log`.
+     * command's proxy and, for sbt or a mill whose daemon the runner starts, its server or daemon, runs the program
+     * under the generated profile, ends what it started, and preserves the exit code. Its output, the supervisor's own
+     * lines included, goes to `<name>.log`.
      *
      *   - A hang is a FAIL, not a stalled run: the command gets TERM after `timeoutSeconds`, and KILL 30s later.
      */
@@ -681,15 +683,15 @@ object RunOnHostChecks:
     def millDaemons(workspace: Path): Vector[Long] =
       withCwd("mill.daemon.MillDaemonMain", workspace / "out" / "mill-daemon", under = true)
 
-    /** The gradle daemons of every launch under the supervisor's root, this run's included: a launch's daemons carry
+    /** The gradle daemons of every launch under the supervisor's root, this run's included: a launch's daemons have
       * the launch's tmp/ as java.io.tmpdir in their initial environment (RunOnHostGradleDaemons). */
     def launchGradleDaemons: Vector[Long] =
       pids("org.gradle.launcher.daemon.bootstrap.GradleDaemon").filter: pid =>
         command("/bin/ps", "-wwE", "-o", "command=", "-p", pid.toString).split(" ")
           .exists(_.contains(s"=-Djava.io.tmpdir=\"$commandRoot/"))
 
-    /** This run's proxies: their command line carries this run's classpath, which lies under its directory. A
-      * concurrent run's or a real command's proxy carries another path, and ending it is not this run's job. */
+    /** This run's proxies: their command line contains this run's classpath, which lies under its directory. A
+      * concurrent run's or a real command's proxy has another path, and ending it is not this run's job. */
     def strayProxies: Vector[Long] =
       pids("--serve-proxy-on-host").filter(pid =>
         command("/bin/ps", "-ww", "-o", "command=", "-p", pid.toString).contains(out.toString))

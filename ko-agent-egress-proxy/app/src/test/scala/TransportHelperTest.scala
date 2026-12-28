@@ -182,7 +182,7 @@ class TransportHelperTest extends munit.FunSuite:
 
   private def ascii(value: String): Array[Byte] = value.getBytes(StandardCharsets.US_ASCII)
 
-  /** The failure's message, after asserting it names the credential nowhere and that `attempted`
+  /** The failure's message, after asserting that it does not contain the credential and that `attempted`
     * is exactly the addresses the upstream proxy was asked for. */
   private def failure(
     proxy: ScriptedProxy,
@@ -197,7 +197,7 @@ class TransportHelperTest extends munit.FunSuite:
     proxy.close()
     message
 
-  test("a 2xx yields the tunnel socket, the vetted address, and a numeric CONNECT with the credential alone"):
+  test("a 2xx yields the tunnel socket and the vetted address, and the numeric CONNECT adds only the credential"):
     val proxy = ScriptedProxy(Vector(Established, Established))
     val origin = proxy.endpoint(Some(Basic)).connect(Vector(OriginV4), 443)
     assertEquals(origin.address, OriginV4)
@@ -316,7 +316,7 @@ class TransportHelperTest extends munit.FunSuite:
       s"egress transport: upstream proxy http://127.0.0.1:$port -> 127.0.0.1 (HTTPS_PROXY)",
     )
 
-  test("an https endpoint the image's roots do not chain to fails before a byte, the credential included, is sent"):
+  test("an https endpoint that does not chain to the image's roots fails before a byte, the credential's too, is sent"):
     val directory = Files.createTempDirectory("upstream-endpoint")
     val (ca, caKey) = X509HelperTest.testCa(Instant.now(), 30)
     val leaf = X509Helper.issueLeaf(Vector("proxy.corp.example"), ca, caKey)

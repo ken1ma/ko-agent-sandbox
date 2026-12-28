@@ -178,7 +178,7 @@ class SandboxAptGetTest extends munit.FunSuite:
       assert(Files.exists(f.localBin.resolve("old-only")), "old-only was wrapped")
 
       // 1.10 arrives beside 1.9 in the cache, as a mid-session `update` then `install` leaves it,
-      // and sorts before 1.9 by filename. The install resolves to 1.10 alone.
+      // and sorts before 1.9 by filename. The install resolves only to 1.10.
       f.install("demo", "1.10", "usr/bin/common")
       assert(!Files.exists(f.usrBin.resolve("old-only")), "the upgrade removed old-only")
       assert(!Files.exists(f.localBin.resolve("old-only")), "the upgrade swept old-only's wrapper")
@@ -197,7 +197,7 @@ class SandboxAptGetTest extends munit.FunSuite:
       f.install("demo", "1.0", "usr/bin/common", "usr/bin/old-only")
       assertEquals(run(f.usrBin.resolve("common")), "demo common 1.0\n", "common is the selected version")
       assert(Files.exists(f.localBin.resolve("old-only")), "1.0's own command is wrapped")
-      assert(!Files.exists(f.usrBin.resolve("new-only")), "the command 2.0 alone shipped is removed")
+      assert(!Files.exists(f.usrBin.resolve("new-only")), "the command that only 2.0 shipped is removed")
       assert(!Files.exists(f.localBin.resolve("new-only")), "and so is its wrapper")
 
   test("a command of the same name another installer put in ~/.local/bin is left alone"):

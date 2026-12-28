@@ -47,7 +47,7 @@ state as of that day.
     condition under `doc/agent-measurement.md`, "Measurement".
   - That treatment logs more than a tunnel: the handshake's path, client and credential, the
     stream's bytes, and a line for every other request on the host, such as a file upload.
-  - `doc/design.md` has why the proxy answers `426` at `chatgpt.com`'s Codex path alone, and
+  - `doc/design.md` has why the proxy answers `426` only at `chatgpt.com`'s Codex path, and
     why the defaults set Codex no custom provider.
 - `/voice` is not served (`doc/TODO.md`, "Codex's `/voice`"). That item reads the call's setup on
   `chatgpt.com`, which an inspected host logs by path.
@@ -154,8 +154,8 @@ Every answer was `application/json` without a `Content-Encoding`.
   `redirect_uri` and `code_verifier`. The refresh is JSON, with `client_id`, `grant_type`,
   `refresh_reason` and `refresh_token`.
 - The one `codex exec` sent two refreshes within a second, both answered 200. The second request was
-  15 bytes longer, as the first response was than the login's, which fits its sending the new
-  refresh token.
+  15 bytes longer than the first, and the first response 15 bytes longer than the login's, which
+  fits the second request's sending the new refresh token.
 - Every token response holds `access_token`, `id_token`, `refresh_token`, `token_type`,
   `expires_in` (864000), `scope` and `earliest_refresh_at`. The access token is a JWT, as the ID
   token is.
@@ -275,13 +275,13 @@ openai/codex at `50c90d2` (`rust-v0.177.4`), under `codex-rs/`.
 - A refresh waits 45 seconds for its answer (`login/src/auth/manager.rs`, the request's
   `timeout`). The code exchange of a login has no response timeout: "A response timeout could
   mean the one-time code was consumed" (`login/src/server.rs`).
-- Codex takes a refresh's failure as permanent for a 401, for a 400 whose body names
+- Codex treats a refresh's failure as permanent for a 401, for a 400 whose body names
   `invalid_grant`, and for a body's `refresh_token_expired`, `refresh_token_reused` or
-  `refresh_token_invalidated` under any status. It takes every other failure as transient: a 403,
+  `refresh_token_invalidated` under any status. It treats every other failure as transient: a 403,
   a 5xx, a transport error and a timeout (`manager.rs`, `classify_refresh_token_failure` and its
   caller).
-  - No refresh failure deletes the stored tokens: the stores are cleared on a logout and on a
-    login restriction alone (`logout_all_stores`).
+  - No refresh failure deletes the stored tokens: the stores are cleared only on a logout and on
+    a login restriction (`logout_all_stores`).
   - A permanent failure is kept in memory for the credentials that it answered, so later
     refreshes of them fail without a request until the stored login changes
     (`permanent_refresh_failure`).
@@ -301,8 +301,8 @@ openai/codex at `def35dc` (`rust-v0.179.0`), under `codex-rs/`.
   `CODEX_EXEC_SERVER_NOISE_REGISTRY_URL` and the variables beside it
   (`exec-server/src/environment.rs`, `noise_environment_config_from_env`).
 - The workspace switch, `POST /backend-api/accounts/switch-workspace-token`, answers with the other
-  workspace's `access_token` (`login/src/auth/manager/workspace_switching.rs`). The app-server
-  alone offers it (`app-server/src/request_processors/account_processor/workspace_switching.rs`).
+  workspace's `access_token` (`login/src/auth/manager/workspace_switching.rs`). Only the app-server
+  offers it (`app-server/src/request_processors/account_processor/workspace_switching.rs`).
 - Codex decodes the claims of the ID token and the access token without checking a signature
   (`login/src/token_data.rs`, `decode_jwt_payload`).
 - Codex's workload identity sends a `jwt-bearer` grant to `auth.openai.com` `/oauth/token` with
@@ -360,7 +360,7 @@ turn completed. The source is openai/codex at `rust-v0.180.0`, under `codex-rs/`
 ## OpenCode
 
 `opencode` 1.19.5, the image's version on 2026-11-14. OpenCode has no preset: a launch names
-the presets of the providers that OpenCode connects, and those presets' lines carry its traffic.
+the presets of the providers that OpenCode connects, and those presets' lines allow its traffic.
 The "Documented" page was read on 2026-09-28.
 
 - Documented: `HTTPS_PROXY`, `NO_PROXY`, and a custom CA through `NODE_EXTRA_CA_CERTS`, which
@@ -587,7 +587,7 @@ field for a key, a secret or a token; and openai/openai-node at `300a1e9`.
 - These answer with a short-lived key for a client application: `POST`
   `/v1/realtime/client_secrets`, `/v1/realtime/translations/client_secrets`,
   `/v1/realtime/transcription_sessions` and `/v1/chatkit/sessions`, and `/v1/realtime/sessions`,
-  which the SDK alone names (`src/resources/beta/realtime/sessions.ts`). `POST`
+  which only the SDK names (`src/resources/beta/realtime/sessions.ts`). `POST`
   `/v1/chatkit/sessions/<id>/cancel` repeats the `client_secret` of the session that it ends.
 - These answer with an API key or a signing secret, and the specification gives them an admin API
   key as their only credential: `POST` `/v1/organization/admin_api_keys`,
@@ -638,18 +638,18 @@ anomalyco/opencode at `d98c6c18` (`v2.5.1`), under `packages/core/src/`.
 - A refresh waits 30 seconds (`credential.ts`, `Effect.timeout("30 seconds")`), and a revoke 5
   seconds (`plugin/provider/chatgpt.ts`). The code exchange has no timeout of its own: the login
   attempt ends after 10 minutes (`integration.ts`, `attemptLifetime`).
-- "Sign in with ChatGPT" takes a refresh's failure as permanent only when a response that is not
+- "Sign in with ChatGPT" treats a refresh's failure as permanent only when a response that is not
   2xx holds `invalid_grant` in a JSON body. Every other failure is "Request failed: <status>",
   whatever the status (`chatgpt.ts`, `request`). The legacy Codex logins tell no failure from
   another (`plugin/provider/openai.ts`).
-- No refresh failure removes the stored credential, which is written after a successful refresh
-  alone (`credential.ts`).
+- No refresh failure removes the stored credential, which is written only after a
+  successful refresh (`credential.ts`).
 
 ## Read in the opencode source on 2026-12-19: the login's tokens
 
 anomalyco/opencode at `a448ad5c` (`v2.6.4`), under `packages/core/src/`.
 
-- "Sign in with ChatGPT" checks the signature of the login's ID token alone. It sends the access
+- "Sign in with ChatGPT" checks only the signature of the login's ID token. It sends the access
   token as a bearer and the refresh token in the refresh and the revoke, and reads nothing from
   either (`plugin/provider/chatgpt.ts`).
 - The legacy Codex logins read the account from the claims of the ID token, then of the access

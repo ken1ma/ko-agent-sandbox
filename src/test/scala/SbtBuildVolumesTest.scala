@@ -1,5 +1,5 @@
 // Tests which sbt builds a launch gives a project/target volume of their own. A build the walk misses shares its
-// server address file with the host, and a volume over a symlink would cover whatever the link names.
+// server address file with the host, and a volume over a symlink would cover whatever the link points to.
 
 package agentsandbox.launcher
 
@@ -41,7 +41,7 @@ class SbtBuildVolumesTest extends munit.FunSuite:
       touch(root, "a/b/project/build.properties")
       touch(root, "c/build.sbt")
       touch(root, "c/project/plugins.sbt")
-      touch(root, "settings/global.sbt") // a settings file alone is no build
+      touch(root, "settings/global.sbt") // a settings file by itself is no build
       touch(root, "tools/sbt-test/build.sbt") // only src/sbt-test holds scripted tests
       Vector(".git", ".ko-agent-sandbox", "node_modules", "target", "c/target", "src/sbt-test/group").foreach:
         pruned => touch(root, s"$pruned/inner/build.sbt")

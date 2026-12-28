@@ -95,7 +95,7 @@ class TokenBodyTest extends munit.FunSuite:
     assert(problem(TokenBody.parse(BodyFormat.Json, Array[Byte]('{', '"', 0xff.toByte, '"', ':', '1', '}')))
       .contains("not UTF-8"))
 
-  test("a body nested deeper than the bound, or longer than it, is refused"):
+  test("a body that is nested deeper than its bound or longer than its bound is refused"):
     def nested(depth: Int) = "{\"a\":" * depth + "1" + "}" * depth
     assert(json(nested(TokenBody.MaxDepth)).isRight)
     assert(problem(json(nested(TokenBody.MaxDepth + 1))).contains("nesting deeper"))

@@ -251,7 +251,7 @@ class CodexReviewTest extends ReviewCycleTests:
     git("reset", "-q") // old.txt deleted, new.txt untracked; no file changes
     assertEquals(helper("check-approval", id).str("effectiveStatus"), "APPROVED")
 
-  test("a usage limit names codex's words, and the retry resends the lost message"):
+  test("a usage-limit error quotes codex's words, and the retry resends the lost message"):
     val limit = "You've hit your usage limit. Try again at 3:05 PM."
     plan(
       step("result" -> Changes),
@@ -422,7 +422,7 @@ class CodexReviewTest extends ReviewCycleTests:
     write("app.py", "print('staged and unstaged')\n")
     changed("staged plus unstaged")
     git("restore", "--source=HEAD", "--worktree", "app.py")
-    assertEquals(digest(), clean) // the staged edit alone is not in the files
+    assertEquals(digest(), clean) // an edit that is only staged is not in the files
     git("reset", "-q", "--hard")
     write("work.py", "print('work in progress')\n")
     assertEquals(digest(), clean)
@@ -471,7 +471,7 @@ class CodexReviewTest extends ReviewCycleTests:
     assertEquals(digest(), committed) // a new HEAD is no change of content
     if Posix.isLinux then // macOS refuses such a name
       HelperFixture.run(repo, Map.empty, Seq("sh", "-c", "printf one > \"$(printf '\\377.txt')\""))
-      assertEquals(error("digest").str("code"), "PATH_NOT_UTF8") // a file the helper cannot read is no silent gap
+      assertEquals(error("digest").str("code"), "PATH_NOT_UTF8") // the helper reports a file that it cannot read
 
   test("the digest follows a submodule past its dirty flags, and the patches leave its files out"):
     val library = Files.createDirectory(root.resolve("library"))
@@ -584,7 +584,7 @@ class CodexReviewTest extends ReviewCycleTests:
         Vector(kept, locked, current.str("reviewId")).sorted)
       assert(Files.exists(lockedDir))
       assert(!Files.exists(elsewhereDir.getParent.getParent), "the other worktree's directory holds no review")
-      assert(!helper("show", current.str("reviewId")).contains("expiredReviews")) // `start` alone names them
+      assert(!helper("show", current.str("reviewId")).contains("expiredReviews")) // only `start` lists them
     finally lock.close()
 
   test("start proceeds when an expired review cannot be deleted"):
@@ -720,7 +720,7 @@ class CodexReviewTest extends ReviewCycleTests:
     Files.delete(repo.resolve("added.txt"))
     write("untracked.txt", "new\n")
     git("add", "-A")
-    git("commit", "-q", "-m", "approved content") // a changed HEAD alone is no reason
+    git("commit", "-q", "-m", "approved content") // a changed HEAD by itself is no reason
     assertEquals(helper("show", id).arr("staleReasons"), Vector.empty)
     write("app.py", "print('staged only')\n")
     git("add", "app.py")
@@ -741,7 +741,7 @@ class CodexReviewTest extends ReviewCycleTests:
     helperFails("continue", id, "--instructions-file", message("Be strict.\n"), "--message-file", message())
     assertEquals(helper("check-approval", id).str("effectiveStatus"), "APPROVED") // the same text
 
-  test("approvals names the paths that an earlier approval still covers"):
+  test("approvals lists the paths that an earlier approval still covers"):
     assertEquals(helper("approvals").arr("approvals"), Vector.empty)
     val id = start(Approved).str("reviewId")
     write("app.py", "print('edited')\n")

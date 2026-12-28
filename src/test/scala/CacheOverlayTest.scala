@@ -1,5 +1,5 @@
-// Tests --cache-overlay: the option's spellings, where each kind finds its host cache on Linux and Windows, macOS's
-// refusal, the directories a cache may not overlap, and the one volume argument a resolved cache adds. The
+// Tests --cache-overlay: the option's spellings, where each kind finds its host cache on Linux and Windows, the refusal
+// on macOS, the directories a cache may not overlap, and the one volume argument a resolved cache adds. The
 // container-launching suite CacheOverlayLifecycleTest proves what podman's `:O` does with the session's writes.
 
 package agentsandbox.launcher
@@ -48,7 +48,7 @@ class CacheOverlayTest extends munit.FunSuite:
     val escaped = parsed("--", "--cache-overlay=coursier").fold(fail(_), identity)
     assertEquals((escaped.command, escaped.cacheOverlays), (List("--cache-overlay=coursier"), Vector.empty))
 
-  test("a management action sees the option as a session option it reads not"):
+  test("a management action gets the option as a session option that it does not read"):
     // launcherMain refuses every option among givenOptions that the action does not read.
     val withAction = parseArguments(List("--cache-overlay=coursier", "--build")).fold(fail(_), identity)
     assertEquals(withAction.action.map(_._1), Some("--build"))
@@ -82,14 +82,14 @@ class CacheOverlayTest extends munit.FunSuite:
   private val state = Protected(Paths.get("/home/me/.local/state/ko-agent-sandbox"), "the launcher's state")
   private val storage = Protected(Paths.get("/home/me/.local/share/containers"), "podman's storage")
 
-  /** A Linux mount table with the root mount alone, which every Linux check needs. */
+  /** A Linux mount table with only the root mount, which every Linux check needs. */
   private val rootOnly = parseMountInfo("22 1 8:1 / / rw - ext4 /dev/sda1 rw")
 
   private def refused(cache: String, os: Os = Os.Linux): Option[String] =
     val mounts = if os == Os.Linux then rootOnly else Vector.empty
     refusal(Paths.get(cache), homes, Vector(workspace, state, storage), os, mounts)
 
-  test("a filesystem root, a home or what holds one, and another user's home refuse"):
+  test("a filesystem root, a home or a directory that contains one, and another user's home are refused"):
     PosixPaths.assume()
     assertEquals(refused("/"), Some("it is a filesystem root"))
     Vector("/home/me", "/home", "/home/other").foreach: cache =>
@@ -203,7 +203,7 @@ class CacheOverlayTest extends munit.FunSuite:
       assert(missing.swap.exists(_.contains("--cache-overlay=coursier:<directory>")), missing)
       val file = Files.writeString(root.resolve("file"), "")
       assert(resolved(Request(Kind.Coursier, Some(file.toString))).swap.exists(_.contains("is not a directory")))
-      // The suggested command quotes the path, so a pasted command relabels the cache alone.
+      // The suggested command quotes the path, so a pasted command relabels only the cache.
       val spaced = Files.createDirectories(root.resolve("v 1"))
       val unreadable = resolved(Request(Kind.Coursier, Some(spaced.toString)), readable = false)
       assert(unreadable.swap.exists(_.contains(s"chcon -R -t container_file_t -l s0 '$spaced'")), unreadable)
@@ -241,7 +241,7 @@ class CacheOverlayTest extends munit.FunSuite:
       assert(!sessionCanCreateOnLinux(cache))
       Files.setPosixFilePermissions(cache, PosixFilePermissions.fromString("rwxr-xr-x"))
 
-  test("macOS refuses the option before it looks for the cache"):
+  test("on macOS, the launcher refuses the option before it looks for the cache"):
     val refused =
       resolve(
         Request(Kind.Coursier, None), Os.Mac, Map.empty.get, homes, Vector.empty, _ => true, _ => true, Vector.empty,

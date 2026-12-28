@@ -9,14 +9,16 @@
 // - the walk's state, guarded against reentry ("The policy", the walk's state);
 // - the FIFO rules ("The policy": no FIFO is made, opened, retimed or received on the share).
 //
-// The policy suite measures the verifier's answer to it on both kernels and the corpus's decisions.
+// The policy suite measures, on both kernels, the verifier's answer to it and its decisions on the
+// corpus.
 // The launcher installs this object (ko-agent-fs/bpf/).
 //
 // Every loop is a `bpf_for` over the kernel's numeric iterator (bpf_iter_num_*, Linux 6.4). The
 // verifier checks such a loop by convergence instead of simulating every iteration. Every value a
-// loop carries between iterations lives in map memory ("Every hook on macOS", convergence). The
-// walk, the rule match and the symlink judgment are global functions, which the verifier checks
-// once per program ("Every hook on WSL podman", global function).
+// loop carries between iterations lives in map memory ("Every hook on macOS", convergence), except
+// the locals `digits`, `free_slot` and `mask`, whose loops converge as they are. The walk, the rule
+// match and the symlink judgment are global functions, which the verifier checks once per program
+// ("Every hook on WSL podman", global function).
 //
 // Return convention (kernel/bpf/cgroup.c, bpf_prog_run_array_cg): 1 allows, 0 becomes -EPERM.
 #include "vmlinux.h"
@@ -31,17 +33,17 @@
 char LICENSE[] SEC("license") = "GPL";
 
 #define WALK_BOUND 64         // components a walk reads before it denies; above any measured depth
-#define RETRY_BOUND 8         // walks discarded for a move of a dentry seen in flight, then denied
+#define RETRY_BOUND 8         // walks that a moving dentry may discard before the call is denied
 #define NAME_BYTES 256        // a dentry name is at most 255 bytes and NUL-terminated
 #define FS_TYPE_BYTES 16
-#define ALIAS_SLOTS 2         // alias contexts live at one position; the guard refuses a deeper nesting
+#define ALIAS_SLOTS 2         // alias contexts live at one position; a third denies the mutation (R_ALIAS_OVERFLOW)
 #define SCRATCH_SLOTS 4       // tasks judged at once on one CPU; a fifth is denied (reentry)
-#define TARGET_BYTES 1024     // a symlink target longer than this is denied
+#define TARGET_BYTES 1024     // a symlink target and its NUL must be shorter than this: 1023 bytes or more is denied
 #define TARGET_COMPS 64
 
 // policy_config.flags
-// FLAG_SHORT_NAMES denies a mutation whose ancestry holds an NTFS short-name form; a symlink target of
-// that form is refused whatever the flag.
+// FLAG_SHORT_NAMES denies a mutation whose ancestry holds an NTFS short-name form; judge_symlink refuses
+// a target of that form whatever the flag.
 #define FLAG_SHORT_NAMES 1u
 #define FLAG_UNIX_SOCKETS 2u  // allow a socket inode beneath a root outside a gitdir; file_receive judges arrivals
 
@@ -59,7 +61,7 @@ char LICENSE[] SEC("license") = "GPL";
 #define S_IFLNK 0120000
 #define S_IFSOCK 0140000
 #define S_IFIFO 0010000
-#define ATTR_ATIME (1u << 4)  // include/linux/fs.h: what notify_change carries for a time change
+#define ATTR_ATIME (1u << 4)  // include/linux/fs.h: the ia_valid bits of a time change
 #define ATTR_MTIME (1u << 5)
 #define MAX_ERRNO 4095
 #define MNT_NS_ANON_INO 0xEFFFFFF7u  // every anonymous mount namespace's inode number on Linux 6.18 (measured)
@@ -86,14 +88,14 @@ enum reason {
 	R_WALK_TORN,          // RETRY_BOUND walks each overlapped a rename
 	R_NAME_TOO_LONG,
 	R_GIT_PROTECTED,      // the object is a protected gitdir entry
-	R_GIT_IMMOVABLE,      // `objects` or `objects/info`, created by mkdir alone, never moved
+	R_GIT_IMMOVABLE,      // `objects` or `objects/info`, created only by mkdir, never moved
 	R_GIT_NAME,           // a new `.git` name
 	R_SANDBOX_NAME,       // a new `.ko-agent-sandbox` name, or an entry below one
-	R_HEAD,               // a non-directory HEAD coming to be in a `.git` ("Directories")
+	R_HEAD,               // a non-directory HEAD appearing in a `.git` ("Directories")
 	R_RULE_READ_ONLY,
 	R_RULE_IMMOVABLE,
 	R_REGION,             // a directory or symlink leaving a writable region or a gitdir
-	R_SOCKET,             // a socket inode coming to be beneath a recorded root
+	R_SOCKET,             // a socket inode appearing beneath a recorded root
 	R_INTERNAL,           // a map lookup failed
 	R_REENTRY,            // every scratch slot of this CPU was in use
 	R_SHORT_NAME,         // an ancestry component of the NTFS short-name form, under FLAG_SHORT_NAMES
@@ -102,7 +104,7 @@ enum reason {
 	R_SYMLINK_SHORT,      // a target component of the NTFS short-name form
 	R_SYMLINK_GITDIR,     // a target entering a gitdir from the workspace
 	R_SYMLINK_REGION,     // a target into a writable region from outside it
-	R_SOCKET_GITDIR,      // under FLAG_UNIX_SOCKETS, a socket inode coming to be in a gitdir
+	R_SOCKET_GITDIR,      // under FLAG_UNIX_SOCKETS, a socket inode appearing in a gitdir
 	R_RECEIVE_NS,         // a descriptor from another mount namespace, not a share file the receiver may open
 	R_RECEIVE_DIR,        // such a descriptor of a directory
 	R_FIFO,               // a FIFO on the share: made, opened, retimed or received ("The policy")
@@ -130,8 +132,9 @@ struct policy_config {
 };
 
 // The field that marks an anonymous mount namespace, the kind `open_tree` with `OPEN_TREE_CLONE`
-// makes (fs/namespace.c, `is_anon_ns`). It is `is_anon` on Linux 7.2, and `seq` equal to 0 on 6.18.
-// Each is a CO-RE flavor of `struct mnt_namespace`, resolved against the running kernel at load.
+// makes (fs/namespace.c, `is_anon_ns`). It is `is_anon` on Linux 7.2, and `seq` equal to 0 through
+// 6.17. 6.18 has neither (ns_is_runtime). Each struct is a CO-RE flavor of `struct mnt_namespace`,
+// resolved against the running kernel at load.
 struct mnt_namespace___anon {
 	bool is_anon;
 } __attribute__((preserve_access_index));
@@ -241,7 +244,7 @@ struct loop_state {
 	__u32 root_kind;
 };
 
-// Where an entry stands under the rules, for the main context and each live alias context
+// An entry's state under the rules, for the main context and each live alias context
 // (policy.rs, `RuleContext`): the lines that the entry's ancestors partially matched, the line that
 // decides, and whether an immovable-path line names the entry.
 // The partial arrays are 8-byte aligned, so that __builtin_memcpy copies them in 16 moves of 8 bytes.
@@ -528,7 +531,7 @@ __noinline int walk_recheck(__u64 slot, __u64 level)
 //   The RCU path walk's revalidation gives a lookup the same property (fs/namei.c, `lookup_fast`).
 // - The addresses are scalars, read through the probe helper. The program runs under the caller's
 //   RCU read lock, which keeps a dentry's memory a dentry (fs/dcache.c, `__d_free`).
-// - A rename elsewhere under the kernel discards nothing. Measured: a global `rename_lock` check retried at
+// - A rename elsewhere on the machine discards nothing. Measured: a global `rename_lock` check retried at
 //   every rename of sixteen processes and gave up ("Policy on macOS").
 static __always_inline int walk_once(__u64 slot, struct dentry *start, struct scratch *sc, struct walk *out)
 {
@@ -767,7 +770,7 @@ static __always_inline int fold_component(struct scratch *sc, __u32 index)
 	((sc)->raw_len[BOUNDED(index, WALK_BOUND)] == sizeof(lit) - 1 && \
 	 bpf_strncmp((sc)->raw[BOUNDED(index, WALK_BOUND)], sizeof(lit), lit) == 0)
 
-// Whether `byte` may stand in an 8.3 name's base or extension (policy.rs, `has_short_name_shape`).
+// Whether `byte` may occur in an 8.3 name's base or extension (policy.rs, `has_short_name_shape`).
 static __always_inline int short_name_byte(__u8 byte)
 {
 	return (byte >= '0' && byte <= '9') || (byte >= 'A' && byte <= 'Z') || (byte >= 'a' && byte <= 'z') ||
@@ -922,7 +925,7 @@ static __always_inline __u8 rule_word(__s32 line)
 	return rule ? rule->word : 0;
 }
 
-// Where an ordinary entry stands under the rules, computed from its parent's state and its folded
+// An ordinary entry's state under the rules, computed from its parent's state and its folded
 // name, `sc->fold`. The child's state replaces the parent's in `sc->ctx[ctx_index]`. Returns the
 // alias contexts (bit a: aliases[a]) that the immovable-path lines ending here activate, or -1 for an
 // error. `anchored_ok` is set for a child of a workspace root. It is a global function, so the
@@ -1024,7 +1027,7 @@ static __always_inline int state_decides(const struct rule_state *st)
 	return rule_word(st->deciding) == WORD_READ_ONLY || st->immovable_path || st->any_partial;
 }
 
-// Copies the alias contexts `mask` names (bit a: aliases[a]) into free alias slots, skipping each
+// Copies the alias contexts `mask` selects (bit a: aliases[a]) into free alias slots, skipping each
 // one an equal live slot already holds. Returns 0, or -1 when no slot is free.
 __noinline int alias_activate(__u64 slot, __u64 mask)
 {
@@ -1228,7 +1231,8 @@ static __always_inline __u8 is_scratch_name(struct scratch *sc, __u32 index)
 
 static __always_inline int classify_object_info(struct scratch *sc, __u32 index, __u32 remaining)
 {
-	// `objects/info/<name>...`: commit-graphs, commit-graph, packs, packs_XXXXXX and their locks.
+	// `objects/info/<name>...`: commit-graphs, commit-graph and packs, the locks of the last two, and
+	// packs_XXXXXX.
 	if (RAW_IS(sc, index, "commit-graphs"))
 		return 0;
 	if (remaining == 1) {
@@ -1555,8 +1559,8 @@ static __always_inline __u32 decide_create(const struct position *pos)
 	return R_ALLOW;
 }
 
-// A directory or symlink moving. It must not leave a writable region, and must not move from a
-// gitdir into the workspace.
+// A directory or symlink moving. It must not leave a writable region and, with rules, must not move
+// from a gitdir into the workspace.
 static __always_inline __u32 decide_region_move(const struct position *from, const struct position *to,
 						__u32 rule_count)
 {
@@ -1571,7 +1575,7 @@ static __always_inline __u32 decide_region_move(const struct position *from, con
 
 // Whether a superblock's type name is `want`, a FS_TYPE_BYTES field of the configuration. The
 // name is compared as two words, because bpf_strncmp takes only a string literal (the verifier
-// wants its third argument in a read-only map).
+// requires its third argument to be in a read-only map).
 static __always_inline int sb_type_is(struct super_block *sb, const char *want_field)
 {
 	__u64 type[2] = {};
@@ -1796,9 +1800,11 @@ static __always_inline struct super_block *sb_of_inode(struct inode *inode)
 
 // The prologue of every hook. It reads the configuration. If `sb_` is a superblock of another type,
 // the call ends as outside the policy before any slot is taken. Otherwise it takes a scratch slot,
-// or returns the reason the hook ends. A slot is taken only for an object of the share's type, so
-// running out of slots (a fifth task at once on one CPU) cannot deny what the policy never
-// judges.
+// or returns the reason the hook ends.
+//
+// `sb_` is NULL, which skips the type check, for a socket and for a descriptor that file_receive must
+// judge. So a slot is taken for an object of the share's type, and for these of any type. Running out
+// of slots (a fifth task at once on one CPU) denies these calls and no other.
 #define ENTER(hook_, cfg_, sc_, slot_, start_, sb_)                                      \
 	do {                                                                                 \
 		(cfg_) = get_config();                                                       \
@@ -1826,8 +1832,8 @@ static __always_inline struct position *note_dentry(struct scratch *sc, struct d
 }
 
 // A FIFO of the share's type, whatever its mode. Every open except `O_PATH` passes here before the
-// pipe's own open (fs/open.c, do_dentry_open). A write through a FIFO would flush its times to the
-// share without any hook seeing the flush ("The policy", the FIFO rules).
+// pipe's own open (fs/open.c, do_dentry_open). By an untraced hypothesis, a write through a FIFO
+// flushes its times to the share without any hook seeing the flush ("The policy", the FIFO rules).
 SEC("lsm_cgroup/file_open")
 int BPF_PROG(file_open, struct file *file)
 {
@@ -1898,8 +1904,9 @@ int BPF_PROG(inode_unlink, struct inode *dir, struct dentry *dentry)
 }
 
 // The socket rule for a new name, judged at `pos`; its prologue skipped the type check. By default
-// a socket is refused beneath any recorded root and allowed elsewhere. Under FLAG_UNIX_SOCKETS it
-// is judged as an ordinary name, and refused anywhere in a gitdir.
+// a socket is refused beneath any recorded root and anywhere on the share's type, and allowed
+// elsewhere. Under FLAG_UNIX_SOCKETS it is judged as an ordinary name, and refused anywhere in a
+// gitdir.
 static __always_inline __u32 decide_socket(const struct policy_config *cfg, struct super_block *sb, __u32 reason,
 					   const struct position *pos)
 {
@@ -1920,7 +1927,7 @@ static __always_inline __u32 decide_socket(const struct policy_config *cfg, stru
 
 // A new non-directory name, shared by create, mknod and symlink:
 //
-// - `is_socket` adds the socket rule, which holds beneath a recorded root of any superblock type;
+// - `is_socket` adds the socket rule, which applies beneath a recorded root of any superblock type;
 // - `is_fifo` refuses the name on the share's type before any walk;
 // - `target` is a symlink's target.
 static __always_inline int new_name(enum hook hook, struct inode *dir, struct dentry *dentry, int is_socket,
@@ -1969,7 +1976,8 @@ int BPF_PROG(inode_symlink, struct inode *dir, struct dentry *dentry, const char
 	return new_name(HOOK_INODE_SYMLINK, dir, dentry, 0, 0, old_name);
 }
 
-// A source object getting a second name, or moving: `old` positive, `new` a name.
+// A source object getting a second name, or moving. `old_dentry` is positive; `new_dentry` is the new
+// name.
 static __always_inline int two_names(enum hook hook, struct dentry *old_dentry, struct inode *new_dir,
 				     struct dentry *new_dentry)
 {
@@ -2047,10 +2055,12 @@ int BPF_PROG(inode_rename, struct inode *old_dir, struct dentry *old_dentry, str
 //   including the container's init before it pivots into the container's root, that is the host's
 //   root. For every session process it is the container's root, which only the session's own
 //   namespace has (fs/namespace.c, `pivot_root`; a session makes no namespace under the profile).
+// - A namespace whose root is the host's root directory, the controller's `/`, which the controller
+//   recorded by identity.
 // - The namespace the controller recorded as the runtime's.
 // - An anonymous namespace holding a mount the runtime built and has not yet moved into place.
 //
-// The recorded namespace alone is not enough on WSL. There the runtime passes the volume
+// The recorded namespace by itself is not enough on WSL. There the runtime passes the volume
 // mountpoint from a namespace that is neither the controller's nor pid 1's (those two are the same
 // there) ("Policy on WSL podman").
 static __always_inline int ns_is_runtime(struct mnt_namespace *ns, struct task_struct *task,
@@ -2125,7 +2135,7 @@ static __always_inline void note_receive(struct mnt_namespace *ns, struct task_s
 //   FMODE_WRITE.
 // - A file of the volume's type passes only beneath the recorded volume root, so another
 //   workspace's volume file does not arrive.
-// - A file of any other type passes, since it reaches no share and starts no lookup. This is what
+// - A file of any other type passes, since it gives no access to the share and starts no lookup. This is what
 //   the runtime passes into the container's namespace while it starts (measured: with every other
 //   namespace's file refused, crun's start failed, "Policy on macOS").
 SEC("lsm_cgroup/file_receive")
@@ -2156,7 +2166,8 @@ int BPF_PROG(file_receive, struct file *file)
 	if ((mode & S_IFMT) == S_IFDIR)
 		return finish(HOOK_FILE_RECEIVE, R_RECEIVE_DIR, note_dentry(sc, dentry), sc, start, slot);
 	// A FIFO of the share, in any mode. A container outside any policy can open one and pass the
-	// descriptor, and a write through it would flush the FIFO's times ("The policy").
+	// descriptor, and by the same hypothesis a write through it flushes the FIFO's times ("The
+	// policy").
 	on_share = sb_type_is(sb, cfg->fs_type);
 	if ((mode & S_IFMT) == S_IFIFO && on_share)
 		return finish(HOOK_FILE_RECEIVE, R_FIFO, note_dentry(sc, dentry), sc, start, slot);

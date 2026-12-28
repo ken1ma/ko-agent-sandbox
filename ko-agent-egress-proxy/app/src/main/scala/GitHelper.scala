@@ -16,8 +16,8 @@ object GitHelper:
    *
    * - The pattern matches the whole path, never a suffix. A suffix match would leave the proxy relying on the
    *   origin's router to agree where the path ends.
-   * - `{2,}`: GitHub and Codeberg paths are exactly owner/repo, and gitlab.com nests subgroups deeper. A single
-   *   segment is a repository nowhere.
+   * - `{2,}`: GitHub and Codeberg paths are exactly owner/repo, and gitlab.com nests subgroups deeper. Nowhere is
+   *   a single segment a repository.
    * - RulePath.requireUnambiguousPath has already refused percent-encoding and dot segments.
    * - A segment holds no `#`. The target is forwarded as sent, and an origin whose parser cuts the path at `#`
    *   routes `/o/r/git-receive-pack#/git-upload-pack` to the push.
@@ -39,7 +39,8 @@ object GitHelper:
 
   /**
    * The check runs on a spelling decoded once, as a forge's router decodes it, so an encoded spelling cannot slip
-   * past. The check is deny-side only: decoding here can widen a refusal, never a grant.
+   * past. Under a scope that grants `read`, the decoding can only widen a refusal. Under one that grants `git-fetch` or
+   * `POST` and no `read`, it also admits an encoded spelling of the discovery that the grant allows anyway.
    */
   private def isDiscovery(head: HttpRequestHead, service: String): Boolean =
     percentDecoded(head.path).endsWith("/info/refs") &&
@@ -49,9 +50,9 @@ object GitHelper:
    * One decode pass, as the forge's router decodes. HTTP assigns no meaning to %-escapes in a target, and the
    * forwarded bytes stay as sent. A malformed escape is kept as it is, which is the most an origin would make of it.
    *
-   * - The decoder is private and deny-side on purpose. As a reusable decoder in HTTPHelper, it would invite use on
-   *   the allow side and recreate the parser disagreement that RulePath.requireUnambiguousPath refuses.
-   * - CredentialRewrite keeps its own decoder for the substitution, and says why one pass is safe there.
+   * - The decoder is private on purpose. As a reusable decoder in HTTPHelper, it would invite its use to match a path
+   *   with a rule, and recreate the parser disagreement that RulePath.requireUnambiguousPath refuses.
+   * - CredentialRewrite has its own decoder for the substitution, and says why one pass is safe there.
    */
   private def percentDecoded(value: String): String =
     val out = StringBuilder()

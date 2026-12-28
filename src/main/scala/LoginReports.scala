@@ -41,7 +41,7 @@ object LoginReports:
 
   /** `volume`'s creation, as `podman volume inspect` prints `{{.Name}} {{.CreatedAt.UnixNano}}`; None for another
     * answer. Podman also answers for a unique partial name (podman-volume-inspect(1)), so the answer must name
-    * `volume` exactly: an older `<volume>-backup` would otherwise stand for a removed `<volume>`. */
+    * `volume` exactly: once `<volume>` is removed, podman could print the creation time of `<volume>-backup`. */
   def createdAtOf(printed: String, volume: String): Option[Instant] =
     printed.trim.split(" ") match
       case Array(`volume`, nanos) => nanos.toLongOption.map(Instant.EPOCH.plusNanos)
@@ -52,7 +52,7 @@ object LoginReports:
     * launcher runs the inspection and cleans up a stalled command. */
   val VolumeInspectBound: java.time.Duration = java.time.Duration.ofSeconds(10)
 
-  /** The volume's creation, or None where podman names no such volume or does not answer within `bound`. */
+  /** The volume's creation, or None where podman finds no such volume or does not answer within `bound`. */
   def volumeCreatedAt(podman: String, volume: String, bound: java.time.Duration = VolumeInspectBound)
     : Option[Instant] =
     val answer = HostCommands.runWithin(
@@ -83,7 +83,7 @@ object LoginReports:
    * - `createdAt` asks podman under the lock. A reset removes the volume before it removes the report under the same
    *   lock, so a launch that waited at its start prompt through a reset saves nothing of the removed volume.
    * - Launches that save at once serialize on the lock, so an earlier report never replaces a later one.
-   * - Each launch offers its runs' latest report again, so a report that is already saved costs no question to podman.
+   * - Each launch offers its runs' latest report again, so the method asks podman nothing about a saved report.
    */
   def save(stateRoot: Path, volume: String, report: LoginReport, createdAt: () => Option[Instant]): Unit =
     FileHelper.withFileLock(lockFile(stateRoot)):
@@ -98,7 +98,7 @@ object LoginReports:
    * - A run's directory names its volume (recordVolume). A run from before the file names none, and counts as
    *   another volume's.
    * - A run-on-host proxy has no store, so its log holds no report.
-   * - The read takes every retained log (EgressRules.RetainedRuns), not only those that changed since the saved
+   * - The read covers every retained log (EgressRules.RetainedRuns), not only those that changed since the saved
    *   report: a log's modification time can be the host's clock, and the report's instant is the podman machine's.
    *   It streams each log, which retention bounds by count, not by size.
    */
@@ -122,7 +122,7 @@ object LoginReports:
 
   /** An account as the launcher shows it: the email address, the ID where `user=` accepts it, and the names. They come
     * from a body that an attacker's login chooses, so a control or format character prints spelled out
-    * (HostCommands.shown). `tint` applies to the address alone. */
+    * (HostCommands.shown). `tint` applies only to the address. */
   private[launcher] def described(entry: Login, login: ReportedLogin, tint: String => String = identity): String =
     val names = Vector(
       login.id.filter(_ => entry.accountLabels.contains(AccountLabel.User)).map(id => s"user ID $id"),
@@ -142,7 +142,7 @@ object LoginReports:
    *   supplies.
    * - A line is short where all is as the user set it: the allowed account's address. A refused login's line describes
    *   the stored account in full, since the user decides from it whether the account is theirs.
-   * - `report` is None where no proxy has reported the volume yet, and the lines then say nothing of the store. The
+   * - `report` is None where no proxy has reported the volume yet, and the lines then say nothing about the store. The
    *   report can be older than a login in another workspace on the volume.
    * - `fromFile` are the logins whose setting the options file `file` gave. The heading says so once where that holds
    *   for every line.

@@ -78,7 +78,7 @@ class VolumeLayoutTest extends munit.FunSuite:
   volume.test("a move stopped after each step completes at the next run with every entry at its path under home"):
     root =>
       // Stopped mid-move: the staging directory holds part of the entries, the root the rest, and the version file
-      // went unwritten, or was written under its temporary name alone.
+      // went unwritten, or was written only under its temporary name.
       write(root.resolve(s"$Staging/.claude/settings.json"), "claude")
       write(root.resolve("notes.txt"), "notes")
       write(root.resolve(s"$VersionFile.new"), VersionText)
@@ -88,8 +88,8 @@ class VolumeLayoutTest extends munit.FunSuite:
 
   volume.test("a move stopped twice before the version file's rename completes, keeping a file of the old name"):
     root =>
-      // The first run's temporary file, which the second run moved, the second run's own, and a session's file that
-      // bears the name of a single temporary file.
+      // The first run's temporary file, which the second run moved, the second run's own, and a session's file named
+      // as a temporary file with a fixed name would be.
       write(root.resolve(s"$Staging/$VersionFile.1.new"), VersionText)
       write(root.resolve(s"$VersionFile.2.new"), VersionText)
       write(root.resolve(s"$VersionFile.new"), "session")
@@ -149,7 +149,7 @@ class VolumeLayoutTest extends munit.FunSuite:
       assertEquals(entries(root.resolve(Home)), Vector("notes.txt"))
       assertEquals(entries(root.resolve(Store)), Vector(PlaceholdersFile))
 
-  volume.test("a root entry whose name the staging directory holds refuses the move, which moves nothing"):
+  volume.test("the layout refuses a root entry whose name is also in the staging directory, and moves nothing"):
     root =>
       write(root.resolve(s"$Staging/settings.json"), "staged")
       write(root.resolve("settings.json"), "root")
@@ -162,7 +162,7 @@ class VolumeLayoutTest extends munit.FunSuite:
       assert(Files.exists(root.resolve("notes.txt")))
       assert(!Files.exists(root.resolve(VersionFile)))
 
-  volume.test("entries seeded at a settled root refuse every run, naming them and home's entry of that name"):
+  volume.test("every run refuses entries seeded at a settled root, and shows them and home's entry of the same name"):
     root =>
       assertEquals(settle(root), Right(()))
       write(root.resolve("home/.claude/settings.json"), "before")
@@ -328,7 +328,7 @@ class VolumeLayoutTest extends munit.FunSuite:
       val refused = intercept[IllegalArgumentException](AgentEgressProxy.keepStoredPlaceholders(shared, withStore))
       assert(refused.getMessage.contains("GH_TOKEN@github and K"), refused.getMessage)
 
-/** VolumeLayoutTest's process around the store: `hold <store>` holds the store's lock until its standard input ends,
+/** What VolumeLayoutTest runs in other JVMs: `hold <store>` holds the store's lock until its standard input ends,
   * as it does when the test JVM dies, and `share <store>` holds it shared; `keep <store> <entry> <placeholder>`
   * prints the placeholder that the store keeps for the entry, and `logins <store>` the count of its logins. */
 object StoreLockProcess:

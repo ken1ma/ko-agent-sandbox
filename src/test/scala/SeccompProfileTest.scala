@@ -83,7 +83,7 @@ class SeccompProfileTest extends munit.FunSuite:
     // Rendered and read back, the derived profile stays the same.
     assertEquals(JsonText.parse(JsonText.render(derived)), Right(derived))
 
-  test("every refused syscall is decided by the launcher's rules alone, and no other syscall by them"):
+  test("only the launcher's rules decide each refused syscall, and they decide no other syscall"):
     val derived = SeccompProfile.derived(Default).fold(reason => fail(reason), identity)
     val (added, kept) = rules(derived).partition(AddedRules.contains)
     assertEquals(added, AddedRules)
@@ -208,7 +208,7 @@ class SeccompProfileTest extends munit.FunSuite:
     assert(readAnswer("/usr/share/containers/seccomp.json").isLeft)
     assert(readAnswer("/etc/containers/seccomp.json\nnot json").isLeft)
 
-  test("the profile is one file under the state root, named to podman create by its path, built or refused"):
+  test("the profile is one file under the state root, passed to podman create by its path, built or refused"):
     val state = Paths.get("/state")
     assertEquals(profileFile(state), Paths.get("/state/seccomp/nesting-none.json"))
     assertEquals(createArgument(state), s"--security-opt=seccomp=${profileFile(state)}")

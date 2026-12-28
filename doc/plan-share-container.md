@@ -30,7 +30,7 @@ The plan serves a host that is short of memory and a user who runs several sessi
 
 No later step of "Delivery order" starts before this measurement. It estimates the gain and cannot
 isolate it: a further session adds its agent, its builds, its proxy and podman's own processes
-together, and a shared proxy still carries every session's requests.
+together, and a shared proxy still forwards every session's requests.
 
 - [ ] Run the same work twice, with two and then with four agents:
   - as separate sessions, one launch for each agent;
@@ -64,8 +64,8 @@ Measured on 2026-12-14, in bytes:
 - Two and then four separate `claude` sessions of this repository's workspace, on an M1 Ultra Mac
   with 128 GB of memory. The first two sessions stayed running while the user launched
   `feb92dbf` and `749f8950`.
-- One session of the same workspace on the same Mac that ran `bash`, alone and then with two and
-  four `claude` agents that `podman exec` started.
+- One session of the same workspace on the same Mac that ran `bash`, first with no agent and then
+  with two and four `claude` agents that `podman exec` started.
 
 | Run                | Session    |      Proxy |     Sandbox |
 | ------------------ | ---------- | ---------: | ----------: |
@@ -85,8 +85,8 @@ Measured on 2026-12-14, in bytes:
   A separate sandbox container uses 58.4 to 65.1 MB. The shared one uses 9.4 MB without an agent,
   and 49.5 to 50.9 MB more for each agent on average.
 - The difference between the forms is 24 MB for two agents and 78 MB for four, 16 % and 26 % of
-  the separate sums. The further proxies hold 60 to 68 % of it, the further sandbox containers the
-  rest.
+  the separate sums. The further proxies account for 60 to 68 % of it, the further sandbox
+  containers for the rest.
 
 | Agents | Separate sum | Shared sum  | Difference |
 | -----: | -----------: | ----------: | ---------: |
@@ -95,8 +95,8 @@ Measured on 2026-12-14, in bytes:
 
 ## What a launch does
 
-`--share-container=off|on`, a session option; `off` is the default. A closed choice lets the command
-line turn off what the options file turns on (README, "Options file").
+`--share-container=off|on`, a session option; `off` is the default. With these two values, the
+command line can turn off what the options file turns on (README, "Options file").
 
 - A launch with `--share-container=on` joins the live shared sandbox whose workspace root is its
   own. Where none is live, the launch creates one.
@@ -128,7 +128,7 @@ preserve"), and a launch that forwards a secret never serves one that does not
     for each command included; the credentials selected for Maven (`RunOnHostChannel.scala`);
     and the comparison before a command attaches to another launch's sbt server or mill daemon
     (`RunnerRuntimes.attached`).
-  - That revises a recorded decision for a shared run alone: "A rule-file edit takes effect when a
+  - That revises a recorded decision only for a shared run: "A rule-file edit takes effect when a
     proxy is next created" (`run-on-host-internals.md`). There an edit takes effect once the
     container's sessions have ended. Otherwise a warm proxy, such as Gradle's, could keep a host
     that a joining launch's file no longer names.
@@ -147,8 +147,8 @@ its own state root (`LauncherState.stateRoot`), and joins no container whose rec
 find. Two launches with different resolved state roots therefore never share a container or a
 lock.
 
-One value is not compared. An `--egress-cred` value travels by pipe and is held in memory alone
-(SECURITY.md, "Who holds a brokered value"), so the record holds not even its hash. The proxy
+One value is not compared. An `--egress-cred` value travels by pipe and is held only in memory
+(SECURITY.md, "Who holds a brokered value"), so the record does not hold even its hash. The proxy
 keeps the value that the creating launch bound. A joining launch issues no placeholder of its
 own: its session sees the creating launch's, which is an exception to one placeholder for each
 launch (`egress-proxy.md`, "Brokered credentials"). A value that changed on the host reaches no
@@ -237,7 +237,8 @@ its state root holds, all of them before it creates:
 - **It can take the run's lock exclusively.** No session and no creating launch holds the run: a
   creating launch was killed, or the reaper has not removed the run. The launch removes the run's
   objects (`SandboxLifecycle.removeRunResources`). `SandboxLifecycle.scala` leaves such a proxy in
-  place, "because a concurrent launcher mid-start looks the same"; the lock tells the two apart.
+  place, "because a concurrent launcher mid-start looks the same"; the lock distinguishes the two
+  cases.
 - **It can take the run's lock shared, and not exclusively.** A session holds the run, so the
   container is ready: a creating launch admits no other launch before then. The launch compares
   ("What a join compares"), joins, or is refused.
@@ -259,13 +260,13 @@ fails the launch. No other launch holds the run then.
 
 - A launch without `--share-container` survives a failed reaper spawn when it asked for neither
   the clipboard relay nor the microphone relay: it stays resident and removes the run's objects
-  when its podman exits (`SandboxLifecycle.handOver`). Under sharing, that removal would take the
-  container from under the other sessions.
+  when its podman exits (`SandboxLifecycle.handOver`). Under sharing, that removal would remove the
+  container while other sessions use it.
 - A launch that stays resident for another reason removes nothing of a shared sandbox at its
   podman's exit.
 
 After step 4, the reaper and a later launch remove a run only while holding its lock exclusively,
-so neither removes a container under a session. The reaper also ends, and removes the proxy and
+so neither removes a container that a session uses. The reaper also ends, and removes the proxy and
 the networks, when the container ends first.
 
 ### The entrypoint's steps, split
@@ -344,9 +345,8 @@ Each step revises the statements it changes:
 - **podman's list of exec sessions as what tells the reaper that no session is left.**
   `podman container inspect` lists them as `ExecIDs`, and the runner's reader and the relays'
   readers are exec sessions too. `podman exec --no-session` would keep a helper out of the list.
-  - podman 6.2.0, the README's minimum, offers that option to a local client alone, and refuses
-    it beside `--detach-keys`, which the runner and the clipboard relay pass
-    (`Podman.ExecWithInput`)
+  - podman 6.2.0, the README's minimum, offers that option only to a local client, and refuses it
+    beside `--detach-keys`, which the runner and the clipboard relay pass (`Podman.ExecWithInput`)
     (https://github.com/containers/podman/blob/v6.2.0/cmd/podman/containers/exec.go).
   - podman on macOS is a remote client
     (https://github.com/containers/podman/blob/main/docs/source/markdown/podman.1.md).

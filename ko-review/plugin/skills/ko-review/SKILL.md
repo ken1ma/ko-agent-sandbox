@@ -64,7 +64,7 @@ questions and their numbered options.
      `recommended.model`, and say so. Leave out the effort question when `efforts` is an empty
      list: pass no `--effort`, and say so.
    - For a model other than `recommended.model`, "(default)" means that model's `defaultEffort`.
-     When the model's `efforts` lack the chosen effort, ask again for the effort alone, from those
+     When the model's `efforts` lack the chosen effort, ask again only for the effort, from those
      efforts, `defaultEffort` first.
    - Where you cannot ask, take `codex` and `recommended`, and say so.
 3. Re-read every changed hunk with the unchanged lines around it against `AGENTS.md`, as the

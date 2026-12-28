@@ -56,7 +56,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       parseConnect("GET https://api.anthropic.com/ HTTP/1.1\r\n\r\n")
 
   test("the pull hosts are reachable and inspected"):
-    // Why the treatment: SECURITY.md, "Reading without being able to write".
+    // SECURITY.md, "Reading without being able to write", says why these hosts are inspected.
     Vector(
       "registry-1.docker.io", "auth.docker.io",
       "production.cloudflare.docker.com", "production.cloudfront.docker.com",
@@ -92,7 +92,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       intercept[Refusal]:
         authorize(literal, 443)
 
-  test("Smokescreen-class canonicalization tricks reach no non-allowed host"):
+  test("a host spelled with a Smokescreen-class canonicalization trick is refused unless the ruleset allows it"):
     // Permanent regression inputs from Smokescreen's denylist bypasses: a bracketed hostname (GHSA-qwrf-gfpj-qvj6),
     // and a trailing dot or letter case (GHSA-gcj7-j438-hjj2). A ruleset that passes every host through
     // normalizeHost once keeps every spelling of a non-listed host refused.
@@ -136,7 +136,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     ).foreach(host => assert(!isIpLiteral(host), host))
 
   // ---------------------------------------------------------------------------
-  // The grammar: every launch refusal names its line and the problem
+  // The grammar: every launch refusal shows its line and the problem
   // ---------------------------------------------------------------------------
 
   private def rulesetOf(
@@ -165,7 +165,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
   private def refusalOf(rule: String): String =
     intercept[IllegalArgumentException](rulesetOf(rule = rule)).getMessage
 
-  test("a line outside the grammar is refused naming the line and the problem, never skipped"):
+  test("a line outside the grammar is refused with a message that shows the line and the problem, never skipped"):
     Vector(
       "allow https://x.example" -> "has no / after its host",
       "allow https://x.example/" -> "names no grant",
@@ -265,10 +265,10 @@ class AgentEgressProxyTest extends munit.FunSuite:
         Vector("rule: deny https://telemetry.example/ matches nothing at its position"),
         profile,
       )
-    // A deny that removes a grant is no warning, under a profile that never consults it included.
+    // A deny that removes a grant causes no warning, even under a profile that never consults the deny.
     assertEquals(rulesetOf(profile = "deny-all", rule = "deny https://github.com/").warnings, Vector.empty)
-    // A grant no line gave, a subtree over nothing, a preset after `deny defaults`, and `tunnel`
-    // on an inspected host: each names its line.
+    // A deny of a grant that no line gave, of a subtree without a host, of a preset after `deny defaults` or already
+    // denied, and of `tunnel` on an inspected host: each warning shows its line.
     Vector(
       "allow https://api.example/ tunnel\ndeny https://api.example/ read" -> "matches nothing",
       "deny https://**.example.com/" -> "matches nothing",
@@ -284,7 +284,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     assertEquals(rulesetOf(rule = "deny https://**.googleapis.com/").warnings, Vector.empty)
     assertEquals(rulesetOf(rule = "deny preset google").warnings, Vector.empty)
 
-  test("a redundant grant is warned naming the deny-then-re-grant pair; a restatement of the defaults is silent"):
+  test("a redundant grant's warning shows the deny-then-re-grant pair; a restatement of the defaults has no warning"):
     val redundant = rulesetOf(rule = "allow https://github.com/my-org/ git-fetch")
     assertEquals(
       redundant.warnings,
@@ -309,7 +309,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       "allow preset anthropic",
       "allow preset github",
     ).foreach(rule => assertEquals(rulesetOf(rule = rule).warnings, Vector.empty, rule))
-    // The pair itself is what the line was written for.
+    // The pair that the warning recommends gets no warning.
     assertEquals(
       rulesetOf(rule = "deny https://github.com/ git-fetch\nallow https://github.com/my-org/ git-fetch").warnings,
       Vector.empty,
@@ -329,13 +329,13 @@ class AgentEgressProxyTest extends munit.FunSuite:
         profile,
       )
 
-  test("a line every grant of which a later line takes back is warned, whatever boundary it leaves"):
+  test("a line whose every grant a later line takes back gets a warning, whatever boundary it leaves"):
     val taken = rulesetOf(rule = "allow https://x.example/ read\ndeny https://x.example/")
     assertEquals(
       taken.warnings,
       Vector("rule: allow https://x.example/ read grants nothing: every grant it names is taken back by a later line"),
     )
-    // Taken back in part is no warning; the pair the other way round is none either.
+    // A line that is taken back only in part gets no warning, and neither does a deny before a narrower allow.
     assertEquals(
       rulesetOf(rule = "allow https://x.example/ read git-fetch\ndeny https://x.example/ read").warnings,
       Vector.empty,
@@ -355,8 +355,8 @@ class AgentEgressProxyTest extends munit.FunSuite:
     assertEquals(restored.inspectedScopes("x.example"), Map("/" -> Set("read")))
     assertEquals(restored.warnings.size, 1)
     assert(restored.warnings.head.contains("taken back"), restored.warnings.toString)
-    // A preset line is warned about once, naming itself, when later lines take back every line it expands to, by
-    // the preset's deny or host by host. One host still granted means no warning.
+    // A preset line gets one warning, which shows the preset line, when later lines take back every line it expands
+    // to, by the preset's deny or host by host. One host still granted means no warning.
     val presetTaken = "deny defaults\nallow preset anthropic\ndeny preset anthropic"
     assertEquals(
       rulesetOf(rule = presetTaken).warnings,
@@ -395,7 +395,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     )
     assertEquals(resolved.warnings, Vector.empty)
 
-  test("deny-unless-allowed starts from the catalog and the selected presets alone"):
+  test("deny-unless-allowed starts from only the catalog and the selected presets"):
     val catalog = rulesetOf()
     assertEquals(catalog.hosts.keySet, CatalogLines.map(_.rule).collect { case Rule.Allow(host, _, _) => host }.toSet)
     assertEquals(catalog.tunnelHosts, Set.empty)
@@ -414,7 +414,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     assert(!anthropic.hosts.contains("api.openai.com"))
     assert(!anthropic.hosts.contains("api.githubcopilot.com"))
     assertEquals(anthropic.warnings, Vector.empty)
-    // Several, in the launch's spelling; the selection is in the ruleset, so it is in the digest.
+    // Several presets keep the launch's order. The selection is in the ruleset, so it is in the digest.
     val two = rulesetOf(preset = "aws,anthropic")
     assertEquals(
       two.hosts,
@@ -433,16 +433,16 @@ class AgentEgressProxyTest extends munit.FunSuite:
       rulesetOf(preset = "anthropic", rule = "deny preset anthropic").hosts,
       catalog.hosts -- anthropicOnly.hosts.keySet,
     )
-    // The variable's forms: an empty name, a name twice, an unknown name.
+    // The preset variable is refused with an empty name, a name twice or an unknown name.
     Vector("anthropic,", ",aws", "aws,aws", "meta").foreach: value =>
       val ex = intercept[IllegalArgumentException](rulesetOf(preset = value))
       assert(ex.getMessage.startsWith("EGRESS_PRESET "), s"$value: ${ex.getMessage}")
-    // Unset and empty select none alike: the launcher passes the variable empty.
+    // An unset and an empty variable both select no preset: the launcher passes the variable empty.
     Profiles.foreach: profile =>
       val unset = resolveRuleset(Some(profile), None, None)
       assertEquals(resolveRuleset(Some(profile), Some(""), None).ruleset, unset.ruleset, profile)
 
-  test("the default catalog grants read alone, and read git-fetch on the three Git hosts"):
+  test("the default catalog grants only read, and read git-fetch on the three Git hosts"):
     // SECURITY.md, "Reading without being able to write": a method or a git-fetch that the list there does not name
     // would let a default session send what that section says it cannot send. The proxy refuses a catalog tunnel at
     // its start (CatalogLines). The github preset's narrow grants have their own test ("deny-unless-selected for
@@ -467,7 +467,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     assertEquals(resolved.hosts, Map.empty[String, Treatment])
     intercept[Refusal](authorize("api.anthropic.com", 443, resolved))
 
-  test("deny-unless-selected allows the selected preset and consults the file's deny lines alone"):
+  test("deny-unless-selected allows the selected preset and, of the file's lines, consults only the deny lines"):
     val resolved = rulesetOf(profile = "deny-unless-selected", preset = "anthropic")
     assertEquals(
       resolved.hosts,
@@ -486,8 +486,8 @@ class AgentEgressProxyTest extends munit.FunSuite:
       ).ruleset,
       resolved.ruleset,
     )
-    // A deny applies, and an endpoint that it takes is warned about, never a failed start: the profile stays the
-    // user's choice.
+    // A deny applies. Where it removes a host of the selected preset, the launch gets a warning and still starts: the
+    // profile stays the user's choice.
     val denied = rulesetOf(profile = "deny-unless-selected", preset = "openai", rule = "deny https://chatgpt.com/")
     assert(!denied.hosts.contains("chatgpt.com"))
     assert(denied.hosts.contains("api.openai.com"))
@@ -515,7 +515,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       rulesetOf(profile = "deny-unless-selected", preset = Every, rule = "deny preset github").hosts,
       every.hosts -- github,
     )
-    // deny-all ignores the selection, as it does a named preset; deny-unless-allowed admits it.
+    // deny-all ignores the selection, as it does a named preset; deny-unless-allowed uses it.
     assertEquals(rulesetOf("deny-all", Every).ruleset, rulesetOf("deny-all").ruleset)
     assertEquals(rulesetOf("deny-unless-allowed", Every).hosts, DefaultHosts)
 
@@ -535,7 +535,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
         .map(name => s"$name.githubcopilot.com" -> ReadWriteScopes),
     )
     assertEquals(resolved.tunnelHosts, Set.empty)
-    // The forge is readable nowhere and clonable nowhere: the preset grants no read of it.
+    // No path of the forge is readable or clonable: the preset grants no read of it.
     val scopes = resolved.inspectedScopes("github.com")
     def request(request: String): Unit = authorizeInspectedRequest("github.com", head(request), scopes)
     request("POST /login/device/code HTTP/1.1\r\nHost: github.com\r\nContent-Length: 0\r\n\r\n")
@@ -558,7 +558,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       resolved.inspectedScopes("api.github.com"),
     )
     CopilotInternalReads.foreach(api)
-    // Neither the account's other data nor a repository: the TUI's repository reads stay refused.
+    // The account's other data and every repository stay refused, the TUI's own repository reads included.
     Vector("/user", "/copilot_internal/", "/repos/o/r/pulls").foreach: path =>
       assertEquals(intercept[Refusal](api(path)).getMessage, "path under no line", path)
 
@@ -574,7 +574,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
         "lh3.googleusercontent.com" -> Map("/" -> Set("read")),
       ),
     )
-    // /voice's aicode and the unmeasured modes' hosts are a workspace's own lines (defaults/preset/google).
+    // A workspace allows /voice's aicode and the unmeasured modes' hosts with its own lines (defaults/preset/google).
     assertEquals(resolved.tunnelHosts, Set.empty)
 
   test("deny-unless-selected for kiro-cli inspects V3's model hosts in both regions and the login hosts"):
@@ -586,7 +586,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
         "management.eu-central-1.kiro.dev", "prod.us-east-1.auth.desktop.kiro.dev", "oidc.us-east-1.amazonaws.com",
       ).map(_ -> ReadWriteScopes).toMap,
     )
-    // V2's q.<region>.amazonaws.com is a workspace's own line (defaults/preset/aws).
+    // A workspace allows V2's q.<region>.amazonaws.com with its own line (defaults/preset/aws).
     assertEquals(resolved.tunnelHosts, Set.empty)
 
   test("the lines apply in the order written: for each grant the last applicable line decides"):
@@ -601,7 +601,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       rulesetOf(rule = "allow https://codeberg.org/my-org/ git-fetch\ndeny https://codeberg.org/ git-fetch")
     assertEquals(reversed.inspectedScopes("codeberg.org"), Map("/" -> Set("read"), "/my-org/" -> Set("read")))
     // A deny is host-wide, so the exception beneath it is the narrower scope. A spelling that the proxy cannot place
-    // in the exception falls where the deny holds.
+    // in the exception falls under the deny.
     val owner = rulesetOf(rule = "deny https://github.com/\nallow https://github.com/my-org/ read")
     assertEquals(owner.inspectedScopes("github.com"), Map("/my-org/" -> Set("read")))
     assertEquals(authorize("github.com", 443, owner), "github.com")
@@ -619,11 +619,11 @@ class AgentEgressProxyTest extends munit.FunSuite:
       "/my-org/repo.git/info/refs?service=git-upload-pack" -> "git fetch ref discovery",
     ).foreach: (path, why) =>
       assertEquals(intercept[Refusal](get(path)).getMessage, why, path)
-    // The same two lines the other way round deny the owner too, since the deny is the last word.
+    // The same two lines the other way round deny the owner too, since the deny comes last.
     val denied = rulesetOf(rule = "allow https://github.com/my-org/ read\ndeny https://github.com/")
     assert(!denied.hosts.contains("github.com"))
 
-  test("the catalog allows the documentation alone of a host that also serves an application or an API"):
+  test("the catalog allows only the documentation of a host that also serves an application or an API"):
     val catalog = rulesetOf()
     def get(host: String, path: String): Unit =
       authorizeInspectedRequest(host, head(s"GET $path HTTP/1.1\r\nHost: $host\r\n\r\n"), catalog.inspectedScopes(host))
@@ -644,7 +644,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       paths.foreach: path =>
         assertEquals(intercept[Refusal](get(host, path)).getMessage, "path under no line", s"$host$path")
 
-  test("deny takes by host, by subtree, by grant and by preset, each what it names and no more"):
+  test("a deny removes grants by host, by subtree, by grant and by preset, and only what it names"):
     def every(rule: String): ResolvedEgress = rulesetOf(preset = Every, rule = rule)
     val host = every("deny https://gitlab.com/")
     assert(!host.hosts.contains("gitlab.com"))
@@ -652,14 +652,14 @@ class AgentEgressProxyTest extends munit.FunSuite:
       intercept[Refusal](authorize("gitlab.com", 443, host)).getMessage,
       "host denied (rule: deny https://gitlab.com/)",
     )
-    // A subtree: a label boundary, not a suffix match, crossing treatments.
+    // A subtree matches at a label boundary, not as a suffix, whatever a host's treatment.
     val subtree = every("deny https://**.github.com/")
     Vector("github.com", "api.github.com", "codeload.github.com").foreach(h => assert(!subtree.hosts.contains(h), h))
     assert(subtree.hosts.contains("raw.githubusercontent.com"))
     val claude = every("deny https://**.claude.com/")
     assert(!claude.hosts.contains("code.claude.com"))
     assert(!claude.hosts.contains("platform.claude.com"))
-    // A grant: read taken leaves a forge clonable and not browsable; git-fetch taken leaves it readable.
+    // A grant: without read, a forge stays clonable and is not browsable; without git-fetch, it stays readable.
     val unreadable = every("deny https://github.com/ read")
     assertEquals(unreadable.inspectedScopes("github.com")("/"), Set("git-fetch"))
     assertEquals(unreadable.inspectedScopes("github.com")("/login/device/code"), Set("git-fetch", "POST"))
@@ -673,7 +673,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       every("deny https://github.com/ method=POST").inspectedScopes("github.com")("/login/device/code"),
       Set("read", "git-fetch"),
     )
-    // The tunnel word takes the treatment.
+    // Denying `tunnel` removes the tunnel, and with it the host.
     assert(!every("allow https://api.example/ tunnel\ndeny https://api.example/ tunnel").hosts.contains("api.example"))
     // Preset denials also remove catalog grants on the same hosts.
     val noGithub = every("deny preset github")
@@ -715,7 +715,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     )
     assertEquals(lockdown.warnings, Vector.empty)
     intercept[Refusal](authorize("github.com", 443, lockdown))
-    // Under every profile a preset's lines meet the one-treatment check like any line.
+    // The one-treatment check applies to a preset's lines as to any line, under every profile.
     val ex = intercept[IllegalArgumentException](
       rulesetOf(rule = "deny defaults\nallow preset aws\nallow https://runtime.us-east-1.kiro.dev/ tunnel"),
     )
@@ -763,7 +763,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
           assert(!deniedAgain.allows(host), s"repeated $deny after $allow")
 
   test("a host has one treatment: narrowing a tunnel to inspected is local, widening needs deny defaults"):
-    // The defaults hold no tunnel, so the file states its own, which the narrowing leaves granting nothing.
+    // The defaults have no tunnel, so the file adds its own, which grants nothing after the narrowing.
     val tunnel = "allow https://api.example/ tunnel\n"
     val narrowed = rulesetOf(rule = tunnel + "deny https://api.example/ tunnel\nallow https://api.example/ read")
     assertEquals(narrowed.inspectedScopes("api.example"), Map("/" -> Set("read")))
@@ -775,17 +775,17 @@ class AgentEgressProxyTest extends munit.FunSuite:
     )
     val beneath = rulesetOf(rule = tunnel + "deny https://api.example/ tunnel\nallow https://api.example/api/ read")
     assertEquals(beneath.inspectedScopes("api.example"), Map("/api/" -> Set("read")))
-    // Widened, with the whole ruleset stated after deny defaults; and a new host as a tunnel.
+    // Widening to a tunnel needs the whole ruleset stated after deny defaults; a new host can be a tunnel without it.
     assertEquals(
       rulesetOf(rule = "deny defaults\nallow https://github.com/ tunnel").hosts,
       Map("github.com" -> Treatment.Tunnel),
     )
     assertEquals(rulesetOf(rule = "allow https://api.example/ tunnel").hosts("api.example"), Treatment.Tunnel)
-    // The tunnel taken alone denies the host.
+    // Removing the tunnel without another allow line denies the host.
     val taken = rulesetOf(rule = tunnel + "deny https://api.example/ tunnel")
     assert(!taken.hosts.contains("api.example"))
     intercept[Refusal](authorize("api.example", 443, taken))
-    // A host the defaults inspect returns to a tunnel only under deny defaults (egress-proxy.md, "The rule file").
+    // A host that the defaults inspect becomes a tunnel only under deny defaults (egress-proxy.md, "The rule file").
     assert(
       refusalOf("allow https://api.anthropic.com/ tunnel")
         .contains("makes api.anthropic.com an opaque tunnel, which the defaults inspect"),
@@ -797,7 +797,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     assertEquals(tunnelBack.hosts("api.anthropic.com"), Treatment.Tunnel)
     assertEquals(tunnelBack.inspectedScopes, Map("platform.claude.com" -> PlatformClaudeScopes))
 
-  test("a host left with no grant is denied whole: off the map, off the leaf, named by its line"):
+  test("a host left with no grant is denied: neither the map nor the leaf has it, and its refusal shows the deny line"):
     val emptied = rulesetOf(rule = "deny https://docs.python.org/ read")
     val whole = rulesetOf(rule = "deny https://docs.python.org/")
     assert(!emptied.hosts.contains("docs.python.org"))
@@ -808,19 +808,19 @@ class AgentEgressProxyTest extends munit.FunSuite:
       intercept[Refusal](authorize("docs.python.org", 443, emptied)).getMessage,
       "host denied (rule: deny https://docs.python.org/ read)",
     )
-    // The two forms name their own lines.
+    // The provenance shows each form's own line.
     assert(provenanceLines(emptied).contains("  docs.python.org: denied by rule: deny https://docs.python.org/ read"))
     assert(provenanceLines(whole).contains("  docs.python.org: denied by rule: deny https://docs.python.org/"))
-    // Re-granted beneath a narrower path: back on the map, narrowed.
+    // Re-granted under a narrower path, the host is back in the map with only that path.
     val regranted = rulesetOf(rule = "deny https://docs.python.org/ read\nallow https://docs.python.org/3/ read")
     assertEquals(regranted.inspectedScopes("docs.python.org"), Map("/3/" -> Set("read")))
 
   test("a scope left with no grant while its host keeps some is dropped; one adding nothing stays as a boundary"):
-    // The login scopes emptied with the root are gone; the file's scope alone remains.
+    // The login scopes emptied with the root are gone; only the file's scope remains.
     val dropped = rulesetOf(rule = "deny https://github.com/\nallow https://github.com/a/ read")
     assertEquals(dropped.inspectedScopes("github.com"), Map("/a/" -> Set("read")))
-    // A scope a deny has left with only its enclosing scope's grants stays, and is where the boundary's
-    // refusal begins: `/api/%2e%2e/x` under it is refused where `/%2e%2e/x` under the root reads.
+    // A scope that a deny has left with only its enclosing scope's grants stays, and its path is still checked for its
+    // spelling: `/api/%2e%2e/x` is refused under it, while a read of `/%2e%2e/x` is allowed under the root.
     val boundary = rulesetOf(
       rule = "allow https://x.example/ read\nallow https://x.example/api/ method=POST\n" +
         "deny https://x.example/ method=POST",
@@ -838,7 +838,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       "an escaped ASCII character other than a space in the path",
     )
 
-  test("deny defaults is the whole ruleset under deny-unless-allowed, and is not consulted elsewhere"):
+  test("deny defaults makes the file the whole ruleset under deny-unless-allowed, and is not consulted elsewhere"):
     val own = rulesetOf(rule = "deny defaults\nallow https://docs.python.org/ read")
     assertEquals(own.hosts, Map("docs.python.org" -> Treatment.Inspected(Map("/" -> Set("read")))))
     assertEquals(own.warnings, Vector.empty)
@@ -875,7 +875,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     differ("deny-unless-allowed", "deny https://**.github.com/", "deny https://**.github.com/ read")
     // A grant list emptying a host against a whole-host line.
     same("deny-unless-allowed", "deny https://docs.python.org/ read", "deny https://docs.python.org/")
-    // A deny of hosts the map lacks takes nothing, so it is the empty file.
+    // A deny of hosts that the map lacks removes nothing, so it equals the empty file.
     same("deny-unless-allowed", "deny https://**.example.com/", "")
     // A denylist against its reordering where no grant depends on the order.
     same(
@@ -883,7 +883,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       "deny https://api.anthropic.com/\ndeny https://**.github.com/\ndeny https://docs.python.org/ read",
       "deny https://docs.python.org/ read\ndeny https://**.github.com/\ndeny https://api.anthropic.com/",
     )
-    // The preset selected and unselected: one ruleset under deny-all alone.
+    // The preset selected and unselected: one ruleset only under deny-all.
     assertEquals(rulesetOf("deny-all", "google").ruleset, rulesetOf("deny-all").ruleset)
     Vector("deny-unless-selected", "deny-unless-allowed").foreach: profile =>
       assertNotEquals(rulesetOf(profile, "google").ruleset, rulesetOf(profile).ruleset, profile)
@@ -895,7 +895,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     assertEquals(texts.distinct.size, 2)
     assertEquals(texts.map(sha256Hex).distinct.size, 2)
 
-  test("the widening line names the workspace lines granting beyond the defaults at their path, and only those"):
+  test("the widening line lists the workspace lines granting beyond the defaults at their path, and only those"):
     val resolved = rulesetOf(
       preset = Every,
       rule =
@@ -948,7 +948,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       ).provenance.widening.map(_.text),
       Vector("allow https://auth.openai.com/ read method=POST,PUT,PATCH,DELETE", "allow preset openai"),
     )
-    // Nothing widens under a profile the file cannot widen; a file that only takes prints no line.
+    // Nothing widens under a profile the file cannot widen; a file that only denies prints no widening line.
     Vector("deny-all", "deny-unless-selected").foreach: profile =>
       assertEquals(
         rulesetOf(profile = profile, rule = "allow https://new.example/ read").provenance.widening,
@@ -959,7 +959,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     assertEquals(wideningLine(narrowing), None)
     assertEquals(metadataLines(narrowing).size, 1)
 
-  test("upgrade=websocket resolves at its path, prints in the grammar's order, widens, and a deny takes it"):
+  test("upgrade=websocket resolves at its path, prints in the grammar's order, widens, and a deny removes it"):
     val rule = "allow https://new.example/ read\nallow https://new.example/raw upgrade=websocket\n"
     val resolved = rulesetOf(rule = rule)
     assertEquals(
@@ -978,7 +978,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     val taken = rulesetOf(rule = rule + "deny https://new.example/ upgrade=websocket\n")
     assertEquals(taken.scopesOf("new.example"), Map("/" -> Set("read"), "/raw" -> Set("read")))
 
-  test("upgrade=websocket grants a WebSocket GET at its path alone, and every other Upgrade is refused"):
+  test("upgrade=websocket grants a WebSocket GET only at its path, and every other Upgrade is refused"):
     def request(scopes: Map[String, Set[String]], line: String, headers: String): Unit =
       authorizeInspectedRequest("new.example", head(s"$line HTTP/1.1\r\nHost: new.example\r\n$headers\r\n"), scopes)
     val granted = rulesetOf(rule = "allow https://new.example/ read\nallow https://new.example/raw upgrade=websocket")
@@ -999,7 +999,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     // A second header of either name, and a handshake without its key.
     Vector(s"${handshake}Upgrade: websocket\r\n", s"$handshake$WebSocketKey", "Upgrade: websocket\r\n").foreach:
       headers => intercept[BadRequest](request(granted, "GET /raw", headers))
-    // A plain GET at a path that holds upgrade=websocket alone.
+    // A plain GET at a path whose only grant is upgrade=websocket.
     val alone = rulesetOf(rule = "allow https://new.example/raw upgrade=websocket").scopesOf("new.example")
     assertEquals(refusal("GET /raw", "", alone), "read not granted")
     request(alone, "GET /raw", handshake)
@@ -1056,7 +1056,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       Vector("ruleset summary: 0 inspected hosts; 0 tunnel hosts; 0 widening lines"),
     )
 
-  test("provenance names each scope's boundary and each grant's contributions, a pattern's lines, and a denied host's"):
+  test("provenance shows each scope's boundary and each grant's contributions, a pattern's lines, and a denied host's"):
     val lines = provenanceLines(
       rulesetOf(
         preset = Every,
@@ -1084,8 +1084,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
         "  read: defaults/host: allow https://codeberg.org/ read git-fetch",
       ),
     )
-    // A grant two lines supply names both: the preset's token read beside the catalog's root
-    // read.
+    // A grant that two lines supply shows both: the preset's token read beside the catalog's root read.
     val token = lines.indexOf("allow https://api.github.com/copilot_internal/v2/token read")
     assertEquals(
       lines(token + 2),
@@ -1098,7 +1097,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     )
     assert(lines.contains("denied hosts:"), lines.toString)
     assert(lines.contains("  gitlab.com: denied by rule: deny https://gitlab.com/"), lines.toString)
-    // A preset the file expanded names both lines.
+    // A grant from a preset that the file allows shows both lines, the file's and the preset's.
     val expanded = provenanceLines(rulesetOf(rule = "deny defaults\nallow preset aws"))
     assert(
       expanded.exists(_.endsWith(
@@ -1107,7 +1106,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       )),
       expanded.mkString("\n"),
     )
-    // A refusal names every line that matched the host: the preset behind an expanded pattern,
+    // A refusal shows every line that matched the host: the preset behind an expanded pattern,
     // a subtree and the exact line beneath it, the two forms behind one host.
     val patterns = rulesetOf(
       rule = "deny preset aws\ndeny https://**.example.com/\ndeny https://api.example.com/\n" +
@@ -1122,7 +1121,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       "host denied (rule: deny https://**.example.com/; rule: deny https://api.example.com/)",
     )
 
-  test("--check-host spells a host's treatment as its resolved lines, one per scope"):
+  test("--check-host prints a host's treatment as its resolved lines, one per scope"):
     assertEquals(
       ruleLines("github.com", rulesetOf(preset = "github").hosts("github.com")),
       Vector(
@@ -1259,7 +1258,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       head("HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\n\r\n").bodyFraming("GET"),
     )
 
-  test("the relayed response head speaks this hop's own Connection: close"):
+  test("the relayed response head carries this hop's own Connection: close"):
     val head = HttpResponseHead.parse(
       ascii(
         "HTTP/1.1 200 OK\r\nConnection: keep-alive\r\nKeep-Alive: timeout=5\r\n" +
@@ -1273,7 +1272,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     assert(relayed.contains("Content-Length: 5\r\n"), relayed)
     assert(relayed.contains("ETag: \"abc\"\r\n"), relayed)
 
-  test("headers the message's own Connection header names are this hop's to remove, both ways"):
+  test("this hop removes the headers that the message's own Connection header names, in both directions"):
     // RFC 9110 §7.6.1's second half: hop-by-hop is not only the fixed set. A peer can declare any header hop-by-hop
     // by naming it in Connection, and forwarding that header would leak this hop's negotiation to the other side.
     val request = HttpRequestHead.parse(
@@ -1355,7 +1354,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n0\r\n\r\n",
     )
 
-  test("HTTP/1.0 is refused by name, at CONNECT and inside the tunnel"):
+  test("HTTP/1.0 is refused with a reason that names it, at CONNECT and inside the tunnel"):
     val connect = intercept[BadRequest](
       ConnectRequest.parse(ascii("CONNECT github.com:443 HTTP/1.0\r\n\r\n")),
     )
@@ -1474,7 +1473,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       ascii("HTTP/1.1 200 OK\r\nConnection: keep-alive\r\nContent-Length: 5\r\n\r\nhello"),
     )
     // The client pipelines a second request past the close notice, then half-closes. The drain must consume that
-    // request, so the proxy's close stays a clean FIN, never an RST that eats the tail.
+    // request, so the proxy's close stays a clean FIN, never an RST that discards the end of the response.
     clientPeer.getOutputStream.write(ascii("GET /again HTTP/1.1\r\nHost: docs.python.org\r\n\r\n"))
     clientPeer.shutdownOutput()
 
@@ -1510,7 +1509,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       val (origin, originPeer) = socketPair()
       // A Windows socket discards unread data on a reset, so the origin resets only once the head has reached the
       // client. Both waits are bounded, so a relay that never sends the head fails the test rather than hanging it.
-      // The origin's worker alone closes originPeer. It writes out abortiveClose's two steps, since abortiveClose
+      // Only the origin's worker closes originPeer. It writes out abortiveClose's two steps, since abortiveClose
       // ignores a failure, and closes plainly on any other path, so that the relay never waits out its origin timeout.
       val relayedHead = java.util.concurrent.CountDownLatch(1)
       val headReached = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -1694,7 +1693,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     // Neither 100 nor refusal: the origin reads the body first, as an HTTP/1.0 server would.
     val (served, originReceived) =
       expectingOrigin(originPeer, "", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
-    // curl after its 1s wait: the body goes without a 100, and nothing else was heard.
+    // As curl does after its 1s wait, the client sends the body without a 100 or any other answer from the origin.
     val sending = Thread.startVirtualThread: () =>
       try
         Thread.sleep(200)
@@ -1825,8 +1824,8 @@ class AgentEgressProxyTest extends munit.FunSuite:
       client.shutdownOutput()
     assertEquals(answeredFirst, BodyRelayed(3, complete = false))
 
-  /** `socket`, whose output stream takes `accepted` bytes and then refuses each write whole, as an origin that closed
-    * mid-request does. */
+  /** `socket`, whose output stream accepts `accepted` bytes, and refuses a write that would exceed them without
+    * writing any of it, as an origin that closed mid-request does. */
   private def refusingAfter(socket: java.net.Socket, accepted: Int): java.net.Socket =
     new java.net.Socket:
       private var left = accepted
@@ -1846,7 +1845,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       override def close(): Unit = socket.close()
 
   test("a write that the origin refuses ends the body once, incomplete, counting the payload written before it"):
-    // The head write fails: no payload went.
+    // The head write fails: no payload was sent.
     val relayed = java.util.concurrent.LinkedBlockingQueue[BodyRelayed]()
     val (client, clientPeer) = socketPair()
     val (origin, originPeer) = socketPair()
@@ -1855,7 +1854,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     assert(relayed.isEmpty, "the body's end is reported once")
     Vector(client, clientPeer, origin, originPeer).foreach(_.close())
 
-    // The origin takes the head, `3\r\n` and `one`, and refuses the CRLF after `one`. It answers only once the body
+    // The origin accepts the head, `3\r\n` and `one`, and refuses the CRLF after `one`. It answers only once the body
     // ended, so the refusal and not the answer withholds the rest.
     val (uploader, uploaderPeer) = socketPair()
     val (refuser, refuserPeer) = socketPair()
@@ -1915,7 +1914,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       s"$switching$WebSocketAccept$WebSocketAccept\r\n",
     ).foreach: response =>
       assertEquals(handshakeAnswered(response), (Left(mismatch), ""), response)
-    // The origin's own Upgrade must name the WebSocket, once.
+    // The origin's own Upgrade header must be `websocket`, once.
     Vector("", "Upgrade: h2c\r\n", "Upgrade: websocket\r\nUpgrade: websocket\r\n").foreach: upgrade =>
       assertEquals(
         handshakeAnswered(s"HTTP/1.1 101 Switching Protocols\r\n${upgrade}Connection: Upgrade\r\n$WebSocketAccept\r\n"),
@@ -1931,7 +1930,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     assertEquals(answered, Right(false))
     assertEquals(ok, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
 
-  test("a granted handshake reaches the origin with the upgrade's pair, and no Connection: close"):
+  test("a granted handshake reaches the origin with Upgrade and Connection: Upgrade, and no Connection: close"):
     assertEquals(
       String(WebSocketGet.toOriginUpgradeBytes("websocket"), StandardCharsets.ISO_8859_1),
       s"GET /raw HTTP/1.1\r\nHost: docs.example\r\n${WebSocketKey}Upgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
@@ -2026,7 +2025,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
         Vector(proxySide, clientSide, transport, originSide).foreach(_.close())
 
     // A handshake record (22) that begins with a ServerHello (2): the proxy's TLS server ignored the extension. The
-    // client's hello stays with the proxy.
+    // proxy does not forward the client's hello.
     val (inspectedAnswer, inspectedOrigin, inspectedLog) =
       answered("docs.example", Run(resolved, Some(inspection), Direct))
     assertEquals((inspectedAnswer.headOption, inspectedAnswer.lastOption), (Some(22.toByte), Some(2.toByte)))
@@ -2142,13 +2141,13 @@ class AgentEgressProxyTest extends munit.FunSuite:
     assert(elapsedMillis < DrainTimeoutMillis * 3, elapsedMillis)
     assert(received.startsWith("HTTP/1.1 401 Unauthorized\r\n"), received)
 
-  test("a TLS origin that stops reading during an upload neither holds the relay nor the closes"):
+  test("a TLS origin that stops reading during an upload delays neither the relay nor the closes"):
     uploadBlockedAt(viaTlsUpstream = false)
 
   test("a TLS origin behind an HTTPS upstream proxy: the upload blocked in one more layer over the transport"):
     uploadBlockedAt(viaTlsUpstream = true)
 
-  test("a TLS origin holding the connection open after its answer does not hold the layer's close"):
+  test("a TLS origin holding the connection open after its answer does not delay the layer's close"):
     val (client, clientPeer) = socketPair()
     val (originTls, origin, originPeer) = tlsOrigin()
     val released = java.util.concurrent.CountDownLatch(1)
@@ -2198,7 +2197,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     client.close()
     served.join()
 
-  test("a TLS 1.2 client withholding its body after the final head does not hold the layer's close"):
+  test("a TLS 1.2 client withholding its body after the final head does not delay the layer's close"):
     val (inspection, clientContext) = testTls()
     val (clientEnd, proxyTransport) = socketPair()
     val (origin, originPeer) = socketPair()
@@ -2236,7 +2235,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     assert(elapsedMillis < DrainTimeoutMillis, elapsedMillis)
     assert(finalHead.get.startsWith("HTTP/1.1 417 Expectation Failed\r\n"), finalHead.get)
 
-  test("close_notify meeting a full send buffer is given up on at the deadline, the transport closed under it"):
+  test("a close_notify that a full send buffer blocks is given up at the deadline, and the transport is closed"):
     assume(!scala.util.Properties.isWin, "a Windows socket lets close_notify out of the fill; the proxy runs on Unix")
     val (inspection, clientContext) = testTls()
     // A channel-backed transport: non-blocking writes fill the pipe exactly, so the writer has completed, and only
@@ -2273,9 +2272,9 @@ class AgentEgressProxyTest extends munit.FunSuite:
       total
     // A zero-length write means that this side's send buffer is full, not the peer's window: the kernel keeps
     // draining until both are full. Both are full when a pause frees no room.
-    // - macOS refuses a non-blocking write that does not fit whole while the room is under the send buffer's
+    // - macOS refuses a non-blocking write that does not fit entirely while the room is under the send buffer's
     //   low-water mark, 2048 bytes by default (XNU, bsd/kern/uipc_socket.c sosend; uipc_socket2.c soreserve). The
-    //   chunks leave a close_notify room there, and the single bytes take it.
+    //   chunks leave room for a close_notify there, and the single bytes fill it.
     def fillWhole(): Long = fill(chunk) + fill(singleByte)
     var filled = fillWhole()
     var settled = false
@@ -2342,7 +2341,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     client.close()
     served.join()
 
-    // The count's heads reached the client; the final one never did.
+    // The client received the interim heads up to the count, and never the final head.
     val received = String(clientPeer.getInputStream.readAllBytes(), StandardCharsets.ISO_8859_1)
     assertEquals(received, "HTTP/1.1 100 Continue\r\n\r\n" * MaxInterimResponses)
 
@@ -2360,7 +2359,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     (thread, received)
 
   test("what is authorized is what is forwarded: the method and request-target byte for byte, the Host by its meaning"):
-    // The pipeline, not the authorizer, is what this test proves. After the decision, nothing rewrites, normalizes
+    // This test covers the pipeline, not the authorizer. After the decision, nothing rewrites, normalizes
     // or re-encodes the request line. The Host reaches the origin as the client spelled it, with its optional
     // whitespace stripped, and every spelling names the one host that the tunnel was opened to
     // (normalizeHostHeader).
@@ -2399,7 +2398,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       assert(received.get.linesIterator.contains(forwarded), s"$sent: ${received.get}")
 
   /**
-   * One request over the whole inspected path, brokered credentials given: the client's TLS to this proxy's leaf,
+   * One request over the whole inspected path, with `credentials` brokered: the client's TLS to this proxy's leaf,
    * the head read, rewritten and decided, and the origin's TLS as production opens it.
    * Returns the head that the test's origin received, empty when none was sent, and the audit lines.
    */
@@ -2439,7 +2438,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     assert(!flagged("chatgpt.com", "/backend-api/other"))
     assert(!flagged("api.openai.com", "/v1/responses"))
     // The status line reaches the client inside the tunnel, with the 403's body and no Upgrade field; the origin
-    // hears nothing.
+    // receives nothing.
     def statusAndHeaders(host: String, path: String): (String, String) =
       val answer = java.util.concurrent.atomic.AtomicReference("")
       val originHeard = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -2476,7 +2475,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     val (atBound, boundLog) = brokeredExchange("docs.example", get("docs.example", s"Bearer ${docsToken.placeholder}"),
       Vector(docsToken))
     assert(atBound.contains(s"\r\nAuthorization: Bearer ${docsToken.value}\r\n"), atBound)
-    // The index counts the placeholder as sent, so the proxy digests no brokered value.
+    // The `cred=` index counts the placeholder that the client sent, so the proxy digests no brokered value.
     assertEquals(boundLog, Vector("allow docs.example GET /user inject=DOCS_TOKEN id=1 cred=1 -> 127.0.0.1"))
     val (elsewhere, elsewhereLog) = brokeredExchange(
       "proxy.corp.example", get("proxy.corp.example", s"Bearer ${docsToken.placeholder}"), Vector(docsToken),
@@ -2531,13 +2530,13 @@ class AgentEgressProxyTest extends munit.FunSuite:
       Vector("allow docs.example GET /o/r.git/info/refs?service=SERVICE inject=SERVICE id=1 -> 127.0.0.1"),
     )
 
-  test("the allow line carries the request's fields after inject=, and a deny line carries none"):
+  test("the allow line has the request's fields after inject=, and a deny line has none"):
     val posting = Map("/" -> Set("read", "POST"))
     val request =
       "POST /v1/messages HTTP/1.1\r\nHost: docs.example\r\nUser-Agent: claude-cli/2.1.319 (external, cli)\r\n" +
         s"Authorization: Bearer ${docsToken.placeholder}\r\nContent-Length: 2\r\n\r\nhi"
     val (_, allowed) = brokeredExchange("docs.example", request, Vector(docsToken), posting)
-    // A Content-Length body bounds what the origin receives, and prints no chunked-end line.
+    // Content-Length bounds what the origin receives, so the proxy prints no chunked-end line for such a body.
     assertEquals(
       allowed,
       Vector(
@@ -2548,7 +2547,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     val (_, denied) = brokeredExchange("docs.example", request, Vector(docsToken))
     assertEquals(denied, Vector("deny docs.example POST /v1/messages POST not granted"))
 
-  test("a credential-locked host refuses a foreign key before the origin hears of it, and forwards the placeholder"):
+  test("a credential-locked host refuses a foreign key before the origin gets a byte, and forwards the placeholder"):
     val posting = Map("/" -> Set("read", "POST"))
     val lock = CredentialLock(
       "docs.example", Vector(CredentialGrammar.DefaultPlace, CredentialPlace.Header("x-api-key")), Vector(docsToken),
@@ -2584,7 +2583,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       Vector("allow docs.example POST /v1/files inject=DOCS_TOKEN content-length=2 id=1 cred=1 -> 127.0.0.1"),
     )
 
-  test("a chunked request's allow line and its chunked-end line hold one id"):
+  test("a chunked request's allow line and its chunked-end line show the same id"):
     val request =
       "POST /upload HTTP/1.1\r\nHost: docs.example\r\nUser-Agent: curl/8.5.0\r\nTransfer-Encoding: chunked\r\n" +
         "\r\n3\r\none\r\n0\r\n\r\n"
@@ -2641,7 +2640,8 @@ class AgentEgressProxyTest extends munit.FunSuite:
   test("a client that resets before a response head reaches it gets a client error line"):
     assume(!scala.util.Properties.isWin, "a Windows socket reports the client's reset as the origin's; the proxy " +
       "runs on Unix")
-    // The JDK names this write's failure as it names an origin's reset, so only the label tells the peers apart.
+    // The JDK's message for this write's failure is the one for an origin's reset, so only the label tells the peers
+    // apart.
     // Interim and final heads reach the client the same way (headToClient).
     for answer <- Vector("HTTP/1.1 100 Continue\r\n\r\n", "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n") do
       val (relayed, reset) = (java.util.concurrent.CountDownLatch(1), java.util.concurrent.CountDownLatch(1))
@@ -2649,7 +2649,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
         "docs.example", Vector.empty, Map("/" -> Set("read")),
         send = tls =>
           writeFlushed(tls, "GET /x HTTP/1.1\r\nHost: docs.example\r\n\r\n")
-          // After the proxy relayed the head, so the reset meets no TLS handshake still under way.
+          // The client resets after the proxy relayed the head, so that no TLS handshake is still under way.
           relayed.await()
           tls.setSoLinger(true, 0)
           tls.close()
@@ -2701,9 +2701,9 @@ class AgentEgressProxyTest extends munit.FunSuite:
     assertEquals(received.get, "bye")
     assertEquals(originClosed, Vector(allowLine, "websocket-end docs.example GET /raw id=1 send=0 recv=3"))
 
-  test("a header value edged with a control is refused on a request and a response head; SP and HTAB are stripped"):
-    // Checked raw: Java's `trim` removes every character up to SP, so a check after it would let an
-    // edge NUL, VT or FF through as the value's whitespace.
+  test("a control at either end of a header value is refused in a request or response head; SP and HTAB are stripped"):
+    // Checked raw: Java's `trim` removes every character up to SP, so a check after it would let a
+    // NUL, VT or FF at either end of the value through as whitespace.
     Vector('\u0000', '\u000b', '\u000c').foreach: ch =>
       intercept[BadRequest](
         HttpRequestHead.parse(ascii(s"GET /a HTTP/1.1\r\nHost: github.com\r\nX-Probe: ${ch}v\r\n\r\n")),
@@ -2802,7 +2802,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       intercept[Refusal]:
         validateTlsIdentity("api.anthropic.com", hello, opaqueTunnel)
 
-  test("TLS identity validation rejects ECH on an opaque tunnel alone"):
+  test("TLS identity validation rejects ECH only on an opaque tunnel"):
     val hello = TlsClientHello.read(
       ByteArrayInputStream(
         clientHello("api.anthropic.com", ech = true),
@@ -2864,13 +2864,13 @@ class AgentEgressProxyTest extends munit.FunSuite:
     def refusal(resolved: ResolvedEgress, variables: Map[String, String]): String =
       intercept[IllegalArgumentException](loadInspection(resolved, variables.get)).getMessage
 
-    // Both absent is inspection off.
+    // Without both variables, inspection is off.
     assert(loadInspection(one, leafPair.get).nonEmpty)
     assertEquals(loadInspection(one, Map.empty[String, String].get), None)
     assert(refusal(rulesetOf(profile = "deny-all"), leafPair).contains("inspects no host"))
     assert(refusal(one, leafPair - PrivateKeyVariable).contains("must be set together"))
 
-    // Material that cannot be read: the JDK's message for these two is the path alone.
+    // Material that cannot be read: the JDK's message for these two is only the path.
     val absent = directory.resolve("absent.crt")
     val missing = intercept[java.nio.file.NoSuchFileException]:
       loadInspection(one, (leafPair + (CertificateVariable -> absent.toString)).get)
@@ -2909,7 +2909,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       "/x/%2Fy" -> "an escaped ASCII character other than a space in the path",
     ).foreach: (path, why) =>
       assertEquals(intercept[Refusal](get(path, under("/x/", "read"))).getMessage, why, path)
-    // Under the root a read may carry any spelling: it has the host's least grants.
+    // Under the root a read may have any spelling: the root has the host's least grants.
     get("/blobs/a%2Fb", whole("read"))
     get("/x/%2e%2e/y", whole("read"))
     // An exact path names that one path.
@@ -2922,7 +2922,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       intercept[Refusal](get("/v2/tokens", under("/v2/token", "read"))).getMessage,
       "path under no line",
     )
-    // The longest match selects the state and the boundary: a request under both takes the narrower.
+    // The longest match selects the grants and the path check: the narrower scope decides a request under both.
     val two = Map("/" -> Set("read"), "/api/" -> Set("read", "POST"))
     def post(path: String): Unit =
       authorizeInspectedRequest(
@@ -2942,7 +2942,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       intercept[Refusal](get("/api/%2e%2e/x", two)).getMessage,
       "an escaped ASCII character other than a space in the path",
     )
-    // The paths named in the refusal are the ruleset's own words for the host.
+    // The refusal lists the host's paths as the ruleset spells them.
     assertEquals(
       intercept[Refusal](get("/q/r", under("/o/", "read") ++ under("/p/", "read"))).advice,
       RefusalAdvice.pathOutside(Set("/o/", "/p/")),
@@ -2956,7 +2956,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     val discovery = "GET /o/r.git/info/refs?service=git-upload-pack HTTP/1.1\r\nHost: github.com\r\n\r\n"
     val transfer = "POST /o/r.git/git-upload-pack HTTP/1.1\r\nHost: github.com\r\nContent-Length: 0\r\n\r\n"
     val browse = "GET /o/r HTTP/1.1\r\nHost: github.com\r\n\r\n"
-    // git-fetch alone: clonable and not browsable.
+    // Only git-fetch: clonable and not browsable.
     request(discovery, whole("git-fetch"))
     request(transfer, whole("git-fetch"))
     assertEquals(refused(browse, whole("git-fetch")), "read not granted")
@@ -2968,7 +2968,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       ),
       "POST not granted",
     )
-    // read alone: browsable, and a clone fails at its first request rather than its second.
+    // Only read: browsable, and a clone fails at its first request rather than its second.
     request(browse, whole("read"))
     assertEquals(refused(discovery, whole("read")), "git fetch ref discovery")
     assertEquals(refused(transfer, whole("read")), "POST not granted")
@@ -2981,7 +2981,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       ),
       "POST not granted",
     )
-    // A body on a read method is an upload sent as a read: the fact named, on every host.
+    // A body on a read method is an upload sent as a read, and the refusal says so on every host.
     Vector("GET", "HEAD").foreach: method =>
       assertEquals(
         refused(s"$method /o/r HTTP/1.1\r\nHost: github.com\r\nContent-Length: 9\r\n\r\n", whole("read", "git-fetch")),
@@ -3048,8 +3048,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       "POST not granted",
     )
     request("GET /@scope%2fname HTTP/1.1\r\nHost: registry.npmjs.org\r\n\r\n", npm, "registry.npmjs.org")
-    // The github preset's login lines beside the catalog's root: the device-flow pair and nothing
-    // beside it.
+    // The github preset's login lines beside the catalog's root allow the two device-flow requests and no other write.
     val github = rulesetOf(preset = "github").inspectedScopes("github.com")
     request("POST /login/device/code HTTP/1.1\r\nHost: github.com\r\nContent-Length: 0\r\n\r\n", github)
     request("POST /login/oauth/access_token HTTP/1.1\r\nHost: github.com\r\nContent-Length: 0\r\n\r\n", github)
@@ -3174,8 +3173,8 @@ class AgentEgressProxyTest extends munit.FunSuite:
         inspected(s"GET $target HTTP/1.1\r\nHost: github.com\r\n\r\n")
 
   test("a malformed percent escape is no receive-pack discovery"):
-    // Kept as it is by the decode, it matches nothing an origin would route to receive-pack either; the GET stays an
-    // ordinary read.
+    // The decoding keeps the malformed escape as it is, so the query matches nothing that an origin would route to
+    // receive-pack either, and the GET stays an ordinary read.
     inspected(
       "GET /owner/repo.git/info/refs?service=git-receive%2xpack HTTP/1.1\r\n" +
         "Host: github.com\r\n\r\n",
@@ -3213,7 +3212,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     val root = Map("/" -> grants)
     val narrowed = root + ("/owner/" -> grants)
     // A path, its refusal under /owner/ (empty: allowed there), and the refusal of a POST, PUT, PATCH or
-    // DELETE under /, where a read may carry any spelling.
+    // DELETE under /, where a read may have any spelling.
     val spellings = Vector(
       ("/owner/%2e%2e/x", "an escaped ASCII character other than a space in the path",
         Some("percent-encoding in the path")),
@@ -3477,7 +3476,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       "deny github.com POST /r.git/git-receive-pack POST not granted",
     )
 
-  test("audit lines spell controls, separators, format characters, lone surrogates, quotes and backslashes"):
+  test("audit lines escape controls, separators, format characters, lone surrogates, quotes and backslashes"):
     // A request target decodes as ISO-8859-1, so the byte 0x9b arrives as U+009B, the C1 CSI; an
     // origin's malformed status line reaches the tail with its escape sequence.
     assertEquals(
@@ -3539,7 +3538,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     assertEquals(a.toByteArray.toVector, b.toByteArray.toVector)
     assert(String(a.toByteArray, StandardCharsets.US_ASCII).startsWith("allow github.com"))
 
-  test("a failing sink keeps no byte of a stamped line from the other, and its first failure is kept"):
+  test("a failing sink stops no byte of a stamped line from reaching the other, and its first failure is recorded"):
     def failing(reason: String) = new java.io.OutputStream:
       override def write(byte: Int): Unit = throw java.io.IOException(reason)
       override def flush(): Unit = throw java.io.IOException(reason)
@@ -3564,7 +3563,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     // would continue serving without an audit log.
     intercept[IllegalArgumentException](keepingFirstFailure(java.io.PrintStream(failing("x")), first = null))
 
-    // serve() with a log file: the stderr copy keeps its failures apart, so they refuse nothing.
+    // serve() with a log file: the stderr copy records its failures apart, so they cause no refusal.
     val log = java.io.ByteArrayOutputStream()
     val logFailure = java.util.concurrent.atomic.AtomicReference[java.io.IOException]()
     val copy = keepingFirstFailure(failing("Broken pipe"), java.util.concurrent.atomic.AtomicReference())
@@ -3605,7 +3604,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       val ex = intercept[IllegalArgumentException](parseBind(Some(value)))
       assert(ex.getMessage.contains(BindVariable), clue = ex.getMessage)
 
-  test("the ready line spells the bound port, and the fixed-port form is the launcher's"):
+  test("the ready line shows the bound port, and the fixed-port form is the launcher's"):
     assertEquals(readyLine(51234), "ko-agent-egress-proxy listening on :51234")
     assertEquals(ReadyLine, readyLine(ListenPort))
 
@@ -3693,7 +3692,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
         "authorizeRequest denied", gitlab, hostDenied,
         () => authorize(gitlab, 443, rulesetOf(rule = s"deny https://$gitlab/")),
       ),
-      // A host a grant list emptied is denied as the whole-host line denies it.
+      // A host that a grant list left without a grant is denied as the whole-host line denies it.
       RefusalRow(
         "authorizeRequest denied", gitlab, hostDenied,
         () => authorize(gitlab, 443, rulesetOf(rule = s"deny https://$gitlab/ read git-fetch")),
@@ -3707,12 +3706,12 @@ class AgentEgressProxyTest extends munit.FunSuite:
         hostNotAllowed("tracker.example", DefaultProfile, Vector.empty),
         () => authorize("tracker.example", 443),
       ),
-      // A defaults host under the default profile reaches this refusal through `deny defaults` alone.
+      // A defaults host under the default profile reaches this refusal only through `deny defaults`.
       RefusalRow(
         "authorizeRequest not allowed", github, hostNotAllowed(github, DefaultProfile, Vector.empty),
         () => authorize(github, 443, rulesetOf(rule = "deny defaults\nallow https://pypi.org/ read")),
       ),
-      // A host that only an unselected preset's rules name needs that preset, under either profile that admits
+      // A host that only an unselected preset's rules name needs that preset, under either profile that uses
       // presets.
       RefusalRow(
         "authorizeRequest not allowed", copilot, hostNotAllowed(copilot, DefaultProfile, Vector("anthropic")),
@@ -3727,8 +3726,8 @@ class AgentEgressProxyTest extends munit.FunSuite:
         "authorizeRequest not allowed", github, hostNotAllowed(github, "deny-all", Vector.empty),
         () => authorize(github, 443, rulesetOf(profile = "deny-all")),
       ),
-      // The same step with the workspace's file denying the host: the relaunch is named as
-      // necessary, and the denial the default profile would apply is the user's to see.
+      // The same step with the workspace's file denying the host: the advice gives the relaunch as necessary, not
+      // as sufficient, and the user has to find the denial that the default profile would apply.
       RefusalRow(
         "authorizeRequest not allowed", github, hostNotAllowed(github, "deny-all", Vector.empty),
         () => authorize(github, 443, rulesetOf(profile = "deny-all", rule = "deny https://github.com/")),
@@ -3986,7 +3985,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
   private lazy val claudeLogIn =
     s"""{"grant_type":"authorization_code","client_id":"${LoginFixtures.ClaudeSubscription}","code":"c"}"""
 
-  /** What the proxy decides of a token request before it reaches the provider. */
+  /** What the proxy decides about a token request before it reaches the provider. */
   private def tokenRequest(logins: LoginBrokering, body: String): CheckedRequest =
     val head = HttpRequestHead(
       "POST", "/v1/oauth/token", Vector("Host" -> "platform.claude.com", "Content-Type" -> "application/json"),
@@ -4016,7 +4015,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
   /** A hostname as it would appear in advice: dotted lowercase labels. */
   private val HostToken = """[a-z0-9-]+(?:\.[a-z0-9-]+)+""".r
 
-  test("every refusal names its next step: one line, control-free, naming no host the ruleset does not allow"):
+  test("every refusal gives its next step in one line without controls, naming only its own host or an allowed one"):
     val sourceDir = java.nio.file.Paths.get("src", "main", "scala")
     val sites = Using.resource(java.nio.file.Files.list(sourceDir)): entries =>
       entries.iterator.asScala
@@ -4034,8 +4033,8 @@ class AgentEgressProxyTest extends munit.FunSuite:
       assert(refusalBody(refusal.getMessage, Some(advice)).length <= 512, s"${row.site}: body over 512 bytes")
       HostToken.findAllIn(advice).foreach: named =>
         assert(named == row.host || defaultsRuleset.hosts.contains(named), s"${row.site} names $named")
-      // An inspected request's refusal is of the request's form or of a grant, and the audit
-      // line's reason alone says which (RefusalAdvice.requestStep).
+      // An inspected request's refusal is of the request's form or of a grant, and only the audit line's reason says
+      // which (RefusalAdvice.requestStep).
       if row.site.startsWith("authorizeInspectedRequest") || row.site == "requireUnambiguousPath"
         || row.site == "requireLiteralPath"
       then
@@ -4047,8 +4046,8 @@ class AgentEgressProxyTest extends munit.FunSuite:
   test("the host-not-allowed step names a configuration that can allow the host, or none"):
     // The named line or option, in a clean workspace rule file, allows the host. A defaults host is refused under the
     // default profile only through `deny defaults` or an unselected preset, and the step names which rather than a
-    // line that the defaults already have. The step names the relaunch to another profile as possible only ("can
-    // allow"), since the workspace's file may deny the host under the default profile (the deny-all row above).
+    // line that the defaults already have. The step says only that a relaunch under another profile "can allow" the
+    // host, since the workspace's file may deny it under the default profile (the deny-all row above).
     import RefusalAdvice.hostNotAllowed
     val addition = "'allow https://tracker.example/ read' in .ko-agent-sandbox/egress/rule"
     Vector(DefaultProfile, "deny-all", "deny-unless-selected").foreach: profile =>
@@ -4067,7 +4066,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
         assert(advice.endsWith("can allow it."), advice)
     assert(hostNotAllowed("github.com", DefaultProfile, Vector("github")).contains("`deny defaults`"))
 
-    // A host that only an unselected preset names: the option under both profiles that admit presets, and the
+    // A host that only an unselected preset names: the option under both profiles that use presets, and the
     // rule file's line where that file's allow lines count.
     val copilot = "api.githubcopilot.com"
     val byDefault = hostNotAllowed(copilot, DefaultProfile, Vector("anthropic"))
@@ -4088,7 +4087,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     // With the preset selected, the host is refused under the default profile only through `deny defaults`.
     assert(hostNotAllowed(copilot, DefaultProfile, Vector("github")).contains("`deny defaults`"))
 
-  test("a refusal inside the tunnel is the reason and the step, framed as text/plain, without it for a HEAD"):
+  test("a refusal inside the tunnel has the reason and the step in a text/plain body, and no body for a HEAD"):
     val (client, server) = socketPair()
     respondInsideTls(
       server, "POST", 403, "Forbidden", "http_request_denied", "POST not granted", Some(RefusalAdvice.methodNotGranted),
@@ -4128,7 +4127,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       "ko-agent-egress-proxy: origin: certificate expired\n",
     )
 
-  test("a refused CONNECT answers 403 with the same body, and the audit line is the reason alone"):
+  test("a refused CONNECT is answered 403 with the same body, and the audit line has only the reason"):
     def exchange(request: String, run: Run = Run(defaultsRuleset, None, Direct)): (String, String) =
       val (client, server) = socketPair()
       val log = java.io.ByteArrayOutputStream()
@@ -4158,7 +4157,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       ),
     )
     // Once a log line failed to be written, a host that the ruleset allows is refused like any other host, before
-    // the ruleset is asked and before anything is dialled. The body carries the reason.
+    // the proxy consults the ruleset and before it dials anything. The body has the reason.
     val unwritable = "audit log cannot be written: No space left on device"
     val unwritableStatus = s"Proxy-Status: ko-agent-egress-proxy; error=proxy_internal_error; details=\"$unwritable\""
     val unwritableBody = s"ko-agent-egress-proxy: $unwritable\n${RefusalAdvice.auditLog}\n"
@@ -4196,12 +4195,12 @@ class AgentEgressProxyTest extends munit.FunSuite:
 
   test("Proxy-Status carries the error type and the reason as a Structured Fields String"):
     assertEquals(proxyStatus("connection_limit_reached", None), "ko-agent-egress-proxy; error=connection_limit_reached")
-    // Printable ASCII alone, with the quote and the backslash escaped: RFC 8941, 3.3.3.
+    // Only printable ASCII, with the quote and the backslash escaped: RFC 8941, 3.3.3.
     assertEquals(
       proxyStatus("dns_error", Some("resolution: \"caf\u00e9\\x\" \u540d")),
       "ko-agent-egress-proxy; error=dns_error; details=\"resolution: \\\"caf?\\\\x\\\" ?\"",
     )
-    // The type is the most specific registered one a site can name; the ruleset's refusal otherwise.
+    // The type is the most specific registered one that a refusal site can give, and http_request_denied otherwise.
     assertEquals(intercept[Refusal](authorize("github.com", 8443)).proxyError, "http_request_denied")
     assertEquals(
       intercept[Refusal](IPAddrHelper.requirePublic(Vector(InetAddress.getByName("10.0.0.5")))).proxyError,

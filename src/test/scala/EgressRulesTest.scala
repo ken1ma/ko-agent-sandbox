@@ -31,7 +31,7 @@ class EgressRulesTest extends munit.FunSuite:
     val normalized = normalizeRuleText("allow https://a.example/ read\n\ndeny defaults # x\n")
     assertEquals(normalizeRuleText(normalized), normalized)
 
-  test("HTTPS_PROXY reaches the proxy container by name alone, uppercase before lowercase"):
+  test("the launcher passes HTTPS_PROXY to the proxy container only by name, uppercase before lowercase"):
     assertEquals(upstreamProxyArgs(Map.empty[String, String].get), Vector.empty)
     assertEquals(upstreamProxyArgs(Map("HTTPS_PROXY" -> "").get), Vector.empty)
     assertEquals(
@@ -72,7 +72,7 @@ class EgressRulesTest extends munit.FunSuite:
     s"ruleset summary: $inspected inspected hosts; $tunnel tunnel hosts; $widening widening lines"
 
   // The banner shows the profile as the ruleset spells it, because case is not emphasis (HostCommands, "Emphasis").
-  test("the launch banner names the profile off the profile line and the counts off the summary line, never a host"):
+  test("the launch banner shows the profile line's profile and the summary line's counts, and never a host"):
     assertEquals(
       egressBanner(
         "egress profile: deny-unless-allowed; egress presets: anthropic\n" +
@@ -183,10 +183,10 @@ class EgressRulesTest extends munit.FunSuite:
       assert(banner.startsWith(s"egress: $profile; "), banner)
       assert(banner.endsWith(s"${resolved.inspected.size} inspected, ${resolved.tunnelHosts.size} tunnel"), banner)
 
-  test("a terminal reads the profile and the preset selection as chosen, and never in the severity hue"):
+  test("on a terminal, the profile and the preset selection have a chosen value's color, never the severity color"):
     val (on, teal, off) = ("\u001b[38;5;207m", "\u001b[38;5;44m", "\u001b[0m")
-    // A profile the command line spells is purple, the default included; `no preset` is teal, since no source named
-    // one.
+    // A profile given on the command line is purple, even the default one; `no preset` is teal, since no source
+    // selected one.
     assertEquals(
       egressBanner(
         "egress profile: deny-unless-allowed; egress presets: none\nallow https://a/ read\n" + summary(1, 0),
@@ -211,8 +211,8 @@ class EgressRulesTest extends munit.FunSuite:
       ),
       Right(s"egress: ${on}deny-unless-selected$off; preset ${on}anthropic$off; 0 inspected, 1 tunnel"),
     )
-    // What the options file supplied takes the file's shade: the profile with its source, and each preset the file
-    // named. The source text is the caller's (OptionsInForce.from).
+    // What the options file supplied has the file's shade: the profile with its source, and each preset that the file
+    // lists. The source text is the caller's (OptionsInForce.from).
     val file = "\u001b[38;5;135m"
     assertEquals(
       egressBanner(
@@ -242,7 +242,7 @@ class EgressRulesTest extends munit.FunSuite:
     profiles.foreach: profile =>
       assertEquals(launchPresets(Vector.empty, Some("claude"), profile), Right(Some("anthropic")))
       assertEquals(launchPresets(Vector("aws"), Some("claude"), profile), Right(Some("anthropic,aws")))
-      // An options file's selection for another agent keeps agy's own preset, and names that preset once.
+      // An options file's selection for another agent keeps agy's own preset, and lists that preset once.
       assertEquals(
         launchPresets(Vector("anthropic", "openai"), Some("agy"), profile),
         Right(Some("google,anthropic,openai")),
@@ -264,7 +264,7 @@ class EgressRulesTest extends munit.FunSuite:
     assertEquals(launchPresets(Vector.empty, Some("opencode"), "deny-all"), Right(None))
     assertEquals(launchPresets(Vector.empty, Some("claude"), "deny-all"), Right(Some("anthropic")))
     assert(launchPresets(Vector("aws"), Some("claude"), "deny-all").swap.exists(_.contains("deny-all")))
-    // The warning names the command and the profile's effect, under the two profiles that admit presets.
+    // The warning states the command and the profile's effect, under the two profiles that admit presets.
     assertEquals(noPresetLine(Some("bash"), "deny-all"), None)
     assert(
       noPresetLine(None, "deny-unless-selected").exists(_.startsWith("no command is given and no --egress-preset")),
@@ -290,7 +290,7 @@ class EgressRulesTest extends munit.FunSuite:
   test("a missing egress directory reads as no rule file"):
     assertEquals(readRuleFiles(Paths.get("/nonexistent/egress")), Right(Vector.empty))
 
-  test("the egress directory's refused forms each name their reason; a file with no rule line is absent"):
+  test("each refusal of an egress directory gives its reason; a file with no rule line counts as absent"):
     val parent = Files.createTempDirectory("rule-forms")
 
     val asFile = parent.resolve("egress")
@@ -298,7 +298,7 @@ class EgressRulesTest extends munit.FunSuite:
     assert(readRuleFiles(asFile).swap.exists(_.contains("is a file")))
     Files.delete(asFile)
 
-    // A FIFO in the directory's place is no file whose lines could move.
+    // A FIFO in the directory's place has no lines to move, so the refusal does not call it a file.
     if !scala.util.Properties.isWin && ProcessBuilder("mkfifo", asFile.toString).start().waitFor() == 0 then
       val fifo = readRuleFiles(asFile)
       assert(fifo.swap.exists(reason => reason.contains("is not a directory") && !reason.contains("is a file")), fifo)
@@ -404,7 +404,7 @@ class EgressRulesTest extends munit.FunSuite:
       wideningLines("egress profile: deny-unless-allowed\nallow https://a/ read\n" + summary(1, 0, 0)),
       Vector.empty,
     )
-    // Consumers that hold the ruleset alone get the text up to the first metadata line, whatever follows
+    // Consumers that need only the ruleset get the text up to the first metadata line, whatever follows
     // that line, and get the text unchanged when no metadata line follows.
     val ruleset = "egress profile: deny-unless-allowed\nallow https://a/ read"
     assertEquals(
@@ -434,7 +434,7 @@ class EgressRulesTest extends munit.FunSuite:
         "allow https://f.example/ read method=POST",
       ),
     )
-    // A host alone with its words stays a rule line, even when the host's line repeats.
+    // A host that shares its words with no other host stays a rule line, even when the host's line repeats.
     assertEquals(
       groupedByHost(Vector("allow https://a.example/ read", "allow https://a.example/ read")),
       Vector("allow https://a.example/ read"),
@@ -480,7 +480,7 @@ class EgressRulesTest extends munit.FunSuite:
       "allow https://a.example/ read\nallow https://b.example/x/#y/ read\nallow https://c.example/#d read",
     )
 
-  test("a host under several scopes names itself once for the leaf; the banner counts hosts, as the summary does"):
+  test("the leaf names a host under several scopes once; the banner counts hosts, as the summary does"):
     // The proxy prints one line per scope. The leaf names the host, and a host under two scopes
     // is one name.
     val resolution =
@@ -515,7 +515,7 @@ class EgressRulesTest extends munit.FunSuite:
     )
     assertEquals(runLogDirsToPrune(names, 1, Set("aaaaaaaa", "bbbbbbbb", "cccccccc")), Seq())
 
-    // The suffix must match whole: a run whose name is the tail of another run's name keeps nothing alive.
+    // The whole suffix must match: a run whose name is the tail of another run's name keeps nothing alive.
     assertEquals(
       runLogDirsToPrune(names, 2, Set("aaaaaaa")),
       Seq("run-20260810T090000Z-aaaaaaaa", "run-20260811T100000Z-bbbbbbbb"),

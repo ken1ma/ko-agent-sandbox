@@ -49,7 +49,8 @@ enum Exchange:
 
 enum ResponseOutcome:
   /** Forwarded as `body`. `echoes` counts the real tokens that the response repeated outside a declared field, each
-    * replaced by its placeholder. The count is for the audit line, so that a measurement can declare the field. */
+    * replaced by its placeholder. The count is for the audit line, so that whoever measures a client can declare the
+    * field in the catalog. */
   case Forward(body: Array[Byte], echoes: Int)
 
   /** Not forwarded: the client gets the proxy's refusal in its place, with the next step. */
@@ -140,8 +141,8 @@ object LoginExchange:
    * - A body that the proxy cannot read is refused: it could not tell whose request it is.
    * - Where the login names client IDs, a request that names another client ID is another client's, and so is one
    *   that names none with a grant that starts no login, such as a workload identity's `jwt-bearer`. A login's
-   *   grant that names no client ID is refused: both measured providers refuse it too, and one that stopped would
-   *   answer it with the tokens of the login's client.
+   *   grant that names no client ID is refused: both measured providers refuse it too, and one that stopped
+   *   refusing it would answer it with the tokens of the login's client.
    * - The login's client sends only the grants that the login declares. Any other grant is refused, since the proxy
    *   could not tell whether its response starts a login or continues one.
    * - A refresh carries the volume's refresh placeholder. A real refresh token would keep a login from before
@@ -229,10 +230,10 @@ object LoginExchange:
    * - A refusal's reason names no member of the response: the names are the provider's text, and one could hold a
    *   token.
    * - A field named like a token (TokenBody.tokenLike) that the catalog does not declare for the path is refused, at
-   *   any depth, a declared field beside it included.
+   *   any depth, also in a response that holds a declared field.
    * - The response to a login grant replaces the stored login, behind new placeholders. A refused login stores
-   *   nothing: the client would not hold the new login's placeholders. So is one to another account than the launch
-   *   allows, or to one that the response does not name.
+   *   nothing: the client would not hold the new login's placeholders. A login to another account than the
+   *   launch allows, or to one that the response does not name, is refused too.
    * - A refresh's tokens are stored before the checks that decide only whether to forward: the provider has replaced
    *   the refresh token by then. A refresh stores nothing unless it names the user, the org and the
    *   project that the login named, and scopes within the login's. An answer that leaves one of them out is
@@ -341,7 +342,7 @@ object LoginExchange:
 
   /**
    * The decision on an answer in which the catalog lets `login` receive no token, with the logins whose real tokens
-   * it must not repeat. The refused fields are those that undeclaredToken names.
+   * it must not repeat. The refused fields are those that undeclaredToken finds.
    */
   def checkedAnswer(
     login: Login, contentTypes: Vector[String], body: Array[Byte], known: Vector[StoredLogin],
@@ -358,7 +359,7 @@ object LoginExchange:
   private def holdsNothing(body: Array[Byte]): Boolean =
     body.length < 16 && Set("", "null")(String(body, java.nio.charset.StandardCharsets.ISO_8859_1).trim)
 
-  /** Whether a member could bring a token that the catalog does not declare there: one named like a token, whatever it
+  /** Whether a member could hold a token that the catalog does not declare there: one named like a token, whatever it
     * holds, or one that an `issue` line names, unless it is `null` or empty. An acknowledged work item's `secret` is
     * `null`. */
   private def undeclaredToken(login: Login, name: String, value: BodyValue): Boolean =
@@ -387,8 +388,8 @@ object LoginExchange:
   /** A response that stores nothing and is not forwarded. */
   private final class Unreadable(val reason: String) extends RuntimeException(reason, null, false, false)
 
-  /** A login's response for another account than the launch allows. `reason` goes to the log, so it names no
-    * account; `advice` names both. */
+  /** A login's response for another account than the launch allows. `reason` goes to the log, so it shows no
+    * account; `advice` shows both. */
   private final class OtherAccount(val advice: String) extends RuntimeException(null, null, false, false):
     val reason = "a login to another account than the launch allows"
 
@@ -428,8 +429,8 @@ object LoginExchange:
     sent.value
 
   /** The value at a locator, or None where the response does not hold it. A token that the response holds and whose
-    * claims the proxy cannot read is no absent value: the response is refused, and stores nothing, since the proxy
-    * could not tell whose account it names. */
+    * claims the proxy cannot read does not count as absent: the response is refused, and stores nothing, since the
+    * proxy could not tell whose account it names. */
   private def located(parsed: ParsedBody, locator: FieldLocator): Option[BodyValue] =
     locator.claimsOf match
       case None => parsed.at(locator.path)

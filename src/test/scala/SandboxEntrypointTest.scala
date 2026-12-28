@@ -6,7 +6,7 @@
 // - the agents' instruction file that the entrypoint writes from the image's text and the session's section;
 // - the trust entry that the entrypoint records for the workspace, which is the working directory, in
 //   each agent's own file;
-// - Claude Code's own updater, which the entrypoint turns off under a WSL kernel only, keeping its plugins' updates.
+// - Claude Code's own updater, which the entrypoint turns off only under a WSL kernel, keeping its plugins' updates.
 
 package agentsandbox.launcher
 
@@ -57,7 +57,7 @@ class SandboxEntrypointTest extends munit.FunSuite:
   /**
    * Starts the entrypoint with the fixture's seed and HOME; the command that the entrypoint execs
    * prints its arguments. `/proc` is the healthy, confined fixture, and the nesting mode is `none`,
-   * unless a test hands over its own. The host that this suite runs on therefore never decides
+   * unless a test gives its own. The host that this suite runs on therefore never decides
    * whether a warning prints or the session starts.
    */
   private def start(
@@ -70,8 +70,8 @@ class SandboxEntrypointTest extends munit.FunSuite:
     workspace: Path = Workspace,
     // KO_AGENT_SANDBOX_NESTING as the launcher sets it; None for a container run by hand.
     nesting: Option[String] = Some("none"),
-    // What the entrypoint's `unshare -U` probe finds. The probe is refused, as the launcher's profile
-    // answers it, unless a test says that the container creates user namespaces.
+    // What the entrypoint's `unshare -U` probe finds. The probe is refused, as under the launcher's
+    // profile, unless a test says that the container creates user namespaces.
     userNamespaces: Boolean = false,
     environment: Map[String, String] = Map.empty,
     // The command that the entrypoint execs, after the script's path.
@@ -165,7 +165,7 @@ class SandboxEntrypointTest extends munit.FunSuite:
 
   /** An `unshare` that answers as the kernel does under the launcher's profile (refused) or under
     * podman's default (a user namespace created), on a PATH entry before the real one. The real
-    * `unshare` answers for the host that this suite runs on, not for the fixture's session. */
+    * `unshare` would probe the host that this suite runs on, not the fixture's session. */
   private def fakeUnshare(refused: Boolean): Path =
     val dir = temporaryDirectory("unshare")
     val unshare = dir.resolve("unshare")
@@ -302,7 +302,7 @@ class SandboxEntrypointTest extends munit.FunSuite:
     val (status, output) = run(seed, home)
     assertEquals(status, 0, output)
     assertEquals(Files.readString(volume.resolve("claude").resolve("seeded")), "login state")
-    // Only the workspace's trust entry joins the agent's own directory.
+    // Only the workspace's trust entry is added to the agent's own directory.
     assertEquals(entries(volume.resolve("codex")), Set("config.toml"))
     assertEquals(Files.readString(volume.resolve("copilot").resolve("seeded")), "copilot")
 
@@ -403,7 +403,7 @@ class SandboxEntrypointTest extends munit.FunSuite:
     assertEquals(status, 0, output)
     assertEquals(output, "a b c ")
 
-  test("a podman machine short of memory, swapping, stalled, or out of disk is said before the command, once"):
+  test("a podman machine short of memory, swapping, stalled, or out of disk is reported once, before the command"):
     val (seed, home) = fixture()
     // The sizes are as numfmt --to=iec prints them, at the rule's edges: 65 MiB in the unit of its
     // 10.6 GiB total, 9.95 MiB of swap rounding up to a whole 10, and 1023.5 MiB of disk carrying to 1.0G.
@@ -427,7 +427,7 @@ class SandboxEntrypointTest extends munit.FunSuite:
     assert(onLinux.startsWith("warning: the host is under pressure"), onLinux)
     assert(onLinux.contains("  1.0G of disk left on the host\n"), onLinux)
     assert(!onLinux.contains("podman machine"), onLinux)
-    // podman refuses `machine set --memory` for a WSL podman machine, so Windows names WSL's setting first.
+    // podman refuses `machine set --memory` for a WSL podman machine, so on Windows WSL's setting comes first.
     val (_, onWindows) = finish(start(seed, home, failing, Some(fakeDf(1048064)), environment = hostOs("windows")))
     assert(onWindows.startsWith("warning: the podman machine is under pressure"), onWindows)
     assert(onWindows.contains("in .wslconfig, then wsl --shutdown, which ends every WSL distribution"), onWindows)
@@ -474,7 +474,7 @@ class SandboxEntrypointTest extends munit.FunSuite:
     assertEquals(parsed(antigravity), s"""{"trustedWorkspaces":[$quoted]}""")
     assertEquals(parsed(copilot), s"""{"trustedFolders":[$quoted]}""")
 
-  test("the trust entry joins what the agent has written, and is written once"):
+  test("the trust entry is added to what the agent has written, and is written once"):
     val (seed, home) = fixture()
     val volume = home.resolve("persistent-volume")
     val (claude, codex, antigravity, copilot) = trustFiles(home)
@@ -587,7 +587,7 @@ class SandboxEntrypointTest extends munit.FunSuite:
       assert(Files.exists(codex) && Files.exists(copilot))
     finally claude.toFile.setWritable(true, true)
 
-  test("Copilot's comment lines above its JSON are read past, and its other keys kept"):
+  test("Copilot's comment lines above its JSON are skipped, and its other keys kept"):
     val (seed, home) = fixture()
     val (_, _, _, copilot) = trustFiles(home)
     Files.createDirectories(copilot.getParent)
@@ -660,8 +660,8 @@ class SandboxEntrypointTest extends munit.FunSuite:
         |""".stripMargin,
     )
     shim.toFile.setExecutable(true)
-    // Absent or holding JSON at the check: the swapped file reads as empty, the merge starts from `{}`, and the
-    // rename replaces the FIFO with the entry.
+    // The file is absent or holds JSON at the check. The swapped file then reads as empty, the merge starts from
+    // `{}`, and the rename replaces the FIFO with the entry.
     for before <- Vector(None, Some("{}")) do
       val (seed, home) = fixture()
       val (claude, _, _, _) = trustFiles(home)
@@ -790,12 +790,12 @@ class SandboxEntrypointTest extends munit.FunSuite:
     assertEquals(updater(Some(WslKernel), Map("FORCE_AUTOUPDATE_PLUGINS" -> "0")), "1 0")
     assertEquals(updater(Some(podmanMachine)), "unset unset")
     assertEquals(updater(None), "unset unset")
-    // Each opt-out, non-empty in the environment, covers the plugins' pass as well, whatever its value.
+    // Each opt-out, non-empty in the environment, covers the plugins' updates as well, whatever its value.
     assertEquals(updater(Some(WslKernel), Map("DISABLE_AUTOUPDATER" -> "0")), "0 unset")
     assertEquals(updater(Some(WslKernel), Map("DISABLE_AUTOUPDATER" -> "1")), "1 unset")
     assertEquals(updater(Some(WslKernel), Map("DISABLE_UPDATES" -> "1")), "unset unset")
     assertEquals(updater(Some(WslKernel), Map("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" -> "1")), "unset unset")
-    // An empty one leaves Claude Code's updater on.
+    // An empty one is no opt-out, so the entrypoint still turns Claude Code's updater off.
     assertEquals(updater(Some(WslKernel), Map("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC" -> "")), "1 1")
     val optOuts = Vector("DISABLE_AUTOUPDATER", "DISABLE_UPDATES", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")
     val user = home.resolve("persistent-volume/claude/settings.json")
@@ -811,7 +811,7 @@ class SandboxEntrypointTest extends munit.FunSuite:
     for file <- Vector(user, project, local); name <- optOuts do
       settings(file -> s"""{"env": {"$name": "1"}, "model": "opus"}"""):
         assertEquals(updater(Some(WslKernel)), "unset unset", s"$name in $file")
-    // An empty value cancels no opt-out from another source here, and opts out of nothing alone.
+    // An empty value cancels no opt-out from another source here, and by itself opts out of nothing.
     settings(project -> """{"env": {"DISABLE_UPDATES": ""}}"""):
       assertEquals(updater(Some(WslKernel), Map("DISABLE_UPDATES" -> "1")), "unset unset")
       assertEquals(updater(Some(WslKernel)), "1 1")

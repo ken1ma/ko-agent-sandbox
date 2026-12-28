@@ -23,7 +23,7 @@ What the first version covers:
 - A `--workspace=read-only` session there gets a policy that records no root ("The hooks",
   `file_receive`, explains why).
 - `NESTING=same-uid` and `NESTING=user-namespace` sessions (`../SECURITY.md`, "No containers inside
-  the sandbox by default") and native Linux hosts need `fuse` stated (`TODO.md`, "The BPF
+  the sandbox by default") and native Linux hosts need `fuse` selected (`TODO.md`, "The BPF
   backend's later versions").
 - `bpf` is the default of both modes ("Launches").
 - No launch binds the workspace writable unless the policy is attached and verified.
@@ -33,7 +33,7 @@ What the first version covers:
 
 - The property `../ko-agent-fs/policy/doc/git-metadata.md` states: no sandbox write makes a later
   host `git` run a program the sandbox chose, or open an object directory it chose.
-  - The backend takes that document's immutable set, its name rule, and its rename and link rules,
+  - The backend applies that document's immutable set, its name rule, and its rename and link rules,
     which judge both sides.
   - One exception: a directory may be created and removed at any name, under the rules in
     "Directories".
@@ -80,7 +80,7 @@ Under `--workspace=live,bpf` on a podman machine:
   - A second name the host gives a guarded file after launch is ordinary data to the policy. So is
     a second name it gives a nested repository's `.git` pointer file that belongs to no submodule
     ("The policy", the second-name rule).
-- The file rules hold at any depth, with the resolved `read-only-path` lines. Git's everyday
+- The file rules apply at any depth, with the resolved `read-only-path` lines. Git's everyday
   commands work, and the commands the FUSE backend blocks stay blocked and listed.
 - Under `NESTING=none` with the launcher's profile ("Attributes, flags and ioctls", "Mounts"):
   - the session creates no user namespace, and no mount syscall succeeds;
@@ -107,7 +107,7 @@ Under `--workspace=live,bpf` on a podman machine:
 The policy judges neither `mkdir` nor `rmdir`: a session creates and removes directories at any
 name, `.git` and `.ko-agent-sandbox` included. What stays judged:
 
-- Every non-directory put into a new directory is judged where it lands, by `inode_create`,
+- Every non-directory put into a new directory is judged at its new place, by `inode_create`,
   `inode_mknod`, `inode_symlink`, `inode_link` or `inode_rename`.
 - A directory filled elsewhere cannot be renamed to a guarded name: `inode_rename` refuses a rename
   onto one (`authorize_create`).
@@ -116,7 +116,7 @@ name, `.git` and `.ko-agent-sandbox` included. What stays judged:
 
 So a `.git` that the session makes is created and removed in place, never moved.
 
-A new `.git` or `.ko-agent-sandbox` would still change how the classifier judges what lands below
+A new `.git` or `.ko-agent-sandbox` would still change how the classifier judges what is put below
 it, so three rules differ from `policy.rs`:
 
 - **No non-directory `HEAD` comes to exist directly in a directory whose folded name is `.git`, at
@@ -187,9 +187,9 @@ user's decisions of 2026-10-26):
 
 - The backend is `bpf`, or `fuse` for the FUSE backend. `bpf` is the default of both modes, by the
   user's decision of 2026-11-02.
-  - A launch that the backend cannot serve is refused, and the refusal names `fuse`: native Linux,
-    the nesting modes other than `none`, and a live session on a podman machine that lacks what the
-    backend needs.
+  - A launch that the backend cannot serve is refused, and the refusal tells the user to select
+    `fuse`. These launches are native Linux, the nesting modes other than `none`, and a live session
+    on a podman machine that lacks what the backend needs.
   - The user's reasons: few users run those combinations, and the FUSE backend's overhead on macOS
     and Windows is unbearable.
 - `unix-socket` allows Unix sockets in the workspace and beneath the persistent volume, at the cost
@@ -210,7 +210,7 @@ What a launch under `bpf` does and refuses:
   steps' times go to the run's `ko-agent-bpf.log`.
 - The launch refuses an installation from another launcher build. It also refuses one whose tags
   were recorded under a kernel other than the one the podman machine runs, as after
-  `podman machine os upgrade` or `wsl --update`. The refusal names `--build`.
+  `podman machine os upgrade` or `wsl --update`. The refusal tells the user to run `--build`.
 - No container process runs before the policy ("Lifecycle", step 3). Two checks prove this, and a
   controller that attached nothing, a subset, another build or wrong records cannot pass them:
   - the read-back of every attachment, program tag and map record;
@@ -232,14 +232,15 @@ What a launch under `bpf` does and refuses:
     a raw mount, a linked worktree's main gitdir included;
   - a live container of an earlier launcher, without the labels, runs beside it;
   - a live container beside it has a recorded root path that no longer names its recorded identity.
-- The sessions the first version does not serve are refused, and the refusal names `fuse`.
+- The sessions the first version does not serve are refused, and the refusal tells the user to
+  select `fuse`.
 
 
 ## What is gained and what is lost
 
-Neither list includes the git property, the file rules or the blocked git commands: the hooks hold
-them as the FUSE backend does. The hooks hold the name rule too, except for directories, which
-"Lost" lists. The lists show what else changes.
+Neither list includes the git property, the file rules or the blocked git commands: the hooks
+enforce them as the FUSE backend does. The hooks enforce the name rule too, except for directories,
+which "Lost" lists. The lists show what else changes.
 
 Gained:
 
@@ -272,19 +273,19 @@ Gained:
 - **The daemon's share of the podman machine's hangs.** `git status` in a worktree of hundreds of
   files has frozen the podman machine for over an hour, while memory was not short and
   `podman machine ssh` failed throughout. The daemon and its requests go away with the FUSE backend.
-  - What the bind keeps is the share server's one worker thread per share: one blocked request
-    stalls every later one (`upstream-issues.md`, "Setting a FIFO's times blocks the macOS
+  - What remains with the bind is the share server's one worker thread per share: one blocked
+    request stalls every later one (`upstream-issues.md`, "Setting a FIFO's times blocks the macOS
     virtio-fs server").
   - A FIFO on the share is refused by type, under the decision of 2026-10-25 ("The policy"): its
     creation in `inode_mknod`, its open in `file_open`, its time change in `inode_setattr` and,
-    under `unix-socket`, its descriptor in `file_receive`. The program holds the rules, and the
+    under `unix-socket`, its descriptor in `file_receive`. The program enforces the rules, and the
     measured sections of the policy to benchmark suites measure them.
-- **No window between resolving and acting.** The decision is taken inside the syscall, on the
-  dentry the kernel acts on; the FUSE backend's resolver and its `ESTALE` rules only approximate
-  this. A held directory handle follows a directory the host moved, and is judged by its current
-  position. The walk reads `d_parent` and `d_name` without `rename_lock`, so it can see a concurrent
-  `d_move` of an ancestor half done, half old and half new (`fs/dcache.c`, `__d_move`). Three things
-  keep that harmless:
+- **No window between resolving and acting.** The decision is made inside the syscall, on the dentry
+  the kernel acts on; the FUSE backend's resolver and its `ESTALE` rules only approximate this. A
+  held directory handle follows a directory the host moved, and is judged by its current position.
+  The walk reads `d_parent` and `d_name` without `rename_lock`, so it can see a concurrent `d_move`
+  of an ancestor half done, half old and half new (`fs/dcache.c`, `__d_move`). Three things keep
+  that harmless:
   - A walk that overlaps a rename is discarded, and no property of the classifier could replace
     that:
     - `d_move`, `d_exchange` and `__d_unalias` hold `rename_lock` across the parent change and the
@@ -367,7 +368,7 @@ Lost, stated as what becomes possible that the FUSE backend does not allow:
 - **No Unix socket in the workspace or beneath the persistent volume, by default.** Of the
   installed software, only Codex's app-server daemon binds one there ("Environment evidence").
   `unix-socket` allows them at the cost of a ninth hook ("The hooks", `file_receive`).
-  - On the Windows podman machine the option reaches only the volume: the 9p share answers a socket
+  - On the Windows podman machine the option works only on the volume: the 9p share answers a socket
     bind with `ENOTSUP` after the hook admits it ("Every hook on WSL podman", share).
     - A `live,bpf,unix-socket` session measured this again on 2026-10-27.
     - In that session a bind beneath the volume, the refusals under `.git` and `.ko-agent-sandbox`,
@@ -378,7 +379,7 @@ Lost, stated as what becomes possible that the FUSE backend does not allow:
       inode.
     - The read-only session cannot bind a socket, change the socket's file or receive a share file.
       So what it writes is what the live session's process then writes, under its own policy.
-  - Refusing the data would take `socket_sendmsg` as a tenth hook, the last slot, walking from the
+  - Refusing the data would need `socket_sendmsg` as a tenth hook, the last slot, walking from the
     peer's bound dentry (`net/unix/af_unix.c`, `unix_sk(peer)->path`).
     - It would close nothing while the two sessions share the persistent volume, which a read-only
       session writes: the live session's configuration under `~` is directly reachable there.
@@ -458,12 +459,13 @@ reason, and its answer here:
       fails the relocation at load.
     - So an overflow, a use after free or a null dereference in the program's own memory is a load
       failure, never a running program, and the launch then binds nothing writable ("Lifecycle").
-    - The verifier does not prove that a kernel address the program hands the probe helper points
-      to the intended object or field. A wrong relocation or a wrong offset reads unrelated mapped
-      kernel memory and returns success (a loader was reported to resolve a relocation against the
-      wrong one of two same-named types, Aya issue 1727).
+    - The verifier does not prove that a kernel address the program passes to the probe helper
+      points to the intended object or field. A wrong relocation or a wrong offset reads unrelated
+      mapped kernel memory and returns success (a loader was reported to resolve a relocation
+      against the wrong one of two same-named types, Aya issue 1727).
     - The loader's correctness and the classifier's are checked separately: the loader by the
-      relocation suite that the Rust port's item in `TODO.md` names, the classifier by the corpus.
+      relocation suite that the Rust port's item in `TODO.md` describes, the classifier by the
+      corpus.
   - The verifier does not catch a wrong decision: an allow where the FUSE backend denies, or a name
     folded differently. The corpus checks that through both classifiers, in either language.
   - Where C does cost is the controller: an ordinary process running as root, parsing the guard's
@@ -474,7 +476,7 @@ reason, and its answer here:
 - Read-only mounts protect a path, not a name:
   - a host rename over the file takes the protection away;
   - a nested repository has none;
-  - an NTFS short name passes beside the mount;
+  - an NTFS short name bypasses the mount;
   - an absent `.git` needs a mount target created in the workspace.
 
   The hooks here judge the name and the object at every mutation except a directory's creation and
@@ -483,13 +485,14 @@ reason, and its answer here:
 
 `design.md`'s principle "Do not trade security for performance" stands:
 
-- The backend is built to hold the same property and the same file rules.
-- Every route that "Inventory" lists is held by the hooks, by the launcher's seccomp rules
-  ("Attributes, flags and ioctls", "Mounts"), or by "Directories", as the every-hook suite's gate
+- The backend is built to keep the same property and to enforce the same file rules.
+- Every route that "Inventory" lists is handled by the hooks, by the launcher's seccomp rules
+  ("Attributes, flags and ioctls", "Mounts"), or in "Directories", as the every-hook suite's gate
   required.
-- No protection is dropped for speed. "What is gained and what is lost" has what else changes. A
-  route that neither a hook nor the rules hold is the user's decision, taken in "Directories" or
-  pending in `TODO.md` for the version that opens the route, never a recorded loss.
+- No protection is dropped for speed. "What is gained and what is lost" has what else changes.
+  Whether to leave open a route that neither a hook nor the rules close is the user's decision, made
+  in "Directories" or pending in `TODO.md` for the version that opens the route, never a recorded
+  loss.
 
 
 ## Native Linux
@@ -533,15 +536,15 @@ The requirements, each checked at launch:
     cgroup-LSM policy, its namespaces, seccomp and capabilities.
   - The alternatives, each rejected:
     - Relabeling the workspace to a shared container type (`semanage fcontext`, then `restorecon`)
-      keeps the container confined. But it writes every file's metadata, takes confined host
-      services' access to the tree away, and `../SECURITY.md` records that the workspace's labels
-      are never changed.
+      keeps the container confined. But it writes every file's metadata, removes confined host
+      services' access to the tree, and `../SECURITY.md` records that the workspace's labels are
+      never changed.
     - Leaving enforcing hosts out of the set excludes the host family both podman machines are
       built from.
 - **Rootless podman with the systemd cgroup manager**, as on the podman machines.
 
 Landlock would need no privilege and no kernel option, and is active on both podman machines'
-kernels. But a Landlock rule's object is a file hierarchy named by an open descriptor
+kernels. But a Landlock rule's object is a file hierarchy identified by an open descriptor
 (https://man7.org/linux/man-pages/man7/landlock.7.html). So it cannot refuse a `.git` file, or the
 `config` of a new `.git` directory before that exists, at any depth. It is not a backend for this
 policy.

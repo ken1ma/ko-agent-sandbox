@@ -196,7 +196,7 @@ answers.
 - agy kept only the last access token, with the refresh token, in
   `~/.gemini/antigravity-cli/antigravity-oauth-token-unified`: fields `auth_method`,
   `id_token_email`, `tier_display_name`, `token` and `unified`, and in `token`, `access_token`,
-  `expiry`, `refresh_token` and `token_type`. A turn sent that token alone, to
+  `expiry`, `refresh_token` and `token_type`. A turn sent only that token, to
   `daily-cloudcode-pa`, `www.googleapis.com` and `play.googleapis.com/log`.
 - agy reads an ID token's `email`:
   - with an ID token in the code exchange's answer, the login printed and kept its address, and

@@ -21,8 +21,8 @@ object VolumeLayout:
 
   val Version = "0.1"
 
-  /** The label that every container which the launcher creates on the volume carries, with Version as its value. A
-    * container without the label is of a launcher from before the layout, which mounts the volume's root. */
+  /** The label that the launcher gives every container that it creates on the volume, with Version as its value. A
+    * container without the label was created by a launcher from before the layout, which mounts the volume's root. */
   val Label = "ko-agent-sandbox.layout"
 
   val VersionFile = "ko-agent-sandbox-volume.json"
@@ -53,8 +53,8 @@ object VolumeLayout:
   val StoreVariable = "EGRESS_STORE"
 
   /** The layout container's exit status when the volume needs a change by hand, and when the volume's layout is
-    * one that this build does not know. Neither is 2, the status of an argument that the proxy does not take, which
-    * an image of a build from before the layout answers. */
+    * one that this build does not know. Neither is 2, the status for an argument that the proxy does not accept,
+    * with which an image built before the layout exits. */
   val VolumeEditExit = 4
   val UnknownLayoutExit = 5
 
@@ -68,8 +68,8 @@ object VolumeLayout:
   private val StoreMode = PosixFilePermissions.fromString("rwx------")
 
   /**
-   * Settles the layout of the volume mounted at `root` under the lock. Every step from the move to the rename of the
-   * staging directory completes at the next run when a run stops before it.
+   * Settles the layout of the volume mounted at `root` under the lock. When a run stops at any step from the move to
+   * the rename of the staging directory, the next run completes that step and the steps after it.
    *
    * - On a volume without the version file (layout `0.0`), every root entry but the staging directory and the lock
    *   moves into the staging directory, then the version file is written, `store` is created, and the staging
@@ -84,8 +84,8 @@ object VolumeLayout:
    *   step or refusal added here needs its check there.
    * - Paths stay as the directory listing gives them, so a name in bytes outside the filesystem encoding moves too.
    *
-   * An IOException is a failure of the run, not a refusal. An entry that a session planted under layout `0.0` in
-   * another kind than the layout's, such as a lock that is a directory, fails a step that way, naming the path.
+   * An IOException is a failure of the run, not a refusal. When a session planted an entry under layout `0.0` that is
+   * of another kind than the layout's, such as a lock that is a directory, a step fails that way, naming the path.
    */
   def settle(root: Path): Either[Refusal, Unit] =
     Using.resource(openLock(root.resolve(LockFile))): channel =>
@@ -161,7 +161,7 @@ object VolumeLayout:
         Right(())
 
   /** Writes the version file under a fresh temporary name, then renames it. A stop before the rename leaves that name
-    * at an unversioned root, where the next move takes it into `home` with the session's entries; a fresh name never
+    * at an unversioned root, where the next move puts it into `home` with the session's entries; a fresh name never
     * collides there. */
   private def writeVersionFile(root: Path): Unit =
     val written = Files.createTempFile(root, s"$VersionFile.", ".new")
@@ -200,8 +200,8 @@ object VolumeLayout:
           ),
         )
 
-  /** The entries' names as the listing gives them, which keep their bytes when resolved again; toString serves
-    * messages alone. */
+  /** The entries' names as the listing gives them, which keep their bytes when resolved again; toString is
+    * only for messages. */
   private def listed(directory: Path): Vector[Path] =
     Using.resource(Files.list(directory))(_.iterator.asScala.map(_.getFileName).toVector.sortBy(_.toString))
 
@@ -253,7 +253,7 @@ object VolumeLayout:
   /**
    * Replaces a store's file with `text`, for a caller that holds the store's lock exclusively. The text goes to
    * the one sibling `<file>.new`, synced, which is renamed over `file`, and the directory is synced: a proxy that
-   * dies mid-write, or a podman machine that stops, leaves the old file or the new one whole.
+   * dies mid-write, or a podman machine that stops, leaves the whole old file or the whole new one.
    *
    * - The sibling's name is fixed, so the next write removes what a dead proxy left there. A fresh name for each
    *   write would leave a copy of the store's tokens that nothing removes.

@@ -12,36 +12,43 @@ This file lists the remaining work on `--run-on-host` (`run-on-host.md`), under 
     not.
   - `ps` and `pgrep` read `sysctl` `kern.proc` and `kern.procargs2`; `lsof` reads libproc's
     `proc_pidinfo` and `proc_pidfdinfo`.
-  - The registration script's `ps` runs inside the leader's perl and needs another form.
+  - The registration script's `ps` runs inside the leader's perl and needs a different replacement.
+
+## Two possible gaps in ending a session's daemons
+
+- [ ] `RunOnHostGradleDaemons.record` deletes a daemon's record once the group's leader is gone.
+  Find out whether a worker or a test executor can outlive a killed daemon. If one can, keep the
+  record until `RunOnHostSession.groupIsDead`, since no process may outlive its record.
+- [ ] `RunOnHostSbtServerShutdown.writeAll`: stop at the caller's `deadline`, which bounds the
+  connect and every read. The loop has no bound while the socket's buffer is full.
 
 ## What a host command reads of other processes
 
 `seatbelt.md`, "Processes", has `SeatbeltProfile.ProcessReadRule` and its
 measurement.
 
-- [ ] Measure the older `kern.procargs` call under the rule; the probe reads `kern.procargs2`
-  alone.
-- [ ] Start what the launcher starts, the runner, each supervisor and `podman`, with a controlled
-  environment: a fixed set of names and the `--env` forwards, and nothing else from the launching
-  shell. The profile's rule is the boundary, and the controlled environment bounds what a miss in
-  the rule exposes.
+- [ ] Measure the older `kern.procargs` call under the rule; the probe reads only `kern.procargs2`.
+- [ ] Start the launcher's own processes (the runner, each supervisor and `podman`) with a
+  controlled environment: a fixed set of variables and the `--env` forwards, and nothing else from
+  the launching shell. The profile's rule is the boundary, and the controlled environment limits
+  what a gap in the rule exposes.
   - `podman`'s set starts from the variables its manual documents (podman(1), "Environment
-    Variables"): `CONTAINERS_CONF`, `CONTAINER_CONNECTION`, `CONTAINER_HOST`,
-    `CONTAINER_SSHKEY`, `PODMAN_CONNECTIONS_CONF`, `TMPDIR` and the `XDG_*` directories among
-    them. `podman`'s client also reads `CONTAINER_PROXY` (`pkg/bindings/connection.go`), which
-    that page does not list, so the page is not the whole set.
-- [ ] Decide the operations, other than `process-info-pidinfo`, that `(deny default)` leaves
-  allowed.
+    Variables"), among them `CONTAINERS_CONF`, `CONTAINER_CONNECTION`, `CONTAINER_HOST`,
+    `CONTAINER_SSHKEY`, `PODMAN_CONNECTIONS_CONF`, `TMPDIR` and the `XDG_*` directories. `podman`'s
+    client also reads `CONTAINER_PROXY` (`pkg/bindings/connection.go`), which that page does not
+    list, so the page is not the whole set.
+- [ ] Decide which operations to deny among those that `(deny default)` leaves allowed, other than
+  `process-info-pidinfo`.
   - `(deny default)` leaves `process-info*`, `nvram*`, `iokit-get-properties` and
     `file-map-executable` allowed (Firefox's `SandboxPolicyContent.h`: "These are not included in
     (deny default)"; Chromium's `renderer.sb` denies the first three as "allowed by default").
-  - The command profile names only `process-info-pidinfo`, which `ProcessReadRule` denies outside
-    the command's sandbox.
-  - The probe's `ops` mode measures a family by leaving the family's allow out under
-    `(deny default)`. `(deny default)` denies none of these operations, so the mode cannot show
-    that the JDK does without `file-map-executable` (`seatbelt.md`, "What the JDK needs") or
+  - Of these, the command profile has a rule only for `process-info-pidinfo`, which
+    `ProcessReadRule` denies outside the command's sandbox.
+  - The probe's `ops` mode measures a family by omitting the family's allow rule under
+    `(deny default)`. `(deny default)` denies none of these operations, so the mode cannot show that
+    the JDK works without `file-map-executable` (`seatbelt.md`, "What the JDK needs") or
     `process-info*`.
-- [ ] Measure under the rendered profile the other routes to another process's arguments,
+- [ ] Measure, under the rendered profile, the other routes to another process's arguments,
   environment or memory. The profile grants none of these routes by name:
   - a task port (`task_for_pid` and its read, inspect and name flavors);
   - the process service `com.apple.sysmond` behind `pgrep`. The profile's one Mach service is the
@@ -59,10 +66,10 @@ measurement.
 
 ## Forked sbt tests under `--run-on-host`
 
-sbt 2 reaches a forked test JVM on JDK 16 or later through a Unix socket under `$XDG_RUNTIME_DIR`,
-else `java.io.tmpdir`, which the command profile permits: ko-review's forked suites start on the
-host. Two configurations bind a TCP listener for the fork instead, and the profile grants sbt no
-listener (`run-on-host-internals.md`, "Network"):
+sbt 2 connects to a forked test JVM on JDK 16 or later through a Unix socket under
+`$XDG_RUNTIME_DIR`, or else under `java.io.tmpdir`, which the command profile permits: ko-review's
+forked suites start on the host. Two configurations bind a TCP listener for the fork instead, and
+the profile grants sbt no listener (`run-on-host-internals.md`, "Network"):
 
 - sbt 1, whose `ForkTests` binds a port on every address:
   https://github.com/sbt/sbt/blob/v1.13.1/main-actions/src/main/scala/sbt/ForkTests.scala#L82
@@ -84,7 +91,7 @@ on host".
 
 - [ ] Check every SBPL operation that the profile leaves under `(deny default)` against what the
   container allows. For each one the container allows, grant it with a SeatbeltCheck row, or record
-  why it stays denied. Chromium's and WebKit's profiles name the operations in use.
+  why it stays denied. Chromium's and WebKit's profiles show which operations are in use.
   - Not yet checked: POSIX shared memory and semaphores (`ipc-posix-*`), pseudo-terminals,
     `file-ioctl`, and the Mach services beyond those that the profile grants.
 
@@ -100,13 +107,13 @@ on host".
     `/private/var/select`.
   - Open: which entries the shim needs. The failing suite reproduces the denial. On the host,
     `src/probe/RunOnHostProfileIterate.scala paths "/usr/bin/git --version"` searches the candidate
-    entries; a likely one is the developer directory that the link names, such as
+    entries; a likely one is the developer directory that the link points to, such as
     `/Library/Developer/CommandLineTools`, as executable.
-  - `ops` serves only where granting every candidate still fails. It rewrites the tracked
+  - Use `ops` only where granting every candidate still fails. It rewrites the tracked
     `src/probe/seatbelt-runtime-operations.txt`, which `paths` reads.
-  - Not chosen: Homebrew's git. A command's `PATH` holds the JDK and the system directories only
-    (`RunOnHostSandbox.scala`, `PATH`), the profile grants nothing under `/opt/homebrew`, and
-    Homebrew is on some Macs only, under `/usr/local` on Intel ones.
+  - Not chosen: Homebrew's git. A command's `PATH` holds only the JDK and the system directories
+    (`RunOnHostSandbox.scala`, `PATH`), the profile grants nothing under `/opt/homebrew`, and only
+    some Macs have Homebrew, under `/usr/local` on Intel ones.
 
 ## Writable Git state under `--run-on-host`
 
@@ -117,8 +124,8 @@ the container.
 
 - [ ] Grant a host command the writes that the workspace policy allows under `.git`, and keep
   config, hooks and the other frozen entries denied. Take the entries from the policy, not from a
-  copy, and carry over its cases, such as a symlink at `objects` that leads back into the workspace
-  (`SECURITY.md`, "The host's git executing what the sandbox wrote";
+  copy, and handle the same cases as the policy, such as a symlink at `objects` that leads back into
+  the workspace (`SECURITY.md`, "The host's git executing what the sandbox wrote";
   `ko-agent-fs/policy/doc/git-metadata.md`). Add SeatbeltCheck rows for a granted write and a
   frozen one.
 
@@ -140,22 +147,22 @@ unless a parameter allows it. That rule would break sbt 2.
     over 6,773 entries. Two thirds of those entries are build output under `target/`, so the walk
     grows with a project's build output.
   - Per-file FSEvents events may limit the check to the paths that the command changed; whether
-    their flags tell a created symlink apart is unread. Nothing in this repository uses FSEvents
-    yet: the supervisor would need a binding to `FSEventStream`, through FFM or a library.
+    their flags identify a created symlink has not been looked up. Nothing in this repository uses
+    FSEvents yet: the supervisor would need a binding to `FSEventStream`, through FFM or a library.
 
 ## GitHub Packages under sbt and mill
 
 A build that resolves from GitHub Packages' Maven registry needs two hosts and a token. Each piece
-exists, and no run has measured sbt or mill resolving from that registry:
+exists, but no run has measured sbt or mill resolving from that registry:
 
-- The program's rule file can allow `maven.pkg.github.com` and the host that its 302 for a
-  download names: `mavenregistryv2prod.blob.core.windows.net`, by a 2024 report
+- The program's rule file can allow `maven.pkg.github.com` and the host to which its 302 redirects a
+  download: `mavenregistryv2prod.blob.core.windows.net`, by a 2024 report
   (https://github.com/orgs/community/discussions/119679).
 - GitHub requires a token even for a public package
   (https://docs.github.com/en/packages/learn-github-packages/about-permissions-for-github-packages).
   - `--egress-cred=GH_TOKEN@maven.pkg.github.com/<owner>/` sets `GH_TOKEN` to its placeholder in
-    host commands (`AgentSandboxLauncher.scala`, "A brokered name reaches a host command"). The
-    program's proxy puts the token in the placeholder's place.
+    host commands (`AgentSandboxLauncher.scala`, "A host command gets a brokered name"). The
+    program's proxy replaces the placeholder with the token.
   - A host command cannot read a credential file under `HOME`, such as `~/.sbt/.credentials` or
     Coursier's `credentials.properties`, and gets no `SBT_CREDENTIALS` or `COURSIER_CREDENTIALS`
     (`run-on-host-internals.md`, "The command's lifetime and environment"). So the build must read
@@ -164,9 +171,9 @@ exists, and no run has measured sbt or mill resolving from that registry:
 - [ ] Resolve a private GitHub Packages artifact under `--run-on-host=sbt` and under
   `--run-on-host=mill`, with both hosts in each program's rule file. `TODO.md`'s `--egress-cred`
   row checks the sbt run's binding. Record for each program:
-  - the build setting that hands `GH_TOKEN` to the resolver: sbt's `credentials`, and Mill's, which
+  - the build setting that passes `GH_TOKEN` to the resolver: sbt's `credentials`, and Mill's, which
     is not yet read;
-  - the host that the 302 names. If the redirect is refused, add that host instead;
+  - the host that the 302 redirects to. If the redirect is refused, add that host instead;
   - whether the redirected request carries an `Authorization` header, which the report says the
     blob store answers with a 400. How Coursier treats credentials on a redirect to another host is
     not yet read.
@@ -185,10 +192,10 @@ measurably needs it (`SeatbeltProfile.SystemPaths.txt`), and no build here runs 
   - Where the grant is stated decides who can widen a profile:
     - a file under `.ko-agent-sandbox/run-on-host/` arrives with the repository, as the program's
       rule file does, so the launch prints the file as it prints that rule file's hosts;
-    - a launch option is the user's alone.
+    - only the user sets a launch option.
   - The grant covers reads of single files, never a write, an exec or a directory. A grant for a
-    path under the user's home is refused: what a host command cannot read there is its
-    confinement.
+    path under the user's home is refused: the profile confines a host command by denying it those
+    files.
   - Before choosing the form, measure that `curl` fetches from an allowed host with that one file
     granted. `BuildsCheck`'s "CA bundle variables" rows print what `curl` does, and whether `curl`
     then reads `CURL_CA_BUNDLE` or `SSL_CERT_FILE`.
@@ -213,38 +220,38 @@ code, not measured):
     (`docs/plugin-no-bundler.md`). ScalablyTyped publishes what it converts to the Ivy home's
     `local` (`Utils.IvyLocal`), which the run-on-host cache holds.
 
-- [ ] Measure the workaround that needs no change here: ScalablyTyped's external-npm plugin with
-  `externalNpm` returning a directory the session ran `npm install` in, in the container. Record
-  whether the conversion then runs on the host without Node.
-- [ ] A Node a host command may run, only once a build needs it on the host, in the shape of the
-  mill launcher's grant:
+- [ ] Measure the workaround that needs no change here: ScalablyTyped's external-npm plugin, with
+  `externalNpm` returning a directory in which the session ran `npm install` in the container.
+  Record whether the conversion then runs on the host without Node.
+- [ ] Grant a Node that a host command may run, only once a build needs it on the host, in the way
+  that the mill launcher is granted:
   - a Node distribution the user provisions, read-only and executable, on the command's `PATH`,
     never the host's `PATH`;
   - npm's cache in the workspace's run-on-host cache (`npm_config_cache`), not `~/.npm`;
-  - the registry allowed in the sbt program's egress rule. `HTTPS_PROXY` and `NODE_EXTRA_CA_CERTS`
-    already reach Node (`run-on-host-internals.md`, the CA variables' table). npm's use of the proxy
-    and of HTTP/1.1 through the inspecting proxy is still to be measured;
+  - the registry allowed in the sbt program's egress rule. A command's environment already sets
+    `HTTPS_PROXY` and `NODE_EXTRA_CA_CERTS` (`run-on-host-internals.md`, the CA variables' table).
+    npm's use of the proxy and of HTTP/1.1 through the inspecting proxy is still to be measured;
   - what `npm install` then runs on the host: the lifecycle scripts of every package, under the
-    command's profile. SECURITY.md's "Run on host" should state that beside the limit that
-    `node_modules` already has there.
+    command's profile. SECURITY.md's "Run on host" should state that beside the limit that it
+    already states for `node_modules`.
 
 ## Deferred — a bound on a silent host command
 
 The runner's progress bound limits the start of an sbt server and of a mill daemon
 (`run-on-host-internals.md`, "The channel and the command", "`mill`"). A command that stalls after
 its server or daemon is up, or a Maven command at any point, stays silent until the agent gives up.
-Nothing bounds such a command: not the supervisor, not the runner, whose writers die only with
-their requester, and not the shim, which reads output to EOF. One form would bound it, and that
-form waits on a measurement:
+Nothing bounds such a command: not the supervisor, not the runner, whose writers end only when their
+requester ends, and not the shim, which reads output to EOF. One design would bound it, but needs a
+measurement first:
 
 - [ ] A generic bound in the runner: no output for N seconds ends the command through the same
-  SIGTERM, so the command's logs are kept. A stderr line names the bound and the run's
+  SIGTERM, so the command's logs are kept. A stderr line gives the bound and the run's
   `run-on-host.log`.
   - Silence is measured where the command's bytes are read, and time the pump spends blocked on a
     slow requester does not count.
   - N must exceed a healthy silence: a module compiling, a large download (which the proxy logs
-    once, at its start) or a slow test. A value below a healthy silence is not a one-off failure.
-    The rerun hits the same silence, and the workspace cannot build on the host until the constant
+    once, at its start) or a slow test. A value below a healthy silence does not fail only once: the
+    rerun hits the same silence, and the workspace cannot build on the host until the constant
     changes.
   - Five minutes is the smallest value defensible without measurement.
 
@@ -274,23 +281,23 @@ The rules allow the bootstrap's downloads by default, so an agent can run it.
 
 The runner sets no idle bound on its sbt server. The server lives until the launch ends, until
 `ko-sandbox-run-on-host sbt shutdown`, or until sbt's own `serverIdleTimeout` of seven days
-(`run-on-host.md`, "Startup cost"). A terminal user keeps a warm server on purpose, so
-the server's heap is the price chosen. Mill's daemon exits after Mill's own thirty minutes.
+(`run-on-host.md`, "Startup cost"). A terminal user keeps a warm server on purpose, so the memory of
+the server's heap is an accepted cost. Mill's daemon exits after Mill's own thirty minutes.
 
-The form, if a launch ever wants one:
+The design, if a launch ever needs one:
 
 - The runner keeps the bound, and a launch option selects it. An environment variable cannot
   select it, since the command's environment is closed by design.
 - Thirty minutes, Mill's default, is the value to start from.
 - Idle time counts from the end of the last sbt command, never from the server's start.
 - The runner's serve loop blocks in the handshake reader between requests, so the bound needs a
-  timer thread. That thread is the one thread that retires runtimes outside the serial dispatch,
-  and it is fenced as follows:
+  timer thread. That thread is the only one that retires runtimes outside the serial dispatch, and
+  these rules keep it from racing with the dispatch:
   - one lock covers the runner's runtime state;
   - a request takes the lock, marks the runtime busy and cancels its pending expiry before the
     command receives the runtime, and re-arms the expiry when the command ends;
   - each re-arming increments an idle generation kept with the runtime;
-  - an expiry carries the generation it was armed with. Under the lock, the expiry retires the
+  - an expiry records the generation it was armed with. Under the lock, the expiry retires the
     runtime only if that instance is idle and its generation is still the expiry's own. So a
     cancelled callback that had left its sleep before a request re-armed the timer does nothing,
     and a timer that outlives a retired runtime does nothing to the replacement.
@@ -314,7 +321,7 @@ after replacement, each leaving one consistent runtime.
 - [ ] Name the root after the launcher and the feature,
   `/private/tmp/ko-agent-sandbox-run-on-host-<uid>` in place of `/private/tmp/ko-agent-<uid>`
   (`RunOnHostSession.root`), under the same budget. Otherwise a second host feature that keeps
-  state under `/private/tmp` would land in a root that names neither feature.
+  state under `/private/tmp` would share a root whose name identifies neither feature.
 
 ## Deferred — the per-command supervisor process under `--run-on-host`
 
@@ -322,10 +329,10 @@ after replacement, each leaving one consistent runtime.
   request (`RunOnHostSandbox.runCommandMain`; `run-on-host-internals.md`, "The channel and the
   command").
   - What it buys:
-    - the runner's cancel is a SIGTERM to one process, answered by that process's shutdown hook,
-      which ends exactly the command's groups and directory;
-    - a command's death, however it dies, is confined to its own process and never takes the
-      runner and its warm servers with it;
+    - the runner cancels with a SIGTERM to one process, whose shutdown hook ends exactly the
+      command's process groups and removes its directory;
+    - a command's death, whatever its cause, is confined to its own process and never ends the
+      runner and its warm servers;
     - the run-on-host checks drive one command's whole lifecycle as `RunOnHost` with no runner,
       which is how `BuildsCheck` and `CommandLifecycleCheck` measure the supervisor.
   - What it costs:

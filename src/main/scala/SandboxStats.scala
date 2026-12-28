@@ -1,5 +1,5 @@
 // --stats prints a read-only report, because a size seen only while resetting is seen too late.
-// - The report answers the live section first, and skips that section when the podman machine is stopped, because a
+// - The report prints the live section first, and skips that section when the podman machine is stopped, because a
 //   report starts nothing.
 // - The directory walk comes last. A real Coursier cache holds millions of inodes, which is why the report is an
 //   action and not a line printed at every launch.
@@ -44,10 +44,11 @@ object SandboxStats:
 
   /**
    * Raw bytes and a full-precision percentage.
-   * - The default `MemUsage` and `CPUPerc` are podman's own rendering, in decimal megabytes with two decimals. The
-   *   report renders every figure itself, so one unit and one rounding hold across the report.
-   * - The nested `ContainerStats` is the one route to the usage in bytes, since `.MemUsage` at the top level is the
-   *   rendered usage.
+   * - The default `MemUsage` and `CPUPerc` are podman's own rendering: a decimal unit with four significant digits, and
+   *   a percentage with two decimals. The report renders every figure itself, so all of them have one unit system and
+   *   one rounding.
+   * - Only the nested `ContainerStats` gives the usage in bytes, since `.MemUsage` at the top level is the rendered
+   *   usage.
    */
   val StatsFormat = "{{.Name}} {{.ContainerStats.MemUsage}} {{.MemLimit}} {{.CPU}}"
 
@@ -118,10 +119,10 @@ object SandboxStats:
    * The live runners under the session root (`RunOnHostSession.root`). Each runner is a locked runner session:
    * - its `run` file names the launch's sandbox container;
    * - its build files name the directories served;
-   * - its proxy records name the programs kept warm there. The proxy is the runtime's constant part: a server or
+   * - its proxy records name the programs kept warm there. The proxy lasts as long as the runtime: a server or
    *   daemon that exits on its own is replaced under the proxy (RunnerRuntimes).
-   * A runner without a run file comes from a launch that predates the run file, and the report cannot name that
-   * runner's run. The method runs on macOS only, like the runners.
+   * A runner without a run file has not written it yet, or could not (RunOnHostChannel.serveMain), and the report
+   * cannot name that runner's run. The method runs on macOS only, like the runners.
    */
   def runners(root: Path): Vector[Runner] =
     // `except` names the caller's own session. The report has no session, and the root is no child of itself.
@@ -153,7 +154,7 @@ object SandboxStats:
 
   /**
    * Each volume's bytes out of `podman system df -v`.
-   * - The "Local Volumes space usage" table is the one route to a volume's size: `--format json` refuses `-v`, and
+   * - Only the "Local Volumes space usage" table gives a volume's size: `--format json` refuses `-v`, and
    *   `volume inspect` has no size.
    * - The figures are podman's decimal rendering read back, with four significant digits. That precision keeps the
    *   size order and the total, which are what the column exists for.
@@ -241,7 +242,7 @@ object SandboxStats:
         .map(id -> _)
     .toMap
 
-  /** The roots that hold one directory per workspace id. The report sizes these roots into the state column. */
+  /** The roots that hold one entry per workspace id. The report sizes these roots into the state column. */
   private def stateDirs(os: Os): Vector[Path] =
     perWorkspaceStateRoots(os) :+ workspacesStateRoot(os)
 
@@ -378,7 +379,7 @@ object SandboxStats:
     sys.exit(0)
 
   /** The podman to ask, or the reason the live figures are not queried. A missing podman or a stopped podman machine
-    * yields a note, never a start. */
+    * gives a note, and the report never starts the machine. */
   private def podmanService(os: Os): Either[String, String] =
     findOnPath("podman", os).map(_.toString) match
       case None => Left("podman is not on PATH")

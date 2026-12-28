@@ -53,7 +53,7 @@ class JsonTextTest extends munit.FunSuite:
     assertEquals(repeated.field("name"), Some(Str("ko-review")))
     assertEquals(Str("x").field("name"), None)
 
-  test("what is not JSON is named with its offset"):
+  test("text that is not JSON is refused with the offset of its error"):
     def failure(text: String): String = JsonText.parse(text).swap.getOrElse("parsed")
     assert(failure("""{ "name": "a", }""").contains("offset 15: expected '\""), failure("""{ "name": "a", }"""))
     assert(failure("""{ "name": "a" } x""").contains("text after the value"))

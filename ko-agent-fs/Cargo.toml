@@ -1,5 +1,6 @@
 # The shared policy (`policy/`) and the FUSE backend (`fuse/`). The BPF backend (`bpf/`) is C and
-# builds in its own image; it takes `policy/include/records.h` and the records `ko-agent-fs` writes.
+# builds in its own image. It includes `policy/include/records.h` and reads the records that
+# `ko-agent-fs` writes.
 [workspace]
 members = ["policy", "fuse"]
 resolver = "3"

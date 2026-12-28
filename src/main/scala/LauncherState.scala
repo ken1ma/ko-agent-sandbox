@@ -1,6 +1,6 @@
-// The launcher's per-user state root, with the inspection CAs, audit logs, ruleset stamps and workspace records under
-// it. This file also holds the resets that remove what launches leave (--reset, --reset-run-on-host, --reset-all), and
-// the name patterns by which the resets find podman's objects.
+// The launcher's per-user state root, with the TLS inspection files, audit logs, ruleset stamps and workspace records
+// under it. This file also holds the resets that remove what launches leave (--reset, --reset-run-on-host,
+// --reset-all), and the name patterns by which the resets find podman's objects.
 
 package agentsandbox.launcher
 
@@ -29,29 +29,29 @@ object LauncherState:
         System.err.println(err)
         Vector.empty
 
-  // Every launcher-made name ends with a generated tail: the folded directory slug, the twelve-hex path hash
-  // (SandboxWorkspace.workspaceIdOf), and, for per-run resources, the eight-hex run suffix.
+  // Every launcher-made name of a workspace ends with a generated tail: the folded directory slug, the twelve-hex path
+  // hash (SandboxWorkspace.workspaceIdOf), and, for per-run resources, the eight-hex run suffix.
   // - `--reset-all` matches whole names against these patterns rather than bare prefixes. The reset force-removes what
-  //   it matches, and a prefix alone would also take a user's own `ko-agent-sandbox-persistent-backup`.
-  // - A pattern is not provenance, so the patterns are a reserved namespace, and SECURITY.md states them as such
-  //   ("Silent changes to what you own"). The reset removes an object hand-named inside a pattern like the launcher's
-  //   own objects.
-  // - The launcher adopts one user-supplied name, the shared volume, and refuses that name when it strays into a
-  //   pattern (sharedVolumeNameRefusal).
+  //   it matches, and a match on the prefix would also remove a user's own `ko-agent-sandbox-persistent-backup`.
+  // - A name that matches a pattern does not prove that the launcher made the object, so the patterns are a reserved
+  //   namespace, and SECURITY.md states them as such ("Silent changes to what you own"). The reset removes an object
+  //   that a user gave a matching name, as it removes the launcher's own objects.
+  // - The launcher adopts one user-supplied name, the shared volume, and refuses that name when it matches a pattern
+  //   (sharedVolumeNameRefusal).
 
-  /** Whether `name` is `builder(<any workspace id>, <run suffix>)`, matched whole. */
+  /** Whether the whole `name` is `builder(<any workspace id>, <run suffix>)`. */
   private def isAnyWorkspaceRunNamed(builder: (String, String) => String)(name: String): Boolean =
     name.matches(builder(WorkspaceIdPattern, RunSuffixPattern))
 
   /**
    * Why `name` may not serve as the shared agent-state volume, or None.
-   * - `--reset-all` removes the generated volume pattern by name. Adopting a user-supplied name inside the pattern
-   *   would hand that sweep a volume that the sweep must not own. Such a name could even be another workspace's real
-   *   volume, spelled out to alias its logins.
-   * - The launch refuses the name, where the volume would be created and used, rather than the reset that deletes the
-   *   volume discovering it.
-   * - The one name inside the pattern that a launch adopts is the main worktree's (mainWorktreeVolume). The
-   *   worktree's own Git metadata names that volume rather than the user, and the user agrees to it at the prompt.
+   * - `--reset-all` removes every volume whose name matches the generated pattern. If a launch adopted a user-supplied
+   *   name that matches, that sweep would remove a volume that it must not remove. Such a name could even be another
+   *   workspace's real volume, given to share its logins.
+   * - The launch, which would create and use the volume, refuses the name, because the reset would find it only when
+   *   deleting the volume.
+   * - The one matching name that a launch adopts is the main worktree's (mainWorktreeVolume). That name comes from the
+   *   worktree's own Git metadata, not from the user, and the user agrees to it at the prompt.
    */
   def sharedVolumeNameRefusal(name: String): Option[String] =
     Option.when(name.matches(persistentVolumeName(WorkspaceIdPattern)))(
@@ -73,9 +73,9 @@ object LauncherState:
     names.filter(isAnyWorkspaceRunNamed(proxyRunContainer))
 
   /**
-   * Run containers are --rm and normally remove themselves. A run container survives only when its launcher died
-   * between create and start, and its reaper failed too. This filter is the resets' fallback sweep, not the primary
-   * cleanup.
+   * Run containers are --rm and normally remove themselves. A run container survives when its launcher died between
+   * create and start and no reaper removed it: the reaper failed too, or the launch had none, as on Windows. This
+   * filter is the resets' fallback sweep, not the primary cleanup.
    */
   def sandboxRunContainers(names: Seq[String]): Seq[String] =
     names.filter(isAnyWorkspaceRunNamed(sandboxRunContainer))
@@ -106,8 +106,8 @@ object LauncherState:
         || isRunNamed(egressRunNetwork, workspaceId)(name)
 
   /**
-   * `--reset`'s operands: none, for the current directory's workspace, or ids as `--stats` prints them. An id is the
-   * one name left once a workspace root is gone, because the hash in the id is one-way.
+   * `--reset`'s operands: none, for the current directory's workspace, or ids as `--stats` prints them. Once a
+   * workspace root is gone, only the id identifies the workspace, because the hash in the id is one-way.
    */
   def workspaceIdOperands(action: String, rest: List[String]): Either[String, Vector[String]] =
     rest.find(id => !isWorkspaceId(id)) match
@@ -130,8 +130,8 @@ object LauncherState:
    */
   def resetWorkspace(os: Os, givenIds: Vector[String], sharedVolume: Option[String], sharedFrom: String): Nothing =
     val workspaceRoot = resolveWorkspaceRoot(os)
-    // This check runs before the deletions below: a state root that overlaps the workspace root must refuse here, not
-    // aim `rm -rf` at the workspace.
+    // This check runs before the deletions below: with a state root that overlaps the workspace root, `rm -rf` would
+    // delete in the workspace.
     requireStateRootOutside(os, workspaceRoot)
     val ids = if givenIds.isEmpty then Vector(workspaceIdOf(workspaceRoot, os)) else givenIds
     // Only the directory's own reset reads the main worktree, because a named id's directory is gone, with its
@@ -150,7 +150,8 @@ object LauncherState:
       )
     val failures = outcomes.map(_._2.failures).sum
     if failures > 0 then fail(resetFailed(failures))
-    // A typed id that names nothing is refused after its no-op sweep. A directory's own id needs no such check.
+    // A typed id for which the reset found nothing is refused after its no-op sweep. A directory's own id needs no such
+    // check.
     val unknown = if givenIds.isEmpty then Vector.empty else outcomes.collect { case (id, Reset(_, false)) => id }
     if unknown.nonEmpty then fail(s"error: no workspace ${unknown.mkString(", ")}; --stats lists them")
     sys.exit(0)
@@ -206,14 +207,14 @@ object LauncherState:
       catch case ex: IOException => System.err.println(s"note: could not save the reported logins: ${ex.getMessage}")
     sys.exit(0)
 
-  /** The refusal that ends a reset whose steps printed their failures above. It names no command to run: a retry
-    * spelled here could drop the ids or `--persistent-volume`, and a bare `--reset` resets the current directory's
+  /** The refusal that ends a reset whose steps printed their failures above. It shows no command to run: a command
+    * written here could leave out the ids or `--persistent-volume`, and a bare `--reset` resets the current directory's
     * workspace instead. */
   private[launcher] def resetFailed(failures: Int): String =
     val steps = if failures == 1 then "1 reset step" else s"$failures reset steps"
     s"error: $steps failed; fix what the lines above name, then run the same command again"
 
-  /** One workspace's reset: how many steps failed, and whether anything named the id at all. */
+  /** One workspace's reset: how many steps failed, and whether the reset found anything with the id. */
   private case class Reset(failures: Int, found: Boolean)
 
   /** `named` says that the id came from the command line rather than from `workspaceRoot`, the directory that the
@@ -282,10 +283,10 @@ object LauncherState:
         // The saved report of the volume's logins goes with the volume, also where a launch left only the report.
         if gone then forgetLoginReport(volume)
         false
-    // The main worktree's volume, which this directory's launches may have shared, is named for that workspace. The
+    // The main worktree's volume, which this directory's launches may have shared, belongs to that workspace. The
     // reset leaves the volume in place like a configured shared volume, because removing it would sign the main
-    // worktree and every other linked worktree out. The reset names the volume where the volume exists, so the reader
-    // knows what this reset did not remove, and where the reset that removes the volume runs.
+    // worktree and every other linked worktree out. The reset prints a note when the volume exists, so the user knows
+    // what this reset did not remove, and where to run the reset that removes the volume.
     mainWorktree.foreach: main =>
       val mainVolume = mainWorktreeVolume(main, os)
       if existsAnswer(run(podman, "volume", "exists", mainVolume).exit).contains(true) then
@@ -328,8 +329,9 @@ object LauncherState:
     // design, because with no podman machine running, nothing is mounted to tear down.
     found |= unmountKoAgentFs(os, koAgentFsUnmountScript(id))
 
-    // The record goes last, as in --reset-all, and only after every step succeeded. The record outlives these:
-    // - the generated volume that a shared volume left in place;
+    // The record goes last, as in --reset-all, and only after every step succeeded. The record stays while one of these
+    // remains:
+    // - the generated volume, which a reset with a shared volume leaves in place;
     // - a cache under a root that the step above could not use;
     // - whatever a failed step left.
     // The reset reads the cache root as --stats reads it: where --stats can show no cache, no cache keeps the record.
@@ -346,7 +348,7 @@ object LauncherState:
   /**
    * Removes a workspace's proof fixture directory (KoAgentBpf.fixtureDir) with `remove`, the markers first, so that a
    * removal interrupted inside the tree leaves neither a stamp nor a passed proof for it.
-   * - A `dir` that is a symlink loses the link alone: the markers' paths would lie in the link's target.
+   * - When `dir` is a symlink, only the link is removed: the markers' paths would lie in the link's target.
    */
   private[launcher] def removeProofFixture(dir: Path, remove: Path => Unit): Unit =
     if Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS) then
@@ -354,7 +356,7 @@ object LauncherState:
     remove(dir)
 
   /**
-   * Removes every workspace's proof fixture under `root` (KoAgentBpf.fixturesRoot) with removeProofFixture, and answers
+   * Removes every workspace's proof fixture under `root` (KoAgentBpf.fixturesRoot) with removeProofFixture, and returns
    * why `root` could not be listed. An absent root holds no fixture, and a symlink at `root` is never listed.
    */
   private[launcher] def removeProofFixtures(root: Path, remove: Path => Unit): Option[String] =
@@ -376,8 +378,8 @@ object LauncherState:
       echoCommand(Vector("rm", "-rf", dir.toString))
       deleteRecursively(dir)
 
-  /** `podman container exists`, `volume exists` and `network exists` answer present with exit 0, absent with exit 1,
-    * and any failure with another code, which means neither. */
+  /** `podman container exists`, `volume exists` and `network exists` exit 0 for present, 1 for absent, and with another
+    * code for any failure, which means neither. */
   def existsAnswer(exit: Int): Option[Boolean] = exit match
     case 0 => Some(true)
     case 1 => Some(false)
@@ -388,7 +390,7 @@ object LauncherState:
    * removal succeeds, or when the removal failed and podman says that `name` does not exist.
    * - The reaper of a run that has just ended removes the same containers and networks. Podman tells whichever of the
    *   two loses the race that the objects are not found.
-   * - An existence that podman cannot answer counts as a failure.
+   * - When podman cannot tell whether `name` exists, the removal counts as a failure.
    */
   def resetRemoved(podman: String, kind: String, name: String): Boolean =
     val rm =
@@ -491,9 +493,9 @@ object LauncherState:
    * - A symlinked `run-on-host` or per-workspace directory places the directory wherever the link points.
    * - The workspace check has [[couldBeAWorkspace]]'s exemption. No directory is exempt from the state root check
    *   (RunOnHostPrereqs.cachePathClearOfStateRoot).
-   * - The answer is the spelling, and removal follows the spelling. A link that stands for the directory itself goes
-   *   as a link, as `rm -rf` removes a link. A link among the directory's ancestors is followed, and that case is what
-   *   the check is for.
+   * - The method returns `target` as given, not its canonical form, and the removal uses that path. When the directory
+   *   itself is a link, only the link is removed, as `rm -rf` does. A link among the directory's ancestors is followed,
+   *   and the check is for that case.
    */
   private def runOnHostRemoval(os: Os, workspaceRoot: Path, target: Path): Either[RunOnHostPrereqs.Refusal, Path] =
     for
@@ -510,8 +512,8 @@ object LauncherState:
 
   /**
    * `--reset-run-on-host` removes this workspace's run-on-host caches, which hold what the workspace's
-   * `--run-on-host` commands resolved. The action removes the caches as one directory and alone, so the space comes
-   * back beside a live session. `--reset` removes the caches with the rest.
+   * `--run-on-host` commands resolved. The action removes only the caches, as one directory, so the user can free the
+   * space while a session runs. `--reset` removes the caches with the rest.
    */
   def resetRunOnHost(os: Os): Nothing =
     val workspaceRoot = resolveWorkspaceRoot(os)
@@ -537,8 +539,8 @@ object LauncherState:
    *
    * The launcher validates the configured value rather than adopting it:
    * - The value must be absolute. A relative value resolves against the current directory, which is the workspace
-   *   root. The state root would then hand the CA signing key to the sandbox, and aim `--reset-all`'s recursive
-   *   deletions into the workspace.
+   *   root. The sandbox could then read the running sessions' TLS leaf keys in the state root, and `--reset-all`'s
+   *   recursive deletions would run in the workspace.
    * - The launcher canonicalizes the value through its nearest existing ancestor, so a symlinked spelling cannot place
    *   the state root somewhere that the outside-the-workspace comparison (forbiddenStateRootReason) never sees. On a
    *   first launch the directory does not exist yet, which is why a plain toRealPath is not enough.
@@ -550,11 +552,11 @@ object LauncherState:
   def stateRootOf(os: Os, env: String => Option[String]): Either[String, Path] =
     userRootOf(
       os, env, "LOCALAPPDATA", "XDG_STATE_HOME", ".local/state",
-      "The launcher's state root holds the CA signing key and audit logs",
+      "The launcher's state root holds the running sessions' TLS leaf keys and the audit logs",
     ).flatMap: (variable, root) =>
       canonicalUnderUserRoot(variable, "XDG_STATE_HOME", root.resolve("ko-agent-sandbox"))
 
-  /** `path` under a root that userRootOf answered, canonicalized, or a refusal that names `variable`, the variable that
+  /** `path` under a root that userRootOf returned, canonicalized, or a refusal that names `variable`, the variable that
     * the root came from. For a root under HOME, the refusal names `xdgVariable` as the one to set, because a changed
     * HOME would move every program's home directory. */
   def canonicalUnderUserRoot(variable: String, xdgVariable: String, path: Path): Either[String, Path] =
@@ -568,7 +570,7 @@ object LauncherState:
    * from: `windowsVariable` on Windows, else `xdgVariable`, else `homeRelative` under HOME.
    * - An empty variable counts as unset.
    * - A relative value is refused, since a relative value would resolve against the current directory, the workspace
-   *   root. `holds` says what the root holds, and the refusal names that content.
+   *   root. `holds` says what the root holds, and the refusal includes that text.
    * - The callers canonicalize what they resolve under the root.
    */
   def userRootOf(
@@ -605,9 +607,9 @@ object LauncherState:
           case Some(path) => Right((variable, subdirectory.fold(path)(path.resolve)))
 
   /**
-   * A launch's refusal of a state root whose path holds a `:` on macOS or Linux. Each file the launch binds from the
-   * root travels in a `--volume` value (Podman.fileBind), where podman reads a `:` as a field separator. The actions
-   * that only read the root, such as --egress-log and --stats, accept it.
+   * A launch's refusal of a state root whose path contains a `:` on macOS or Linux. The path of each file that the
+   * launch binds from the root is part of a `--volume` value (Podman.fileBind), where podman reads a `:` as a field
+   * separator. The actions that only read the root, such as --egress-log and --stats, accept it.
    */
   def unbindableStateRootReason(os: Os, stateRoot: String): Option[String] =
     Option.when(os != Os.Windows && stateRoot.contains(':'))(
@@ -618,7 +620,8 @@ object LauncherState:
   /**
    * Why the resolved state root may not serve this workspace, or None. The answer is a reason when the state root and
    * the workspace overlap in either direction.
-   * - A state root inside the workspace hands the sandbox the CA signing key.
+   * - With a state root inside the workspace, the sandbox could read the running sessions' TLS leaf keys and the audit
+   *   logs.
    * - A workspace inside the state root puts the workspace under a reset's recursive deletions, as
    *   RunOnHostPrereqs.cacheRootOutsideWorkspace refuses for the cache root.
    * - Both paths are canonical, as overlapsInAnySpelling requires: the workspace root is toRealPath-resolved, and
@@ -627,9 +630,9 @@ object LauncherState:
   def forbiddenStateRootReason(os: Os, stateRoot: Path, workspaceRoot: Path): Option[String] =
     Option.when(overlapsInAnySpelling(os, stateRoot, workspaceRoot))(
       s"error: the launcher's state root $stateRoot overlaps the workspace root $workspaceRoot\n" +
-        "It holds the CA signing key, proxy audit logs and launch state, which the sandbox must\n" +
-        "not reach and a reset removes; point XDG_STATE_HOME (or LOCALAPPDATA) at a directory\n" +
-        "outside the workspace.",
+        "It holds the running sessions' TLS leaf keys, the audit logs and launch state, which the\n" +
+        "sandbox must not access and a reset removes; point XDG_STATE_HOME (or LOCALAPPDATA) at a\n" +
+        "directory outside the workspace.",
     )
 
   /**
@@ -638,7 +641,7 @@ object LauncherState:
    * - A directory that a launch itself refuses, a home or a filesystem root, cannot be a workspace root.
    * - The default state, cache and configuration layouts (`~/.local/state`, `~/.cache`, `~/.config`) are inside a home
    *   as the normal case, not a breach.
-   * - An unanswerable home discovery keeps the checks, which is the fail-closed side.
+   * - When the home directories cannot be determined, the checks stay, so the launcher fails closed.
    */
   def couldBeAWorkspace(os: Os, dir: Path): Boolean =
     protectedHomeDirectories(os, env) match
@@ -647,22 +650,23 @@ object LauncherState:
 
   /**
    * The containment check for the actions run *from* a directory. The check refuses when the state root overlaps what
-   * a launch would accept as this workspace's root. Every caller that deletes or reads under the state root calls
-   * this check before touching the state root.
+   * a launch would accept as this workspace's root. The resets, the image-producing actions, `--egress-log`,
+   * `--egress-effective` and `--egress-check` call this check before they touch the state root. `--stats` reads the
+   * state root without it.
    */
   def requireStateRootOutside(os: Os, workspaceRoot: Path): Unit =
     if couldBeAWorkspace(os, workspaceRoot) then
       forbiddenStateRootReason(os, stateRoot(os), workspaceRoot).foreach(fail(_))
 
   /**
-   * Every workspace's inspection CA, under the state root, so the agent can neither read the signing key nor replace
-   * the key for the next session.
+   * Every workspace's TLS files, under the state root: each run's CA certificate, leaf and leaf key, and the cached
+   * trust files. The agent can therefore neither read a leaf key nor replace what the next session trusts.
    */
   def tlsStateRoot(os: Os): Path = stateRoot(os).resolve("tls")
 
   /**
    * Proxy audit logs, one file per run. The directory is a sibling of tls/, never inside it, because the proxy writes
-   * here, and what the proxy writes must not be stored beside the CA key.
+   * here, and what the proxy writes must not be stored beside the leaf keys.
    */
   def logStateRoot(os: Os): Path = stateRoot(os).resolve("log")
 
@@ -700,8 +704,8 @@ object LauncherState:
     writePrivate(workspacesRoot.resolve(workspaceId), workspaceRoot.toString)
 
   /**
-   * Deletes the record when none of `remaining` exists. A record that names nothing would keep a workspace in the
-   * `--stats` list after the workspace's directory is deleted, with the path string as its size. `remaining` and
+   * Deletes the record when none of `remaining` exists. A record without any remaining resource would keep a workspace
+   * in the `--stats` list after the workspace's directory is deleted, with the path string as its size. `remaining` and
    * `volumeKept` are what the calling action leaves in place.
    */
   def dropRecordUnless(workspacesRoot: Path, workspaceId: String, remaining: Seq[Path], volumeKept: Boolean): Unit =

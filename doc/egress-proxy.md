@@ -22,8 +22,8 @@ host has one of two treatments:
 
 - a `tunnel`, whose application traffic stays opaque after the TLS identity check;
 - inspected: the proxy terminates TLS, decides each request against its resolved scope, and
-  refuses a request that no grant allows ("The rule file" below). SECURITY.md has what each grant
-  permits, the costs of inspection and what inspection prevents (`../SECURITY.md`, "Reading
+  refuses a request that no grant allows ("The rule file" below). SECURITY.md describes what each
+  grant permits, the costs of inspection and what inspection prevents (`../SECURITY.md`, "Reading
   without being able to write").
 
 The proxy logs handshake failures under both treatments. SECURITY.md defines the checks and audit
@@ -43,19 +43,19 @@ named sets of default rules under `defaults/preset/`, with the reason beside eac
     `platform.claude.com/docs/mcp`, where Claude Code searches Anthropic's documentation.
     Each file records, beside the lines, the measurement that cleared its hosts;
   - no tunnel: a host that inspection breaks, such as agy's `/voice` host, is a workspace's own
-    `tunnel` line, which the file names;
+    `tunnel` line, which the preset's file describes;
   - GitHub's two inspected login `POST`s, its token read and three account reads, and Google's two
     inspected reads of the logged-in account;
 - inspected documentation, package-registry and forge hosts, with `read` on every line and
   `git-fetch` on the three forges.
 
-A launch selects the presets whose rules it admits:
+A launch selects the presets whose rules it uses:
 
 - The command's first word selects one preset: `claude` selects `anthropic`, `codex` selects
   `openai`, `agy` selects `google`, `kiro-cli` selects `aws`, and `copilot` selects `github`.
 - Each `--egress-preset=<names>`, in the options file or on the command line, adds the presets
   it names, separated by commas, from those under `defaults/preset/`.
-  - The launch refuses the option under `deny-all`, where nothing is admitted.
+  - The launch refuses the option under `deny-all`, where nothing is allowed.
   - `opencode` has no fixed model provider, and the launch refuses an `opencode` launch without the
     option.
 - Only the basename of the directly launched command is classified. Any other command selects no
@@ -108,7 +108,7 @@ deny  preset <name>
 - A trailing `/` names the tree under the path, and a path without one names that one path.
   `https://<host>/` is the root: the whole host. `https://<host>` without its slash is refused,
   never read as the root.
-- Case is the origin's: the proxy folds nothing.
+- The proxy compares letter case as written, since only the origin decides whether case matters.
 
 What a line grants is its words, and nothing is implied:
 
@@ -127,8 +127,8 @@ What a line grants is its words, and nothing is implied:
   - The request path is in canonical form under every line, the root's included.
   - The audit log shows the handshake and the stream's bytes each way (`../SECURITY.md`, "The
     audit line grammar"), and the launch's widening report shows a workspace's line.
-- `tunnel` — permits traffic without request inspection. A `tunnel` stands alone on its line, and
-  its URL ends at `/`.
+- `tunnel` — permits traffic without request inspection. `tunnel` must be the only grant on its
+  line, and its URL ends at `/`.
 
 The selected profile determines the starting rules and which of the file's lines apply. Those lines
 apply in file order:
@@ -183,7 +183,7 @@ literally and cannot know how the origin decodes:
   `/@scope%2fname` readable beside a `method=` line.
   - The proxy still refuses percent-encoding and dot segments in a `POST`, `PUT`, `PATCH` or
     `DELETE` path there.
-  - The canonical form's other checks apply only under a scope other than the root.
+  - The canonical form's other checks apply there only to a WebSocket handshake.
 
 So a line is a boundary as well as a grant: a line whose grants its enclosing scope already holds
 still changes which path spellings are refused.
@@ -285,14 +285,14 @@ proxy. Every start prints, in order:
 1. the file's other lines, on one line, so each line of the file prints once;
 1. the launch banner: the profile and the counts, never a host name.
 
-The proxy prints the ruleset itself at its start, and `--egress-effective` shows the ruleset whole.
+The proxy prints the ruleset itself at its start, and `--egress-effective` shows the whole ruleset.
 Both use the rule grammar, with hosts and paths sorted:
 
-1. the profile line, naming the selected presets under the two profiles that admit any;
+1. the profile line, naming the selected presets under the two profiles that use presets;
 1. one `allow` line per resolved scope, with the scope's whole grant set.
 
 ```text
-egress profile: deny-unless-allowed; egress presets: anthropic
+egress profile: deny-unless-allowed; egress presets: anthropic,github
 allow https://api.anthropic.com/ read method=POST,PUT,PATCH,DELETE
 ...
 allow https://github.com/ read git-fetch
@@ -302,7 +302,7 @@ allow https://github.com/login/device/code read git-fetch method=POST
 
 - Each `allow` line uses the rule grammar, so a reader learns one grammar. But the printout is a
   serialization of the ruleset, not a rule file: it has no `deny defaults` header, nothing reads
-  it as input, and it is not promised to re-parse to itself.
+  it as input, and parsing it is not guaranteed to give the same ruleset.
 - Three things come from those lines:
   - the proxy's digest, one stable log line per run, comparable across runs;
   - the leaf certificate's names;
@@ -396,7 +396,7 @@ puts the value in its place in requests to `<host>`.
   (`.ko-agent-sandbox/run-on-host/<program>/egress/rule`).
   - The launch refuses a binding to a host that no rule allows, and names the `allow` line to add.
   - The launch refuses a binding to a tunnel host, and names the alternatives.
-- The value comes from the launcher's environment alone: `<name>=<value>@<host>` is refused.
+- The value comes only from the launcher's environment: `<name>=<value>@<host>` is refused.
   design.md says why (`design.md`, "Credential brokering at the egress proxy").
 - The launch refuses `--env <name>` beside a binding of `<name>`: the forward would put the value in
   the sandbox, where the binding puts the placeholder.
@@ -415,9 +415,9 @@ puts the value in its place in requests to `<host>`.
     token`);
   - `GH_TOKEN`'s placeholder sent to `gitlab.com` gets a 401, and its line carries no `inject`;
   - `git push --dry-run` is refused at ref discovery.
-- The value travels to the proxy by pipe, through the proxy's attached `podman start`.
-  `ProxyContainerTest` passes on macOS (podman 6.1.4, fdf1d04, 2026-11-02), on Windows (f3d413d)
-  and on native Linux (Fedora 45, podman 6.2.1, 2026-12-13), where
+- The launcher passes the value to the proxy through a pipe, the standard input of the proxy's
+  attached `podman start`. `ProxyContainerTest` passes on macOS (podman 6.1.4, fdf1d04, 2026-11-02),
+  on Windows (f3d413d) and on native Linux (Fedora 45, podman 6.2.1, 2026-12-13), where
   `src/probe/podman-attach-stdin.sh` passes its four rows too.
 - SECURITY.md says where the value is held and what stays open (`../SECURITY.md`, "Who holds a
   brokered value").
@@ -435,12 +435,12 @@ placeholder:
   to the sandbox.
 - `<name>@<host>?<param>`: the percent-decoded value of query parameter `<param>`. The proxy writes
   the value percent-encoded, since the value grammar admits `&`, `=`, `#` and `%`. The value fills
-  the parameter alone: the sandbox composes an Azure SAS token around it, as in
+  only that parameter: the sandbox composes an Azure SAS token around it, as in
   `"sv=…&sp=rl&sig=$AZURE_SAS_SIG"`.
 - `<name>@<host>/<prefix>/` with any of the above: only requests whose path is under `/<prefix>/`.
 
 A header or parameter sent more than once is rewritten in each occurrence holding the placeholder,
-so whichever occurrence the origin reads means what the client sent there.
+so the origin reads what the client meant there, whichever occurrence it uses.
 
 Everything else is forwarded as sent:
 
@@ -453,18 +453,18 @@ Everything else is forwarded as sent:
 - every response: a response that echoes a credential is not rewritten. A brokered login's checked
   responses are the one exception (`login-brokering.md`).
 
-The proxy rewrites a request before it authorizes and frames the request, so the decision reads
-what the origin receives. For example, the proxy decides a bound `service` parameter on a Git host
-as the value the parameter becomes.
+The proxy rewrites a request before it authorizes and frames the request, so it decides on what the
+origin receives. For example, the proxy decides a bound `service` parameter on a Git host as the
+value the parameter becomes.
 
 - `<prefix>` is written in canonical form, as a rule's path is ("The rule file"). So non-ASCII text
-  is escaped, and the launch refuses anything else spelled two ways.
+  is escaped, and the launch refuses any other text that can be spelled two ways.
 - A request under `<prefix>` must have that form too, or the binding does not cover the request: the
   origin could decode another spelling to a path outside the prefix.
 - The rules' own paths decide first. A prefix narrows where the value goes, never what may be
   requested.
 
-What a binding admits; the launch checks this, and a proxy checks it again where it reads its
+The limits of a binding, which the launch checks, and which a proxy checks again where it reads its
 bindings:
 
 - a value of 1 to 16384 bytes of visible ASCII (`0x21`–`0x7E`), which can end no field and alter
@@ -519,8 +519,8 @@ No format limits that placeholder's length (`EgressCredentials.placeholderFor`):
 
 ### Which credentials fit
 
-- Forge tokens, and the bearer tokens of cloud APIs. Google Cloud and Azure access tokens travel as
-  `Authorization: Bearer`, so a binding covers them under three conditions: the API host is
+- Forge tokens, and the bearer tokens of cloud APIs. Google Cloud and Azure access tokens are sent
+  as `Authorization: Bearer`, so a binding covers them under three conditions: the API host is
   inspected, the rules hold the `method=POST` grants that cloud APIs need, and the cloud's CLI or
   SDK trusts the launch CA.
 - A whole token in one query parameter: an Azure storage SAS token's `sig`, which is an HMAC over
@@ -537,8 +537,8 @@ No format limits that placeholder's length (`EgressCredentials.placeholderFor`):
     session that must not hold such a credential obtains the key and signs on the host.
   - An AWS client signs each request itself and never sends its key (`design.md`, "Credential
     brokering at the egress proxy").
-- A model provider's API key that no catalog entry takes, at a host that the defaults inspect.
-  Select a key that an entry takes as a preset credential, which also refuses a foreign key there
+- A model provider's API key that no catalog entry covers, at a host that the defaults inspect.
+  Select a key that an entry covers as a preset credential, which also refuses a foreign key there
   ("Preset credentials").
 - Not an API key at a model host that a workspace made a tunnel, where nothing is substituted.
 - Not an agent's own login, which the proxy brokers from its login catalog instead
@@ -547,7 +547,7 @@ No format limits that placeholder's length (`EgressCredentials.placeholderFor`):
 ### Preset credentials
 
 `--egress-preset-cred=<name>@<preset>` gives environment variable `<name>` to the proxy, which puts
-its value where the proxy image's catalog says that `<preset>`'s services take `<name>`. At the
+its value where the proxy image's catalog says that `<preset>`'s services expect `<name>`. At the
 entry's credential-locked hosts, the proxy also refuses every other credential.
 
     ANTHROPIC_API_KEY=<key> <launcher> --egress-preset-cred=ANTHROPIC_API_KEY@anthropic claude
@@ -603,7 +603,7 @@ lists. A `git-fetch` grant is no write grant.
   an entry selected there: `api.anthropic.com`, `chatgpt.com` and `api.openai.com`
   (`login-brokering.md`).
 - A run-on-host proxy substitutes at the entry's hosts that its program's rules allow, and locks
-  none: those rules grant `read` alone.
+  none: those rules grant only `read`.
 
 At a credential-locked host, the proxy forwards a request that carries exactly one credential,
 which is the placeholder of an entry selected at that host, of an `--egress-cred` binding to that
@@ -651,7 +651,7 @@ origin connection of the session's proxy through that upstream proxy.
   `NO_PROXY` and OS proxy settings are not read at all.
 - The port is explicit because clients disagree on the default: curl assumes 1080, Go, Python and
   Node assume 80.
-- A malformed value refuses the launch, naming the part that is wrong and never the value.
+- A malformed value fails the launch, and the message names the part that is wrong, never the value.
 - `--build`'s pulls and builds, and `podman machine start`, use the host's variables, as podman
   does on its own.
 - Of a session's containers, only the proxy receives the one selected variable. The sandbox

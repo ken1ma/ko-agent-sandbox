@@ -1,6 +1,5 @@
-// The prerequisite validator's exit criterion: the validator classifies supported and unsupported layouts correctly.
-// The fixtures come from a real macOS host, not invented ones. The fixtures hold exactly the input that a quoting or
-// regex bug mishandles:
+// Tests that the prerequisite validator classifies supported and unsupported layouts correctly. The fixtures come from
+// a real macOS host. They contain exactly the input that a quoting or regex bug mishandles:
 // - the Coursier JDK home contains a percent-encoded '+', a literal '+' and a directory named like an archive;
 // - the install directory contains a space.
 // The tests read the run-on-host rule files from temporary workspaces.
@@ -44,7 +43,7 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
 
   test("cache root falls back to $HOME/.cache when XDG_CACHE_HOME is unset"):
     PosixPaths.assume()
-    // An unset XDG_CACHE_HOME is the ordinary case on macOS, not the exception. Mill's own bootstrap takes the same
+    // An unset XDG_CACHE_HOME is the ordinary case on macOS, not the exception. Mill's own bootstrap uses the same
     // fallback.
     assertEquals(
       cacheRootOf(Os.Mac, env("HOME" -> home)),
@@ -94,7 +93,7 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
   test("the workspace's caches are stored under one removable directory"):
     val root = Paths.get(s"$home/.cache/ko-agent-sandbox")
     assertEquals(coursierV1Of(root, "abc123"), Paths.get(s"$root/run-on-host/abc123/coursier/v1"))
-    // One removal reaches all of the workspace's caches, and --reset-run-on-host relies on that.
+    // One removal deletes all of the workspace's caches, and --reset-run-on-host relies on that.
     assert(coursierV1Of(root, "abc123").startsWith(runOnHostCacheDir(root, "abc123")))
 
   // --------------------------------------------------------------------------
@@ -132,7 +131,7 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
       ),
       Right(CoursierUnpacked(Paths.get("/opt/cs/arc"), Paths.get("/opt/cs/jvm"))),
     )
-    // Coursier takes a set variable as it is, so an empty or relative one names a directory under each program's
+    // Coursier uses a set variable as it is, so an empty or relative one names a directory under each program's
     // current directory.
     for value <- Seq("", "arc") do
       val refused = coursierUnpacked(Os.Mac, env("HOME" -> home, "COURSIER_ARCHIVE_CACHE" -> value))
@@ -183,7 +182,7 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
 
   private val javaBinary = jdkHome.resolve("bin/java")
 
-  test("a set COURSIER_CACHE names v1 alone, so the JDK and the sbt distribution are still found in arc"):
+  test("a set COURSIER_CACHE names only v1, so the JDK and the sbt distribution are still found in arc"):
     PosixPaths.assume()
     val found = coursierUnpacked(Os.Mac, env("HOME" -> home, "COURSIER_CACHE" -> coursierBase.resolve("v1").toString))
     assertEquals(found, Right(unpacked))
@@ -363,7 +362,8 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
     val inWorkspace = Map(jline.getParent -> workspace.resolve("cache/mill"), jline -> Paths.get("/Users/u/.ssh"))
     assertEquals(grant(jline, inWorkspace), None)
     assertEquals(grant(jline, Map(jline -> workspace.resolve("jline"))), None)
-    // A workspace that holds ~/.cache: a command links ~/.cache/mill into a cache it writes, and jline there anywhere.
+    // In a workspace that contains ~/.cache, a command can link ~/.cache/mill to a directory that it writes, and link
+    // jline there to any directory.
     val cacheWorkspace = Paths.get("/Users/u/.cache")
     val chain = Map(jline.getParent -> Paths.get("/Users/u/rohc/mill"), jline -> Paths.get("/Users/u/.ssh"))
     assertEquals(millJLineGrant(jline, cacheWorkspace, Os.Mac, path => Some(chain.getOrElse(path, path))), None)
@@ -383,7 +383,7 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
       val relative = env("HOME" -> home, "XDG_CACHE_HOME" -> "xdg")
       assertEquals(millJLineNativeDir(version, relative), Some(Paths.get(s"$home/.cache/mill/jline")))
       assertEquals(millJLineXdgCacheHome(version, relative), None)
-    // Mill 0 takes user.home whatever XDG_CACHE_HOME says, and a launcher that loads no JLine at start gets nothing.
+    // Mill 0 uses user.home whatever XDG_CACHE_HOME says, and a launcher that loads no JLine at start gets nothing.
     for version <- Seq("0.12.15-jvm", "0.12.17-jvm", "1.1.10-jvm") do
       assertEquals(millJLineNativeDir(version, xdg), Some(Paths.get(s"$home/.cache/mill/jline")), version)
       assertEquals(millJLineXdgCacheHome(version, xdg), None, version)
@@ -505,7 +505,7 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
       assert(!millRunsWithoutDaemon(daemon), daemon)
 
   test("a mill-jvm-version that is neither system nor one id is refused as found"):
-    // YAML reads digits alone as a number. A `|` chain, a list and an interpolation are not one id.
+    // YAML reads a value of only digits as a number. A `|` chain, a list and an interpolation are not one id.
     for value <- Seq("25", "17.0.6", "system|temurin:25", "temurin:25:1", "[temurin:25]", "${JVM}", "temurin 25") do
       assertEquals(
         millJvm(workspace, files("build.mill.yaml" -> Seq(s"mill-jvm-version: $value"))),
@@ -526,7 +526,7 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
     // The value is compared as written, because mill keeps the opts-file line untrimmed and tests equality.
     assertEquals(millJvm(workspace, files(".mill-jvm-version" -> Seq(" system "))),
       Left(Refusal.PrereqMillJvmUnreadable(" system ")))
-    // A key with no value is not unset. What mill makes of it is its parser's business.
+    // A key with no value is not unset. Only mill's parser decides what the key means.
     val noValue = millJvm(workspace, files("build.mill.yaml" -> Seq("mill-jvm-version:")))
     assertEquals(noValue, Left(Refusal.PrereqMillJvmUnreadable("")))
     assert(clue(wording(Refusal.PrereqMillJvmUnreadable(""))).endsWith("found an empty value"))
@@ -613,7 +613,7 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
       Left(Refusal.PrereqMillVersionUnset),
     )
     assertEquals(millVersion(workspace, files("build.sc" -> Seq("//| mill-version: 0.11.5"))), Right("0.11.5"))
-    // The script's grep `//\|.*mill-version` takes the marker before the key, never after it.
+    // The script's grep `//\|.*mill-version` matches the marker only before the key.
     assertEquals(
       millVersion(workspace, files("build.mill" -> Seq("mill-version//|: 1.1.8"))),
       Left(Refusal.PrereqMillVersionUnset),
@@ -692,7 +692,7 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
     assertEquals(unsetJdk(None), unsetMissing)
     assertEquals(jvmIdJdk(recorded("temurin:21:0.0.4-162-4be9be:", jdkHome)), missing)
     assertEquals(jvmIdJdk(recorded("temurin:251:0.0.4-162-4be9be:", jdkHome)), missing)
-    // The id of an unset version is the launcher's own, so the validator takes the home under any key.
+    // The id of an unset version is the launcher's own, so the validator accepts the home under any key.
     for anyKey <- Seq("zulu:21:0.0.4-162-4be9be:", "zulu:21:0.0.4-125-77e06d", key) do
       assertEquals(unsetJdk(recorded(anyKey, jdkHome)), Right(jdkHome), anyKey)
     for malformed <- Seq("", "{}", s"""["$key"]""", s"""["$key","$jdkHome"]\n""", s"""["$key","$jdkHome","x"]""",
@@ -719,7 +719,7 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
     assertEquals(jvmIdJdk(recorded(key, jdkHome), escaping), notCoursier)
     assertEquals(unsetJdk(recorded(key, jdkHome), escaping), unsetNotCoursier)
 
-  test("a launcher before 1.1.0 has its cache under out/, one quoted line each, the JDK keyed by its id"):
+  test("a launcher before 1.1.0 caches under out/, one quoted string per line, with the JDK keyed by its id"):
     PosixPaths.assume()
     val inOut = MillLauncherCache.Lines("out/mill-")
     val inLauncherDir = MillLauncherCache.Lines("out/mill-launcher/")
@@ -739,7 +739,7 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
     def jvmIdJdk(recorded: String, launcher: String = "1.0.6-jvm") =
       millRecordedJdk(Some("temurin:21"), launcher, Some(recorded), unpacked, present, _ == javaBinary)
     assertEquals(jvmIdJdk(s""""temurin:21"\n"$jdkHome""""), Right(jdkHome))
-    // From 1.1.0-RC1 the key carries the build's JVM index version.
+    // From 1.1.0-RC1 the key contains the build's JVM index version.
     assertEquals(jvmIdJdk(s""""temurin:21:0.0.4-162"\n"$jdkHome"""", "1.1.0-RC4-jvm"), Right(jdkHome))
     // Mill escapes as JSON does, non-ASCII as \uXXXX, so an escaped home is decoded before it is checked.
     val escaped = jdkHome.toString.replaceFirst("/", "\\\\u002f")
@@ -767,8 +767,8 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
     def yamlAnd(extra: (String, Seq[String])*) = files(("build.mill.yaml" -> versions) +: extra*)
     val baseConfig = millDaemonConfig(workspace, yaml("extends: ScalaModule"))
     assertEquals(baseConfig, millDaemonConfig(workspace, yaml("extends: ScalaModule")), "deterministic")
-    // The configuration takes the header whole. An edit outside the keys restarts the daemon too, which is the cheaper
-    // error.
+    // The configuration includes the whole header. An edit outside the keys restarts the daemon too, which is the
+    // cheaper error.
     assertNotEquals(millDaemonConfig(workspace, yaml("extends: JavaModule")), baseConfig)
     // Each key changes the configuration from each of its sources.
     assertNotEquals(millDaemonConfig(workspace, yaml("mill-jvm-opts:", "  - -Xmx1g")), baseConfig)
@@ -826,8 +826,8 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
   // The channel's working directory
   // --------------------------------------------------------------------------
 
-  // The workspace root is mounted at its own path, so the mount spells the root. The value still arrives from inside
-  // the container, and the validator treats it as such.
+  // The workspace root is mounted at its own path, so the mount path is the root's path. The value still arrives from
+  // inside the container, and the validator treats it as such.
   private def cwd(requested: String, canonical: Path => Option[Path] = path => Some(path.normalize())) =
     workingDirectory(requested, workspace.toString, workspace, canonical, Os.Mac)
 
@@ -894,8 +894,8 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
 
   test("containment folds case where the filesystem does"):
     PosixPaths.assume()
-    // The probe reports this host's workspace volume as case-insensitive. A guard that compares exactly would accept a
-    // path that the filesystem treats as the guarded one.
+    // The probe reports this host's workspace volume as case-insensitive. A comparison that does not fold would call
+    // the two paths unrelated, although the filesystem treats one as inside the other.
     assert(startsWith(Paths.get("/Users/K/P/.GIT/config"), Paths.get("/Users/k/p/.git"), Os.Mac))
     assert(!startsWith(Paths.get("/Users/K/P/.GIT/config"), Paths.get("/Users/k/p/.git"), Os.Linux))
 
@@ -969,7 +969,7 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
       Right(Vector("repo.example.org")),
     )
 
-  test("a refused line names itself even after a comment is stripped"):
+  test("a refusal quotes the refused line without its comment"):
     assertEquals(
       programRuleHosts("deny https://x/ # a removal\n"),
       Left(Refusal.RuleOutsideProgramGrammar("deny https://x/")),
@@ -1286,7 +1286,7 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
     Files.writeString(rule, "allow https://Repo.Example.ORG./ read\n")
     assertEquals(readProgramRules(workspace, Program.Sbt), Right(Vector("repo.example.org")))
 
-  test("a stray name at any level refuses another program's command too, naming itself; metadata does not"):
+  test("a stray name at any level refuses another program's command too; metadata does not"):
     for
       stray <- Seq(
         ".ko-agent-sandbox/run-on-host/ant/egress/rule",
@@ -1349,7 +1349,7 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
     val refused = readProgramRules(workspace, Program.Sbt)
     assert(refused.swap.exists(r => r.contains("rule") && r.contains("not a regular file")), refused.toString)
 
-  test("only the selected program's rule file is read; another's is checked for its form alone"):
+  test("only the selected program's rule file is read; another's is checked only for its name and file type"):
     val workspace = workspaceWith(".ko-agent-sandbox/run-on-host/sbt/egress/rule")
     val millRule = workspace.resolve(".ko-agent-sandbox/run-on-host/mill/egress/rule")
     Files.createDirectories(millRule.getParent)

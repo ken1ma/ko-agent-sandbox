@@ -1,17 +1,18 @@
-# The agents' logins that the proxy brokers (doc/login-brokering-internals.md, "Brokered agent logins"). A login is
-# every line that names it.
+# The agents' logins that the proxy brokers (doc/login-brokering-internals.md, "Brokered agent logins"). A login
+# consists of every line that names it.
 #
 # endpoint <login> token|revoke <host> <path>
-#   Where the login's client exchanges a code and refreshes, or revokes a token. The proxy reads a write there whole
-#   before it forwards any of it. Each endpoint belongs to one login.
+#   Where the login's client exchanges a code and refreshes, or revokes a token. The proxy reads the whole of a write
+#   there before it forwards any of it. Each endpoint belongs to one login.
 # prefix <login> <host> <path>/
-#   The proxy reads the response to a write under the prefix whole, and refuses one that holds a token field which
+#   The proxy reads the whole response to a write under the prefix, and refuses one that holds a token field which
 #   the login does not declare for its path. Every endpoint of the login is under one of its prefixes.
 # client <login> <client_id>
 #   An OAuth client ID that the login's client sends in a token request: in the body's client_id, or as the user of
-#   a Basic header (RFC 6749, section 2.3.1). Where a login names any, the proxy forwards a token request that names
-#   another client ID as sent, as another client's, and so one that names no client ID, unless its grant is a
-#   login, which the proxy then refuses. A login that names none brokers every request at its token endpoints.
+#   a Basic header (RFC 6749, section 2.3.1). Where a login lists any, the proxy forwards a token request with another
+#   client ID as sent, since it is another client's. It does the same with a request without a client ID, unless the
+#   grant is a login, which it refuses. For a login that lists none, the proxy brokers every request at its token
+#   endpoints.
 # grant <login> <grant_type> login|refresh
 #   A grant that the login's client sends to a token endpoint. The response to a login grant replaces the stored login.
 #   A refresh sends the refresh token in `refresh_token` (RFC 6749, section 6). The proxy refuses every other grant of
@@ -23,7 +24,7 @@
 #   <prefix>. A JWT's placeholder is the token's header and claims with a random signature. A login with a token
 #   endpoint declares its access and refresh tokens.
 # pass <login> <grant_type> <field>
-#   The ID token in <field> reaches the client as sent in that grant's response.
+#   In that grant's response, the proxy forwards the ID token in <field> as the provider sent it.
 # echo <login> <field>
 #   The field of a revoke endpoint's response that repeats the request's token. The request sends the token in
 #   `token` (RFC 7009, section 2.1).
@@ -35,7 +36,7 @@
 #   the login: for a host where the user's own keys use the route too.
 # issue <login> <host> GET|<method> <path> <field> opaque [<prefix>]
 # issue <login> <host> GET|<method> <path> <field> jwt [<encoded>]
-#   A request that the login's client sends with the login's placeholder, and whose answer brings a further token of
+#   A request that the login's client sends with the login's placeholder, and whose answer holds a further token of
 #   the login in <field>. The store keeps that token, and the sandbox gets a placeholder of its own for it, which
 #   resolves where the access placeholder does. A `*` stands for one path segment.
 #   - The answer states an opaque token's lifetime, in seconds, in `<field>_expires_in`. A JWT's `exp` claim states its
@@ -43,26 +44,26 @@
 #   - <encoded> is the answer's field whose string is a JSON object in base64, which then holds <field>.
 #   - Without the login's placeholder, the proxy refuses a write and forwards a read as sent.
 # check <login> <host> <path>
-#   The proxy reads the answer to a request with the login's placeholder whole, whatever its method, and refuses one
+#   The proxy reads the whole answer to a request with the login's placeholder, whatever its method, and refuses one
 #   that holds a token field or an issue line's <field> or <encoded>. A `*` stands for one path segment, and a path
-#   that ends in `/` names everything below it.
+#   that ends in `/` matches everything below it.
 # account <login> <what> body <name>...
 # account <login> <what> claim <field> <name>...
 #   Where a token response names the account: at the body's members <name>..., or at those claims of the JWT in
 #   <field>. <what> is one of:
-#   - user: the user's ID at the provider, not an org's or a project's. A refresh must name the login's.
-#   - org: the organization that the token acts for. A refresh must name the login's.
+#   - user: the user's ID at the provider, not an org's or a project's. A refresh must name the login's user.
+#   - org: the organization that the token acts for. A refresh must name the login's org.
 #   - project: a unit inside the org that scopes API keys and usage. Anthropic calls it a workspace: "Workspaces
 #     provide a way to organize your API usage within an organization"
 #     (https://platform.claude.com/docs/en/manage-claude/workspaces.md). OpenAI calls it a project: "Projects organize
 #     work within an API organization"
 #     (https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform).
-#     A refresh must name the login's.
+#     A refresh must name the login's project.
 #   - scope: the granted scopes, a list of words separated by spaces. A refresh's scopes must be among the login's.
 #   - email: the user's address. The store records it only where email-verified is `true`, for a login that declares
 #     email-verified.
 #   - email-verified: whether the provider verified the address.
-#   - org-name, project-name: the names that the banner shows beside the account. No decision compares them.
+#   - org-name, project-name: the names that the banner shows beside the account. The proxy never compares them.
 #   doc/login-brokering-internals.md's table of these fields copies the `account` lines, and doc/login-brokering.md's
 #   table of labels the `account-label` lines: a change to either updates its table.
 # account-label <login> email|user
@@ -70,14 +71,14 @@
 #   then accepts a login to that account (doc/login-brokering.md, "Allowing your account"). `email` compares the value
 #   that the `account <login> email` line locates, and `user` the value that the `account <login> user` line locates.
 # write-without-credential <login> <host> <method> <path>
-#   The login's client sends this write without a credential to an API host, which forwards it though it is
-#   credential-locked. The login requests there are the `login` lines of defaults/credential.
+#   The login's client sends this write without a credential to an API host. The proxy forwards it there though the
+#   host is credential-locked. The login requests there are the `login` lines of defaults/credential.
 #
 # Before adding a line, cite the measurement or the client's source that shows the endpoint, the field or the route. The
 # preset's evidence file under ko-agent-egress-proxy/doc/preset/ holds each measurement. Before adding an
 # `account-label` line, cite the provider's evidence: for an address, that no one gets it verified without controlling
 # its mailbox or an identity provider that its domain authorizes; for an ID, that the login's client names the same one
-# at each login under one issuer, since the proxy compares the ID alone (doc/plan-login-brokering.md, "Open questions",
+# at each login under one issuer, since the proxy compares only the ID (doc/plan-login-brokering.md, "Open questions",
 # holds what the evidence leaves open).
 
 # Claude Code, whose subscription and Console logins and `ant auth login` share one login. Each line comes from
@@ -175,14 +176,15 @@ account-label codex email
 account-label codex user
 
 # OpenCode's "Sign in with ChatGPT". Each line comes from openai-evidence.md, "Measured with opencode 2.5.1 on
-# 2026-12-15", but the revoke endpoint, which comes from OpenCode's source (the same section).
+# 2026-12-15", except the revoke endpoint, which comes from OpenCode's source (the same section).
 # - OpenAI issues a client ID per login of a logged-out OpenCode, so the entry names none. Its token endpoint serves
 #   no Codex request.
-# - OpenCode checks the signature of a login's ID token, so that token passes as sent. It checks none at a refresh.
+# - OpenCode checks the signature of a login's ID token, so the proxy forwards that token as sent. OpenCode
+#   checks no signature at a refresh.
 # - The routes answer with a short-lived key, from "Measured with opencode 2.6.4 on 2026-12-19" and "Read in OpenAI's
 #   API specification on 2026-12-19". A user's own API key passes there, as OpenCode's voice sends it.
-# - The address identifies the account, as Codex's does. No `user`: OpenAI keys a user by the issuer, the client ID
-#   and `sub`, and OpenCode gets a client ID per login (openai-evidence.md, "the key of a user").
+# - The address identifies the account, as Codex's does. The entry has no `user` label: OpenAI keys a user by the
+#   issuer, the client ID and `sub`, and OpenCode gets a client ID per login (openai-evidence.md, "the key of a user").
 endpoint opencode token auth.openai.com /api/accounts/oauth/token
 endpoint opencode revoke auth.openai.com /api/accounts/oauth/revoke
 prefix opencode auth.openai.com /api/accounts/oauth/

@@ -10,8 +10,8 @@ import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.time.ZoneOffset
 
-/** The JSON files that hold a review, one class per file. ko-review/doc/design.md, "Where the state is", lays the
-  * files out.
+/** The JSON files that hold a review, one class per file. ko-review/doc/design.md, "Where the state is", shows where
+  * each file is.
   *
   * The files change across helper versions by these rules, so that a review stays readable:
   *
@@ -34,13 +34,13 @@ object ReviewFiles:
 
   given Configuration = Configuration.default.withDefaults
 
-  /** `worktrees/<sha256 of the path>/worktree.json`: the path that the directory's name hashes. */
+  /** `worktrees/<sha256 of the path>/worktree.json`: the path whose hash is the directory's name. */
   final case class WorktreeFile(formatVersion: String, writtenAt: String, worktree: String) derives ConfiguredCodec
 
   /** A commit that a ref named, in the store that holds it. */
   final case class Base(store: String = "git", ref: String, commit: String) derives ConfiguredCodec
 
-  /** `start.json`: what holds for the whole review. The reviewer, model and effort are each turn's. */
+  /** `start.json`: what applies to the whole review. The reviewer, model and effort are each turn's. */
   final case class StartFile(
       formatVersion: String,
       writtenAt: String,

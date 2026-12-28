@@ -19,7 +19,7 @@
 //   in the server, so the variable marks the server, whichever client sent the command.
 // - A terminal's thin client attaches to the launch's server while that server holds the portfile, so the refusal
 //   also reaches a person at a terminal: sbt 2's `sbt`, or sbt 1's `sbt --client`. sbt 1's plain `sbt` runs a JVM of
-//   its own and never meets the launch's server (measured with sbt 1.13.1).
+//   its own and never connects to the launch's server (measured with sbt 1.13.1).
 // - The refusal then ends the server, so that the person's next `sbt` starts a server of its own; the launch starts
 //   another for its next host command.
 
@@ -37,7 +37,7 @@ object KoAgentSandboxHelper {
   val BuildsWhatYouRun =
     "builds from caches that the agent's commands can write, while you run the result outside the sandbox"
 
-  /** `reason` completes "…run-on-host started, which": what the server does that refuses the task. */
+  /** `reason` completes "…run-on-host started, which", and says why the task is refused in that server. */
   def refusal(name: String, reason: String): String =
     s"$name: your sbt command reached an sbt server that ko-agent-sandbox's run-on-host started, which $reason. " +
       "Stopping that server: run your sbt command again in a host terminal."
@@ -58,9 +58,9 @@ object KoAgentSandboxHelper {
   def outsideHostCommand[A](name: String, reason: String)(task: Def.Initialize[Task[A]]): Def.Initialize[Task[A]] =
     Def.ifS(Def.task(inHostCommand))(Def.task[A] {
       // sbt reports a failed task only after every task of the command has finished (EvaluateTask.runTask), and the
-      // server's end does not wait for that: in `all dist Compile/compile`, a compile that outlasts the delay would
-      // take the report with it. So the refusal is logged the moment this task runs, and the failure only repeats
-      // its gist.
+      // server's end does not wait for that: in `all dist Compile/compile`, the server would exit during a compile that
+      // outlasts the delay, before sbt reports the refusal. So the refusal is logged the moment this task runs, and the
+      // failure only summarizes it.
       scheduleServerEnd()
       Keys.state.value.log.error(refusal(name, reason))
       // sbt prints the failure as "(dist) <message>", so the message does not name the task again.

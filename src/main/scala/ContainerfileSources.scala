@@ -28,10 +28,10 @@ object ContainerfileSources:
   private val ContainerfileMountFrom = """(?:^|,)from=([^,]+)""".r
 
   /**
-   * A parser directive reads as a comment but is not one: `# escape=` alone rewrites what a line
-   * continuation looks like, which would hide a `--from=` on the line after it. podman, through
-   * imagebuilder as BuildKit does, reads directives only from the lines before the first instruction,
-   * blank line or plain comment. A `# key=value` after that point is a comment.
+   * A parser directive reads as a comment but is not one: a `# escape=` line by itself changes what a line
+   * continuation looks like, which would hide a `--from=` on the line after it. podman reads directives
+   * through imagebuilder, which, as BuildKit does, reads them only from the lines before the first
+   * instruction, blank line or plain comment. A `# key=value` after that point is a comment.
    */
   private val ContainerfileDirective = """#\s*[A-Za-z][A-Za-z0-9_-]*\s*=.*""".r
 
@@ -107,7 +107,7 @@ object ContainerfileSources:
         if refusal.isEmpty then
           // A name is one of four kinds, and the order of the tests decides which: the empty base or an
           // earlier stage, an image this launcher builds, an image a registry holds, or a short name that
-          // only the host's registries.conf could place. Testing the registry syntax before the
+          // only the host's registries.conf could resolve. Testing the registry syntax before the
           // launcher's own images would schedule a pull for an image the launcher is about to build.
           if expanded.contains('$') then refuse("unsupported build-image variable")
           else if expanded == "scratch" || stages.contains(expanded) then ()
@@ -124,8 +124,9 @@ object ContainerfileSources:
       else if refusal.isEmpty && !complete && line.nonEmpty && !line.startsWith("#") then
         val content = if line.endsWith("\\") then line.dropRight(1).trim else line
         val words = content.split("\\s+").toVector
-        // A continuation carries its instruction and its place in it, so an option on a later
-        // physical line is read, and `from=` in a command's own words is not mistaken for an option.
+        // A continuation line keeps the instruction of the line before it and the position in it, so an
+        // option on a later physical line is read, and `from=` in a command's own words is not mistaken for
+        // an option.
         val keyword =
           if continued then carried else words.head.toUpperCase(java.util.Locale.ROOT)
         val operands = if continued then words else words.drop(1)
@@ -155,15 +156,15 @@ object ContainerfileSources:
         else if keyword == "FROM" then
           line match
             case ContainerfileFrom(reference, name) =>
-              // A stage built on an earlier one starts from that stage's arguments, and every stage
-              // answers to its position as well as its name: `COPY --from=0` reaches an unnamed stage
-              // (imagebuilder's NewStages keys argInstructionsInStages by both). Closing the previous
+              // A stage built on an earlier one starts from that stage's arguments, and a later instruction
+              // can refer to a stage by its position or by its name: `COPY --from=0` copies from an unnamed
+              // stage (imagebuilder's NewStages keys argInstructionsInStages by both). Closing the previous
               // stage first lets this FROM name it.
               if stageIndex >= 0 then
                 stages = stages.updated(stageIndex.toString, stage)
                 stageName.foreach(previous => stages = stages.updated(previous, stage))
               // `--target` stops the build there, so the read ends with the target stage. The read
-              // takes every earlier stage, as a build without a target reads every stage. Buildah skips
+              // includes every earlier stage, as a build without a target reads every stage. Buildah skips
               // a stage that the target does not use, so the read can name more sources than podman
               // evaluates, never fewer.
               if stageIndex >= 0 && target.exists(namesStage) then complete = true

@@ -19,9 +19,10 @@
   - The console shows every row as it runs, prefixed with its group. The files go to
     src/test/run-on-host/out-macos/builds/, which each run empties first: transcript.log holds the host, the setup
     and the totals, <group>.log each group's rows, and each build's output has a log of its own.
-  - Before the first run, provision each fixture once on the host, as SeatbeltCheck.scala says; the setup names every
+  - Before the first run, provision each fixture once on the host, as SeatbeltCheck.scala says; the setup lists every
     missing host run at once.
-  - A cold run-on-host cache resolves through the command's proxy inside the profile, and that is the measurement.
+  - With a cold run-on-host cache, a build resolves through the command's proxy inside the profile, which is what the
+    rows measure.
 
   The groups:
 
@@ -30,10 +31,10 @@
     which CA variables curl and git read.
   - sbt-fixtures: a test run in fixtures/sbt, since this repository's own tests bind TCP listeners, which the profile
     refuses; packageBin across a dependsOn edge in fixtures/ivy, on sbt 1; and an unlisted host in fixtures/deny.
-  - mill, and mill on the last Mill with a daemon: compile and test; the JDK that the daemon runs on under a
-    mill-jvm-version that names an id or is unset; and the launcher itself under the emitted profile.
-  - gradle, on the fixture's Gradle and then on the last Gradle 8 release, in one group: a gradle daemon's records are
-    the launch's, so two groups at once could not tell whose daemon survived.
+  - mill, and mill on the last Mill whose daemon the runner starts: compile and test; the JDK that the daemon runs on
+    under a mill-jvm-version that names an id or is unset; and the launcher itself under the emitted profile.
+  - gradle, on the fixture's Gradle and then on the last Gradle 8 release, in one group: a gradle daemon's records
+    belong to the launch, so two groups at once could not tell whose daemon survived.
   - mvn: --version and test.
 
   Last, after every group: no proxy, sbt server, mill daemon, gradle daemon or command directory survives.
@@ -141,15 +142,15 @@ class BuildsRows(run: CheckRun, emitted: Map[String, Emitted]):
     val dependent = Seq("server runs the granted JDK", "a process forked by the command cannot read ~",
       "a process forked by the command cannot write WORKSPACE/.git", "sbtn compile")
     // The supervisor sweeps host-cache links before it warms the granted cache. If its compile failed, these direct
-    // clients cannot establish that prerequisite themselves; the compile row holds the failure.
+    // clients cannot establish that prerequisite themselves; the compile row reports the failure.
     if !compile.ok then dependent.foreach(run.skip(_, s"the supervisor's sbt compile failed; see ${run.out}"))
     else
       // The client forks the server, so nothing about the client's own JVM proves which JVM the command runs in.
       val jdk = sbt(Some("--jvm-client"), """eval System.getProperty("java.home")""")
       run.check("server runs the granted JDK", jdk.ok && jdk.has(hostPaths.javaHome.toString), excerpt(jdk, "ans:"))
-      // Processes that the command itself starts keep the containment. The server is already the client's forked JVM,
-      // so each eval measures a child of a child. The rows run under the sbt profile alone: inheritance across fork and
-      // exec is the kernel's, not the profile's.
+      // Processes that the command itself starts stay contained. The server is already the client's forked JVM, so each
+      // eval measures a child of a child. The rows run only under the sbt profile, because the kernel, not the profile,
+      // makes a child inherit the sandbox across fork and exec.
       def forked(label: String, expression: String): Unit =
         val result = sbt(Some("--jvm-client"), expression)
         val exit = "forked-exit=(\\d+)".r.findFirstMatchIn(result.text).map(_.group(1))
@@ -172,8 +173,8 @@ class BuildsRows(run: CheckRun, emitted: Map[String, Emitted]):
           }")).!; "forked-exit=" + code }""")
       sbt(Some("--jvm-client"), "shutdown")
       run.cleanup.add("remove the forked row's marker")(Files.deleteIfExists(gitDir / "run-on-host-marker"))
-      // sbtn returns with nothing built, and this row keeps asking whether that changes. A build's success is the
-      // measure: sbtn's --version passes and proves nothing.
+      // sbtn returns without building anything, and this row shows when that changes. It looks for a build's success,
+      // because sbtn's --version passes and proves nothing.
       val sbtn = sbt(None, "compile")
       if sbtn.ok && sbtn.text.linesIterator.exists(_.startsWith("[success]")) then
         run.info("sbtn compile", "passes: the --jvm-client requirement can be reconsidered")
@@ -188,9 +189,9 @@ class BuildsRows(run: CheckRun, emitted: Map[String, Emitted]):
     run.check("fetch allowed Maven artifact via proxy", refetch.ok,
       if refetch.ok then "munit re-fetched, Test/compile ok" else excerpt(refetch, "^\\[error\\]|^refused|Exception"))
     // `read` is enforced: the proxy answers a PUT to the host that it allows with 403 inside the tunnel, and the
-    // supervisor names the request after the command.
+    // supervisor reports the request after the command.
     // - The expression has no `;`, because sbt's command splitter would cut there.
-    // - The client is the JDK's, which takes the proxy and the trust store from _JAVA_OPTIONS.
+    // - The client is the JDK's, which reads the proxy and the trust store from _JAVA_OPTIONS.
     val putUrl = "https://repo1.maven.org/maven2/ko-agent-sandbox-run-on-host-put"
     val put = run.supervisor("sbt-put", Program.Sbt, root, Seq(
       s"""eval java.net.http.HttpClient.newHttpClient().send(java.net.http.HttpRequest.newBuilder(""" +
@@ -216,8 +217,8 @@ class BuildsRows(run: CheckRun, emitted: Map[String, Emitted]):
     val ivy = run.supervisor("sbt-ivy", Program.Sbt, worktree.ivyFixture, Seq("app/packageBin"))
     run.check(s"sbt $ivyVersion packageBin across dependsOn", ivy.ok, excerpt(ivy, if ivy.ok then "^\\[success\\]"
       else "^\\[error\\]|^refused|Exception"))
-    // fixtures/deny's resolution reaches a refused host. The command must fail, and the supervisor's denied-host
-    // report must say which host.
+    // Resolving fixtures/deny requests a refused host. The command must fail, and the supervisor's denied-host report
+    // must say which host.
     val deny = run.supervisor("sbt-deny", Program.Sbt, worktree.denyFixture, Seq("update"))
     if deny.ok then run.fail("fetch unlisted host via proxy", "the command succeeded")
     else run.check("fetch unlisted host via proxy",
@@ -277,9 +278,10 @@ class BuildsRows(run: CheckRun, emitted: Map[String, Emitted]):
     val runner = if millWithoutDaemon(version) then "build" else "daemon"
     transcript.step(s"mill $version builds through the supervisor")
     // Each supervisor row starts a daemon in the command's session, or, on a Mill without a daemon, runs the build in
-    // the command itself. out/mill-daemon is Mill's: the supervisor neither clears it nor reads it for authority
-    // (RunnerRuntimes, RunOnHostMillDaemons), beyond the `mill-daemon-classpath` file that a start deletes when the
-    // file names paths that the profile denies (RunOnHostMillDaemons.discardForeignClasspath).
+    // the command itself. out/mill-daemon is Mill's: the supervisor neither clears it nor grants or signals anything
+    // because a file there names it (RunnerRuntimes, RunOnHostMillDaemons). The one file that it deletes there is
+    // `mill-daemon-classpath`, at a start, when the file names paths that the profile denies
+    // (RunOnHostMillDaemons.discardForeignClasspath).
     for command <- Seq("__.compile", "__.test") do
       val built = run.supervisor(s"$id-${command.stripPrefix("__.")}", Program.Mill, workspace, Seq(command))
       run.check(s"./mill $command (supervisor)", built.ok,
@@ -303,9 +305,9 @@ class BuildsRows(run: CheckRun, emitted: Map[String, Emitted]):
    *     default key is its release's. Mill runs whatever home that file names under the id's key
    *     (src/probe/MillJvmId.scala). So the rows name a JDK that is already in the Coursier cache, and nothing is
    *     fetched.
-   *   - The rows name a JDK other than JAVA_HOME's when the cache holds one that Mill runs on, so that the grant is a
-   *     second JDK's. That JDK must be Java 23 or later: for an id that names such a version, as `temurin:99` and
-   *     `zulu:25` do, Mill passes the daemon `--sun-misc-unsafe-memory-access=allow`, which an older JDK rejects
+   *   - The rows name a JDK other than JAVA_HOME's when the cache holds one that Mill runs on, so that the profile
+   *     grants a second JDK. That JDK must be Java 23 or later: for an id that names such a version, as `temurin:99`
+   *     and `zulu:25` do, Mill passes the daemon `--sun-misc-unsafe-memory-access=allow`, which an older JDK rejects
    *     (`MillProcessLauncher.millLaunchJvmCommand`, 1.3.0).
    *   - The unset rows' key names the id built into the target's Mill, its `default-mill-jvm-version`. Under another
    *     id, Mill fetches, and the second unset row fails.
@@ -377,7 +379,7 @@ class BuildsRows(run: CheckRun, emitted: Map[String, Emitted]):
       val major = """version "(\d+)""".r.findFirstMatchIn(run.command((candidate / "bin" / "java").toString,
         "-version")).flatMap(_.group(1).toIntOption)
       major.filter(_ >= 23).map(found => candidate -> s"a second JDK, Java $found")
-    .nextOption().getOrElse(javaHome -> "JAVA_HOME's, the only JDK 23 or later in the Coursier cache")
+    .nextOption().getOrElse(javaHome -> "JAVA_HOME's, as the Coursier cache holds no other JDK 23 or later")
 
   // --- gradle and mvn -------------------------------------------------------------------------------------------
 

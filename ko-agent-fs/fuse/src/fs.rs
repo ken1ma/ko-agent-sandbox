@@ -57,7 +57,8 @@ const TTL: Duration = Duration::ZERO;
 ///   stats the bind as the root of the container's user namespace, which is not the daemon's uid.
 /// - `DefaultPermissions` keeps a wider set of users who may reach the mount from doing more there.
 ///   `doc/architecture.md`, "Who may reach the mount", argues for both options.
-/// - `n_threads` stays at fuser's one. Three things depend on serving one request at a time:
+/// - `n_threads` stays at fuser's default, one. Three things depend on serving one request at a
+///   time:
 ///   - `write` matches the backing descriptor's `O_APPEND` to the caller's without a lock;
 ///   - no request from the session runs between a name-based mutation's policy decision and its
 ///     syscall (`ko-agent-fs/policy/doc/security-research.md`, "Windows 8.3 short names", has what
@@ -85,7 +86,7 @@ struct DirEntry {
     name: OsString,
 }
 
-/// One open file handle: the backing fd, and whether *that descriptor* carries `O_APPEND` now.
+/// One open file handle: the backing fd, and whether *that descriptor* has `O_APPEND` now.
 ///
 /// It records the backing descriptor's state, not the caller's, because the caller's can change
 /// without another `open`: `fcntl(F_SETFL)` toggles `O_APPEND` on a live file description, and the
@@ -106,7 +107,7 @@ enum OpenFor {
     Mutating,
 }
 
-/// Match a backing descriptor's `O_APPEND` to what the caller's file description carries now.
+/// Match a backing descriptor's `O_APPEND` to the caller's file description as it is now.
 /// Read-modify-write rather than a bare set, so the other status flags `F_SETFL` honours are left
 /// as they are.
 fn set_backing_append(fd: &OwnedFd, append: bool) -> Result<(), NixErrno> {
@@ -241,7 +242,7 @@ impl KoAgentFs {
     /// the inode it already holds, while this path still spells the name the directory moved from.
     ///
     /// The first check is `RESOLVE_NO_SYMLINKS`.
-    /// - Refusing a symlink costs nothing legitimate. The kernel resolves the sandbox's own
+    /// - Refusing a symlink breaks no legitimate access. The kernel resolves the sandbox's own
     ///   symlinks: it reads the link and looks up each resolved component in turn. So every
     ///   component of a current chain is a directory, and a symlink can only appear in a stale one.
     /// - Following a symlink in a stale chain is exactly what would let writable workspace data
@@ -254,7 +255,7 @@ impl KoAgentFs {
     ///
     /// The second check compares identities, because a chain of directories can be stale too.
     /// - An ordinarily named component can be a second name of a guarded entry
-    ///   ([`Self::policy_name`]). `lookup` sees that for the chain as it stood at the lookup;
+    ///   ([`Self::policy_name`]). `lookup` sees that for the chain as it was at the lookup;
     ///   nothing sees it for a chain that moved since.
     /// - So the opened object must be the one the node recorded at `lookup`; otherwise the answer
     ///   is `ESTALE`.
@@ -320,7 +321,7 @@ impl KoAgentFs {
     ///
     /// - The identity comparison above cannot tell: `lookup` stats the entry and its siblings in
     ///   separate calls. The host can remove both names in between, so the entry is recorded as
-    ///   ordinary. A new guarded entry can then take the freed inode number back under both names.
+    ///   ordinary. A new guarded entry can then reuse the freed inode number under both names.
     /// - The open descriptor holds the object, so no other entry takes its number during this
     ///   check.
     /// - The name must still lead to `st` after the siblings are read. Otherwise the host changed
@@ -397,8 +398,9 @@ impl KoAgentFs {
                 | ResolveFlag::RESOLVE_NO_SYMLINKS,
         );
         // openat2 returns EAGAIN when it cannot prove a `..` stayed within the root under a
-        // concurrent rename; the kernel expects the caller to retry. Bounded, so a relentless racer
-        // cannot spin this loop forever — the attacker only delays their own request.
+        // concurrent rename; the kernel expects the caller to retry. `relpath` joins looked-up
+        // names, which hold no `..`, so the retry is a precaution. Bounded, so a relentless racer
+        // could not spin this loop forever — the attacker would only delay their own request.
         let mut attempts = 0;
         loop {
             match openat2(&self.root, rel.as_c_str(), how) {
@@ -431,8 +433,8 @@ impl KoAgentFs {
     ///   write a `HEAD` into one to make a fake root.
     /// - It is not asked inside a gitdir, so a `HEAD` the sandbox *can* write (under `objects/`,
     ///   say) makes no root while its gitdir is one. The sandbox may delete a gitdir's own `HEAD`,
-    ///   which is operational; a later lookup then reads the gitdir as a namespace and asks the
-    ///   directories below it.
+    ///   which is operational; a later lookup then reads the gitdir as a namespace and asks about
+    ///   the directories below it.
     /// - Any error answers `false`, and the directory reads as a namespace.
     /// - The launch's guard relies on none of these answers: it judged every chain through a
     ///   namespace under each of them (`policy/src/guard.rs`, `possible_contexts`).
@@ -463,11 +465,11 @@ impl KoAgentFs {
     ///   drive mount resolves it. So no rule over spellings can list a guarded entry's other names
     ///   (`ko-agent-fs/policy/doc/security-research.md`, "Windows 8.3 short names").
     /// - A host hard link to a `.git` pointer file is the same case.
-    /// - Only an ordinary directory's children are asked. Elsewhere [`child_context`] does not read
-    ///   the name for a guarded entry.
+    /// - Only an ordinary directory's children are compared. Elsewhere [`child_context`] does not
+    ///   read the name for a guarded entry.
     /// - The file rules name patterns, and no stat can try a pattern. So a name shaped like an 8.3
-    ///   short name is compared with its siblings instead. It takes the name of the sibling without
-    ///   that shape that is the same object.
+    ///   short name is compared with its siblings instead. It is classified under the name of a
+    ///   sibling that is the same object, preferably one without that shape.
     /// - An error that leaves a sibling unknown is returned rather than read as no sibling, with
     ///   one exception that [`long_name_sibling`] states.
     fn policy_name<'a>(
@@ -528,8 +530,8 @@ impl KoAgentFs {
         }
     }
 
-    /// `op` is also how the policy tells `mkdir`, the one way an immovable name may be created, by a
-    /// file rule or in a gitdir.
+    /// `op` is also how the policy recognizes `mkdir`, the only way to create a name that a file
+    /// rule or a gitdir's layout makes immovable.
     fn allow_create(&self, parent: u64, name: &OsStr, op: &str) -> Result<(), Errno> {
         let is_mkdir = op == "mkdir";
         // An existing entry too: `rename` replaces one.
@@ -585,7 +587,7 @@ impl KoAgentFs {
     }
 
     /// A directory or symlink `(parent, name)` taking the place of `(newparent, newname)`: refused
-    /// when it leaves a writable region or a gitdir ([`authorize_region_move`]). Other types carry
+    /// when it leaves a writable region or a gitdir ([`authorize_region_move`]). Other types have
     /// nothing below them, and their new name is judged as a creation.
     fn allow_region_move(
         &self,
@@ -627,8 +629,8 @@ impl KoAgentFs {
     /// Why short names: WSL writes the sandbox's symlink as a Windows symlink. The host resolves
     /// `GIT~1` in its target to whatever NTFS gives that name when the host reads the link, not
     /// when the link is made. An ordinary `pivot/GIT~1` at creation, removed and replaced by
-    /// `pivot -> .`, then aims the link at `.git`. No entry can vouch for the spelling, so the
-    /// spelling itself is refused.
+    /// `pivot -> .`, then aims the link at `.git`. No entry that exists at creation
+    /// shows where the spelling will lead later, so the spelling itself is refused.
     ///
     /// Without file rules every target is allowed. A link into a gitdir is refused only because of
     /// a rule: the host would read, under a name a rule makes read-only, what the session wrote in
@@ -746,7 +748,7 @@ impl KoAgentFs {
     ///   `ATTR_FILE`). They arrive without a handle and take the path route below.
     /// - The other fields are still applied here, in case a request ever bundles them with a
     ///   handle.
-    /// - Every change lands on that descriptor's own object. That is the correct target after the
+    /// - Every change applies to that descriptor's own object. That is the correct target after the
     ///   name was unlinked or replaced; [`Self::apply_setattr`] instead re-resolves the stored path
     ///   and refuses a different object, or finds none.
     /// - It needs no `O_NOFOLLOW`, unlike the path form, since nothing is resolved by name here.
@@ -786,11 +788,12 @@ impl KoAgentFs {
         atime: Option<TimeOrNow>,
         mtime: Option<TimeOrNow>,
     ) -> Result<(), NixErrno> {
-        // Every change lands on a descriptor `open_ino` compared with the node's recorded object,
-        // never on the node's name: the name can come to lead to another object while its parent
-        // stays the same — a guarded entry under a second name — and a change made by name would
-        // reach that object before any comparison. `O_NOFOLLOW` opens a final symlink itself, since
-        // a size or mode change arrives for the resolved target and never for the link.
+        // Every change goes through a descriptor `open_ino` compared with the node's recorded
+        // object, never through the node's name: the name can come to lead to another object while
+        // its parent stays the same — a guarded entry under a second name — and a change made by
+        // name would reach that object before any comparison. `O_NOFOLLOW` opens a final symlink
+        // itself, since a size or mode change arrives for the resolved target and never for the
+        // link.
         if let Some(size) = size {
             let fd = self.open_ino(ino, OFlag::O_WRONLY | OFlag::O_NOFOLLOW, OpenFor::Mutating)?;
             ftruncate(&fd, size as i64)?;
@@ -843,8 +846,8 @@ fn proc_fd_path(fd: &OwnedFd) -> CString {
 /// The sibling of `name` in `parentfd` that is the backing object `st`, if any: the long name an
 /// 8.3 short name stands for ([`KoAgentFs::policy_name`]). A sibling without a short name's shape
 /// comes first, and a shaped one only when no other matches, since a long name can have the shape
-/// too. An unreadable directory has none to offer, and the name stays its own. Any other error
-/// leaves the long name unknown, so it is returned instead of a guess.
+/// too. An unreadable directory gives none, and the name is then classified as itself. Any
+/// other error leaves the long name unknown, so it is returned instead of a guess.
 fn long_name_sibling(
     parentfd: &OwnedFd,
     name: &OsStr,
@@ -888,7 +891,7 @@ fn long_name_sibling(
 /// fd:
 ///
 ///   - the access mode, so the handle is no wider than what was asked, and a newly created
-///     write-only file does not fail the daemon's own read permission;
+///     write-only file does not fail on the daemon's own read permission;
 ///   - `O_EXCL`, which is what makes `open(O_CREAT | O_EXCL)` a lock at all. Without it every
 ///     contender succeeds. `<gitdir>/index.lock` uses exactly that pattern, so two concurrent
 ///     sessions of a workspace would each believe they held the index;
@@ -921,11 +924,11 @@ fn passthrough_flags(flags: i32) -> OFlag {
     oflag
 }
 
-/// A requested timestamp as `utimensat` wants it. `None` leaves the field alone (`UTIME_OMIT`), so
-/// setting one of the pair does not clobber the other. A time before the epoch is carried as the
-/// negative seconds and positive nanoseconds a `timespec` is defined in rather than clamped to the
-/// epoch: extracting an archive of pre-1970 files is the ordinary way to meet one, and clamping
-/// would silently rewrite the very timestamp the extraction is restoring.
+/// A requested timestamp as `utimensat` expects it. `None` leaves the field alone (`UTIME_OMIT`),
+/// so setting one of the pair does not clobber the other. A time before the epoch becomes the
+/// negative seconds and positive nanoseconds that define it in a `timespec` rather than being
+/// clamped to the epoch: extracting an archive of pre-1970 files is the ordinary way to meet one,
+/// and clamping would silently rewrite the very timestamp the extraction is restoring.
 fn time_spec(value: Option<TimeOrNow>) -> TimeSpec {
     match value {
         None => TimeSpec::UTIME_OMIT,
@@ -1007,7 +1010,7 @@ fn to_errno(err: NixErrno) -> Errno {
 
 /// Whether a symlink `target`, created in a directory `depth` components below the workspace root,
 /// has the *syntax* of a portable one: relative, and never climbing above the directory it is
-/// created in by more than that directory's own depth. `symlink` has the why.
+/// created in by more than that directory's own depth. `symlink` gives the reason.
 ///
 /// It tests syntax conservatively and decides nothing about meaning. It errs in both directions
 /// rather than claim a meaning it cannot compute:
@@ -1034,9 +1037,11 @@ fn to_errno(err: NixErrno) -> Errno {
 /// - `depth` is judged once, where the link is created, but a relative target is read again from
 ///   whichever directory holds the link.
 /// - Moving the link, adding a shallower name for it with `link`, or moving a directory above it
-///   points it against a depth this never saw, and it can then resolve outside the workspace.
+///   makes the target resolve from another depth, which nothing checks, and it can then resolve
+///   outside the workspace.
 /// - Neither `rename` nor `link` judges again, and that is not an oversight. Doing it for a
-///   directory means walking everything under it on every rename, at a cost this rule is not worth.
+///   directory means walking everything under it on every rename, which costs more than this rule
+///   is worth.
 /// - This refuses a target written in a non-portable syntax: the accidental program behavior the
 ///   rule is aimed at. A session that sets out to leave a link that resolves elsewhere still can.
 fn target_has_portable_syntax(target: &Path, depth: usize) -> bool {
@@ -1049,7 +1054,7 @@ fn target_has_portable_syntax(target: &Path, depth: usize) -> bool {
                 None => return false,
             },
             Component::Normal(_) => at += 1,
-            // Absolute: refused on the syntax alone, with nothing resolved or interpreted.
+            // Absolute: refused for its syntax, with nothing resolved or interpreted.
             Component::RootDir | Component::Prefix(_) => return false,
         }
     }
@@ -1161,7 +1166,7 @@ fn entry_kind(
 }
 
 // Mutation coverage. Every FUSE operation that can change the filesystem is
-// accounted for one of two ways:
+// accounted for in one of two ways:
 //
 //   - implemented below and checked by `policy` before it touches the backing store, or
 //   - left unimplemented, so it fails closed with fuser's default ENOSYS — setxattr, removexattr,
@@ -1179,19 +1184,19 @@ fn entry_kind(
 //   setattr (chmod/chown/truncate) the target inode's classification
 //   open (write intent)            classification; write() then uses the already-authorized handle
 //
-// Each check covers the file rules too, at the same targets: a read-only name refuses every one, an
-// immovable name refuses its rename, its unlink and every creation but `mkdir`; `rename` and `link`
-// also refuse moving a directory or symlink out of a writable region, and `symlink` a target into
-// one.
+// Each check covers the file rules too, at the same targets: every operation is refused on a
+// read-only name, and a rename, an unlink and every creation but `mkdir` on an immovable one;
+// `rename` and `link` also refuse moving a directory or symlink out of a writable region, and
+// `symlink` a target into one.
 //
 // So no mutation skips the policy: unimplemented ops fail, and every implemented op is checked on
 // *all* of its targets. Reads (lookup/getattr/read/readdir/readlink) are never checked. This shows
-// only that mutations reach the policy; whether the *policy* is complete is
-// `ko-agent-fs/policy/doc/git-metadata.md`, resting on the git-behavior premises it records under
-// "Premises".
+// only that mutations reach the policy; whether the *policy* is complete is the subject of
+// `ko-agent-fs/policy/doc/git-metadata.md`, which rests on the git-behavior premises it records
+// under "Premises".
 impl Filesystem for KoAgentFs {
     fn init(&mut self, _req: &Request, config: &mut KernelConfig) -> std::io::Result<()> {
-        // fuser replies after this returns, so this `took_us` alone ends before the reply.
+        // fuser replies after this returns, so only this `took_us` ends before the reply.
         let _trace = self.trace(|| "op=init".to_string());
         // Refused rather than degraded: `doc/architecture.md`, "Coherency". Why this rather than
         // `FOPEN_DIRECT_IO`: `doc/TODO.md`, "Non-TODOs".
@@ -1274,7 +1279,7 @@ impl Filesystem for KoAgentFs {
         // Some getattrs carry a handle (`FUSE_GETATTR_FH`).
         // - The one that matters is the kernel refreshing attributes before a cached read, since it
         //   decides whether to keep the page cache.
-        // - `fstat` on the backing fd answers for the object that descriptor opened. So a read on a
+        // - `fstat` on the backing fd describes the object that descriptor opened. So a read on a
         //   file whose name was unlinked or replaced still refreshes against the right object,
         //   instead of failing to resolve the name again.
         // - A plain `fstat(2)` carries no handle (its getattr reaches the daemon with no file). It
@@ -1540,8 +1545,8 @@ impl Filesystem for KoAgentFs {
             Ok(pair) => pair,
             Err(err) => return reply.error(err),
         };
-        // The kernel sends `CREATE` after a lookup found nothing. So an entry here now arrived in
-        // between, and nothing has classified it.
+        // The kernel sends `CREATE` after a lookup found nothing. So an entry that exists here now
+        // arrived in between, and nothing has classified it.
         // - Reopening it would skip the identity check `lookup` makes (`policy_name`): a host's new
         //   `.git` pointer file under a second name would open for writing. `O_EXCL` on the backing
         //   open refuses any such entry.
@@ -1656,8 +1661,8 @@ impl Filesystem for KoAgentFs {
         // A FIFO on the macOS podman machine's share hangs the machine once its times reach libkrun, whose
         // passthrough `setattr` opens the FIFO and waits for a writer that never comes, with the
         // share's one worker thread (`doc/upstream-issues.md`, "Setting a FIFO's times blocks the
-        // macOS virtio-fs server"). None comes to be through this mount, on every platform, and
-        // `setattr` refuses the times of one the host made.
+        // macOS virtio-fs server"). So this mount refuses to create one, on every platform, and
+        // `setattr` refuses to change the times of one the host made.
         if kind == SFlag::S_IFIFO {
             return reply.error(deny("mknod", &format!("{name:?}"), "fifo"));
         }
@@ -1690,8 +1695,8 @@ impl Filesystem for KoAgentFs {
         // is classified by its own names (the file rules do judge a target: `allow_symlink_target`,
         // below). But a symlink target is the only content the session writes that the host's own
         // kernel later follows as a path, with the user's privileges and without anything having
-        // to run. `target_has_portable_syntax` has the syntax this accepts and where that syntax is
-        // only an approximation; SECURITY.md, "The workspace", has the threat.
+        // to run. `target_has_portable_syntax` describes the syntax this accepts and where that
+        // syntax is only an approximation; SECURITY.md, "The workspace", describes the threat.
         //
         // This affects programs that cache outside the workspace and link into it. sbt 2 is the
         // measured case:
@@ -1760,8 +1765,9 @@ impl Filesystem for KoAgentFs {
             Err(err) => return reply.error(err),
         };
         // The source by descriptor, for `apply_setattr`'s reason: linking the node's name would
-        // alias whatever that name leads to by now. `AT_EMPTY_PATH` needs `CAP_DAC_READ_SEARCH`
-        // here, and the descriptor's `/proc` path, followed, does not; it links a symlink itself.
+        // alias whatever that name leads to by now. Before Linux 6.10, `AT_EMPTY_PATH` needs
+        // `CAP_DAC_READ_SEARCH`. The descriptor's `/proc` path, followed, needs it on no kernel,
+        // and links a symlink itself.
         let (source, source_st) = match self.open_ino_with_stat(
             ino.0,
             OFlag::O_PATH | OFlag::O_NOFOLLOW,
@@ -1771,7 +1777,7 @@ impl Filesystem for KoAgentFs {
             Err(err) => return reply.error(to_errno(err)),
         };
         // A hard link of a symlink is a second copy of its relative target, read from wherever the
-        // new name is: the region check a rename gets (`allow_region_move`).
+        // new name is, so it gets the region check that a rename gets (`allow_region_move`).
         if source_st.st_mode & libc::S_IFMT == libc::S_IFLNK {
             let inner = self.inner.lock().unwrap();
             let from = inner
@@ -1926,18 +1932,19 @@ impl Filesystem for KoAgentFs {
                 fh.is_some(),
             )
         });
-        // The check classifies the *inode* (`allow_ino`, name-derived and stable), so it holds
+        // The check classifies the *inode* (`allow_ino`, name-derived and stable), so it applies
         // whether or not a handle accompanies this call. A write handle was already authorized at
         // `open`; this covers the rest — a `chmod`/`chown`/`touch` on a read handle, and every
         // path-based change.
         if let Err(err) = self.allow_ino(ino.0, Mutation::SetAttr, "setattr") {
             return reply.error(err);
         }
-        // A FIFO's times never reach the backing share (`mknod` above explains why): `touch` sends them
-        // by `utimensat`, and the kernel sends them itself after a write through the FIFO, when it
-        // flushes the inode's changed times to this daemon (`fs/fuse/file.c`, `fuse_write_inode`),
-        // the one path by which a host-made FIFO's use would reach libkrun. Refused, nothing reaches
-        // the backing tree and the kernel keeps its own times for the FIFO.
+        // A FIFO's times never reach the backing share (`mknod` above explains why). `touch` sends them
+        // by `utimensat`. By an untraced hypothesis, the kernel also sends them itself after a write
+        // through the FIFO, when it flushes the inode's changed times to this daemon (`fs/fuse/file.c`,
+        // `fuse_write_inode`; doc/TODO.md, "A FIFO in the workspace hangs the podman machine", has the
+        // research). Refused, nothing reaches the backing tree and the kernel keeps its own times for
+        // the FIFO.
         if atime.is_some() || mtime.is_some() {
             let mode = match self.handle_fd(fh) {
                 Some(fd) => fstat(fd.as_ref()).map(|st| st.st_mode),
@@ -2025,8 +2032,8 @@ impl Filesystem for KoAgentFs {
                 handle.append = append;
             }
         }
-        // An appending write goes through `write`, not `pwrite`: the end is the backing
-        // filesystem's to decide, and the offset the kernel supplies came from a size it does not
+        // An appending write goes through `write`, not `pwrite`: the backing filesystem decides
+        // where the end is, and the offset the kernel supplies came from a size it does not
         // refresh on this path (`passthrough_flags`). Everything else is positional, which is what
         // that offset means when the description is not appending.
         let outcome = if append {
@@ -2040,9 +2047,9 @@ impl Filesystem for KoAgentFs {
         }
     }
 
-    /// Nothing to do, and that is a property rather than a stub: a `write` is a `pwrite` straight to
-    /// the backing fd, so the daemon holds no buffered data a `close(2)` could still lose. Durability
-    /// is `fsync`'s question, below.
+    /// Nothing to do, and this is not a stub: every `write` goes straight to the backing fd, so the
+    /// daemon holds no buffered data a `close(2)` could still lose. `fsync`, below, provides
+    /// durability.
     fn flush(
         &self,
         _req: &Request,
@@ -2323,7 +2330,7 @@ mod tests {
             NixErrno::ESTALE,
         );
         // A directory recorded as a gitdir root, whose children get Git contexts and no file rule,
-        // that no guarded name stands beside now.
+        // with no guarded name beside it now.
         let stale_gitdir = recorded_under(ROOT_INO, "SHORT~1", ".git");
         assert_ne!(stale_gitdir, stale_directory);
         assert_eq!(

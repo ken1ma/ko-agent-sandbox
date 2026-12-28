@@ -1,9 +1,9 @@
-// The certificates of TLS inspection: the CA that the launcher creates for a workspace, and the leaf that the
+// The certificates of TLS inspection: the CA that the launcher creates for a run, and the leaf that the
 // launcher issues for the inspected hosts. One builder makes both, so every chain has one profile. The launcher
 // compiles this file in and calls it. CertificateHelper.scala parses and checks what this file builds.
 //
 // The builder is the JDK's own internal one, the classes that keytool and CertificateFactory run. JCA has no public
-// certificate builder, and every library that has one is a dependency that neither program carries:
+// certificate builder, and every library that has one is a dependency that neither program has:
 //
 // - BouncyCastle is 12 MB of jars, against a launcher jar of 12 MB and a native image that holds nothing it does
 //   not run;
@@ -28,7 +28,7 @@ import sun.security.x509.*
 object X509Helper:
 
   /** The longest validity that Apple's TLS trust evaluation accepts for a server certificate from a CA outside
-    * Apple's root store, this CA included. Apple holds its shipped roots to 398 days. */
+    * Apple's root store, this CA included. Apple limits a certificate from its shipped roots to 398 days. */
   val LeafValidityDays = 825L
 
   /** RFC 5280's bound on a common name (ub-common-name), which the JDK's builder does not enforce. */
@@ -66,8 +66,8 @@ object X509Helper:
   /**
    * A leaf naming `hosts` and nothing else, signed by `ca` with `caKey`: P-256, `serverAuth`, and a fresh key of
    * the leaf's own, so the leaf key that the launcher mounts into the proxy cannot issue certificates.
-   * The leaf's lifetime is clamped to the CA's, so the last years of a ten-year workspace CA do not fail a launch.
-   * The launcher's reissue margin normally keeps the clamp inactive under that CA.
+   * The leaf's lifetime is clamped to the CA's. A run-on-host proxy's CA has the leaf's own number of days and is
+   * created just before the leaf (RunOnHostInspection), so it ends first.
    */
   def issueLeaf(
     hosts: Seq[String],

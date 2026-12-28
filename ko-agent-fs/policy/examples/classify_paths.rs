@@ -8,7 +8,7 @@
 //!
 //! Used to check the operational allowlist against the paths real `git` writes:
 //! `probe/observe-git.sh` drives git and pipes its write-set through this. What that run settles
-//! is recorded as a static corpus in `tests/git_corpus.rs`, which needs no git at test time.
+//! is recorded as a static corpus in `tests/corpus/mod.rs`, which needs no git at test time.
 
 use std::io::{self, Read};
 use std::os::unix::ffi::OsStringExt;
@@ -17,7 +17,7 @@ use ko_agent_fs::policy::{GitPathClass, classify_relative_path};
 
 fn main() {
     // Submodule gitdir roots, as workspace-relative paths (`policy::GitContext::ModuleNamespace`).
-    // `probe/observe-git.sh` discovers them and passes them here; naming none says there are none.
+    // `probe/observe-git.sh` discovers them and passes them here; no argument means there are none.
     let roots: Vec<Vec<u8>> = std::env::args_os()
         .skip(1)
         .map(|arg| arg.into_vec())

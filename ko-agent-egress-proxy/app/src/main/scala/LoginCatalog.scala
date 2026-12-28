@@ -51,8 +51,8 @@ case class FieldLocator(claimsOf: Option[String], path: Vector[String])
   * `placeholderOnly`, only in a request that carries a placeholder of the login. */
 case class LoginRoute(route: CatalogRoute, placeholderOnly: Boolean)
 
-/** A request whose answer brings a further token of the login in `field`: of the answer, or of the JSON object that
-  * the answer's field `encoded` holds in base64. `prefix` starts an opaque token's placeholder. */
+/** A request whose answer holds a further token of the login, in the field `field` of the answer or of the JSON object
+  * that the answer's field `encoded` holds in base64. `prefix` starts an opaque token's placeholder. */
 case class TokenIssue(
   route: CatalogRoute, field: String, shape: TokenShape, prefix: String, encoded: Option[String],
 )
@@ -62,13 +62,13 @@ case class TokenIssue(
  *
  * - `clientIds` select the token requests that the proxy brokers; an empty list selects every request at the
  *   login's token endpoints.
- * - `passes` name, by grant type, the ID token's field that reaches the client as sent.
+ * - `passes` name, by grant type, the ID token's field that the proxy forwards as sent.
  * - `routes` are the writes that answer with a new credential, where a `*` segment stands for any one segment.
- * - `issues` are the requests whose answer brings a further token of the login, and `checks` the hosts and paths where
- *   no answer may bring one. Both apply to a request that carries a placeholder of the login.
+ * - `issues` are the requests whose answer holds a further token of the login, and `checks` the hosts and paths where
+ *   no answer may hold one. Both apply to a request that carries a placeholder of the login.
  * - `accountLabels` are the labels by which a launch can allow an account for the login (LoginSelection).
  * - `writesWithoutCredential` are the writes at its API hosts that the login's client sends without a credential,
- *   which the host forwards though it is credential-locked (CredentialLock).
+ *   which the proxy forwards though the host is credential-locked (CredentialLock).
  */
 case class Login(
   name: String,
@@ -98,11 +98,11 @@ case class Login(
   val issuedNames: Set[String] =
     issues.flatMap(issue => issue.field +: issue.encoded.toVector).map(TokenBody.nameKey).toSet
 
-  /** Whether the proxy reads the response to a write at `path` of `host` whole. */
+  /** Whether the proxy reads the whole response to a write at `path` of `host`. */
   def checksWrite(host: String, path: String): Boolean =
     prefixes.exists((prefixHost, prefix) => prefixHost == host && RulePath.contains(prefix, path))
 
-  /** Whether the proxy reads the answer to each request with this login's placeholder at `path` of `host` whole. */
+  /** Whether the proxy reads the whole answer to each request with this login's placeholder at `path` of `host`. */
   def checksAnswer(host: String, path: String): Boolean =
     checks.exists((checkHost, checkPath) => checkHost == host && LoginCatalog.routeMatches(checkPath, path))
 
@@ -136,7 +136,7 @@ case class LoginCatalog(logins: Vector[Login]):
     logins.flatMap(login => login.endpoints.collect { case LoginEndpoint(kind, `host`, `path`) => (login, kind) })
       .headOption
 
-  /** Whether the proxy reads the response to a write at `path` of `host` whole. */
+  /** Whether the proxy reads the whole response to a write at `path` of `host`. */
   def checksWrite(host: String, path: String): Boolean = logins.exists(_.checksWrite(host, path))
 
   /** The login and its line that issue a token in the answer to a request of `method` at `path` of `host`. */
@@ -167,8 +167,8 @@ object LoginCatalog:
   /** The segment of a route's path that stands for any one segment. */
   val AnySegment = "*"
 
-  /** Whether a route's path names `path`: segment for segment, with any one segment in an AnySegment's place. A path
-    * that ends in `/` names what is below it. */
+  /** Whether a route's path matches `path`: segment for segment, with any one segment in an AnySegment's place. A
+    * route's path that ends in `/` matches what is below it. */
   def routeMatches(routePath: String, path: String): Boolean =
     val below = routePath.endsWith("/")
     val patterns = routePath.stripSuffix("/").split("/", -1)
@@ -194,7 +194,7 @@ object LoginCatalog:
     case Label(label: AccountLabel)
     case WriteWithoutCredential(route: CatalogRoute)
 
-  /** The last word of a `route` line that refuses the login's placeholder alone. */
+  /** The last word of a `route` line that refuses only a request with the login's placeholder. */
   private val PlaceholderOnly = "placeholder"
 
   private val LineGrammar =
@@ -228,7 +228,7 @@ object LoginCatalog:
    *   allowed account changes what the proxy accepts there.
    * - A `write-without-credential`, an `issue` and a `check` line name an API host of the login: a line elsewhere would
    *   change nothing.
-   * - An `issue` line's request is no `route` line's, which would refuse it.
+   * - An `issue` line's request is not a `route` line's too, which would refuse it.
    */
   def parse(file: String, text: String): LoginCatalog =
     def refuseLine(tokens: Vector[String])(problem: String): Nothing =
@@ -274,16 +274,17 @@ object LoginCatalog:
       if echoes.nonEmpty && !endpoints.exists(_.kind == EndpointKind.Revoke) then
         refuse("has an echo line and no revoke endpoint")
       passes.foreach: (grantType, field) =>
-        if !grants.exists(_(0) == grantType) then refuse(s"passes a field for $grantType, which is no grant of it")
+        if !grants.exists(_(0) == grantType) then
+          refuse(s"passes a field for $grantType, which is not one of its grants")
         if !tokens.exists(token => token.kind == TokenKind.Id && token.field == field) then
           refuse(s"passes $field, which is not its ID token's field")
       each { case CatalogLine.Refuse(refusal) => refusal }.foreach: refusal =>
         if !grants.exists(_(0) == refusal.grantType) then
-          refuse(s"refuses a request of ${refusal.grantType}, which is no grant of it")
+          refuse(s"refuses a request of ${refusal.grantType}, which is not one of its grants")
       account.foreach: (field, locator) =>
         locator.claimsOf.foreach: claimsOf =>
           if !tokens.exists(token => token.field == claimsOf && token.shape == TokenShape.Jwt) then
-            refuse(s"reads ${field.spelled} from the claims of $claimsOf, which is no JWT token of it")
+            refuse(s"reads ${field.spelled} from the claims of $claimsOf, which is not one of its JWT tokens")
       if account.exists(_(0) == AccountField.EmailVerified) && !account.exists(_(0) == AccountField.Email) then
         refuse("declares email-verified and no email")
       val hosts = distinct(each { case CatalogLine.Host(form) => form }, "a host")
@@ -401,9 +402,8 @@ object LoginCatalog:
       case _ => refuse(s"is not $LineGrammar")
 
   /** Refuses a catalog where a login with an account label has an API host at which `credentials` does not count the
-    * login's place:
-    * the refusal at a credential-locked host counts the places of that catalog's `accepts` lines alone, so a
-    * lock would pass a foreign key there. */
+    * login's place: the refusal at a credential-locked host counts only the places of that catalog's `accepts` lines,
+    * so a lock would pass a foreign key there. */
   def requireCountedPlaces(file: String, catalog: LoginCatalog, credentials: Catalog): LoginCatalog =
     for
       login <- catalog.logins if login.accountLabels.nonEmpty
@@ -435,10 +435,10 @@ object LoginCatalog:
 
   val DigestLineHead = "login catalog: "
 
-  /** What --print-ruleset and the proxy's log name a catalog's text by: a digest of its lines' words, in order, so a
-    * comment or a space changes nothing. The launcher compares the dry run's line with its own before a launch
-    * brokers a login (EgressRules.checkLoginCatalog): the launch checks the tunnels and shows the logins of its own
-    * catalog, while the image brokers at the hosts of the image's. */
+  /** The line that identifies a catalog's text in --print-ruleset's output and in the proxy's log: a digest of its
+    * lines' words, in order, so a comment or a space changes nothing. The launcher compares the dry run's line with its
+    * own before a launch brokers a login (EgressRules.checkLoginCatalog): the launch checks the tunnels and shows the
+    * logins of its own catalog, while the image brokers at the hosts of the image's. */
   def digestLine(text: String): String =
     s"$DigestLineHead${LogHelper.sha256Hex(RulesetHelper.tokenized(File, text).map(_.mkString(" ")).mkString("\n"))}"
 
@@ -448,7 +448,7 @@ object LoginCatalog:
   val ExchangingLineHead = "logins with a token exchange: "
 
   /** What --print-ruleset prints after the credential-locked hosts: the image's logins that the ruleset lets a session
-    * use (Login.reachableIn), then those that it lets a session log in to (Login.exchangesIn). So the launcher tells
+    * use (Login.reachableIn), then those that it lets a session log in to (Login.exchangesIn). So the launcher knows
     * both without resolving the rules itself. */
   def reachabilityLines(scopesOf: String => Map[String, Set[String]]): Vector[String] =
     def named(head: String, reaches: Login => Boolean) =

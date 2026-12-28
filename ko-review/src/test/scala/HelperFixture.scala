@@ -26,7 +26,7 @@ abstract class HelperFixture extends UnixHostSuite:
   var ruleset = ""
   var environment = Map.empty[String, String]
 
-  /** The reviewer the suite's tests start, and the egress host that admits it. */
+  /** The reviewer the suite's tests start, and the host that the egress ruleset must allow for it. */
   def reviewer: String
   def host: String = if reviewer == "codex" then "api.openai.com" else "api.anthropic.com"
   def otherHost: String = if reviewer == "codex" then "api.anthropic.com" else "api.openai.com"
@@ -240,7 +240,7 @@ object HelperFixture:
       Files.deleteIfExists(out)
       Files.deleteIfExists(err)
 
-  /** Deletes a directory tree, giving every directory in it back its permissions first. */
+  /** Deletes a directory tree, after making every directory in it writable. */
   def deleteTree(directory: Path): Unit =
     if Files.exists(directory) then
       scala.util.Using.resource(Files.walk(directory)): paths =>

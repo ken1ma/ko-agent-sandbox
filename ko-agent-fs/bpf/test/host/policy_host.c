@@ -183,7 +183,8 @@ static void init_node(struct node *node, struct node *parent, const char *name, 
 }
 
 // The chain for `path`. Its last entry has `leaf_mode`, and exists when `leaf_exists`. Returns NULL
-// for a path deeper than the chain can hold, or one with an empty component.
+// for a path deeper than the chain can hold, or one with an empty component or a component of
+// NAME_BYTES (256) or more.
 static struct dentry *chain_for(struct chain *chain, const char *path, int leaf_exists, __u32 leaf_mode)
 {
 	const char *at = path;

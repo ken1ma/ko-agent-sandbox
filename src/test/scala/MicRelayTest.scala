@@ -1,13 +1,14 @@
 // Runs the microphone's POSIX and Windows relays for real, against the same scripts in place of podman and the
 // sandbox's writer, and FakeMicRecorder in place of the recorders. The POSIX relay is the reaper's shell functions
 // under /bin/sh with its tree functions; the Windows relay is the resident launcher's threads, which Windows runs.
-// The tests check what the relays hold:
+// The tests check:
 //
 // - the probe's report to the launcher;
 // - the forwarding's contract with the writer: nothing before `ready`, the audio of the round trip first,
 //   no gap, and nothing that one request left behind reaching the next.
 //
-// The last tests cover the Windows relay's recorders, which end with the launcher.
+// Two tests cover the Windows relay's recorders, which end with the launcher. The tests after them cover the recorder
+// candidates, the probe's failures and the Windows diagnosis.
 
 package agentsandbox.launcher
 
@@ -49,7 +50,7 @@ class MicRelayTest extends munit.FunSuite:
       if Files.exists(status) then Files.readAllLines(status).asScala.toVector else Vector.empty
     def logText: String = if Files.exists(log) then Files.readString(log) else ""
     /** What a failure shows: the relay's stderr, its request readers' stderr, its log and its status. Both relays
-      * discard a request reader's stderr, which would name why `req` is missing. */
+      * discard a request reader's stderr, which would say why `req` is missing. */
     def diagnostics: String =
       def text(file: Path) = if Files.exists(file) then Files.readString(file) else ""
       s"\nstderr:\n${text(status.resolveSibling("relay.err"))}\nrequest readers' stderr:\n" +
@@ -57,7 +58,7 @@ class MicRelayTest extends munit.FunSuite:
     def count(name: String): Int =
       val file = host.resolve(name)
       if Files.exists(file) then Files.readString(file).trim.toIntOption.getOrElse(0) else 0
-    /** The count of the recorder's latest period, which FakeMicRecorder's `good` replaces whole. */
+    /** The count of the recorder's latest period, which FakeMicRecorder's `good` replaces in one step. */
     def latestPeriod: Int =
       val file = host.resolve("at")
       if Files.exists(file) then Files.readString(file).trim.toInt else 0
@@ -206,8 +207,8 @@ class MicRelayTest extends munit.FunSuite:
       while relay == Relay.Windows && alive() && !Files.exists(sandbox.resolve("req")) && System.nanoTime() < deadline
       do Thread.sleep(20)
       // A process forked as its parent died leaves the tree before the watcher sees it, and the relay waits on a
-      // request reader's `head` that keeps its stdout open. Every process that the scripts start names the run's
-      // directory, or descends from a process that does.
+      // request reader's `head` that keeps its stdout open. Every process that the scripts start has the run's
+      // directory in its command line, or descends from a process that does.
       def endProcesses(): Unit =
         owned.synchronized(owned.values.foreach(_.destroyForcibly()))
         ProcessHandle.allProcesses()
@@ -444,7 +445,7 @@ class MicRelayTest extends munit.FunSuite:
 
   test("the Windows relay's recorders end with the launcher, and none starts after"):
     assume(onPath("sleep"), "needs sleep on PATH")
-    // The run-on-host Seatbelt profile grants no `signal`, so under that profile this JVM cannot end its child.
+    // Where this JVM cannot signal its child, as in a sandbox that denies signals, the recorder would outlive the hook.
     val probe = ProcessBuilder("sleep", "10").start()
     probe.destroyForcibly()
     assume(probe.waitFor(2, java.util.concurrent.TimeUnit.SECONDS), "needs to end its own child process")
@@ -584,8 +585,8 @@ class MicRelayTest extends munit.FunSuite:
     assert(diagnosis("0 nodefault", "Allow Allow Allow").head.contains("no active capture device"))
     assert(diagnosis("1 nodefault", "Allow Allow Allow").head.contains("no default communications capture device"))
     assertEquals(diagnosis("1 default", "Allow Allow Allow"), Vector.empty)
-    // A Deny in any value, and an absent per-user value, stop the recorder; the first such value names its
-    // switch.
+    // A Deny in any value, and an absent per-user value, stop the recorder; the diagnosis names the switch
+    // of the first such value.
     assert(diagnosis("1 default", "Deny Allow Allow").head.contains("Microphone access is off"))
     assert(diagnosis("1 default", "absent Allow Allow").head.contains("Microphone access is off"))
     assert(diagnosis("1 default", "Allow Deny Deny").head.contains("Let desktop apps access your microphone"))

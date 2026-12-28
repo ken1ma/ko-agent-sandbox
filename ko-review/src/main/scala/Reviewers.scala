@@ -81,7 +81,7 @@ object Codex extends Reviewer:
   def loggedIn(ctx: CommandContext, program: Path): (Boolean, String) =
     Reviewer.output(ctx, Seq(program.toString, "login", "status")) match
       case Some((status, out, err)) => (status == 0, (out + err).trim.takeRight(500))
-      case None => throw error("REVIEWER_FAILED", "codex's login status did not answer within 60s")
+      case None => throw error("REVIEWER_FAILED", "`codex login status` did not finish within 60s")
 
   def threadId(event: JsonObject): Option[String] =
     if event("type").flatMap(_.asString).contains("thread.started") then event("thread_id").flatMap(_.asString)
@@ -146,7 +146,7 @@ object Claude extends Reviewer:
       case Some((status, out, err)) =>
         val loggedIn = io.circe.parser.parse(out).toOption.flatMap(_.hcursor.get[Boolean]("loggedIn").toOption)
         (loggedIn.getOrElse(status == 0), (out + err).trim.takeRight(500))
-      case None => throw error("REVIEWER_FAILED", "claude's login status did not answer within 60s")
+      case None => throw error("REVIEWER_FAILED", "`claude auth status` did not finish within 60s")
 
   def threadId(event: JsonObject): Option[String] =
     val init = event("type").flatMap(_.asString).contains("system") &&

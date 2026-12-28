@@ -308,7 +308,7 @@ class SessionBoundaryTest extends munit.FunSuite:
 
     assertEquals(status("http://pypi.org/"), "400", "plain http reached a tunnel")
 
-  test("the two treatments are told apart by the certificate each host presents"):
+  test("an inspected host and a tunnel host are told apart by the certificate each presents"):
     inSession()
     // The decisive in-session test for "a tunnel host is still opaque". An inspected host presents a leaf that this
     // run's CA signed, and an opaque host presents the origin's own chain.
@@ -327,8 +327,8 @@ class SessionBoundaryTest extends munit.FunSuite:
 
     Vector("pypi.org", "github.com", "api.anthropic.com", "platform.claude.com", "chatgpt.com").foreach: host =>
       assertEquals(issuer(host), ca, s"$host is not inspected")
-    // Only the workspace's rule file makes a tunnel, since the defaults hold none, and one tunnel stands for the
-    // rest. A workspace without one checks no opaque host here; EgressSessionTest launches one.
+    // Only the workspace's rule file makes a tunnel, since the defaults hold none, and the test checks only the first.
+    // In a workspace without one, the test checks no opaque host; EgressSessionTest launches one.
     raw"allow https://([^/\s]+)/ tunnel".r
       .findAllMatchIn(env("KO_AGENT_SANDBOX_EGRESS_RULESET").getOrElse(""))
       .map(_.group(1))
@@ -398,7 +398,7 @@ class SessionBoundaryTest extends munit.FunSuite:
     val allowed = run("ko-sandbox-egress-check", "api.github.com")
     assertEquals(allowed.exit, 0, allowed.err)
     assert(allowed.text.contains("HEAD / -> HTTP/1.1 "), allowed.text)
-    // This check needs a host granted only below /, when the session's presets list one. The proxy refuses the
+    // This part runs only when the session's ruleset grants a host only below /. The proxy refuses the
     // HEAD / inside the tunnel, and the check reports that answer as a refusal.
     val grants = raw"allow https://([^/\s]+)(/\S*)".r
       .findAllMatchIn(env("KO_AGENT_SANDBOX_EGRESS_RULESET").getOrElse(""))
@@ -514,7 +514,7 @@ class SessionBoundaryTest extends munit.FunSuite:
     assertEquals(targets.map(_._1), Vector("sbt", "sbtn", "scala"))
     targets.foreach: (app, target) =>
       assert(target.startsWith(ImageCoursier.resolve("arc")) && isExecutableFile(target), s"$app execs $target")
-    // sbtn is checked by its target alone: even `sbtn --help` starts an sbt server in the current directory.
+    // sbtn is checked only by its target: even `sbtn --help` starts an sbt server in the current directory.
     val home = Files.createTempDirectory("fresh-home")
     try
       for command <- Vector(Vector("sbt", "--script-version"), Vector("scala", "--version")) do
@@ -556,7 +556,7 @@ class SessionBoundaryTest extends munit.FunSuite:
     assert(aliases.exists(_.contains("isrgrootx1")), s"a shipped root is gone: ${aliases.take(5)}")
     assert(aliases.size > 100, s"the store holds ${aliases.size} roots, not the image's set")
 
-  test("npm refuses package versions younger than three days, and uv has no window"):
+  test("npm refuses package versions younger than three days, and uv has no minimum age"):
     inSession()
     // This project has no `.npmrc` and no `[tool.uv]` table, so npm and uv read the image's layer (SECURITY.md, "The
     // supply chain").
@@ -564,14 +564,14 @@ class SessionBoundaryTest extends munit.FunSuite:
     // uv logs the cutoff that it solves with at -vv. An empty requirement list on stdin needs no index.
     val solve = run("uv", "-vv", "--offline", "pip", "compile", "--no-cache", "-")
     assert(solve.ok, s"uv could not solve an empty requirement list: ${solve.err}")
-    assert(!solve.err.contains("Solving with exclude-newer"), s"uv solves under a window:\n${solve.err}")
+    assert(!solve.err.contains("Solving with exclude-newer"), s"uv solves with a minimum package age:\n${solve.err}")
 
   test("cargo refuses dependency versions younger than three days"):
     inSession()
     // Stable cargo has no command that prints a setting, so the test resolves against a registry of its own, with one
-    // version an hour on each side of the window. cargo reads its settings from the working directory, not from the
-    // manifest's, and this project has no `.cargo/config.toml`, so cargo reads the image's (SECURITY.md, "The supply
-    // chain").
+    // version an hour older than three days and one an hour younger. cargo reads its settings from the working
+    // directory, not from the manifest's, and this project has no `.cargo/config.toml`, so cargo reads the image's
+    // (SECURITY.md, "The supply chain").
     val probe = Files.createTempDirectory("cargo-window")
     try
       val registry = Files.createDirectory(probe.resolve("registry"))
@@ -709,12 +709,12 @@ class SessionBoundaryTest extends munit.FunSuite:
     val pluginMounts = raw"^/etc/claude-code/(host-plugins($$|/)|managed-settings\.d/50-host-plugins\.json$$)"
     val alsoExpected =
       (raw"^/etc/(hosts|hostname|resolv\.conf)$$|^/etc/(ko-agent-sandbox|ssl/certs)($$|/)|" + pluginMounts).r.unanchored
-    // The JDK's proxy configuration is the other half of the technique in jdkMounts. Unlike `cacerts`, net.properties
+    // The JDK's proxy configuration is the other file that jdkMounts mounts. Unlike `cacerts`, net.properties
     // is a real file, so its mount stays where the launcher put it. The test therefore names the mount from JAVA_HOME
     // rather than matching it by a fixed prefix.
     val netProperties = env("JAVA_HOME").map(_ + "/conf/net.properties")
     // A linked worktree's session has the main worktree's gitdir, read-only, where git finds the common gitdir
-    // (SandboxWorkspace.GitdirBind), and that one host path beside the workspace.
+    // (SandboxWorkspace.GitdirBind), and beside the workspace only that host path.
     val mainGitdir = Option.when(env(AgentSandboxLauncher.GitVariable).contains("read-only"))(
       run("git", "-C", workspace.toString, "rev-parse", "--path-format=absolute", "--git-common-dir").text.trim,
     )
@@ -751,7 +751,7 @@ class SessionBoundaryTest extends munit.FunSuite:
     // The test lists the directory rather than walking it, and it accounts for every entry. When the user removes a
     // mount's host source mid-session, the name stays in place but does not resolve, and a walk reports that as an
     // opaque UncheckedIOException.
-    // - Naming the unresolvable entry gives the same kind of diagnosis as the boundary-directory test above.
+    // - Naming the unresolvable entry says what is wrong.
     // - Refusing to skip the entry keeps this assertion about every file that is there.
     val entries = directoryEntries(Paths.get("/etc/ko-agent-sandbox"))
     val unresolvable = entries.filterNot(Files.exists(_))

@@ -37,20 +37,21 @@
 //   launcher's own below the cgroup, then the container, whose first process is refused a protected
 //   write;
 // - a write from user space to each record map, refused;
-// - `podman exec`, `podman restart`, `podman kill`, the controller gone, and a recreate that attaches
-//   the pinned programs and loads nothing;
+// - the controller gone, and `podman exec`;
 // - the socket rule's dependence on the mounts;
+// - `podman restart` and `podman kill`;
 // - the cgroup that cannot be removed while the container is in it, and the enforcement that ends
 //   only when root unpins;
+// - a recreate that attaches the pinned programs and loads nothing;
 // - the defective controllers, caught before any container exists;
-// - a launch under --unix-socket with the ninth hook and its proof, then a restart and an exec;
+// - a launch under `unix-socket` with the ninth hook and its proof, then a restart and an exec;
 // - the pins reused across a rule change and a new build;
 // - the controller's refusals;
 // - the reconcile over its orphans, its kept sessions, its contradictions and its cleanup refusals;
 // - the costs of the launch's steps;
-// - last, the restart invariant across a restart of the podman machine. That stops the podman machine, and with it
-//   every session running on it, so the driver asks first, on stdin, and skips the rows unless the
-//   answer is yes.
+// - last, a restart of the podman machine, after which no pin or attach cgroup remains and nothing has started
+//   a container. That stops the podman machine, and with it every session running on it, so the driver asks
+//   first, on stdin, and skips the rows unless the answer is yes.
 //
 // The platforms differ only in data:
 //
@@ -212,7 +213,7 @@ object Lifecycle:
   /** The fixtures on the share, as podman machine paths: the workspace tree, the proof fixture, the two rule sets
     * and the volume's mountpoint. */
   case class Workspace(tree: String, proof: String, a: RuleSet, b: RuleSet, volumeMountpoint: String):
-    /** The records and the four roots of a launch under the rule set, as the controller takes them. */
+    /** The records and the roots of a launch under the rule set, as the controller's options. */
     def roots(ruleSet: RuleSet): String =
       s"--records ${quoted(ruleSet.records)} --workspace ${quoted(tree)} --fixture ${quoted(proof)} " +
         s"--volume ${quoted(volumeMountpoint)}"
@@ -247,8 +248,8 @@ object Lifecycle:
     Files.createDirectories(out)
     val transcript = Transcript(out / "transcript.log")
     val vm = Vm(transcript)
-    // Under the repository's ignored tmp/, on the share the podman machine mounts, as the policy and benchmark suites
-    // keep theirs.
+    // Under the repository's ignored tmp/, on the share the podman machine mounts, as the policy suite keeps its
+    // fixtures.
     val scratchDir = repoDir / "tmp" / s"ko-agent-bpftest-lifecycle.${ProcessHandle.current().pid()}"
     val cleanup = Cleanup(transcript, Label, () => removeLeftovers(platform, scratchDir, transcript, vm))
     runMeasured(transcript, cleanup):
@@ -397,7 +398,7 @@ object Lifecycle:
         vm(s"mkdir -p $VmDir/sessions && echo 'cgroup=${cgroup.path} cgroup_id=${cgroupId(cgroup.path)}' > " +
           s"$VmDir/sessions/$name")
       private def forgetSession(name: String): Unit = vm(s"rm -f $VmDir/sessions/$name")
-      /** Step 2 alone, under rule set A, which is how the reconcile rows make their pins. */
+      /** Only step 2, under rule set A: the reconcile rows make their pins with it. */
       private def attachController(name: String, cgroup: Cgroup): Unit =
         vm(s"sudo -n $Controller attach ${cgroup.path} $PinRoot/$name ${workspace.roots(workspace.a)} $hooks8")
 
@@ -422,7 +423,7 @@ object Lifecycle:
         *   - the read-back and the proof;
         *   - the container, created and started.
         *
-        * The read-back expects the eight hooks (nine under --unix-socket), with the installed tags, over
+        * The read-back expects the eight hooks (nine under `unix-socket`), with the installed tags, over
         * the rule set's records. DEFECT, HOOKS and CONTROLLER make the controller deviate from that. Once a
         * step fails, no container is created. */
       def launch(name: String, mode: Mode, ruleSet: RuleSet = workspace.a, defect: String = "",
@@ -637,7 +638,7 @@ object Lifecycle:
         val d3 = launch("d3", Mode.Fresh, defect = s"--records ${quoted(workspace.b.records)}")
         caught("d3", "a controller loading another rule file's records is caught by the map contents", d3,
           "map-contents")
-        // The proof alone would also catch the records: one expectation of A's fixture fails under B.
+        // The proof by itself would also catch the records: one expectation of A's fixture fails under B.
         val proofB = prove(d3.cgroup, workspace.a.rules, unixSocket = false)
         proofDirty = true
         check(
@@ -692,7 +693,7 @@ object Lifecycle:
         check(s"s3 launched fresh (reached ${fresh.reached.label})", fresh.reached == Reached.Started)
         podman("rm", "-f", "s3")
         remove("s3")
-        // A rule change: the pinned programs hold A's records, this launch wants B's, and its proof
+        // A rule change: the pinned programs hold A's records, this launch needs B's, and its proof
         // fixture and expectations follow B.
         val ruleChange = launch("s3", Mode.Restart, workspace.b)
         check(

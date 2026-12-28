@@ -33,7 +33,7 @@ object IPAddrHelper:
    *   resolve.
    * - These spellings share a final label that is a number: all digits, or `0x` and hex digits. The check for such a
    *   label is the "ends in a number" test of the WHATWG URL standard. RFC 1123 forbids such a label in a real TLD, so
-   *   this test keeps no list of a resolver's numeric forms in step.
+   *   this test needs no list of a resolver's numeric forms.
    * - The test counts ASCII digits only: Char.isDigit would accept non-ASCII digits.
    *
    * No caller here reaches the colon test below:

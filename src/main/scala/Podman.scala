@@ -24,7 +24,7 @@ object Podman:
     podmanResolution._1
 
   /** The path of `podman`, without printing the `using:` line: requirePodman prints that line itself, once `podman
-    * info` has said the kernel. */
+    * info` has reported the kernel. */
   def unannouncedPodman: String = podmanResolution._1
 
   def podmanRuns: Boolean = podmanProbeFailure.isEmpty
@@ -117,8 +117,8 @@ object Podman:
       announced = true
 
   /** The line grays the path's directory and, on Windows, the file's extension (lookedUp), which a reader consults only
-    * when the launcher found an unexpected podman. The version and kernel stay plain, since a reader upgrades podman
-    * and the podman machine by them. */
+    * when the launcher found an unexpected podman. The version and kernel stay plain, since a reader decides by them
+    * whether to upgrade podman and the podman machine. */
   def podmanUsingLine(
     path: String,
     result: Option[Run],
@@ -166,7 +166,7 @@ object Podman:
    *
    *   - Podman reads an exec's stdin through its detach keys, Ctrl-P Ctrl-Q by default, whether or not a terminal is
    *     attached.
-   *   - Podman detaches when successive reads return those bytes alone (`detach.Copy` in containers/common). Audio, a
+   *   - Podman detaches when successive reads return only those bytes (`detach.Copy` in containers/common). Audio, a
    *     clipboard image or a command's output could therefore end the exec.
    *   - An empty sequence turns the keys off.
    */
@@ -177,8 +177,8 @@ object Podman:
    * quote and no newline.
    *
    *   - A Windows launcher cannot pass a double quote or a newline (LauncherImages.BundleLabelTemplate explains why).
-   *     KoAgentFs.koAgentFsScriptCommand crosses the podman machine's ssh the same way.
-   *   - The script crosses base64-encoded and is evaluated in the receiving shell itself, never piped to a second
+   *     KoAgentFs.koAgentFsScriptCommand passes its script through the podman machine's ssh in the same way.
+   *   - The script is passed base64-encoded and is evaluated in the receiving shell itself, never piped to a second
    *     shell, so its stdin stays the caller's.
    *   - An empty IFS and `set -f` keep the unquoted expansion one word, newlines included. The script's own first line
    *     restores both.

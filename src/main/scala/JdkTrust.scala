@@ -1,7 +1,7 @@
 // This file makes the image's JVM trust the run's CA and reach the proxy.
 //
 // - The launcher runs the image's `ko-sandbox-jdk-use-proxy` on the image's own JDK in a throwaway
-//   container, without a CA, so that the result depends on the image alone and serves every run.
+//   container, without a CA, so that the result depends only on the image and serves every run.
 // - Each launch adds its run's CA to a copy of that `cacerts`, and mounts it and `net.properties`
 //   over the JDK's own files.
 // - The script's header explains why a JVM needs this and which JVMs the script is for.
@@ -96,7 +96,7 @@ object JdkTrust:
     javaHomeOf(imageEnv).toVector.flatMap: javaHome =>
       val cacertsPath = s"$javaHome/lib/security/cacerts"
       val netPropertiesPath = s"$javaHome/conf/net.properties"
-      // The `image-` names hold the image's files alone, and differ from the names under which a launcher with a
+      // The `image-` names hold only the image's files, and differ from the names under which a launcher with a
       // CA per workspace cached a store that held that CA. On Windows that store kept its read-only attribute, which
       // a replacing move cannot overwrite.
       val files =
@@ -188,7 +188,7 @@ object JdkTrust:
    * - That guard belongs to the stock image. An --image promises only to ship
    *   ko-sandbox-jdk-use-proxy, not an ENTRYPOINT that tolerates this container or execs its
    *   arguments at all.
-   * - Nothing an entrypoint does is for this container anyway.
+   * - This container needs nothing that an entrypoint does.
    */
   def jdkPreparationCreateCommand(
     podman: String,
@@ -203,9 +203,9 @@ object JdkTrust:
       image,
     ) ++ containerCommand
 
-  /** The route, which `net.properties` cannot state for itself. The properties set `http.*` too,
-    * because HTTP_PROXY is set: the proxy log then records an `http://` attempt, which would otherwise
-    * fail unexplained. */
+  /** The route to the proxy, for a JVM whose `net.properties` does not set it. The properties set
+    * `http.*` too, because HTTP_PROXY is set: the proxy log then records an `http://` attempt, which
+    * would otherwise fail unexplained. */
   def proxyProperties(proxyHost: String, proxyPort: Int): Vector[(String, String)] =
     Vector(
       "http.proxyHost" -> proxyHost,

@@ -2,8 +2,8 @@
 - the demand they read from the daemon's listings;
 - the `start` that the controller writes to the relay's FIFO, and the writer that the controller signals;
 - the writer's contract with the relay: `ready` only once the FIFO is open, unbuffered.
-Then, where the image's daemon is installed, the tests cover what the daemon touches, the boundary between
-recordings, and audio through the writer sample for sample."""
+Then, where the image's daemon is installed, the tests cover the daemon's files, socket and modules, the
+boundary between recordings, and audio through the writer sample for sample."""
 
 import fcntl
 import importlib.machinery
@@ -32,7 +32,8 @@ from pseudo_terminal import Terminal  # noqa: E402
 
 PROJECT = Path(__file__).resolve().parents[3]
 PROGRAM = PROJECT / "container/ko-agent-sandbox/mic/ko-sandbox-mic"
-# The tests load the program as a module without its bytecode cache, which would land in the image's build context.
+# The tests load the program as a module without its bytecode cache, which would be written into the image's build
+# context.
 sys.dont_write_bytecode = True
 _loader = importlib.machinery.SourceFileLoader("ko_sandbox_mic", str(PROGRAM))
 _spec = importlib.util.spec_from_loader("ko_sandbox_mic", _loader)
@@ -192,7 +193,7 @@ class MicTest(ReapingTest):
         controller.reconcile()
         writer.kill()
         writer.wait()
-        # The stand-in reports a client event every second, as another program's listings would.
+        # The test wakes the controller with a client event every second, as another program's listings would.
         sent = ""
         for _ in range(int(mic.TICK_SECONDS) + 1):
             clock.now += 1
@@ -278,7 +279,7 @@ class MicTest(ReapingTest):
         controller.reconcile()
         self.assertEqual(kills(), 3)
 
-    def test_a_regular_file_in_the_request_fifos_place_takes_no_start_and_kills_the_reader(self):
+    def test_a_regular_file_in_the_request_fifos_place_gets_no_start_and_kills_the_reader(self):
         os.mkfifo(self.directory / "req")
         reader = self.reaped(subprocess.Popen(["head", "-n", "1", str(self.directory / "req")]))
         deadline = time.monotonic() + 5
@@ -399,7 +400,7 @@ class MicTest(ReapingTest):
             except BlockingIOError:
                 pass
         self.assertEqual(received, b"\x01\x02" * 320, "the writer held audio")
-        # SIGTERM interrupts the blocked read, and the writer removes its pid file.
+        # SIGTERM ends the writer's wait for stdin, and the writer removes its pid file.
         writer.send_signal(signal.SIGTERM)
         self.assertEqual(writer.wait(timeout=5), 0)
         self.assertFalse((self.directory / mic.WRITER_PID_FILE).exists())
@@ -428,7 +429,7 @@ class MicTest(ReapingTest):
         writer = self.write(fifo)
         out, _ = writer.communicate(timeout=5)
         self.assertEqual((writer.returncode, out), (1, b""), "no controller pid file")
-        # A live process whose start time is not the recorded one stands for the controller's pid, reused.
+        # A live process whose start time is not the recorded one stands in for a reused controller pid.
         other = self.reaped(subprocess.Popen(["sleep", "60"]))
         (self.directory / mic.CONTROLLER_PID_FILE).write_text(f"{other.pid} 1\n")
         writer = self.write(fifo)
@@ -657,7 +658,7 @@ class DaemonTest(ReapingTest):
             values = case(delayed)
         finally:
             self.daemon.send_signal(signal.SIGCONT)
-        # A count above zero would be the design's limit to record, not a timing to tune (doc/mic.md,
+        # A count above zero would show a limit of the design to record, not a timing to tune (doc/mic.md,
         # "The daemon").
         self.assertEqual(values.count(EARLIER), 0, f"{case.__name__}, daemon delayed: {delayed}")
         self.assertGreater(values.count(LATER), 15000, f"{case.__name__}, daemon delayed: {delayed}")
@@ -715,8 +716,8 @@ class DaemonTest(ReapingTest):
 
 
 CLAUDE = Path("/usr/bin/claude")
-# The test's own claude.ai login, in the persistent volume. The session's login would serve as well, but a refresh
-# that the test's CLI makes, after a 401 for one, rotates the refresh token that the session holds.
+# The test's own claude.ai login, in the persistent volume. The session's login would work as well, but a refresh
+# that the test's CLI makes, after a 401 for example, rotates the refresh token that the session holds.
 RECORDER_CONFIG = Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude")) / "ko-sandbox-mic-test"
 # The arguments with which `/voice` records through SoX: raw signed 16-bit mono at 16 kHz from the default device, in
 # 1024-byte buffers (doc/mic.md, "Claude Code").
@@ -739,8 +740,8 @@ def is_recording(argv):
 
 
 # The variables that would make the test's CLI a child of the session's, or select a provider or credential other
-# than the test's own claude.ai login. Every other variable, the proxy and the user's network opt-outs among them,
-# reaches the CLI.
+# than the test's own claude.ai login. The CLI receives every other variable, including the proxy's and the
+# user's network opt-outs.
 SESSION_VARIABLES = {"CLAUDECODE", "CLAUDE_PID", "AI_AGENT", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH"}
 SESSION_PREFIXES = ("CLAUDE_CODE_SESSION", "CLAUDE_CODE_CHILD", "CLAUDE_CODE_MESSAGING")
 PROVIDER_VARIABLES = {"CLAUDE_CODE_OAUTH_TOKEN"}
@@ -803,15 +804,15 @@ class RecorderEnvironmentTest(unittest.TestCase):
 
 
 class ClaudeCodeRecorderContractTest(unittest.TestCase):
-    """What the daemon serves of Claude Code's `/voice` on Linux, measured from the image's CLI (doc/mic.md, "Claude
-    Code"): the test turns voice mode on with `/voice` in a pseudo-terminal, then holds space to dictate, and records
-    the recorders that the CLI runs. A release that changes the order of the recorders, SoX's arguments, or what
-    dictation's `rec` writes to fails here.
-    - The CLI 2.1.346 holds none of the recorders' names or arguments as text. The microphone check that the CLI runs
+    """How Claude Code's `/voice` records on Linux, which the daemon has to serve, measured from the image's CLI
+    (doc/mic.md, "Claude Code"): the test turns voice mode on with `/voice` in a pseudo-terminal, then holds
+    space to dictate, and records the recorders that the CLI runs. A release that changes the order of the recorders,
+    SoX's arguments, or what dictation's `rec` writes to fails here.
+    - The CLI 2.1.346 contains none of the recorders' names or arguments as text. The microphone check that the CLI runs
       on turning voice mode on ends its `rec` within milliseconds, before a stand-in could write, so strace records
-      every exec's arguments. Dictation's `rec` lives, and the stand-in records what its stdout is.
-    - Stand-ins on PATH answer `--version`: `arecord` fails, so the CLI turns to SoX as where `arecord` is absent,
-      and `sox` and `rec` succeed without a daemon.
+      every exec's arguments. Dictation's `rec` keeps running, and the stand-in records what its stdout is.
+    - Stand-ins on PATH answer `--version`: `arecord` fails, so the CLI uses SoX, as it does where `arecord`
+      is absent, and `sox` and `rec` succeed without a daemon.
     - `/voice` needs a claude.ai login, which the test keeps in a configuration directory of its own. A lock on that
       directory keeps a second run from toggling voice mode or rewriting its state meanwhile.
     - `SandboxMicTest` runs this class on its own, and reads a skip's reason from KO_SANDBOX_MIC_SKIP_FILE: a passing
@@ -866,7 +867,7 @@ class ClaudeCodeRecorderContractTest(unittest.TestCase):
     @staticmethod
     def prepared_config():
         """The test's configuration with voice mode off, onboarding done, and its workspace trusted. `/voice` toggles
-        voice mode in the settings, so each run starts from none."""
+        voice mode in the settings, so each run starts from empty settings."""
         workspace = RECORDER_CONFIG / "workspace"
         workspace.mkdir(exist_ok=True)
         # The CLI keys trust by the real path, and ~/.claude links into the persistent volume.
@@ -876,7 +877,8 @@ class ClaudeCodeRecorderContractTest(unittest.TestCase):
         state = json.loads(state_file.read_text()) if state_file.exists() else {}
         state["hasCompletedOnboarding"] = True
         state.setdefault("projects", {}).setdefault(str(workspace), {})["hasTrustDialogAccepted"] = True
-        # The rename replaces the file whole, so a run killed mid-write leaves the previous state for the next one.
+        # The rename replaces the whole file at once, so a run killed mid-write leaves the previous state for the
+        # next one.
         staging = state_file.with_name(state_file.name + ".staging")
         staging.write_text(json.dumps(state))
         os.replace(staging, state_file)

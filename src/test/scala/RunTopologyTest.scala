@@ -11,8 +11,7 @@
 //   make the spawn fail. A hook that could would be launch-path code that exists only for a test, which design.md
 //   declines for the pause hook ("No test hook that pauses a launch mid-flight").
 //
-// The suite runs only under testWithPodman, like the other suites that launch containers. WithPodman holds the
-// condition.
+// The suite runs only under testWithPodman, like the other suites that launch containers. WithPodman has the condition.
 //
 //     sbt "testWithPodman *RunTopologyTest"
 

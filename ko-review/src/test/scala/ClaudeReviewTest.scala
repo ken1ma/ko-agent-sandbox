@@ -48,7 +48,7 @@ class ClaudeReviewTest extends ReviewCycleTests:
     Map("KO_REVIEW_CLAUDE_MANAGED_SETTINGS" -> directory.toString,
       "CLAUDE_CONFIG_DIR" -> root.resolve("config").toString)
 
-  test("an effort that the managed settings set is the only one a review takes"):
+  test("an effort that the managed settings set is the only one a review accepts"):
     environment = managedSettings(Some("""{"env": {"CLAUDE_CODE_EFFORT_LEVEL": "high"}}"""))
     val refused = helperFails("start", "claude", "--effort", "low", "--message-file", message())
     assertEquals(refused.obj("error").str("code"), "REVIEWER_CHOICE_REFUSED")
@@ -94,7 +94,7 @@ class ClaudeReviewTest extends ReviewCycleTests:
     assertEquals(found("source").get, Json.obj(
       "model" -> directory.resolve("managed-settings.d/20.json").toString.asJson,
       "effort" -> directory.resolve("managed-settings.json").toString.asJson))
-    assertEquals(found.obj("recommended")("efforts").get, Json.arr()) // Haiku takes no effort
+    assertEquals(found.obj("recommended")("efforts").get, Json.arr()) // Haiku has no effort setting
     // the variables override the managed keys, and a managed env block the inherited variables
     environment = managed ++ Map("ANTHROPIC_MODEL" -> "fable", "CLAUDE_CODE_EFFORT_LEVEL" -> "max",
       "ANTHROPIC_DEFAULT_MODEL" -> "opus")

@@ -30,8 +30,8 @@ part:
 
 ## Why only macOS
 
-`--run-on-host` exists only where the guard's denials by name, such as `.git` at any depth, hold
-at every access. This section records the alternatives for whoever revisits the choice.
+`--run-on-host` exists only where the guard's denials by name, such as `.git` at any depth, are
+enforced at every access. This section records the alternatives for whoever revisits the choice.
 
 On Linux, bubblewrap grants access better than Seatbelt does:
 
@@ -39,7 +39,7 @@ On Linux, bubblewrap grants access better than Seatbelt does:
 - `--unshare-all` removes the network namespace outright, which makes proxy bypass impossible
   rather than merely denied.
 
-But bubblewrap cannot hold the denials:
+But bubblewrap cannot enforce the denials:
 
 - bubblewrap establishes its mounts once at start, so covering `.git` at any depth means binding
   over each `.git` found then. A `.git` created during the command has no mount over it.
@@ -55,7 +55,7 @@ On Windows, host commands would gain less than on macOS, because the podman mach
 - The WSL podman machine has half the host's memory by default, where the default macOS podman
   machine has 2 GiB ([evidence/run-on-host.md](evidence/run-on-host.md), "Memory").
 - WSL returned a build's memory to Windows within ten minutes, without host pressure, where the
-  macOS podman machine keeps what a build grew until macOS runs short of memory
+  macOS podman machine keeps the memory that a build used until macOS runs short of memory
   ([evidence/run-on-host.md](evidence/run-on-host.md), "Memory").
   - Microsoft documents a reclaim as `autoMemoryReclaim`, default `dropCache`, under
     `[experimental]` (https://learn.microsoft.com/en-us/windows/wsl/wsl-config).
@@ -74,7 +74,7 @@ AppContainer cannot express the denials:
 - ACL inheritance has no name patterns, so "deny `.git` at any depth" can only be a set of deny
   ACEs that a launch-time scan places.
 - A `.git` created *during* the command inherits the workspace's allow. That is a race, where the
-  deny must hold at every access.
+  deny must apply at every access.
 - A Windows backend needs an equivalent of access-time path filters before it is worth
   reconsidering: a filesystem minifilter, or a design that does not put the guard in ACLs at all.
 
@@ -94,8 +94,8 @@ The filesystem rules define what a host command can access:
 - **Seatbelt matches the path after resolving it, and on a case-insensitive volume the lowercase
   patterns for `.git` and `.ko-agent-sandbox` match the other spellings measured**
   ([seatbelt.md](seatbelt.md), "Paths").
-  - `SeatbeltCheck` creates the measured spellings, `.GIT` and `.KO-AGENT-SANDBOX` under each
-    command profile, and each creation is denied.
+  - `SeatbeltCheck` creates `.GIT` and three spellings of `.ko-agent-sandbox`, one with U+017F LONG
+    S, under each command profile, and each creation is denied.
   - A spelling that the volume resolves to the name and that no row creates is unmeasured.
 - **The profile denies writes to what the file rules protect by the resolved path too, in the
   rules' order**
@@ -255,7 +255,7 @@ The refusals and denials take these forms:
       with percent-encoding. Those refusals also get the step that the `403` body had
       (`RefusalAdvice.requestStep`).
     - A refusal for a missing grant gets the user's step: run the command yourself, outside
-      any sandbox. The rule file takes no grant but `read`.
+      any sandbox. The rule file allows no grant but `read`.
   - A proxy whose log write failed serves nothing (`SECURITY.md`, "Egress proxy"). That proxy
     cannot say so in its log, and the programs need not print the reason.
     - After a command that exits non-zero, the supervisor asks the proxy with `OPTIONS *` and
@@ -263,8 +263,8 @@ The refusals and denials take these forms:
     - The supervisor reads the reason from the response's `Proxy-Status` field, and reports it
       with the path of the proxy's file in the run's log directory.
     - A proxy still logging answers `400` and logs `deny - - OPTIONS non-CONNECT request`.
-    - sbt 2.0.9 and mill 1.0.6 print the status line alone, measured against a proxy answering
-      `403` with a marked `Proxy-Status` and body. Gradle and Maven are not measured:
+    - sbt 2.0.9 and mill 1.0.6 print only the status line, measured against a proxy answering `403`
+      with a marked `Proxy-Status` and body. Gradle and Maven are not measured:
 
           Unable to tunnel through proxy. Proxy returns "HTTP/1.1 403 Forbidden"
 
@@ -335,7 +335,7 @@ The server's state follows `-Dsbt.global.base` into the workspace's run-on-host 
   - The runner therefore sweeps the `target/` symlinks that resolve outside the granted roots
     before it starts an sbt server.
   - A `target/` tree that held such a link also loses its links into the launch's own store. The
-    sweep took the build's analysis, and sbt 2.0.12 compiles without one by writing through the
+    sweep removed the build's analysis, and sbt 2.0.12 compiles without one by writing through the
     links it restored, into the store's read-only files: `AccessDeniedException` (sbt/sbt#9968,
     fixed in 2.1.0-RC2). `RunOnHostSandbox.cleanForeignTargetLinks` says why that removal ignores
     the build's sbt version.
@@ -360,9 +360,9 @@ granted. sbt uses that home for three things, read from the sources of sbt 1.13.
 Without the redirect, an sbt 1.12.13 `packageBin` of a build with a `dependsOn` edge dies under
 the profile, while canonicalizing the denied `~/.ivy2` for that lock.
 
-- This repository's own build has no such edge, so `BuildsCheck`'s rows in this repository never
-  reach that path.
-- `src/test/run-on-host/fixtures/ivy` is such a build, on sbt 1.
+- This repository's own build runs an sbt without the Ivy library, so `BuildsCheck`'s rows in this
+  repository never reach that path.
+- `src/test/run-on-host/fixtures/ivy` is a build with a `dependsOn` edge, on sbt 1.
 
 sbt 2.0.9 keeps the Ivy library and the lock. sbt 1.13.0 and 2.0.9 name the lock file by the same
 steps, so the sbt 1 row measures the redirect for both, and the fixture has no sbt 2 copy:
@@ -388,8 +388,8 @@ Two more settings concern how sbt starts:
   - A `BuildsCheck` row keeps measuring `sbtn`. If that row starts passing, the supervisor can
     reconsider requiring `--jvm-client`.
 - The distribution's `sbt` resolves `java` from `PATH`, so the environment puts the granted JDK's
-  `bin` first. The runner starts the server by running the script, and `-java-home` reaches the
-  client alone.
+  `bin` first. The runner starts the server by running the script, and `-java-home` reaches only the
+  client.
 
 ### `mill`
 
@@ -407,8 +407,8 @@ The executable is the build directory's own bootstrap script ([run-on-host.md](r
 - A version whose JVM launcher the user never provisioned is a refusal naming the command to run.
 
 The launcher is the JVM one, not the native image that the bootstrap runs for a version with no
-suffix, because the image takes no `_JAVA_OPTIONS`, which carry the command's proxy, trust store
-and `preferIPv4Stack` properties:
+suffix, because the image does not read `_JAVA_OPTIONS`, which carries the command's proxy, trust
+store and `preferIPv4Stack` properties:
 
 - the environment's `preferIPv4Stack` never reaches the image;
 - before Mill 1.2, the image's connect to the daemon is the dual-stack one that the "localhost"
@@ -457,7 +457,7 @@ every command from that directory attaches to the daemon (`RunOnHostMillDaemons.
      outbound grant that would admit the connect is outbound to every port of this host
      (`SeatbeltProfile.Network.MillDaemon` has the reasoning).
    - Once `lsof` shows the daemon listening on the port that `socketPort` names, the runner ends
-     the launcher. The runner sends TERM to the launcher's pid alone, after checking the pid and
+     the launcher. The runner sends TERM only to the launcher's pid, after checking the pid and
      start time; the launcher is the daemon's parent in the group.
    - Without that observation, the launcher retries for ten seconds and exits nonzero. A launcher
      that the TERM does not end reaches that bound too. Either way the daemon stays in the
@@ -495,7 +495,7 @@ then.
   (`RunOnHostPrereqs.millDaemonConfig`):
   - the launcher version and the resolved JVM;
   - `mill-jvm-opts` and `mill-repositories`, each from the source Mill reads it from;
-  - the build file's header, taken whole;
+  - the build file's whole header;
   - under a `mill-jvm-version` that names a JVM id or is unset, the text of Mill's `java-home`
     file.
 - The daemon has exited on its own:
@@ -543,9 +543,9 @@ below, and reads only the port candidate and that file.
     through 1.1.0-RC4 it is `out/mill-launcher/resolve-runner`, and in 1.0.0-M1, RC1 and RC2
     `out/mill-resolve-runner` (`RunOnHostPrereqs.MillLauncherCache`).
   - Seatbelt answers an existence test for a path it denies reading ([seatbelt.md](seatbelt.md),
-    "Paths"). A file from an unconfined run, or from this directory served as another
-    workspace's build directory, would start a daemon on jars it cannot open, and the daemon dies
-    before it listens.
+    "Paths"). A file from an unconfined run, or from this directory used as another workspace's
+    build directory, would start a daemon on jars it cannot open, and the daemon dies before it
+    listens.
   - With the file deleted, Mill's launcher resolves the classpath afresh through the proxy into the
     granted cache.
   - The read and the delete run under the daemon profile. So a link planted under `out/` after the
@@ -559,7 +559,8 @@ runner's daemon starts, as your sbt server is shut down. The channel log says so
 - The runner ends the daemon once idle, by TERM then KILL, after checking its pid and start time.
   - Idle means no established connection on its port, observed through `lsof`.
   - The runner repeats the start-time check immediately before the signal.
-- The command is refused, naming the daemon, when the daemon stays busy past two minutes.
+- When the daemon stays busy past two minutes, the command is refused, and the refusal names the
+  daemon.
 - Between the observation and the signal a terminal `./mill` can still connect, and its command
   then dies with the daemon. No observation closes that window.
 
@@ -627,20 +628,20 @@ The host run that provisions the launcher also provisions the JDK ([run-on-host.
   key naming the id (`CoursierClient.resolveJavaHome`, Mill 1.1.10). A command may neither fetch a
   JDK nor write that cache, so the host run does both.
   - From Mill 1.0.0-RC3 through 1.1.0-RC4 the file is `out/mill-launcher/java-home`, and in
-    1.0.0-M1, RC1 and RC2 `out/mill-java-home`. Its key is the id alone, followed in the 1.1.0
-    release candidates by `:<index version>` when the build sets one
+    1.0.0-M1, RC1 and RC2 `out/mill-java-home`. Its key is only the id, except that the 1.1.0
+    release candidates append `:<index version>` when the build sets one
     (`MillProcessLauncher.javaHome`, 1.0.0-M1, 1.0.6 and 1.1.0-RC4).
 - The supervisor grants the home that the file records, read-only, when the home passes the checks
   `JAVA_HOME` passes ("The JVM"). The supervisor refuses the command when the file is absent or
   records another id (`RunOnHostPrereqs.millRecordedJdk`).
 - A file recording a home that fails those checks is refused, with the instruction to delete the
-  file first. Mill keeps a file whose key matches, so the run alone would change nothing.
+  file first. Mill keeps a file whose key matches, so the run by itself would change nothing.
 - The launch, the supervisor and the runner read the file outside any profile, while a command may
   be writing under `out/` (`RunOnHostSandbox.millJavaHomeText`):
   - each directory below the build directory, then the file, is opened relative to the one before
     it and never through a symlink, whatever a command renames meanwhile;
   - the read stops at 256 KiB and is abandoned after two seconds, so neither a growing file nor a
-    FIFO moved into the file's place holds the runner;
+    FIFO moved into the file's place blocks the runner;
   - an abandoned read keeps a thread and its open directories, so at most four reads run or stay
     abandoned at once; past that, the file reads as absent until one read returns;
   - the text is never printed.
@@ -766,8 +767,8 @@ commands was started with that value.
 
 Three properties on the command line limit Gradle's toolchains to the launch's JDK:
 `org.gradle.java.installations.auto-detect=false`, `auto-download=false` and `paths=<JDK>`. A `-D`
-overrides every `gradle.properties`, so a project asking for another toolchain fails naming it,
-rather than meeting a denial.
+overrides every `gradle.properties`, so a project that asks for another toolchain fails with an
+error that names it, rather than with a denial.
 
 The Gradle rows of the run-on-host checks (`src/test/run-on-host/`) measure:
 
@@ -780,7 +781,7 @@ The Gradle rows of the run-on-host checks (`src/test/run-on-host/`) measure:
 - a daemon of yours in a registry of your own, left alone;
 - the toolchain refusal;
 - the native libraries mapped from the user home;
-- the unrelated service of this host, reached under `gradle` alone.
+- the unrelated service of this host, reached only under `gradle`.
 
 ### Maven
 
@@ -789,8 +790,8 @@ The executable is the Maven that the workspace root's `mvnw` downloaded
 
 - The command is granted that one Maven, read-only. The command is not granted the whole `dists`
   directory, which holds every Maven the user ever ran a wrapper for.
-- The supervisor recognizes the `only-script` wrapper type, the one it serves, from the script's
-  `hash_string` function, reading the script and never running it.
+- The supervisor recognizes the `only-script` wrapper type, the only one it supports, from the
+  script's `hash_string` function, reading the script and never running it.
 - The other types run a jar that computes the distribution directory from more inputs:
   `distributionBase`, `distributionPath`, a relative URL, and the JVM's `user.home`.
   - This launcher deliberately does not reproduce that computation. A derivation that reproduced
@@ -820,8 +821,8 @@ How Maven behaves under the profile:
 - The resolver behaviors are measured by building `src/test/run-on-host/fixtures/mvn` inside the
   container, through the container's proxy, with empty user settings (2026-12-11):
   - Maven 3.9.16 builds with the 1.9 key and fails without it.
-  - Maven 3.10.3 with the 1.9 key alone connects directly, and fails resolving the repository's
-    host at its first plugin. Maven 3.10.3 builds with the resolver 2 key.
+  - Maven 3.10.3 with only the 1.9 key connects directly, and fails resolving the repository's host
+    at its first plugin. Maven 3.10.3 builds with the resolver 2 key.
   - Both build with both keys set.
 - The run-on-host checks' mvn rows measure Maven under the profile.
 - `.mvn/maven.config`, `jvm.config` and `extensions.xml` are workspace files that the agent already
@@ -842,7 +843,7 @@ The runner holds a session of the same kind for the launch's lifetime:
   - `proxy-<program>-<hash>`, `server-sbt-<hash>` and `daemon-mill-<hash>`, where the hash is the
     build directory's;
   - `daemon-gradle-<pid>` for each Gradle daemon of the launch's one registry.
-- A `build-<hash>` file names the directory that the records of that hash serve.
+- A `build-<hash>` file names the build directory that the records of that hash belong to.
 - A `runtime-<program>-<hash>` file describes each sbt server and mill daemon for another launch
   to attach to (`RunOnHostRuntimeDescriptor.scala`).
 - A `run` file names the launch's sandbox container, by which `--stats` joins the runner to its
@@ -861,8 +862,8 @@ Two locks order the work:
   (`RunOnHostSession.retirementLockFile` has the rules).
   - The processes that end a group are the runner replacing or retiring its own runtime, its
     teardown, the scavenger, and another launch taking the runtime over.
-  - The lock is held across the leader's start-time check and the signal alone, so no two
-    processes signal one group.
+  - The lock is held only across the leader's start-time check and the signal, so no two processes
+    signal one group.
   - A process that does not get the lock within twenty seconds keeps the record for the next
     scavenge.
 
@@ -928,11 +929,11 @@ The `java -D` properties:
 - sbt clients and servers also receive `sbt.global.base` as one argument, for the script's
   preloaded-cache lookup (`RunOnHostSandbox.sbtCommand`).
 
-The proxy answers for every host it allows under a certificate of its own CA ("The command's egress
-proxy"), so a program verifies that host only if the program trusts the CA.
+For every host it allows, the proxy presents a certificate signed by its own CA ("The command's
+egress proxy"), so a program verifies that host only if the program trusts the CA.
 
 - A JVM trusts the CA through the store.
-- The five variables name the same certificate for the programs that `HTTPS_PROXY` serves, as the
+- The five variables name the same certificate for the programs that use `HTTPS_PROXY`, as the
   sandbox container's variables do (`SECURITY.md`, "Who holds the CA key").
 
 Which program reads each variable, by each program's documentation:
@@ -952,9 +953,9 @@ Which program reads each variable, by each program's documentation:
   - A build that starts such an image passes those options itself, with the values that
     `_JAVA_OPTIONS` has.
 - A program that reads none of these fails its certificate check on every host, and no setting of
-  the launcher's or the build's reaches it. Examples are a program verifying through the macOS
-  keychain alone, a binary with its roots compiled in, and a JVM client whose code names its own
-  trust store.
+  the launcher's or the build's reaches it. Examples are a program verifying only through the macOS
+  keychain, a binary with its roots compiled in, and a JVM client whose code names its own trust
+  store.
 - The `curl` and `git` that macOS ships fail under a command's profile before they verify any
   certificate, whatever the variables (macOS 27.2, `BuildsCheck`'s "CA bundle variables" rows).
   The table is for a program the build brings.
@@ -962,7 +963,7 @@ Which program reads each variable, by each program's documentation:
     permitted`, printed as `Auto configuration failed`. The file is not among the profile's system
     paths (`SeatbeltProfile.SystemPaths.txt`; `TODO-run-on-host.md`, "read grants a user adds").
   - `/usr/bin/git`, Xcode's shim, ends with "See `man xcode-select` for more details".
-- The CA is the whole store and the whole PEM file. No public root is beside it, since the proxy
+- The store and the PEM file contain only the CA. No public root is beside it, since the proxy
   inspects every host it allows and no origin's own certificate reaches a command.
   - A program with roots of its own keeps them: `NODE_EXTRA_CA_CERTS` adds the CA to Node.js's
     roots.
@@ -1006,10 +1007,10 @@ The reasons for the rows:
   refusal of `KO_AGENT_SANDBOX_*`.
   - A forwarded name replaces a pass-through, but cannot replace any setting the supervisor
     supplies.
-  - `--env-aws-cred`'s names travel the same way.
+  - `--env-aws-cred`'s names are forwarded the same way.
   - `_JAVA_OPTIONS` and `HTTPS_PROXY` keep the supervisor's values. The launcher's own
     `HTTPS_PROXY` is replaced as above.
-- `MILL_VERSION` and `DEFAULT_MILL_VERSION` never take the forwarded values. The supervisor granted
+- `MILL_VERSION` and `DEFAULT_MILL_VERSION` never get the forwarded values. The supervisor granted
   the launcher of the version that the build directory names, and `MILL_VERSION` names that
   launcher.
 - `MILL_OUTPUT_DIR` and `MILL_BSP_OUTPUT_DIR` are not forwarded either, because the supervisor looks
@@ -1017,7 +1018,7 @@ The reasons for the rows:
 - Without explicit forwarding, these are absent: `TERM`, `SBT_OPTS`, `JAVA_OPTS` outside the row
   above, `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, the other `COURSIER_*` variables,
   `SBT_CREDENTIALS`, `ALL_PROXY`, `FTP_PROXY` and exported secrets.
-- The sbt server alone also gets `SBT_SERVER_SYS_PROPS` and `SBT_SERVER_SYS_PROPS_PORTFILE`, which
+- Only the sbt server also gets `SBT_SERVER_SYS_PROPS` and `SBT_SERVER_SYS_PROPS_PORTFILE`, which
   make it record the marker in its portfile (`run-on-host.md`, "Under sbt").
 - A command's own processes see this set, plus what the programs' shell scripts create on the way:
   `PWD`, `SHLVL` and `_`. A variable does not come back merely because the launching shell
@@ -1037,7 +1038,7 @@ So the "What this session may do" section states the instruction, and only where
 
 - The launcher knows the platform, so a macOS session launched without the option gets one
   discovery paragraph.
-- Linux and Windows sessions hear nothing about a command they can never have.
+- Linux and Windows sessions are told nothing about a command they can never have.
 - So the host command is an instruction, not an enforced rule. An agent that ignores the
   instruction gets a slower build, not a refusal. That is a deliberate difference from the egress
   rule, where the proxy actually refuses.
@@ -1074,10 +1075,10 @@ Two conditions must hold:
 - The fingerprint of the server's or daemon's confinement and environment must equal the
   fingerprint of what this launch would start. The fingerprint covers:
   - the profile's inputs;
-  - the closed environment, forwarded values included, so a launch forwarding a secret never
-    serves a launch that does not;
+  - the closed environment, forwarded values included, so the server or daemon of a launch that
+    forwards a secret never runs a command of a launch that does not;
   - the proxy's rule lines as read when that proxy was created, since a warm proxy keeps them.
-- The descriptor must name the owner's present records, and those records' processes must live:
+- The descriptor must name the owner's present records, and those records' processes must be alive:
   - for sbt, the server behind the directory's portfile, at the socket derived under the owner's
     `tmp/`;
   - for `mill`, the daemon by its start time, under the build directory's present configuration.
@@ -1086,14 +1087,14 @@ The command then runs against the owner's session, proxy and daemon port, as the
 commands do, and this launch records nothing of it. What the attaching launch gives up:
 
 - A cancel is the program's own, since the server is not this launch's to retire.
-  - An interruption-ignoring sbt test runs on in the owner's server until the next command queues
-    behind it, because an sbt client's disconnect cancels only the running exec
+  - An sbt test that ignores interruption keeps running in the owner's server until the next command
+    queues behind it, because an sbt client's disconnect cancels only the running exec
     (`CommandExchange.removeChannel`, `force = false`).
   - A `mill` client's disconnect mid-command ends the shared daemon, as stock Mill does, so the
     owner's next command starts a daemon.
 - The owner's end stops the runtime, a build of this launch included. This launch's next
   command starts its own runtime or attaches elsewhere.
-- This launch's proxy audit lines land in the owner's proxy log.
+- This launch's proxy audit lines go to the owner's proxy log.
 
 The fingerprint leaves out an sbt request's own launcher flags, its `-D` properties and value flags
 (`RunOnHostRuntimeDescriptor.fingerprint`). The warm server keeps the flags of the command that
@@ -1120,7 +1121,7 @@ first command.
     decides the same way: it attaches to this launch's runtime, or takes it back.
   - So two launches whose runtimes differ alternate restarts, and each restart loses the warm
     build the other launch left.
-  - The launcher's channel log names each takeover and the reason.
+  - The launcher's channel log records each takeover and the reason.
 - The takeover connects to nothing and reads no portfile. The record attributes the group, so
   neither a planted portfile nor a link under the owner's `tmp/` can send the signal to another
   directory's server.
@@ -1138,14 +1139,14 @@ than tell a client where the server listens:
 - The portfile's one-server-per-build-directory exclusivity is also the lock over `target/`.
 - A second server on the same tree, reached through a shadow base directory or a relocated portfile,
   would put two unsynchronized compilers in one content-addressed store. That is why container and
-  host commands coexist on the source and never on the outputs.
+  host commands share the source and never the outputs.
 - An invocation cannot opt out either. sbt's build directory is always its working directory, and
   sbt 2 has no one-shot mode ("sbt", above). So every invocation either attaches to the portfile's
   server or contends for it. `upstream-issues.md` has the upstream request that would add the mode.
 - Mill's `out/mill-daemon` lock is the same exclusivity over `out/`.
 
-The runner's cancel carries no reason. The shim's descriptor closes the same way, whether the
-agent changed its mind or gave up on a command that sat silent.
+The runner does not learn the reason for a cancel. The shim's descriptor closes the same way,
+whether the agent changed its mind or gave up on a command that sat silent.
 
 Before removing a command's directory, the supervisor appends the command's logs to the channel's
 log, `run-on-host.log` in the directory that the launch printed as `log dir`
@@ -1185,8 +1186,8 @@ The proxy is a process from the same codebase as the container's proxy.
   - The runner starts it in the runner's session when the first command of that program arrives
     from a build directory: the request's working directory, whose `project/target/active.json` or
     `out/` the build owns.
-  - The proxy takes the program's rule file as read then, and the runner keeps the proxy for the
-    commands that follow from that directory.
+  - The proxy uses the program's rule file as read at that time, and the runner keeps the proxy for
+    the commands that follow from that directory.
 - A request from another build directory gets a proxy of its own, and both proxies keep running.
 - A proxy that is gone is replaced, together with its server or daemon, before the next command.
 - The supervisor hands each proxy `deny defaults`, Maven Central, then the program's rule file
@@ -1218,8 +1219,8 @@ value"):
   (`RunOnHostSession.runWord`), which carries `--credentials-on-stdin` and no value.
   - The lock holder reads the word a byte at a time, so the bindings stay in the pipe across its
     `exec` (`RunOnHostSession.LockScript`).
-- A proxy reads the bindings once, at start, so a rule-file edit reaches them as it reaches the
-  hosts (below).
+- A proxy reads the bindings once, at start, so a rule-file edit takes effect for them when it does
+  for the hosts (below).
 - No proxy outlives the launch whose placeholders it holds, so a mill or Gradle daemon kept across
   commands never meets a stale binding.
 - A binding widens no proxy's grants. A hostile build's route out is that proxy's hosts, as without
@@ -1298,7 +1299,7 @@ grants no other directory's.
 
 - The proxy's log is its stderr, which its starter opens and the proxy inherits. No rule governs an
   inherited descriptor, so what `sandbox-exec` or the JVM says before the proxy prints anything
-  lands where the ready line is awaited.
+  goes to the log in which the starter waits for the ready line.
 - The proxy is the one launcher process that parses bytes the confined command sends, and it runs
   as the user's uid. `HostileInputTest` covers the parser, and the profile confines what a parse
   bug can reach.
@@ -1314,18 +1315,18 @@ session's proxy enforces it (`SECURITY.md`, "Reading without being able to write
 
 What the starter creates:
 
-- The starter creates a CA for this proxy alone and signs one leaf naming the proxy's hosts: Maven
+- The starter creates a CA only for this proxy and signs one leaf naming the proxy's hosts: Maven
   Central, and the rule file's hosts as read then.
   - The proxy refuses to start unless the leaf names exactly the hosts its rules inspect
     (`SECURITY.md`, "Who holds the CA key").
   - So the names are the ones that the proxy's own resolution of those rules gives
-    (`RunOnHostInspection.leafNames`), as the sandbox session's leaf takes its names. A rule
-    spelling a host with a trailing dot, capitals or Unicode names a host that the certificate
-    names in its resolved form.
+    (`RunOnHostInspection.leafNames`), as the sandbox session's leaf gets its names. A rule spelling
+    a host with a trailing dot, capitals or Unicode names a host that the certificate names in its
+    resolved form.
 - The CA's key is never written, and the starter drops it once the leaf is signed.
 - The leaf and its key are in `<proxy log's name>.leaf/` beside the proxy's log, in the runner's or
-  the command's session directory. That directory is the user's alone, and no command's profile
-  grants it. The proxy holds the key because it answers the TLS handshake as each host.
+  the command's session directory. Only the user can read that directory, and no command's
+  profile grants it. The proxy holds the key because it answers the TLS handshake as each host.
 - The CA certificate is in `<proxy log's name>.trust/`, as `ca.crt` and as `truststore.p12`.
   - The command's profile grants those two files as reads, not their directory, and the command's
     environment names them ("The command's lifetime and environment").
@@ -1342,7 +1343,7 @@ recorded runs):
 - The checks' supervisor and channel rows start each proxy under a profile that reads the leaf's
   directory, and each command under a profile that reads the two trust files. "fetch allowed Maven
   artifact via proxy" passes only through both.
-- A `PUT` to `repo1.maven.org` gets `403`, and the supervisor names the request.
+- A `PUT` to `repo1.maven.org` gets `403`, and the supervisor reports the request.
 
 Measured through a sandbox session's proxy, which inspects the same hosts with a handshake per
 request ([evidence/run-on-host.md](evidence/run-on-host.md), "Fetches through an inspecting proxy",
@@ -1351,9 +1352,9 @@ has what each program fetched):
 - Gradle and Maven fail with `PKIX path building failed` under a `javax.net.ssl.trustStore` naming
   a store without the CA. The wrapper script's distribution download and the resolver fail alike,
   so both read the property.
-- A JVM given a `PKCS12` store holding the CA alone, and the store's password, fetches through that
-  proxy. Given no password, the JVM loads no certificate (`the trustAnchors parameter must be
-  non-empty`).
+- A JVM given a `PKCS12` store containing only the CA, and the store's password, fetches through
+  that proxy. Given no password, the JVM loads no certificate
+  (`the trustAnchors parameter must be non-empty`).
 - Not measured: a Gradle plugin applied by id, which resolves from `plugins.gradle.org`.
 
 The proxy reads `HTTPS_PROXY` as the container's copy does (`egress-proxy.md`, "Through an
@@ -1393,9 +1394,9 @@ How each program reaches its cache:
 
 - the supervisor sets `COURSIER_CACHE` to the `v1` directory, which the sbt script, sbt's own
   resolution and Coursier all honour;
-- sbt's own two caches travel as the `java -D` properties above, which sbt's launcher reads;
-- Gradle's user home travels as `GRADLE_USER_HOME`;
-- Maven's local repository travels as the `java -D` property that Maven's CLI reads.
+- sbt's own two caches are passed as the `java -D` properties above, which sbt's launcher reads;
+- Gradle's user home is passed as `GRADLE_USER_HOME`;
+- Maven's local repository is passed as the `java -D` property that Maven's CLI reads.
 
 ## Sources
 

@@ -1,5 +1,5 @@
 // Tests the reaper's arguments, where a wrong positional argument removes the wrong container, and
-// the run's cleanup, whose whole mechanism is one hook that answers to the run's own state, and which
+// the run's cleanup, whose whole mechanism is one hook that acts on the run's own state, and which
 // waits for the resources that background steps are creating.
 
 package agentsandbox.launcher
@@ -120,11 +120,11 @@ class SandboxLifecycleTest extends munit.FunSuite:
   private val RemoveSandbox = "rm --force --volumes gone-sandbox"
   private val RemoveProxy = "rm --force --time 2 proxy-container"
 
-  test("the resident cleanup removes both containers at once, then the networks, and tolerates a sandbox gone"):
+  test("the resident cleanup removes both containers at once, then the networks, and tolerates an absent sandbox"):
     // The sandbox may be created and never started, after a refusal or a Ctrl-C before the handover.
-    // Then only a forced rm frees the sandbox's network. After an ordinary run, --rm has already taken
-    // the sandbox, and a failing rm must not stop the rest. The fake podman fails the rm of the absent
-    // sandbox, as the real podman does, once the proxy's rm has started.
+    // Then only a forced rm frees the sandbox's network. After an ordinary run, --rm has already
+    // removed the sandbox, and a failing rm must not stop the rest. The fake podman fails the rm of
+    // the absent sandbox, as the real podman does, once the proxy's rm has started.
     val events = cleanupEvents(
       s"""case "$$call" in
          |  "$RemoveSandbox")
@@ -191,7 +191,7 @@ class SandboxLifecycleTest extends munit.FunSuite:
       withMic.drop(4 + 12),
       Vector(micStatus.toString, micLog.toString, "/usr/bin/aplay\u001f-C", "/usr/bin/pacat\u001f--record"),
     )
-    // The names travel as arguments and are never interpolated into the script.
+    // The names are passed as arguments and are never interpolated into the script.
     assert(!ReaperScript.contains("run-container"))
 
   test("the reaper ignores terminal signals and removes only this run's resources"):
@@ -261,7 +261,7 @@ class SandboxLifecycleTest extends munit.FunSuite:
     /** The reaper's live (non-zombie) children at `podman wait`, excluding the waiting podman itself:
       * the relay job, when the reaper holds one. The handles were captured while the processes were the
       * fixture's own. A handle knows its process's start time, so a handle whose pid was since reused
-      * answers dead and cannot signal another process. */
+      * reports its process as dead and cannot signal another process. */
     childrenAtWait: Vector[ProcessHandle],
     /** Whether the blocking `exec` child, the stand-in for a hung clipboard program, is still alive. The
       * check uses the handle captured for the pid that the child recorded before blocking. */
@@ -283,8 +283,12 @@ class SandboxLifecycleTest extends munit.FunSuite:
    *    takes. The reaper then runs under `setsid`, so that group is the reaper's own and not this JVM's.
    *    The caller assumes that `setsid` is present (stock macOS has none).
    *
-   * Beyond /bin/sh and its `wc` and `sleep`, the host program that this method executes is the host's
-   * `ps` (hostPs), as the launcher would pass it.
+   * Beyond /bin/sh and that `setsid`, the host programs that run are these:
+   *
+   *  - the fake podman's `wc` and `sleep`;
+   *  - the relay's `uname`, `head` and `sleep`;
+   *  - the host's `ps` (hostPs), which the fake calls, and which the reaper gets as the launcher
+   *    would pass it.
    */
   private def reaperRun(
     mode: String,

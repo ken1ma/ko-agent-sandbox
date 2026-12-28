@@ -27,7 +27,7 @@ object MicRelay:
    *
    * - the daemon's FIFO `mic`, whose name the image's mic.pa spells;
    * - the request FIFO `req`, which the relay's first exec makes;
-   * - the writer's pid file;
+   * - the pid files of the controller and the writer;
    * - the daemon's three configuration directories, with the daemon's socket in `pulse-runtime`.
    */
   val SandboxDir = s"${SandboxWorkspace.SessionStateDir}/mic"
@@ -68,9 +68,9 @@ object MicRelay:
 
   /**
    * A recorder program that writes raw signed 16-bit little-endian mono at 16000 Hz to stdout, by the
-   * path that findOnPath resolved. Each command names its mode, because findOnPath canonicalizes:
-   * `arecord` is a link to `aplay`, `parecord` to `pacat`, and Homebrew's `rec` to `sox`. Each of those
-   * programs decides by its name what it does.
+   * path that findOnPath resolved. Each command states its mode in its options, because findOnPath
+   * canonicalizes: `arecord` is a link to `aplay`, `parecord` to `pacat`, and Homebrew's `rec` to `sox`
+   * or `sox_ng`. Each of those programs decides by its name what it does.
    */
   final case class Recorder(label: String, command: Vector[String])
 
@@ -83,7 +83,7 @@ object MicRelay:
   private val SoxOutput = Vector("-q", "-D", "--buffer", "640")
   private val RawStream = Vector("-t", "raw", "-r", "16000", "-e", "signed", "-b", "16", "-c", "1", "-")
 
-  /** What the launch error names when no candidate is on PATH, or none records. */
+  /** What the launch error advises when no candidate is on PATH. */
   def packageHint(os: Os): String = os match
     case Os.Mac => "install sox_ng (`brew install sox_ng`, or sox), which provides rec"
     case Os.Windows =>
@@ -131,7 +131,7 @@ object MicRelay:
         case Some(recorder) =>
           Left(
             s"error: --audio=mic cannot run ${recorder.command.head}: its path holds a control character; " +
-              "move or link the recorder to a path without one, ahead on PATH",
+              "move the recorder to a path without one, ahead on PATH",
           )
         case None           => Right(candidates)
 
@@ -195,8 +195,8 @@ object MicRelay:
   /**
    * Waits for the POSIX relay's probe through its status file, and prints the prompt notice when the
    * `waiting` line appears. The bound is the relay's own plus room for its exec and polling. Past the
-   * bound, the method takes the job for dead, keeping the failures of the last status it read: a read that fails, as
-   * when the reaper removes the file, says nothing of the earlier lines.
+   * bound, the method assumes that the job is dead, and keeps the failures of the last status it read: a read that
+   * fails, as when the reaper removes the file, says nothing about the earlier lines.
    */
   def awaitProbe(
     status: Path,
@@ -255,7 +255,7 @@ object MicRelay:
    * The launch error when the probe kept no recorder. The next step fits the failure:
    *
    * - a relay whose status the launcher did not read within the bound, empty or unreadable: launching again, since
-   *   nothing names a cause;
+   *   nothing shows a cause;
    * - a relay that started but did not finish its probe: on macOS, the terminal's permission, whose prompt holds
    *   the probe while unanswered; elsewhere, launching again;
    * - a relay that could not make its directory or FIFO: TMPDIR, under which the relay makes both;
@@ -539,7 +539,7 @@ object MicRelay:
       |    case "$$mic_out" in
       |      ready) mic_ready=yes; break ;;
       |      ''|r|re|rea|read) ;;
-      |      *) mic_say "the writer answered other than ready"; break ;;
+      |      *) mic_say "the writer gave an answer other than ready"; break ;;
       |    esac
       |    # Ended before `ready`: a stale start, whose stream had closed.
       |    kill -0 "$$mic_exec" 2>/dev/null || break
@@ -810,8 +810,8 @@ object MicRelay:
             say(log, "refused a request other than start")
             false
       stopped.countDown()
-      // The thread's end then also ends the relay's log writes. A watchdog check makes no blocking call, so
-      // the bound only covers a log write that hangs.
+      // The thread's end then also ends the relay's log writes. A watchdog check waits at most a second, for an ended
+      // recorder's stderr (lastStderrLine), so only a log write that hangs passes the bound.
       watchdog.join(java.time.Duration.ofSeconds(2))
       pump.foreach(_.process.destroyForcibly())
 
@@ -858,7 +858,7 @@ object MicRelay:
                 case Some("ready") =>
                   current.forward(started.getOutputStream)
                   started.waitFor()
-                case Some(other) if other.nonEmpty => say(log, "the writer answered other than ready")
+                case Some(other) if other.nonEmpty => say(log, "the writer gave an answer other than ready")
                 case Some(_)                       => ()
                 case None                          => say(log, "the writer did not answer within 10s")
             finally

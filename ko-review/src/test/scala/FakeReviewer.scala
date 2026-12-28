@@ -6,11 +6,12 @@ import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files, Path, StandardOpenOption}
 
 /** A fake `codex` and `claude`, installed under both names by `bin/<name>` scripts that pass the name first
-  * (HelperSuite.installFakeReviewer). The scripts answer `--version` and the login and catalog commands themselves;
+  * (HelperFixture.installFakeReviewer). The scripts answer `--version` and the login and catalog commands themselves;
   * a reviewer turn runs here.
   *
   * Each turn takes one step from the JSON array in the file that FAKE_REVIEWER_SCRIPT names, and appends its argv,
-  * prompt, working directory, process id and process group to FAKE_REVIEWER_LOG. A step's keys:
+  * prompt, working directory, process id, process group and CLAUDE_CODE_EFFORT_LEVEL to FAKE_REVIEWER_LOG. A step's
+  * keys:
   * - `result`: the final message, an object or a string; `thread_id`: the thread to name;
   * - `touch`: a file to append to, `git`: git commands to run, as the user on the host would during the turn;
   * - `background`: a process left behind that writes `marker` after `sleep` seconds, in the reviewer's group or,

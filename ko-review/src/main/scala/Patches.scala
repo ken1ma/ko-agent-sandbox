@@ -15,7 +15,7 @@ object Patches:
   private val Strip = 2
 
   /** Writes the patch from `from` to the worktree's current files to `target`. `fromEntries` is the manifest of the
-    * turn that `from` ends with, or None when `from` is a commit alone. */
+    * turn that `from` ends with, or None when `from` is only a commit. */
   def write(
       git: Git,
       root: Path,
@@ -52,7 +52,7 @@ object Patches:
             Files.deleteIfExists(into.resolve(section.path)) // its content here is stale
             false
           else if leftOut(section.path) then
-            // A later patch can hold the file whole again, as after a binary file becomes text.
+            // A later patch can hold the whole file again, as after a binary file becomes text.
             if section.createsFile then leftOut -= section.path
             section.createsFile
           else true
@@ -85,7 +85,7 @@ object Patches:
           io.circe.JsonObject("paths" -> io.circe.Json.arr(io.circe.Json.fromString(path))),
         )
 
-  /** The paths whose bytes on disk differ from their blob in `commit`, or that exist on one side only. A blob is
+  /** The paths whose bytes on disk differ from their blob in `commit`, or that exist on only one side. A blob is
     * stored as it was committed, which no later attribute or filter setting changes. */
   private def changedSinceCommit(git: Git, root: Path, commit: Option[String], observation: Observation)
       : Vector[String] =

@@ -30,7 +30,7 @@ class CertificateHelperTest extends munit.FunSuite:
   test("serials are positive"):
     assert(createCa("serial", now, days = 825).certificate.getSerialNumber.signum > 0)
 
-  test("a key matches its own certificate and nothing else, and a leaf verifies under its CA alone"):
+  test("a key matches its own certificate and nothing else, and a leaf verifies only under its CA"):
     val one = createCa("one", now, days = 825)
     val other = createCa("other", now, days = 825)
     assert(keyMatchesCertificate(one.certificatePem, one.privateKeyPem))

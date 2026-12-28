@@ -175,13 +175,14 @@ final class Review(
       ))
       error.map(JsonObject("turn" -> turn.number.asJson).deepMerge(_))
 
-  /** The latest record's time, which expiry measures from. */
+  /** The latest record's time, which `list` and `show` print. Expiry computes its own (Commands.latestRecord), since it
+    * must also date a review whose records cannot be read. */
   def updatedAt: String =
     (start.writtenAt +: turns.flatMap(turn =>
       Seq(Some(turn.request.writtenAt), turn.thread.map(_.writtenAt), turn.outcome.map(_.writtenAt),
         turn.escalation.map(_.writtenAt)).flatten)).max
 
-  /** The turns that `turn`'s start rebuilds from: its `from` chain. */
+  /** The turns that `turn`'s start is rebuilt from: its `from` chain. */
   def chain(turn: Turn): Chain =
     val patch = turn.patch.toVector
     turn.request.from match

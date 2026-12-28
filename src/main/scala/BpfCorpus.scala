@@ -21,7 +21,7 @@ object BpfCorpus:
    *   an alias context computed with the wrong indices names the wrong lines, which the alias cases
    *   catch; last, the traversed component and the end of the `.claude` symlink, with its alias context.
    *
-   * B, which the suite's second session takes, has a workspace line in place of the last filler, as a
+   * B, which the suite's second session uses, has a workspace line in place of the last filler, as a
    * later rule file would, and also has 128 lines.
    */
   def ruleFiles(defaults: Seq[String]): (Seq[String], Seq[String]) =
@@ -57,7 +57,7 @@ object BpfCorpus:
    * corpus's cases are second names that the host, outside every policy, made.
    * - The pointer tree's guarded files at the names NTFS would give them as short names. NTFS itself
    *   serves `GIT~1` as the pointer file's short name, so the link at that name may be refused there; the
-   *   name NTFS serves then stands in, and the runner goes on.
+   *   corpus then uses the name that NTFS serves, and the runner continues.
    * - The submodule worktree's pointer file, in another directory. This link must exist.
    */
   val ShortNameLinks: Seq[(String, String)] = Seq(

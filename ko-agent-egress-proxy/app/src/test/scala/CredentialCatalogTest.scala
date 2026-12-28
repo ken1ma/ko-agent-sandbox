@@ -68,7 +68,7 @@ class CredentialCatalogTest extends munit.FunSuite:
       ),
     )
 
-  test("a workspace's write grant at an entry's host locks it, and a grant of the login requests alone does not"):
+  test("a workspace's write grant at an entry's host locks it, and a grant of only the login requests does not"):
     val github = Vector(
       "allow https://api.github.com/ method=POST" -> Vector("api.github.com"),
       "allow https://api.github.com/gists upgrade=websocket" -> Vector("api.github.com"),
@@ -96,7 +96,7 @@ class CredentialCatalogTest extends munit.FunSuite:
     )
     cases.foreach((scopes, expected) => assertEquals(catalog.credentialLocked(_ => scopes), expected, scopes.toString))
 
-  test("an entry gathers its lines wherever they stand, comments and blank lines aside"):
+  test("an entry collects its lines from anywhere in the file, and comments and blank lines are ignored"):
     val text =
       """# a comment
         |credential K@anthropic api.anthropic.com:x-api-key  # trailing comment
@@ -111,11 +111,11 @@ class CredentialCatalogTest extends munit.FunSuite:
     assertEquals(entries.map(_.placeholderPrefix), Vector("sk-ant-", ""))
     assertEquals(entries(0).hosts, Vector("api.anthropic.com"))
 
-  test("a host of defaults/host serves an entry of any preset"):
+  test("an entry of any preset can name a host of defaults/host"):
     val entries = parsedWithForms("credential T@anthropic api.github.com").entries
     assertEquals(entries.map(targetsOf), Vector(Vector("api.github.com:Authorization")))
 
-  test("the digest line names the entries, their targets and prefixes, and no comment"):
+  test("the digest covers every line of an entry and of its hosts, and no comment"):
     val forms = "\naccepts api.anthropic.com:x-api-key\naccepts api.anthropic.com"
     def digest(text: String) = CredentialCatalog.digestLine(CredentialCatalog.parse(TestFile, text + forms))
     val base = digest("credential K@anthropic api.anthropic.com:x-api-key\ncredential K@anthropic api.anthropic.com")

@@ -71,7 +71,7 @@ object SelfTestShare:
     )
 
   /** The stack check the program opens with. `.git` refused at *any* depth is a property a bind mount
-    * does not have, and probing in a fresh subdirectory makes the check answer in a tree that already
+    * does not have, and probing in a fresh subdirectory makes the check work in a tree that already
     * has a `.git`. */
   private val ProbePrelude: String =
     s"""import mmap, os, shutil, sys, tempfile, time
@@ -89,7 +89,8 @@ object SelfTestShare:
   /**
    * The container half, fed on stdin. After the prelude, the program makes the coherency measurements
    * the hand-run probe made: a host write visible through read(), and through an already-established
-   * mmap. The mmap measurement takes the AUTO_INVAL_DATA path, which nothing else exercises.
+   * mmap. The mmap measurement takes the AUTO_INVAL_DATA path over the host share; the FUSE backend's
+   * own self-test takes it over a local tree (`coherency_check`, ko-agent-fs/fuse/src/main.rs).
    * - Both waits are bounded, so a broken share is a failed row rather than a hung action.
    * - The mmap wait starts at the moment read() saw the write, so its figure is the lag between the
    *   two views.
@@ -123,7 +124,7 @@ object SelfTestShare:
        |""".stripMargin
 
   /** What one probe line means to the orchestrator. Noise is any unrecognized line, printed so that a
-    * failed run's transcript is whole. */
+    * failed run's transcript is complete. */
   enum ProbeEvent:
     case Stack(fuse: Boolean)
     case ReadySeen
@@ -161,7 +162,7 @@ object SelfTestShare:
   /**
    * Runs the rows and returns 0 when every row passed. On failure, the scratch stays: its files tell a
    * row that measured a refusal apart from a row where the probe broke. The daemon log is printed
-   * before the mount directory goes.
+   * before the mount directory is removed.
    */
   def shareRows(podman: String, os: Os, baseDir: Path): Int =
     var failed = false

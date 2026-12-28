@@ -134,7 +134,7 @@ Inside a FUSE backend session over that workspace (`../../policy/doc/security-re
   - The run has no host create between a lookup and the backing open, so it does not reach the
     `ESTALE` retry. `tests/mounted_races.rs` does, on the rig's kernel.
 - Afterwards the host's `Get-Content` shows `.git\config` and `egress\rule` as the host wrote them,
-  and `cmd /c dir /x /a .ko-agent-sandbox\egress` lists `rule` alone.
+  and `cmd /c dir /x /a .ko-agent-sandbox\egress` lists only `rule`.
 
 The create side, in a FUSE backend session over a new, empty workspace: `mkdir GIT~1` exits 0. The
 host's `cmd /c dir /x /a` afterwards lists one directory with the long name `GIT~1`, no short name,
@@ -174,8 +174,8 @@ The host: Windows Server 2025 Datacenter 10.0.26100, volume `C:` (NTFS, 8.3 name
 | `..git`        | `GIT~1`           | `GIT~1`                   | yes                             |
 | `.g it`        | `GIT~1`           | `GIT~1`                   | yes                             |
 
-- NTFS generates a new short name at the rename. `dir /x /a` lists `.git` alone, with no second
-  entry under the old short name.
+- NTFS generates a new short name at the rename. `dir /x /a` lists only `.git`, with no second entry
+  under the old short name.
 - A source whose generated short name equals the one `.git` gets keeps a path through that short
   name that resolves into `.git` after the rename.
 
@@ -206,7 +206,7 @@ A `--workspace=live,fuse` session over that host-created workspace repeated the 
     BPF backend session on the same podman machine, whose workspace is the 9p share
     (`aname=drvfs`, no `metadata` option), `chmod 600` exits 0 and `stat` reads 777.
 - Afterwards, on the host:
-  - `.git\config` holds what `git init` wrote, `rule` its one line, and `egress` lists `rule` alone;
+  - `.git\config` holds what `git init` wrote, `rule` its one line, and `egress` lists only `rule`;
   - `hard-a.txt` and `hard-b.txt` read `one`, and no `cfg-link`, `rule-link`, `moved` or `moved2`
     exists;
   - `dir` lists `hard-a.txt` with the 2001-01-01 time and the other two names with the later
@@ -271,7 +271,7 @@ the share:
   matters.
 - The speed of the plain bind mount, which the perf control measures, is the hypervisor
   answering fast.
-- Coherency from host to session rests on the hypervisor's behavior alone. The FUSE backend's TTL 0
+- Coherency from host to session rests only on the hypervisor's behavior. The FUSE backend's TTL 0
   is the only cache policy in the path.
 
 ### Measured: coherency on Windows — fresh when unheld; a hold refuses some writers (Server 24H2)
@@ -349,8 +349,8 @@ container's temporary directory, where a freed inode number returns at once
     took a number a `.git` had: 705 of 705 on 2026-11-09, 288 of 288 on 2026-11-11 and 51 of 51 on
     2026-11-22.
   - It passed on the macOS rig and in `--self-test` on macOS.
-- A unit test holds the state the race leaves: a second name recorded as ordinary, with the
-  guarded object's identity (`fs.rs`,
+- A unit test covers the state the race leaves: a second name recorded as ordinary, with the guarded
+  object's identity (`fs.rs`,
   `an_open_refuses_a_node_whose_names_no_longer_give_its_recorded_contexts`).
 
 
@@ -421,7 +421,7 @@ component again.
 
 The plain bind mount is fast because the hypervisor answers a lookup from the podman machine in
 ~56µs, and the podman machine caches nothing ("the virtiofs layer itself", above). So the ratio
-measures this layer's cost alone.
+measures only this layer's cost.
 
 ### Measured: the same ratio on Windows (Server 2025 10.0.26100.32522, podman 6.1.0; 2026-09-19)
 
@@ -606,8 +606,7 @@ After `find … -type d -name target -exec find {} -xtype l -delete \;`, the fai
 `probe/lower-probe.py` and its host half ran in a FUSE backend session over a workspace on
 case-insensitive APFS (host Darwin 25.4.0 arm64, podman machine kernel 7.1.3-200.fc44.aarch64):
 
-- **Hard-link identity does not survive the FUSE backend, and the FUSE backend alone is the
-  reason.**
+- **Hard-link identity does not survive the FUSE backend, and the FUSE backend is the only reason.**
   - A pair the host made reads back through the mount as two inode numbers with `st_nlink` 2. A pair
     the session made reads on the host as one inode with `st_nlink` 2.
   - `to_file_attr` replies with the number `InodeTable` allocated per `(parent, name)`
@@ -615,7 +614,7 @@ case-insensitive APFS (host Darwin 25.4.0 arm64, podman machine kernel 7.1.3-200
     inode model is built, under any share, not only this one.
   - The plain control run settles the cause rather than leaving it to the code. With the FUSE
     backend out of the path, the same pair the host made reads back as one inode, so virtiofs
-    carries identity end to end.
+    preserves identity end to end.
   - The lower keeps the relationship, which is the half apply depends on.
 - **Atomic exchange exists on both sides.** `RENAME_EXCHANGE` through the mount and
   `renamex_np(RENAME_SWAP)` on APFS both succeed. `RENAME_NOREPLACE` and `RENAME_EXCL` both refuse a
@@ -623,13 +622,13 @@ case-insensitive APFS (host Darwin 25.4.0 arm64, podman machine kernel 7.1.3-200
 - **Symlinks round-trip in both directions**: created through the mount and resolved on the host,
   and the reverse.
 - **Two names that differ only by case are one name**, through the mount and on the host alike. The
-  default APFS volume folds case, so an upper entry and a lower entry cannot differ by case alone.
+  default APFS volume folds case, so an upper entry and a lower entry cannot differ only by case.
 - **A descriptor held in the session blocks nothing on the host.** Write, rename and unlink all
   succeed against a held path, whether it is held for reading or for writing. Windows is where this
   matters.
 
 FUSE backend and plain runs agree on every row but the first. So on this stack, the FUSE backend
-costs nothing in exchange support, symlink round-tripping, case behavior or the reach of a hold.
+costs nothing in exchange support, symlink round-tripping, case behavior or what a hold blocks.
 
 ## Extended attributes
 
@@ -643,8 +642,8 @@ costs nothing in exchange support, symlink round-tripping, case behavior or the 
 | `listxattr` | OK                         | `ENOTSUP`             |
 | `cp -a`     | exit 0, xattr kept         | exit 0, xattr dropped |
 
-`cp -a` carries no attribute across and says nothing about it. coreutils reads `ENOTSUP` as "the
-destination does not do xattrs", not as a failure.
+`cp -a` copies no attribute and says nothing about it. coreutils reads `ENOTSUP` as "the destination
+does not do xattrs", not as a failure.
 
 ## Where a container sees the mount
 

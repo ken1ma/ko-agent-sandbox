@@ -222,7 +222,7 @@ class AgentEventsTest extends munit.FunSuite:
       copilotLacks(copilotRun(childShell = shellDone("c4", exitCode = 2, agent = Some("a3")))),
       Vector("the subagent's shell call"),
     )
-    // A shell call of the failed subagent stands for none.
+    // A shell call of the failed subagent does not count.
     assertEquals(
       copilotLacks(copilotRun(childShell = shellDone("c4", agent = Some("a2")))),
       Vector("the subagent's shell call"),

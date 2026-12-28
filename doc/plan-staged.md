@@ -144,7 +144,7 @@ Sealing is one per-stage serialized operation:
 2. Flush dirty FUSE pages, mappings and metadata, then drain the daemon again.
 3. Advance the generation barrier, and create a new writable generation above the sealed one.
 4. Rebind every open logical object, so that a later write, truncate or shared-mmap write copies
-   the object up into the new generation. A backing descriptor from the old generation is never
+   the object up into the new generation. A backing descriptor from the old generation never gives
    write authority.
 5. Resume every container before review.
 
@@ -289,10 +289,10 @@ Submodules and Git commands:
 ## Delivery order
 
 1. Characterize the supported lower filesystems before the stage representation is fixed.
-   - Five properties each decide a representation choice, and none can be reasoned to a
-     conclusion: hard-link identity, rename and exchange, symlink creation, case folding between
-     upper and lower, and the reach of an open-file hold (`../ko-agent-fs/fuse/doc/TODO.md`, "What
-     the staged lower can do, per share").
+   - Five properties each decide a representation choice, and none can be settled by reasoning:
+     hard-link identity, rename and exchange, symlink creation, case folding between upper and
+     lower, and what an open-file hold blocks (`../ko-agent-fs/fuse/doc/TODO.md`, "What the staged
+     lower can do, per share").
    - Settling the five first avoids revising an implemented representation.
 2. Close the nested-git and bare-layout gaps, and add the live mutation journal.
 3. Implement and prove the staged `ko-agent-fs` engine, versioned storage, and shared per-workspace
@@ -361,10 +361,10 @@ workspace contains:
 - the build compiles the host tree, not what the session staged;
 - the build writes its output where no stage records it.
 
-Three answers are possible, and which one holds is undecided:
+Three answers are possible, and the choice between them is undecided:
 
 - refuse the combination;
 - stage the build's writes too;
 - define the host tree as the build's view, and say so.
 
-The decision belongs with whichever of the two features is implemented second.
+The decision is made when the second of the two features is implemented.

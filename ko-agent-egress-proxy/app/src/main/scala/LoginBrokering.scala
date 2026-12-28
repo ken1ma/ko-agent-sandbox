@@ -18,10 +18,10 @@ import HTTPHelper.HttpRequestHead
 /** The whole response to a checked request. */
 case class WholeResponse(status: Int, contentTypes: Vector[String], body: Array[Byte])
 
-/** What a checked request's decision runs its exchange with the origin through, once. */
+/** Runs a checked request's exchange with the origin, once, for the request's decision. */
 trait OriginExchange:
   /**
-   * Sends the request, with `body` in the client's body's place where one is given, and reads the response whole.
+   * Sends the request, with `body` in the client's body's place where one is given, and reads the whole response.
    *
    * - `mark` is the `allow` line's `login=` field, for a write to a token or revoke endpoint. The relay prints the
    *   line as it sends, so the mark is the decision that the request goes out under.
@@ -61,7 +61,7 @@ final class CheckedRequest(decide: OriginExchange => ResponseOutcome):
  * - `refreshMillis` bounds a refresh's exchange, which runs under the store's exclusive lock.
  * - `report` logs a LoginReport's line: at the proxy's start (reportLogins), and after each write that changes the
  *   report, under the lock that the write holds.
- * - `accounts` are the accounts that the launch allows, by login. They apply to this run alone: the store does not
+ * - `accounts` are the accounts that the launch allows, by login. They apply only to this run: the store does not
  *   record them.
  * - For a login without an allowed account, the run refuses the login exchange and the placeholder. With `any`, the
  *   launch's --accept-any-login, it accepts one such login and keeps it in memory (LoginHold). Requests with that login
@@ -82,7 +82,7 @@ final class LoginBrokering(
   /** The hosts that a brokered login names, where a write's path has one spelling (checkWrite). */
   val hosts: Set[String] = catalog.logins.flatMap(_.hosts).toSet
 
-  /** A store operation, whose failure is the store's and no origin's. A file that does not parse is refused with
+  /** A store operation, whose failure is the store's, not an origin's. A file that does not parse is refused with
     * IllegalArgumentException (LoginStore.parse). */
   private def storing[A](operation: => A): A =
     try operation
@@ -93,7 +93,7 @@ final class LoginBrokering(
   /** The logins as the store holds them now. */
   def logins(): Map[String, StoredLogin] = storing(store.logins())
 
-  /** Logs the volume's logins, under the shared lock, so that no change lands between the read and the line. */
+  /** Logs the volume's logins, under the shared lock, so that no change happens between the read and the line. */
   def reportLogins(): Unit = storing(store.reading(logins => report(LoginReport.of(now(), logins).line)))
 
   /** Writes the report of the logins to the log after a login or a revoke that changes what a report shows. A
@@ -102,7 +102,7 @@ final class LoginBrokering(
     if LoginReport.of(java.time.Instant.EPOCH, before) != LoginReport.of(java.time.Instant.EPOCH, after) then
       report(LoginReport.of(now(), after).line)
 
-  /** Logs the login that the run holds, or that it holds none any more. */
+  /** Logs the login that the run holds, or that it no longer holds one. */
   private def reportHeld(held: Map[String, StoredLogin]): Unit =
     report(LoginReport.of(now(), held).lineAfter(LoginReport.HeldHead))
 
@@ -180,7 +180,7 @@ final class LoginBrokering(
      *
      * - a login that the launch neither allows nor holds, as one that the store has from another launch;
      * - a login whose stored account is not the allowed one: another launch on the volume can log in to another
-     *   account meanwhile. The refusal's reason goes to the log, so it names no account. The advice names both;
+     *   account meanwhile. The refusal's reason goes to the log, so it shows no account. The advice shows both;
      * - a held login, unless the request only reads: a process would otherwise write to an account that the user has
      *   not confirmed. A request that issues a further token of the login is refused too, since the proxy keeps such a
      *   token in the store, which does not contain the held login.
@@ -212,15 +212,15 @@ final class LoginBrokering(
      *
      * - The catalog selects by path what it refuses and what it checks, and such a selection fails open for another
      *   spelling that the origin routes to the same place (SECURITY.md, "Adding hosts, not patterns"). So a write
-     *   at a host that a brokered login names has a rule path's one spelling. `api.anthropic.com` routes
+     *   at a host that a brokered login names must have the one spelling of a rule path. `api.anthropic.com` routes
      *   `//v1/oauth/token` as `/v1/oauth/token` (ko-agent-egress-proxy/doc/preset/anthropic-evidence.md).
      * - A read passes in any spelling that the ruleset admits, unless it carries a placeholder of a login whose
      *   `issue` or `check` lines select the host's reads by path too.
      * - A request that an `issue` line names needs that login's placeholder and no other credential: the proxy keeps
      *   the issued token in the login, and could not tell which of two credentials the provider read. A read without
      *   the placeholder passes, and the proxy keeps nothing of its answer.
-     * - `injected` names what the substitution put into the head (Substituted), so a route that refuses the login's
-     *   placeholder alone lets another credential pass, such as the user's own API key.
+     * - `injected` names what the substitution put into the head (Substituted), so a route that refuses only the
+     *   login's placeholder lets another credential pass, such as the user's own API key.
      */
     def checkRoute(head: HttpRequestHead, injected: Vector[String]): Unit =
       val carried = carriedLogins(injected)
@@ -240,7 +240,7 @@ final class LoginBrokering(
             if route.placeholderOnly then RefusalAdvice.loginRouteUnderLogin else RefusalAdvice.loginRoute,
           )
 
-    /** The credentials that reach the provider in a place where `host` takes one. */
+    /** The credentials that reach the provider in a place where `host` reads one. */
     private def credentialCount(head: HttpRequestHead, login: Login): Int =
       val forms = CredentialCatalog.Image.formsAt(host) ++ login.apiHosts.filter(_.host == host).map(_.place)
       val (headers, parameters) = CredentialLock.credentialsIn(head, forms)
@@ -251,14 +251,14 @@ final class LoginBrokering(
       catalog.logins.filter(login => injected.contains(s"${LoginBrokering.InjectPrefix}${login.name}"))
 
     /**
-     * The checked request that `head` is, or None for one whose answer passes as it arrives.
+     * The checked request for `head`, or None where the answer passes as it arrives.
      *
      * - `injected` names what the substitution put into the head: an `issue` or a `check` line applies only to a
      *   request with the login's placeholder.
      * - `head` is the request as the origin receives it, without this hop's headers
      *   (HttpRequestHead.withoutHopHeaders): the decision reads the Content-Type and the Authorization values
      *   that the provider reads.
-     * - `body` reads the request's body whole, and is called for a write to a token or revoke endpoint alone.
+     * - `body` reads the whole request body, and is called only for a write to a token or revoke endpoint.
      * - A request that a decision refuses ends in its Refusal, before any byte reaches the origin.
      */
     def checkedRequest(
@@ -408,7 +408,7 @@ final class LoginBrokering(
         store.update[Either[Throwable, ResponseOutcome]]: logins =>
           decided(logins.get(login.name)) match
             case RequestDecision.Refresh(_, grantType, body) =>
-              // A failure of the exchange is returned, not thrown, so that what `update` throws is the store's.
+              // A failure of the exchange is returned, not thrown, so that what `update` throws is the store's failure.
               try
                 val answered = decision(
                   Exchange.Refresh(login, grantType, logins(login.name), sentFrom),
@@ -495,8 +495,8 @@ object LoginBrokering:
    *   leaves it for recovery;
    * - `accounts`, the accounts that the launch allows, in a proxy that could not enforce them: one without a store,
    *   or one that inspects nothing while the ruleset inspects a host of such a login, as an image that runs without a
-   *   certificate does. At a token host alone, a login would then pass unread. A launch whose ruleset allows no such
-   *   host starts, as under `deny-all`;
+   *   certificate does. Even where that host is only a token host, a login would then pass unread. A launch whose
+   *   ruleset allows no such host starts, as under `deny-all`;
    * - `any`, the launch's --accept-any-login, in such a proxy, which could hold no login.
    */
   def configured(

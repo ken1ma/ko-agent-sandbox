@@ -11,7 +11,7 @@ import HostCommands.Os
 
 class BpfSelfTestTest extends munit.FunSuite:
 
-  test("the policies are a launch's: short-names on Windows alone, unix-socket off then on, each with its groups"):
+  test("the policies are a launch's: short-names only on Windows, unix-socket off then on, each with its groups"):
     def described(os: Os): Vector[(String, Vector[String])] =
       policySets(os).map(set => flagsLabel(set, os) -> set.groups)
     assertEquals(described(Os.Mac), Vector("no flags" -> Vector(DefaultGroups), "unix-socket" -> Vector("unix")))
@@ -64,7 +64,7 @@ class BpfSelfTestTest extends munit.FunSuite:
         .toVector
     assertEquals(steps(first), Vector("records", "cgroup", "attach", "verify", "done"))
     assertEquals(steps(later), Vector("attach", "verify", "done"))
-    assert(!first.contains("My State") && first.contains("base64 -d"), "the scratch travels encoded")
+    assert(!first.contains("My State") && first.contains("base64 -d"), "the scratch path must be passed encoded")
     assert(first.linesIterator.filter(_.contains("sudo")).forall(_.contains("sudo -n")), first)
     BpfCorpus.Roots.foreach((kind, path) => assert(first.contains(s"--guarded $kind=$path"), s"$kind=$path"))
     assert(first.contains("--flags short-names ") && !first.contains("unix-socket"), first)
@@ -141,7 +141,7 @@ class BpfSelfTestTest extends munit.FunSuite:
     assertEquals(result.map(_.figures), Some("242 cases, 1 mismatches, 4 skipped, 2 unsupported"))
     assertEquals(parseCorpus("exercise: open /t: No such file or directory"), None)
 
-  test("a note names the share's refusal of the host FIFO, and a made FIFO gets none"):
+  test("a note reports the share's refusal of the host FIFO, and a FIFO that was made gets none"):
     assertEquals(
       refusedFifoNote("made fifo=apps/host-fifo result=EACCES\n"),
       Some("the share refused the host FIFO (EACCES); the corpus skips the fifo group's cases on it"),
@@ -152,11 +152,12 @@ class BpfSelfTestTest extends munit.FunSuite:
   test("a short-name link that NTFS already serves gets a note without the exception, any other refusal keeps it"):
     assertEquals(
       shortNameNote("tree-ptr/GIT~1", java.nio.file.FileAlreadyExistsException("C:\\s\\tree-ptr\\GIT~1")),
-      "NTFS serves tree-ptr/GIT~1 as a short name already, and that name stands in for the hard link",
+      "NTFS serves tree-ptr/GIT~1 as a short name already, and the corpus uses that name instead of the hard link",
     )
     assertEquals(
       shortNameNote("tree-ptr/GIT~1", java.nio.file.AccessDeniedException("C:\\s\\tree-ptr\\GIT~1")),
-      "hard link tree-ptr/GIT~1: java.nio.file.AccessDeniedException: C:\\s\\tree-ptr\\GIT~1; NTFS's name stands in",
+      "hard link tree-ptr/GIT~1: java.nio.file.AccessDeniedException: C:\\s\\tree-ptr\\GIT~1; " +
+        "the corpus uses the name that NTFS serves",
     )
 
   test("a podman machine without a usable backend is told what it lacks and how to leave the corpus out"):

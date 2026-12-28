@@ -3,8 +3,8 @@
 // - The build uses the Gradle distribution that its wrapper downloaded (RunOnHostPrereqs.gradleDistributionDir).
 // - The property `checkToolchain` asks for a toolchain that the launch does not grant; the toolchain row sends
 //   this request.
-// - `run` prints the temporary directory that the forked JVM sees. With the argument `sleep`, `run` stays up for
-//   the cancel and teardown rows.
+// - `run` creates a temporary file and prints its path. With the argument `sleep`, `run` stays up for the cancel and
+//   teardown rows.
 plugins {
     id 'java'
     id 'application'

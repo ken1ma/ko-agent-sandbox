@@ -132,8 +132,8 @@ fn a_workspace_whose_hooks_live_inside_it_is_resolved_with_them_read_only() {
 
 #[test]
 fn the_ends_of_symlinks_the_rules_reach_are_printed_as_the_profile_reads_them() {
-    // A read-only entry's target as a read-only path; a directory a line passes through, reached
-    // by a symlink, as the rest of the line below it.
+    // A read-only entry's target prints as a read-only path. A directory that a line passes
+    // through, reached by a symlink, prints as the rest of the line below it.
     let source = scratch("alias-source");
     fs::create_dir_all(source.join(".vscode")).unwrap();
     fs::create_dir_all(source.join("shared/claude")).unwrap();

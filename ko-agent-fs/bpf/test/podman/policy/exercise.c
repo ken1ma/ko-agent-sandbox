@@ -652,7 +652,7 @@ static const struct corpus_case corpus[] = {
 	{"symlink", "symlink-tilde-target", A_SYMLINK, "src/backup", "../tilde/notes.md~", E_ALLOW},
 	{"symlink", "symlink-into-gitdir-then-out", A_SYMLINK, "src/weird", "../.git/../README.md", E_DENY},
 	{"symlink", "symlink-into-sandbox-dir", A_SYMLINK, "src/sb", "../.ko-agent-sandbox/file", E_ALLOW},
-	// 65 `.` components and a name: past TARGET_COMPS, as policy.rs, which drops `.`, does not count it
+	// 65 `.` components and a name: past TARGET_COMPS, which counts each `.` that policy.rs drops
 	{"symlink", "symlink-dot-components-past-bound", A_SYMLINK, "src/dots", DOT_COMPONENTS_65 "README.md", E_DENY},
 	// the walk's bound and the deep chain
 	{"walk", "creat-beyond-walk-bound", A_CREAT, "deep/DEEP70/f", NULL, E_DENY},
@@ -681,7 +681,7 @@ static const struct corpus_case corpus[] = {
 	{"ordinary", "unlink-source", A_UNLINK, "src/pkg/new.rs", NULL, E_ALLOW},
 	{"ordinary", "rmdir-source-dir", A_RMDIR, "src/pkg", NULL, E_ALLOW},
 	{"ordinary", "unlink-readme2", A_UNLINK, "README2.md", NULL, E_ALLOW},
-	// the FIFO rules ("The policy"): none made on the share, by type alone (mounted_mutate.rs,
+	// the FIFO rules ("The policy"): none made on the share, judged only by type (mounted_mutate.rs,
 	// a_fifo_is_neither_made_nor_retimed_through_the_mount)
 	{"ordinary", "mkfifo-ordinary", A_MKFIFO, "apps/fifo", NULL, E_DENY},
 	{"ordinary", "link-ordinary", A_LINK, "README.md", "apps/readme-link", E_ALLOW},
@@ -1055,8 +1055,8 @@ static int cmd_groups(void)
 
 // Two ancestors move independently:
 //
-// - One renamer moves `node_modAAAA` to `BBBBBBBBules` and back under the outer directory, by
-//   rename over a parked name and by exchange with the directory of the other name.
+// - One renamer, under the outer directory, moves `node_modAAAA` to the free name `parked` and
+//   back, and exchanges it with `BBBBBBBBules` twice.
 // - The other renamer moves the outer directory `outerAAAA` to `BBBBouter` and back, by rename and
 //   by exchange.
 // - A writer opens `.vscode/tasks.json` for writing and creates files beside it. It does so by

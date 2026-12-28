@@ -36,7 +36,7 @@ object TransportHelper:
 
   /** A connected origin socket, the TCP connection under it, and the vetted address behind it.
     *
-    * - The address is carried apart from the socket, because through the upstream proxy the socket's peer is the
+    * - The address is kept apart from the socket, because through the upstream proxy the socket's peer is the
     *   proxy, and the audit line records the origin reached.
     * - `transport` is `socket` itself, except through an HTTPS upstream proxy, where `socket` is the proxy's TLS
     *   layer over `transport`. I/O blocked in a TLS layer ends with the transport (relayInspected). */
@@ -51,7 +51,7 @@ object TransportHelper:
 
   /** No origin socket. `attempted` holds the vetted addresses actually tried, in order: every one for the direct
     * dial, and through the upstream proxy only those up to the refusal that ended the attempt. So the audit line's
-    * `tried` names no address that was never reached for. */
+    * `tried` lists only addresses that were tried. */
   class TransportFailure(val attempted: Vector[InetAddress], message: String) extends IOException(message)
 
   trait OriginTransport:
@@ -115,9 +115,9 @@ object TransportHelper:
     /** Resolved once, before `bind`, and reused throughout the run.
       *
       * - A private address is fine here, since reaching the upstream proxy is the feature.
-      * - Loopback is fine too: the host-served proxy of a `--run-on-host` build may legitimately name loopback. In
-      *   the container, loopback is the container's own, and connecting fails there per request, naming the
-      *   endpoint. */
+      * - Loopback is fine too: a run-on-host proxy runs on the host, where the variable may legitimately point to
+      *   loopback. In the container, loopback is the container's own, and connecting fails there per request, naming
+      *   the endpoint. */
     def resolve(): Vector[InetAddress] =
       literal match
         case Some(address) => Vector(address)

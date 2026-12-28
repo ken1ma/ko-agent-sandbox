@@ -19,11 +19,11 @@ libraryDependencies +=
 // but the JVM keeps the builder behind the module boundary at run time, so the forked tests need these two exports.
 // - The tests fork so that they run in this directory, where AgentEgressProxyTest reads the sources and the defaults
 //   through relative paths, under the repository root's build as well (its build.sbt, "egressProxy"), and so that
-//   the exports reach the test JVM through this file alone, with none in a .jvmopts for sbt's own JVM.
-// - The launcher carries the same two exports for the runner and the supervisor, which issue each run-on-host proxy's
+//   the exports reach the test JVM only through this file, with none in a .jvmopts for sbt's own JVM.
+// - The launcher passes the same two exports to the runner and the supervisor, which issue each run-on-host proxy's
 //   certificates (RunOnHostSandbox.CertificateBuilderExports).
-// - The image's native-image takes neither export, because nothing the proxy runs reaches X509Helper. Measured with
-//   GraalVM 25.3.4.1, the image reaches the same types, fields and methods with and without the exports.
+// - The Containerfile gives native-image neither export, because nothing the proxy runs reaches X509Helper. Measured
+//   with GraalVM 25.3.4.1, the image reaches the same types, fields and methods with and without the exports.
 Test / fork := true
 Test / javaOptions ++= Seq(
   "--add-exports=java.base/sun.security.x509=ALL-UNNAMED",

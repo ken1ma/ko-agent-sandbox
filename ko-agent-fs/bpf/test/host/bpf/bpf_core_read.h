@@ -21,8 +21,8 @@
 #define core_pick_(a1_, a2_, a3_, name, ...) name
 #define BPF_CORE_READ(src, ...) core_pick_(__VA_ARGS__, core_read3_, core_read2_, core_read1_)(src, __VA_ARGS__)
 
-/* The fields of the flavors (`mnt_namespace___anon`, `mnt_namespace___seq`) exist on neither host,
- * so file_receive takes its last branch. The corpus does not exercise it. */
+/* The host build has no fields of the flavors (`mnt_namespace___anon`, `mnt_namespace___seq`), so
+ * `ns_is_runtime` takes its last branch. The corpus does not exercise it. */
 #define bpf_core_field_exists(field) 0
 #define bpf_core_field_offset(type, field) offsetof(type, field)
 

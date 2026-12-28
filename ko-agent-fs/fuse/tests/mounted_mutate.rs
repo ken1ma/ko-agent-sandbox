@@ -296,9 +296,9 @@ fn an_unnamed_file_cannot_be_made_through_the_mount() {
 fn a_fifo_is_neither_made_nor_retimed_through_the_mount() {
     // The one refusal here that is not about git: a FIFO on the macOS podman machine's share hangs the
     // machine once its times reach libkrun (`doc/upstream-issues.md`, "Setting a FIFO's times
-    // blocks the macOS virtio-fs server"), so the FUSE backend makes none and retimes none, on
-    // every platform (`fs.rs`, `mknod` and `setattr`). Other attribute changes stay allowed: the
-    // hang is the time change's open.
+    // blocks the macOS virtio-fs server"), so the FUSE backend refuses to create one or to change
+    // the times of one, on every platform (`fs.rs`, `mknod` and `setattr`). Other attribute changes
+    // stay allowed: the hang comes from the open that a time change makes.
     let mount = TestMount::new(|backing| {
         fs::write(backing.join("plain"), b"x").unwrap();
         nix::unistd::mkfifo(&backing.join("host-fifo"), Mode::from_bits_truncate(0o644)).unwrap();
@@ -332,7 +332,8 @@ fn a_fifo_is_neither_made_nor_retimed_through_the_mount() {
 #[test]
 #[ignore = "needs /dev/fuse and CAP_SYS_ADMIN; run in the privileged dev rig"]
 fn the_launcher_configuration_directory_cannot_be_created_or_written() {
-    // `policy::is_sandbox_config_name`, the one protection this directory has in a writable session.
+    // `policy::is_sandbox_config_name`: in a writable session the launcher mounts nothing over this
+    // directory.
     let mount = TestMount::new(repository);
 
     denied(
@@ -847,7 +848,8 @@ fn a_handle_held_across_a_rename_cannot_be_re_aimed_at_a_gitdir() {
     // symlink reports the old name's inode number again with a new file type, and the kernel then
     // invalidates that inode. So the kernel, not the FUSE backend, would stop a handle on `src`,
     // and the test would prove nothing about either. A handle one level down has a different inode
-    // number, which that does not touch, and its rebuilt path still runs through the symlink.
+    // number, which the planting does not touch, and its rebuilt path still runs through the
+    // symlink.
     let mount = TestMount::new(repository_with_hook_named_directories);
 
     // Taken while `src/hooks` is what its name says.
@@ -891,8 +893,8 @@ fn a_handle_held_across_a_rename_cannot_be_re_aimed_at_a_gitdir() {
 #[test]
 #[ignore = "needs /dev/fuse and CAP_SYS_ADMIN; run in the privileged dev rig"]
 fn a_handle_held_across_a_rename_cannot_reach_a_guarded_directory_by_its_second_name() {
-    // A second name carries no guarded spelling, so a held handle's chain of ordinary names can
-    // come to resolve through one after two ordinary renames. The handle was classified as the
+    // A second name has no guarded spelling, so after two ordinary renames a held handle's chain of
+    // ordinary names can resolve through one. The handle was classified as the
     // ordinary directory it opened; the resolver must refuse it once it is another object.
     let mount = TestMount::new(|backing| {
         fs::create_dir_all(backing.join("scratch/GIT~1/hooks")).unwrap();
@@ -985,8 +987,8 @@ fn a_handle_held_across_a_rename_cannot_reach_a_guarded_directory_by_its_second_
 #[test]
 #[ignore = "needs /dev/fuse and CAP_SYS_ADMIN; run in the privileged dev rig"]
 fn a_descriptor_held_on_a_file_cannot_change_or_alias_a_guarded_file_that_takes_its_name() {
-    // The directory stays what it was and only the file's name changes hands: the sandbox opens an
-    // ordinary `GIT~1`, and the host moves that file away and makes `GIT~1` a second name of its
+    // The directory stays what it was, and only the file's name leads elsewhere: the sandbox opens
+    // an ordinary `GIT~1`, and the host moves that file away and makes `GIT~1` a second name of its
     // `.git` pointer file. `fchmod`, `futimens` and a link through the descriptor reach the daemon
     // as the node, with no handle, and must not act on what the node's name leads to by then.
     const POINTER: &str = "gitdir: /host/real/.git\n";
@@ -1020,8 +1022,8 @@ fn a_descriptor_held_on_a_file_cannot_change_or_alias_a_guarded_file_that_takes_
                 &nix::sys::time::TimeSpec::new(1, 0),
             ),
         );
-        // The answer does not decide it: a change made by name lands first and meets the `ESTALE`
-        // of the reply's own stat afterwards.
+        // The `ESTALE` by itself does not show that nothing changed: a change made by name would
+        // take effect first, and the reply's own stat would then fail with it.
         let after = fs::metadata(mount.backing_at(guarded)).unwrap();
         assert_eq!(
             after.permissions(),
@@ -1136,7 +1138,7 @@ fn a_symlinked_hooks_entry_cannot_be_re_aimed() {
 fn relocated_hooks_are_served_read_only() {
     // The guard resolves the relocated directory (`ko-agent-fs/policy/doc/git-metadata.md`,
     // "Relocated hook directories") and the mount serves it as a read-only root, where the
-    // name-based rules alone would leave its target ordinary writable data.
+    // name-based rules by themselves would leave its target ordinary writable data.
     let mount = mount_with_rules("", relocated_hooks);
 
     allowed(
@@ -1579,7 +1581,7 @@ fn a_symlink_target_with_nonportable_syntax_is_refused_and_an_ordinary_one_is_no
         symlink("../../../etc/passwd", mount.at("src/sub/passwd")),
     );
 
-    // What the rule must not cost: everything resolving inside, `..` included.
+    // What the rule must not refuse: everything resolving inside, `..` included.
     allowed(
         "symlink to a sibling",
         symlink("main.rs", mount.at("src/sibling.rs")),

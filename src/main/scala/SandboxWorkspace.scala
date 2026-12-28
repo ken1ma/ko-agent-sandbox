@@ -59,7 +59,7 @@ object SandboxWorkspace:
    *   machine's default share is the home at the home's own spelling;
    * - mount the workspace root at a path the host does not name.
    *
-   * This method alone strips the alias.
+   * Only this method strips the alias.
    */
   def canonicalWorkspaceRoot(realPath: Path, os: Os): Path =
     val text = realPath.toString
@@ -73,8 +73,8 @@ object SandboxWorkspace:
    * ("Prior-art references worth retaining").
    *
    * This path is also the one host path that reaches the FUSE backend's daemon without podman:
-   * - podman's own client translates every `--volume` source, but the backing path travels to the
-   *   daemon in the mount script (KoAgentFs);
+   * - podman's own client translates every `--volume` source, but the mount script passes the backing
+   *   path to the daemon (KoAgentFs);
    * - on Linux, the daemon runs on this host;
    * - the macOS podman machine mounts the host shares at their host paths;
    * - under the WSL provider, the Windows podman machine is a WSL distro, which serves host drives at
@@ -95,7 +95,7 @@ object SandboxWorkspace:
    * field separator, and the launcher binds the workspace root and its gitdir with that
    * option. A Windows path has only the drive's `:`, which podman's own client translates.
    *
-   * The same spelling serves the other host paths that reach the podman machine, and `mounted` says what
+   * The launcher spells the other host paths that reach the podman machine in the same way, and `mounted` says what
    * the path is, which decides the refusal's next step.
    */
   def mountPathOf(
@@ -175,8 +175,10 @@ object SandboxWorkspace:
    * - `warnings` say what the user should hear about how the set was derived, such as a home
    *   variable that was dropped, could not be canonicalized or was never set.
    *
-   * Problems become warnings rather than errors. This guard catches accidents, and a degraded guard
-   * that says so beats a refused launch in an environment without HOME.
+   * A problem becomes a warning while the well-known roots or a valid home variable still guard. This
+   * guard catches accidents, and a degraded guard that says so beats a refused launch in an environment
+   * without HOME. Where home variables are set and none is valid, the launch is refused
+   * (protectedHomeDirectories).
    */
   final case class HomeProtection(paths: Seq[Path], containers: Seq[Path], warnings: Seq[String])
 
@@ -243,8 +245,8 @@ object SandboxWorkspace:
    * cannot mount the home the guard refuses as /Users/me.
    */
   val MacDataVolumePrefix = "/System/Volumes/Data"
-  /** Not private, because RunOnHostSbtServer.reachableThroughCommandWritable, which runs on macOS
-    * alone, compares the same spellings. */
+  /** Not private, because RunOnHostSbtServer.reachableThroughCommandWritable, which runs only on
+    * macOS, compares the same spellings. */
   def withMacDataVolumeAliases(paths: Seq[Path]): Seq[Path] =
     paths.flatMap: path =>
       val text = path.toString
@@ -408,7 +410,7 @@ object SandboxWorkspace:
 
   /** What [[workspaceIdOf]] generates, and the one definition of a workspace id's pattern. `--stats`
     * lists a name under a state or cache root only when the name matches, and `--reset <id>` accepts
-    * only what matches, so every id `--stats` prints is one `--reset` takes. */
+    * only what matches, so `--reset` accepts every id that `--stats` prints. */
   val WorkspaceIdPattern = "[A-Za-z0-9._-]{1,32}-[0-9a-f]{12}"
 
   def isWorkspaceId(name: String): Boolean = name.matches(WorkspaceIdPattern)
@@ -434,7 +436,7 @@ object SandboxWorkspace:
    * - a launch from a subdirectory of the repository.
    *
    * A linked worktree is the one form the launch can serve. The launch binds the main worktree's Git
-   * directory read-only beside the workspace (linkedGitdirBind). Lack of Git access alone does not
+   * directory read-only beside the workspace (linkedGitdirBind). Lack of Git access does not by itself
    * require refusal; the mount-time guard still checks whether the host's configuration or hooks
    * are exposed.
    *
@@ -458,9 +460,9 @@ object SandboxWorkspace:
    * container follow the `.git` pointer. An absolute pointer on Windows is one: the container spells
    * drives under /mnt.
    *
-   * Nothing is said where host git fails too:
+   * The launcher says nothing where host git fails too:
    * - a `.git` naming a gitdir that git rejects ends git's search where it ends this one;
-   * - a `.git` that cannot be read or parsed is another check's to refuse (the workspace policy's own guard,
+   * - another check refuses a `.git` that cannot be read or parsed (the workspace policy's own guard,
    *   `guard.rs`).
    *
    * This check never fails a launch.
@@ -473,7 +475,7 @@ object SandboxWorkspace:
     repositoryAt(workspaceRoot, os) match
       case Some(gitdir) if gitdir.reachable => None
       case Some(gitdir) => Some(NoGit.Gitdir(gitdir.named, gitdir.resolved, launchWithGit(workspaceRoot, homes, os)))
-      // git keeps searching above a `.git` directory it rejects, or above no `.git` at all, and the
+      // git searches further up from a directory whose `.git` directory it rejects, or that has no `.git`, and the
       // container cannot follow git there. A pointer file git rejects ends the search instead, here
       // as at any ancestor the search would otherwise pass (searched).
       case None if Files.isRegularFile(workspaceRoot.resolve(".git")) => None
@@ -492,8 +494,9 @@ object SandboxWorkspace:
    * - Reproducing the rest would add exactness this test does not need. The test decides a warning
    *   and a suggested launch, never a refusal, and host git states the authoritative failure in its
    *   own words.
-   * - The full cost: a `.git` that git would reject and search past counts here. A session under
-   *   such a `.git` hears nothing, and the directory holding it can be the launch the warning names.
+   * - The full cost: a `.git` that git would reject and search past counts as a repository here. A
+   *   session under such a `.git` gets no warning, and the directory holding it can be the launch the
+   *   warning names.
    */
   private def repositoryAt(dir: Path, os: Os): Option[Gitdir] = repositoryAt(dir, base = dir, os)
 
@@ -688,7 +691,7 @@ object SandboxWorkspace:
    * - The image's git does not know the extension and refuses the whole repository over it, so a
    *   bind would promise git that the session does not have.
    * - The config is read as scanBare reads `bare`, in any section, and a doubt counts as set.
-   * - This check goes with the image's git upgrade (doc/TODO.md, "Deferred — a linked worktree made with
+   * - This check can be removed once the image's git is upgraded (doc/TODO.md, "Deferred — a linked worktree made with
    *   `--relative-paths`").
    */
   def setsRelativeWorktrees(commonGitdir: Path): Boolean =
@@ -810,11 +813,11 @@ object SandboxWorkspace:
    * - an absolute `commondir` in another spelling than the pointer's, at which the container has
    *   nothing. git uses the value as written (`get_common_dir_noenv` in setup.c);
    * - a target inside the workspace mount, or holding it, which the bind would cover;
-   * - a source or target with a `:`, which a `--volume` value cannot carry (mountPathOf).
+   * - a source or target with a `:`, which a `--volume` value cannot contain (mountPathOf).
    *
    * The target is the pointer's own spelling of the common gitdir; through a symlink alias of the
    * main worktree, the target is the alias's spelling. The source is the real directory. The bind
-   * therefore sits where git looks and holds what git looks for.
+   * is therefore at the path where git looks, and shows the directory that git looks for.
    *
    * An absolute pointer that the container cannot follow, as `git worktree add` writes it on Windows
    * (`C:/...`), gets a `pointer`: the gitdir in the container's spelling, which the launch writes
@@ -862,10 +865,10 @@ object SandboxWorkspace:
     os != Os.Windows || !step.contains('\\')
       && !step.split('/').iterator.filter(name => name.nonEmpty && name != ".").dropWhile(_ == "..").contains("..")
 
-  /** Whether the container, resolving `step` from its own spelling of `from`, lands where the host
-    * does.
-    * - An absolute step lands there only where the container spells host paths as the host does.
-    * - A relative step lands there only while its `..` steps stay under the root, since a drive's
+  /** Whether `step`, which the container resolves from its own spelling of `from`, leads to the path that
+    * the host reaches.
+    * - An absolute step leads there only where the container spells host paths as the host does.
+    * - A relative step leads there only while its `..` steps stay under the root, since a drive's
     *   root and `/mnt/<drive>` diverge above it. */
   private def followable(step: Path, from: Path, os: Os): Boolean =
     if step.isAbsolute then mountPathOf(os, from).contains(from.toString)
@@ -936,7 +939,7 @@ object SandboxWorkspace:
                   s"""error: ${shown(boundaryDir.toString)} contains $named, which this launcher does not read
                      |The directory is boundary configuration and holds only:
                      |${BoundaryDirEntries.toVector.sorted.mkString(", ")}. A stray name must fail the
-                     |launch, never remain as ignored config: it is either a typo or a boundary file a
+                     |launch, never be ignored: it is either a typo or a boundary file a
                      |newer launcher reads, so check the spelling or update the launcher and image.""".stripMargin
 
   val BoundaryDirEntries: Set[String] = Set("egress", "file", "run-on-host")
@@ -1052,7 +1055,7 @@ object SandboxWorkspace:
                 if !names.contains(entry.getFileName.toString) then
                   Left(
                     s"error: ${shown(entry.toString)} is not a rule file\n$kind/ holds only " +
-                      s"${names.mkString(", ")}; a stray name would be ignored config. Rename the entry to the " +
+                      s"${names.mkString(", ")}; an entry of another name would be ignored. Rename the entry to the " +
                       "rule file it was meant to be, or remove it.",
                   )
                 else

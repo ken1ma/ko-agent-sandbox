@@ -44,7 +44,7 @@ object RunOnHostSbtServerShutdown:
    * Connects, initializes, waits for the server's first bytes, sends the shutdown exec, and waits for the server to
    * close the socket. The steps follow the measured sequence of a successful shutdown.
    *
-   *   - A deadline bounds every step, the connect included.
+   *   - A deadline bounds the connect and every read, but not the writes.
    *   - A definitive answer that no listener exists is Unreachable.
    *   - Everything else is Unanswered, for the caller to retry, such as an unanswered protocol or a transient
    *     connect failure. The caller never guesses a verdict by pid.

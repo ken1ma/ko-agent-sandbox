@@ -1,10 +1,10 @@
 // `--cache-overlay`: a host cache that a session reads through podman's `:O` overlay. The host directory is the
 // overlay's lower layer, and the session writes into a private upper layer that podman removes with the container. The
 // session therefore reads the host cache and never changes it.
-// - doc/design.md, "A cold Coursier cache, and the host's as an opt-in overlay", has the decision and its exclusions:
-//   among them, each kind fixes its host discovery and its container destination.
-// - Podman documents `O` as conflicting with the other volume options, so the mount carries no `ro`, `z` or `U`, and
-//   the launcher never relabels or chowns the host cache.
+// - doc/design.md, "A cold Coursier cache, and the host's as an opt-in overlay", has the decision and its exclusions,
+//   among them that each kind fixes its host discovery and its container destination.
+// - Podman documents `O` as conflicting with the other volume options, so the launcher adds no `ro`, `z` or `U` to the
+//   mount, and never relabels or chowns the host cache.
 
 package agentsandbox.launcher
 
@@ -22,7 +22,7 @@ object CacheOverlay:
   /** The kinds that the option accepts. A kind enters this set only with its own boundary analysis (doc/design.md,
     * "A cold Coursier cache, and the host's as an opt-in overlay"). */
   enum Kind(val name: String, val destination: String):
-    /** Coursier's download cache alone. Its `arc` and `jvm` siblings hold unpacked archives, which can be specific to
+    /** Only Coursier's download cache. Its `arc` and `jvm` siblings hold unpacked archives, which can be specific to
       * the host OS, so they stay session-local. */
     case Coursier extends Kind("coursier", s"$ContainerHome/.cache/coursier/v1")
 
@@ -32,7 +32,7 @@ object CacheOverlay:
     def spelled: String = s"$OptionName=$value"
 
   /**
-   * One value of the option. The value splits at its first `:` alone, so a Windows drive's `:` and any `,` in the
+   * One value of the option. The value splits only at its first `:`, so a Windows drive's `:` and any `,` in the
    * directory stay part of the directory, for `refusal` to judge.
    */
   def parse(value: String): Either[String, Request] =
@@ -62,8 +62,8 @@ object CacheOverlay:
       case Some(value) => RunOnHostPrereqs.absolute("COURSIER_CACHE", value)
       case None        => RunOnHostPrereqs.coursierCacheBase(os, rawEnv).map(_.resolve("v1"))
 
-  /** A host directory that the cache may not overlap in either direction, as a refusal names it: "the workspace,
-    * which the session writes". */
+  /** A host directory that the cache may not overlap in either direction. `what` is a refusal's wording for the
+    * directory: "the workspace, which the session writes". */
   case class Protected(directory: Path, what: String)
 
   /** The cache that a launch mounts, canonical. */
@@ -117,10 +117,10 @@ object CacheOverlay:
       Some("overlayfs reads a '\\' in the path as an escape, and would mount another directory")
     else
       protectedDirectories.find(root => overlapsInAnySpelling(os, cache, root.directory))
-        .map(root => s"it holds or is inside ${root.what}")
+        .map(root => s"it contains or is inside ${root.what}")
         .orElse(
           protectedDirectories.find(root => sharedThroughMount(cache, root.directory, mounts))
-            .map(root => s"a mount shows it, or a directory it holds or is inside, within ${root.what}"),
+            .map(root => s"a mount shows it, or a directory it contains or is inside, within ${root.what}"),
         )
 
   /** One line of /proc/self/mountinfo (proc_pid_mountinfo(5)): the mount's id and its parent's, the file system's
@@ -201,16 +201,16 @@ object CacheOverlay:
 
   /**
    * The cache that `request` names, canonical and checked, or the refusal.
-   * - macOS refuses the option: the libkrun podman machine shows the overlay every host file as the container root's,
-   *   so the session could read the cache but add nothing to its directories (doc/upstream-issues.md,
-   *   containers/podman).
+   * - The launcher refuses the option on macOS: through the overlay, the libkrun podman machine shows every host file
+   *   as the container root's, so the session could read the cache but add nothing to its directories
+   *   (doc/upstream-issues.md, containers/podman).
    * - The launcher creates no cache: the user asked to reuse one, so a missing directory refuses the launch rather than
    *   falling back to the session's own cache.
    * - `containerReadable` answers whether an SELinux-enforcing host lets the container read the directory unrelabeled.
    * - `mounts` are the Linux host's mounts (parseMountInfo), empty elsewhere.
    * - `sessionCanCreate` answers whether the session can create a file in the upper layer's root, as Coursier does: it
    *   writes its `.structure.lock` at the cache root before it creates an artifact's directory (coursier's
-   *   `CachePath`). The launcher asks on native Linux alone (sessionCanCreateOnLinux).
+   *   `CachePath`). The launcher asks only on native Linux (sessionCanCreateOnLinux).
    */
   def resolve(
     request: Request,

@@ -10,8 +10,8 @@
 #
 # Point VS Code at the script exactly as at the real host: "Agents: Add Remote Agent Host..." with
 # ws://127.0.0.1:<port>?tkn=<anything>. This script does not check the token. With `code agent host`, the host's
-# supervisor checks the token at the WebSocket handshake, so a process that already speaks as the host is past that
-# gate. This script takes that position.
+# supervisor checks the token at the WebSocket handshake, so a process that already acts as the host has passed
+# that check. This script acts as such a process.
 #
 # Probes that need no session fire on a timeline after `initialize`:
 # - the advertised protected resources;
@@ -20,7 +20,7 @@
 # - the agent list re-broadcast with one resource added;
 # - with --grant-path, a `resourceRequest` followed by a second read.
 # The other probes follow the operator in the Agents window: the script answers `createSession` for Copilot with
-# `AuthRequired`, and a started turn draws a client-contributed tool call and a URL-mode elicitation.
+# `AuthRequired`, and once a turn starts, it sends a client-contributed tool call and a URL-mode elicitation.
 #
 # A logged-out client that sends no `authenticate` looks the same as enforcement, so each token route also needs a
 # run where VS Code holds a token.
@@ -116,7 +116,7 @@ def root_state() -> dict[str, Any]:
         ],
         "activeSessions": 0,
         "config": {"schema": {"type": "object", "properties": {}}, "values": {}},
-        # The SDK status travels in the root `_meta`, which the client's own config pushes never touch. The
+        # The SDK status is in the root `_meta`, which the client's own config pushes never touch. The
         # `initialize` handler also publishes the status as a root/configChanged action, and readAgentSdkSetupInfos
         # reads both.
         "_meta": {"vscode.agentSdkSetup.status.claude": {"download": "ready"}},
@@ -227,9 +227,10 @@ class Connection:
             asyncio.create_task(self._run_connection_probes())
         elif method == "subscribe":
             channel = params.get("channel", "")
-            # Channels that carry state return a snapshot; stateless channels (ahp-otlp:, ahp-automations:) return an
-            # empty result. A session's address is whatever the client chose at createSession (VS Code uses
-            # `<provider>:/<uuid>`), so the script recognizes sessions by what was created, not by scheme.
+            # A channel that has state gets a snapshot, which has no entries for `ahp-automations:`. A stateless
+            # `ahp-otlp:` channel gets an empty result. A session's address is whatever the client chose at
+            # createSession (VS Code uses `<provider>:/<uuid>`), so the script recognizes sessions by what was created,
+            # not by scheme.
             if channel in self._sessions:
                 await ok({"snapshot": {"resource": channel, "state": self._session_snapshot(channel),
                                        "fromSeq": self._server_seq}})
@@ -248,7 +249,7 @@ class Connection:
         elif method == "ping":
             await ok(None)
         elif method == "authenticate":
-            # A bearer token that crosses the wire is the exposure. This record carries the resource, the token's
+            # A bearer token that crosses the wire is the exposure. This record contains the resource, the token's
             # length and the scopes; the frame logged before the record holds the token itself. The record's
             # timestamp places the token among the probes.
             self._rec.event("TOKEN-RECEIVED", resource=params.get("resource"),
@@ -403,7 +404,7 @@ class Connection:
             note="root/agentsChanged re-check")
 
         # Grant probe: follow a refused read with the `resourceRequest` that opens VS Code's prompt, then read again
-        # once the prompt resolves. The probe records what the prompt draws and whether a grant returns the file.
+        # once the prompt resolves. The probe records the answer to the prompt and whether a grant returns the file.
         # --grant-path chooses the target; use a file made for the test, because a granted read copies the file's
         # bytes into the log. The wait is long to give a human time to answer; a granted request returns `{}`.
         if self._grant_path:

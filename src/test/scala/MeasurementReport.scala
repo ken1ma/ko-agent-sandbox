@@ -1,4 +1,4 @@
-// Reads one run's proxy log against the measurement records in ko-agent-egress-proxy/doc/preset
+// Compares one run's proxy log with the measurement records in ko-agent-egress-proxy/doc/preset
 // (doc/agent-measurement.md, "The measurement suite"). src/test/measurement/MeasureAgents.scala runs the modes that
 // need no person; the manual items add to the same run. On the host:
 //
@@ -91,7 +91,7 @@ object MeasurementReport:
   private val HostPart = "[^./]+"
   private val PathPart = "[^/]+"
 
-  /** Whether `value` is `pattern` whole, each `<name>` in it standing for `part`. */
+  /** Whether the whole of `value` matches `pattern`, in which each `<name>` stands for `part`. */
   def matches(pattern: String, value: String, part: String): Boolean =
     val regex = pattern.split("(?=<)|(?<=>)").map: piece =>
       if piece.startsWith("<") && piece.endsWith(">") then part else Pattern.quote(piece)
@@ -196,13 +196,13 @@ object MeasurementReport:
           val credText = (creds.map(c => s"cred=$c") ++ Option.when(bare > 0)(s"$bare without cred")).mkString(", ")
           out += s"  $host $method $path: ${same.size}${if credText.isEmpty then "" else s"; $credText"}" +
             s"${if framing.isEmpty then "" else s"; ${framing.mkString(", ")}"}"
-          // A host that two records name, such as github.com, takes a path that either records. The first record
-          // that names the host reports the finding, so that it shows once.
+          // For a host that two records name, such as github.com, a path that either records is accepted. The
+          // first record that names the host reports the finding, so that it shows once.
           val namers = measured.filter(_.names(host))
           if recordOf(host).contains(record) && !namers.exists(_.recordsPath(host, path)) then
             val names = namers.map(_.preset)
             findings += s"$host $method $path (${same.size}): ${names.mkString(" and ")} " +
-              s"${if names.size == 1 then "names" else "name"} no such path"
+              s"${if names.size == 1 then "lists" else "list"} no such path"
       val called = own.map(line => (line.host, pathOf(line.target.get)))
       val uncalled = record.paths.filterNot(recorded => called.exists(pathMatches(recorded, _, _)))
       if uncalled.nonEmpty then
@@ -218,7 +218,7 @@ object MeasurementReport:
     counted(refusals.map(spelled)).foreach(entry => out += entry)
     val unaccepted = refusals.filterNot(line => all.exists(_.refusals.exists(_.accepts(line))))
     counted(unaccepted.map(spelled)).foreach(entry => findings += s"$entry: no record accepts the refusal")
-    // A probe's own errors, such as the cut upload's, are the probe's to show.
+    // A probe's own errors, such as the cut upload's, are left out: the probe's line shows how its body ended.
     val errors = lines.filter(line => line.action == "error" && !probe(line))
     def accepted(line: AuditLine): Boolean =
       all.exists(_.errors.exists((host, prefix) => matches(host, line.host, HostPart) && line.why.startsWith(prefix)))
@@ -263,7 +263,9 @@ object MeasurementReport:
       )
       sys.exit(2)
     val log = paths.headOption.map(Paths.get(_)).orElse(latestProxyLog()).getOrElse:
-      System.err.println("measurement report: no proxy log; name one, or run sbt in a workspace that ran a session")
+      System.err.println(
+        "measurement report: no proxy log; pass its path as an argument, or run sbt in a workspace that ran a session",
+      )
       sys.exit(2)
     val lines = selected(Files.readAllLines(log, UTF_8).asScala.toVector, from) match
       case Right(kept) => kept

@@ -58,7 +58,7 @@ This file lists remaining work on ko-review, the review plugin that `design.md` 
   continues, with the default "the previous turn", which every earlier review satisfies. `from`
   already names any turn.
   - `parent` bumps the format's minor version, so that an older helper refuses to continue a
-    forked review rather than read its turns in a line.
+    forked review rather than read its turns as one sequence.
 
 ## Version control other than Git
 
@@ -71,7 +71,7 @@ This file lists remaining work on ko-review, the review plugin that `design.md` 
 ## Binary files in the patches
 
 - [ ] Keep binary files' content in `start.patch`, as `git diff --binary` writes it and
-  `git apply` applies it. A rebuilt turn would then have every file, not text files alone.
+  `git apply` applies it. A rebuilt turn would then have every file, not only the text files.
   - The cost is disk: each turn that changes a binary file stores it again, compressed.
   - The manifest already hashes binary files, so approvals need no change.
 
@@ -83,5 +83,5 @@ the plugin outside the image.
 
 - The cost is one binary per platform: Linux on aarch64 and x86_64, and macOS. Build them once CI
   can build and test each platform, not by hand.
-- Startup is no reason: a JVM starts the launcher's `--help` in 0.27–0.34s, and a reviewer turn
-  takes minutes.
+- Startup time is not a reason: a JVM starts the launcher's `--help` in 0.27–0.34s, and a reviewer
+  turn takes minutes.

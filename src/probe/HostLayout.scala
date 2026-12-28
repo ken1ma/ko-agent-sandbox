@@ -11,7 +11,7 @@
 
       src/probe/HostLayout.scala
 
-  - Every "MISSING" line is a case that the prerequisite classifier has to name, not a gap to fill in silently.
+  - Every "MISSING" line is a case that the prerequisite classifier has to report, not a gap to fill in silently.
   - A line that disagrees with RunOnHostPrereqsTest's fixtures is a finding, not a test to relax.
   - The probe only reads, except for one temporary directory that it creates in the workspace and removes.
 */
@@ -31,8 +31,8 @@ object HostLayout:
   private val env: String => Option[String] = sys.env.get
 
   def run(): Unit =
-    // Inside a sandbox session, every answer would describe the container, and the output would read as a host that
-    // misses its whole toolchain.
+    // Inside a sandbox session, every answer would describe the container, and the output would look like that of a
+    // host without a toolchain.
     orExit(Either.cond(sys.props("os.name") == "Mac OS X", (),
       s"This probe reports a macOS host's layout; this is ${sys.props("os.name")}. Run it on macOS."))
     val inSession =
@@ -144,7 +144,7 @@ object HostLayout:
     val output = HostDriver.run(command, discardStderr = true)
     Option.when(output.ok)(output.text.linesIterator.nextOption().getOrElse("").trim)
 
-  /** The first line of a file that can carry an appended jar, read as bytes up to the first newline. */
+  /** The first line of a file that may have a jar appended, read as bytes up to the first newline. */
   private def firstLine(file: Path): String =
     Using.resource(Files.newInputStream(file)): in =>
       String(in.readNBytes(4096).takeWhile(_ != '\n'), java.nio.charset.StandardCharsets.ISO_8859_1)

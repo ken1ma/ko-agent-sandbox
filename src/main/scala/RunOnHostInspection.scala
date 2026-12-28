@@ -15,9 +15,9 @@ import FileHelper.{writePrivate, writeReadable}
 object RunOnHostInspection:
 
   /** A path beside the proxy's log, where the proxy's profile also lies (RunOnHostProxy.proxyProfileFile). A
-    * runtime's log thus names the proxy's two directories for whoever attaches to the runtime. The proxy has
-    * two directories because each directory is the grant of one profile: the proxy's profile grants `leaf`, and the
-    * command's profile grants `trust`. */
+    * command that attaches to a runtime thus derives the proxy's two directories from the path of the runtime's log.
+    * The proxy has two directories because each directory is the grant of one profile: the proxy's profile grants
+    * `leaf`, and the command's profile grants `trust`. */
   private[launcher] def sibling(proxyLog: Path, suffix: String): Path =
     proxyLog.resolveSibling(proxyLog.getFileName.toString.stripSuffix(".log") + suffix)
 
@@ -60,13 +60,13 @@ object RunOnHostInspection:
   def proxyRulesRefusal(reason: String): String = s"the proxy's rules: $reason"
 
   /**
-   * Creates a CA for this proxy alone, the leaf the CA signs for `hosts`, and the CA's certificate in both trust
+   * Creates a CA only for this proxy, the leaf the CA signs for `hosts`, and the CA's certificate in both trust
    * formats.
    *
    *   - This method drops the CA's key without writing it, so nothing signs a second leaf under that CA.
    *   - The sandbox container trusts a different CA. Whoever holds this leaf's key can therefore answer as the
    *     leaf's hosts to this proxy's host commands, and to nothing else.
-   *   - The store and the PEM file hold the CA certificate alone. The proxy inspects every host it allows, so no
+   *   - The store and the PEM file hold only the CA certificate. The proxy inspects every host it allows, so no
    *     origin's own certificate reaches the command.
    */
   def create(proxyLog: Path, hosts: Seq[String]): Either[String, Unit] =
@@ -89,8 +89,8 @@ object RunOnHostInspection:
       case ex: (IOException | java.security.GeneralSecurityException | IllegalArgumentException) =>
         Left(s"creating the proxy's inspection certificate: ${ex.getMessage}")
       // The JVM was started without RunOnHostSandbox.CertificateBuilderExports. IllegalAccessError is an Error, so
-      // no caller's NonFatal handler takes it. Without this case, a runner started without those exports logs the
-      // request and nothing after it, and the requester waits out the row's 1800s bound (measured).
+      // no caller's NonFatal handler catches it. Without this case, a runner started without those exports logs the
+      // request and nothing after it, and the requester waits out the 1800s bound of ChannelCheck's row (measured).
       case ex: IllegalAccessError =>
         Left(
           "creating the proxy's inspection certificate: this JVM was started without " +

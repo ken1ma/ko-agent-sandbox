@@ -95,8 +95,8 @@ a failure of the host or of a step has no reason beyond its message.
 - `--egress-cred=<binding>; <reason>` for the binding's form, a reserved `KO_AGENT_SANDBOX_*` name,
   a name bound twice, an unset variable or a value the grammar refuses: correct the binding
   ([egress-proxy.md](egress-proxy.md#brokered-credentials)).
-- `<n> --egress-cred options; a launch takes at most 256`: bind fewer values
-  ([egress-proxy.md](egress-proxy.md#where-the-value-goes)).
+- `<n> --egress-cred and --egress-preset-cred options; a launch takes at most 256`: bind fewer
+  values ([egress-proxy.md](egress-proxy.md#where-the-value-goes)).
 - `--egress-cred=<binding>; <host> is an opaque tunnel, where nothing can be substituted`: bind to
   an inspected host, or forward the value with `--env`
   ([egress-proxy.md](egress-proxy.md#brokered-credentials)).
@@ -141,7 +141,8 @@ a failure of the host or of a step has no reason beyond its message.
   - `the seccomp profile for --nesting=none, <file>, is not a regular file`: remove what is in its
     place, then run `--build` or `--update`.
 - The BPF backend where its first version does not run: launch with
-  `--workspace=<mode>,fuse,no-unix-socket` instead, as the message shows ([SECURITY.md](../SECURITY.md), "The BPF backend";
+  `--workspace=<mode>,fuse,no-unix-socket` instead, as the message shows
+  ([SECURITY.md](../SECURITY.md), "The BPF backend";
   [TODO.md](TODO.md#the-bpf-backends-later-versions)).
   - `--workspace=<value> runs only on the podman machines of macOS and Windows …`
   - `--workspace=<value> needs --nesting=none; under --nesting=<mode> the session can mount and
@@ -152,7 +153,7 @@ a failure of the host or of a step has no reason beyond its message.
   ([mic.md](mic.md#the-launch)).
 - `--audio=mic could not start its relay on this host:`: point `TMPDIR` at a writable directory
   whose filesystem allows FIFOs, as the message says ([mic.md](mic.md#the-launch)).
-- `--audio=mic cannot run <recorder>: its path holds a control character`: link the recorder from a
+- `--audio=mic cannot run <recorder>: its path holds a control character`: move the recorder to a
   path without one, ahead on `PATH`. The relay splits the recorder's command at a control character
   (`MicRelay.WordSeparator`).
 - `--clipboard=<mode> needs powershell.exe on PATH`: put Windows PowerShell's directory back on
@@ -277,15 +278,15 @@ a failure of the host or of a step has no reason beyond its message.
   ([evidence.md](../ko-agent-fs/bpf/doc/evidence.md#environment-evidence)).
 - An image or a binary that is missing or not this launcher's build: run `--build`. For an image
   that `--image` or `--proxy-image` names, the message gives that image's own next step instead,
-  such as pulling it or dropping the option. A line under another refusal that says the same of
-  the BPF backend or of ko-agent-fs takes `--build` too.
+  such as pulling it or dropping the option. A line under another refusal that says the same of the
+  BPF backend or of ko-agent-fs needs `--build` too.
   - `sandbox image not found: <image>`
   - `egress proxy image not found: <image> …`
   - `could not read the CA bundle out of <image>`
   - `container image <image> was not built from the sources this launcher bundles …`
   - `the installed ko-agent-fs-fuse is not this launcher's build`
   - `ko-agent-fs printed no resolved file rules, so the installed one is not this launcher's`
-  - `ko-agent-fs answered a file rule line this launcher cannot read: <line> …`
+  - `ko-agent-fs printed a file rule line this launcher cannot read: <line> …`
   - `the proxy image's --print-ruleset has no 'egress profile' line …`
   - `the proxy image's --print-ruleset names no preset under the <profile> profile …`
   - `the proxy image's --print-ruleset has no 'ruleset summary:' line with both host counts …`
@@ -324,8 +325,8 @@ a failure of the host or of a step has no reason beyond its message.
 - `the BPF backend's launch failed at its <step> step; nothing is bound writable`: follow the next
   step after the lines it shows, or launch with `--workspace=<mode>,fuse,no-unix-socket` as the
   message shows (`KoAgentBpf.launchFailure`).
-  - A `ko-agent-fs: refusing to serve "<path>"` line is the workspace policy's guard, which the
-    FUSE backend applies too: follow the remedy that ends the message
+  - A `ko-agent-fs: refusing to serve "<path>"` line comes from the workspace policy's guard, which
+    the FUSE backend applies too: follow the remedy that ends the message
     ([troubleshooting.md](../ko-agent-fs/fuse/doc/troubleshooting.md#the-launch-refuses-to-start)).
   - A `refused reason=<reason>` or `verify ok=0 reason=<reason>` line comes from the controller or
     the read-back; the sentence after it names the cause, such as a mount inside the workspace
@@ -333,7 +334,7 @@ a failure of the host or of a step has no reason beyond its message.
   - A line about a bound of the policy's records: follow the remedy that ends the line; no remedy
     removes a gitdir (`ko-agent-fs/policy/src/bpf_records.rs`).
     - `the resolved file rules hold <n> lines, and the BPF backend holds at most <max> …`
-    - `the file rules reach more than <max> symlinks into the workspace, and the BPF backend
+    - `the file rules cover more than <max> symlinks into the workspace, and the BPF backend
       holds at most <max> …`
     - `the file rule line <line> has <n> components and the BPF backend holds at most <max> …`
     - `the file rule line <line> has the component <name> of <n> bytes and the BPF backend holds
@@ -367,10 +368,10 @@ a failure of the host or of a step has no reason beyond its message.
     does not know`: update the launcher; a newer launcher settled the volume.
   - `could not settle the layout of the persistent volume <volume>`, followed by podman's error and,
     when podman answered 255, a line about the container's 60s bound. If the launch waited that
-    long before the refusal, end the sessions that use the volume, then launch again: a hard link
-    to the layout's lock that a session of a launcher from before the layout made lets a session
-    hold that lock (`PersistentVolume.LayoutTimeoutSeconds`). Otherwise, fix what podman's error
-    reports.
+    long before the refusal, end the sessions that use the volume, then launch again: a session of a
+    launcher from before the layout can have made a hard link to the layout's lock, through which a
+    session can hold that lock (`PersistentVolume.LayoutTimeoutSeconds`). Otherwise, fix what
+    podman's error reports.
 - `could not initialize the sandbox container: <podman's error>; the container has not started`: fix
   what podman's error reports, then launch again.
   - `podman init` makes every mount, so a mount that fails under either backend fails here.
@@ -380,8 +381,8 @@ a failure of the host or of a step has no reason beyond its message.
   wrong, unread or unreported: launch with `--workspace=<mode>,fuse,no-unix-socket` meanwhile, as
   the message shows
   ([architecture.md](../ko-agent-fs/bpf/doc/architecture.md#lifecycle), step 4).
-- `the egress proxy stopped before the sandbox started, as podman volume rm --force of the
-  persistent volume stops it`: launch again, and report it if it recurs.
+- `the egress proxy stopped before the sandbox started; podman volume rm --force of the
+  persistent volume is one cause`: launch again, and report it if it recurs.
 - `could not determine the egress proxy's address on <network>`: launch again, and report it if it
   recurs.
 - `the egress proxy exited during startup` or `the egress proxy exited after reporting ready`: fix
@@ -420,12 +421,12 @@ a failure of the host or of a step has no reason beyond its message.
   report it if it names no cause you can fix
   ([troubleshooting.md](../ko-agent-fs/fuse/doc/troubleshooting.md#state-and-log-locations)).
 - A message about an answer the launcher did not expect, such as
-  `the podman machine answered no identity for <path>` or `the launch script printed no resolved
+  `the podman machine gave no identity for <path>` or `the launch script printed no resolved
   file rules`: launch again, and report it with the output if it recurs; it points at a launcher
   defect or at binaries of another build.
-- Any other message that starts with `could not …` or says that podman or the podman machine did
-  not answer, naming a step of either and followed by the step's own error: fix what that error
-  reports and launch again.
+- Any other message that starts with `could not …`, or says that podman or the podman machine did
+  not answer or did not report something, and is followed by a failed step's own error: fix what
+  that error reports and launch again.
   - `<step>; the step printed no error`: launch again, and report the message if it recurs.
 
 ## The container's own checks

@@ -69,7 +69,7 @@ class ReviewerProcess(
     *   the request, and a retry resumes it.
     * - The turn ends with the reviewer's exit, not with the output's end: a process that the reviewer left holding
     *   its stdout decides when the output ends.
-    * - A failure in the reading thread ends the turn too, and propagates once the cleanup is through.
+    * - A failure in the reading thread ends the turn too, and propagates once the cleanup is done.
     * - Once the turn ends, or at once on any exception, the cleanup kills the reviewer's group, reaps the reviewer and
     *   the leader, then kills and reaps the orphans that the helper adopted. All of this happens before the method
     *   returns or the exception propagates, so no process of the group, nor on Linux any descendant of the reviewer,
@@ -189,7 +189,7 @@ object ReviewerProcess:
         thread.interrupt()
       def join(): Unit = joinUninterruptibly(thread)
 
-  /** Waits for `process` to end. An interrupt meanwhile waits on, and stays pending for the caller. */
+  /** Waits for `process` to end. An interrupt does not end the wait, and stays pending for the caller. */
   def reapUninterruptibly(process: Process): Unit =
     var interrupted = false
     var done = false

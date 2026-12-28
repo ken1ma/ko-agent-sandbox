@@ -94,7 +94,7 @@ abstract class ReviewCycleTests extends HelperFixture:
     assert(older.contains(s"### $display: APPROVED"), older)
     assert(!older.contains("S1"), older)
 
-  test("continue resumes the same thread, and the approval binds the files' content"):
+  test("continue resumes the same thread, and the approval binds to the files' content"):
     val id = start().str("reviewId")
     helperFails("check-approval", id)
     write("app.py", "print('fixed')\n")

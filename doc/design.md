@@ -26,8 +26,8 @@ here once:
     path, and it holds `.ko-agent-sandbox`. The root's path identifies the workspace: the id, the
     hash, the state directory and the trust entries.
   - **workspace mode** — how the sandbox's writes reach the workspace, selected by
-    `--workspace=read-only|live` (`staged` in `plan-staged.md`). Each value names where writes
-    land, or that they land nowhere.
+    `--workspace=read-only|live` (`staged` in `plan-staged.md`). Each value says where writes go, or
+    that they go nowhere.
     - Like `--egress=` and `--clipboard=`, the option names the thing and takes its mode.
     - The option never takes a path. The workspace root is the current directory, and `--add-dir`
       adds directories, as it does in Claude Code, Codex, Antigravity and Copilot.
@@ -45,7 +45,7 @@ here once:
   - `plan-ide-integration.md` keeps VS Code's name, Agent Host, for a process of its protocol.
 - **podman machine** — the virtual machine in which podman runs the containers on macOS and
   Windows; under podman's WSL provider it is a WSL distribution
-  ([README.md](../README.md#prerequisites)). A passage names it so at its first mention, not "the
+  ([README.md](../README.md#prerequisites)). A passage uses this name at the first mention, not "the
   machine" or "the VM".
   - **native Linux** — a Linux host, where podman runs the containers without a podman machine.
     "The podman machine or the Linux host" names whichever runs the containers.
@@ -67,7 +67,7 @@ here once:
       together. Every start prints it.
     - A profile is one of the three `--egress=` treatments.
     - Under `--run-on-host`, a profile is also a Seatbelt profile, the generated sandbox a host
-      command runs under. Each document names which kind of profile it means.
+      command runs under. Each document says which kind of profile it means.
   - **grant word** — what a rule permits at its URL: `tunnel`, `read`, `git-fetch`, `method=`
     (`egress-proxy.md`, "The rule file").
   - **tunnel, inspected** — the two treatments of an allowed host (SECURITY.md, "Reading without
@@ -145,7 +145,7 @@ spells out:
 
 - `allow` and `deny` lines naming URLs;
 - a few fixed grant words;
-- no pattern except the taking-away subtree;
+- no pattern except the subtree that a `deny` line may take away, `**.<domain>`;
 - no open vocabulary;
 - no `--egress` profile for each combination of presets: the three profiles stay, and
   `--egress-preset` selects the presets that `deny-unless-selected` and `deny-unless-allowed`
@@ -191,8 +191,8 @@ The lessons kept:
 - The resolved ruleset may compile the rules into host and path scopes. That compilation must not
   change their simple ordered meaning.
   - PF keeps the same discipline for its skip steps.
-  - Here the tests' plain ordered evaluator holds it: the tests check the ruleset against that
-    evaluator over a drawn domain.
+  - Here the tests enforce it: they compare the ruleset with a plain ordered evaluator on randomly
+    drawn rule files.
 - doas's `-C` evaluates the file against a hypothetical command, through the code that would enforce
   it. doas's `-C` is the precedent for the request-level explanation that TODO.md defers. The
   enforcing resolver drives that explanation, never a second interpretation of the file.
@@ -206,12 +206,12 @@ What is deliberately not borrowed:
 - PF's `quick`, relayd's `match`, and IAM's deny-overrides. Each is a second kind of rule behavior:
   a precedence apart from the order, or a denial that no later line can undo.
 - relayd's unmatched-filter default: the profile system takes its place.
-- First-match evaluation, as in Squid and nginx, which reads the exception before the rule.
+- First-match evaluation, as in Squid and nginx, where the exception comes before the rule.
 - A wildcard on the granting side.
 
-The decision behind the grammar: the syntax alone decides the file's meaning, not the workspace's
-choices. `tunnel` is right there for a workspace to make those choices. Restricting the grammar
-further would add no security about what a reviewed workspace may open. Syntax alone means:
+The decision behind the grammar: only the syntax decides the file's meaning, not the workspace's
+choices. A workspace can already make those choices with `tunnel`. Restricting the grammar further
+would add no security about what a reviewed workspace may open. Deciding only by syntax means:
 
 - one parser, and one resolver, which the launcher's dry run executes;
 - exact hosts, so a grant is enumerable and the leaf certificate can name it;
@@ -234,7 +234,7 @@ failure classes kept out are well attested:
 
 - a validator and a runtime that read one configuration differently;
 - an allow that silently overrides a deny. Here the later line decides, in the order written, and a
-  denial names a host or a subtree whole.
+  denial covers a whole host or a whole subtree.
 
 Attested in:
 
@@ -260,7 +260,7 @@ decides. The lines carry no path pattern beyond `*` within a component:
 - An outermost-wins or most-specific-wins order would be a second precedence. The ordered form
   already makes `node_modules` the exception with its last line.
 - The file rules differ from `egress/rule` in two ways (SECURITY.md, "Adding hosts, not patterns"):
-  - They carry one bit instead of grant words.
+  - Each line sets one bit instead of listing grant words.
   - `read-only` may name a path, since the workspace policy, not an origin, decides how a name
     reads.
 
@@ -273,8 +273,9 @@ a prompt to widen the rules. This launcher does not:
 - A grant made through a prompt widens the rules mid-session. That grant is harder to review than a
   line committed to the repository and applied at launch.
 
-The rules stay launch-only. A refusal's `403` body names the step (`RefusalAdvice` in the proxy).
-The user then adds the `allow` line to `.ko-agent-sandbox/egress/rule` on the host and relaunches.
+The rules stay launch-only. A refusal's `403` body says what to do next (`RefusalAdvice` in the
+proxy). The user then adds the `allow` line to `.ko-agent-sandbox/egress/rule` on the host and
+relaunches.
 
 - https://github.com/openai/codex/issues/22387 — no DNS inside the sandbox surprised users
 - https://github.com/google-gemini/gemini-cli/issues/23875 — network off by default read as
@@ -321,10 +322,10 @@ that a workspace can replace:
   - The file also says what to report to the user, such as a refused operation or a needed
     credential, and a session can edit the workspace's instruction files (below). So a session
     can withdraw those instructions too, for the sessions after it.
-  - Not chosen: the condition on single instructions, such as the offer of a review alone. Each
-    instruction would need a judgement of whether it is a default.
-- A mechanism that the image adds for how to work, such as a hook that asks a question, takes a
-  replacement for its text and does nothing where the replacement is empty. The image has no such
+  - Not chosen: putting the condition only on single instructions, such as the offer of a review.
+    Each instruction would need a judgement of whether it is a default.
+- A mechanism that the image adds for how to work, such as a hook that asks a question, lets a
+  workspace replace its text and does nothing where the replacement is empty. The image has no such
   mechanism, and `TODO.md` plans one ("A managed Stop hook that asks the host user's question").
 
 A session can edit the workspace's instruction files, and a later session reads the edit. The
@@ -333,7 +334,7 @@ launcher does not prevent that: instruction files change no enforcement.
 ### No following symlinks at sandbox setup
 
 The launcher refuses the launch when any of these is a symlink: `.ko-agent-sandbox`, an entry of it
-(`egress`, `file` or `run-on-host`), or a file inside an entry (`boundaryDirRefusal`,
+(`egress`, `file` or `run-on-host`), or a rule file inside an entry (`boundaryDirRefusal`,
 `ruleDirectoryRefusal`, `RunOnHostPrereqs.readProgramRules`, tested). The workspace policy refuses
 to serve a workspace whose `.git` is a symlink. The workspace policy keeps a `.git/hooks`
 symlinked to a directory inside the workspace read-only instead
@@ -440,18 +441,18 @@ Every session gets the same file rules, with `writable node_modules` among the d
 workspace that a host command writes under `--workspace=read-only` (SECURITY.md, "Run on host").
 
 The alternative weighed is a strict form under `--run-on-host`, in which a `writable` line only
-cancels an earlier `read-only` line of the same name. The strict form closes the limit, and costs:
+cancels an earlier `read-only` line of the same name. The strict form removes the limit, and costs:
 
-- npm would install a package without a file of a listed name that the package carries, with a
-  warning. The measured packages carry such development leftovers (`file-rules.md`,
+- Where a package contains a file of a listed name, npm would install the package without that file
+  and print a warning. The measured packages contain such development leftovers (`file-rules.md`,
   "Measurements").
-- `writable` lines would hold in one kind of session and not the other: a second meaning of
+- `writable` lines would apply in one kind of session and not the other: a second meaning of
   `writable` for the reader to keep in mind.
 - A session with `--run-on-host` and a session without it could not share a FUSE mount, since
   their rules differ.
 
 Revisit when `../src/probe/seatbelt-semantics.sh` E13-E16 find a rule that refuses a move out of
-`node_modules` but leaves npm's renames and `rmdir` there. Such a rule would close the limit.
+`node_modules` but leaves npm's renames and `rmdir` there. Such a rule would remove the limit.
 
 ### Read-only mounts over the protected entries are not a backend
 
@@ -459,8 +460,8 @@ The cheapest writable session would bind the workspace directly and mount `.git/
 `.git/hooks` and `.ko-agent-sandbox` back over themselves read-only. A read-only bind mount
 protects the path it is mounted at, from the moment of the launch. That leaves these gaps:
 
-- A host program that replaces a mounted file takes the protection with it. A rename over the file
-  is how `git config` and most editors write. No mount prevents this.
+- A host program that replaces a mounted file removes its protection. A rename over the file is how
+  `git config` and most editors write. No mount prevents this.
   - Measured on a macOS podman machine: about two seconds later, the session writes the host's new
     file through the writable parent, while the mount stays listed in the session's mount table.
 - The mounts are chosen at launch, for the repository at the workspace root.
@@ -469,7 +470,7 @@ protects the path it is mounted at, from the moment of the launch. That leaves t
   - A policy that judges each operation protects every repository's entries at any depth. The
     backend of `bpf-lsm-cgroup.md` does this, and so does the FUSE backend.
 - On an NTFS volume with 8.3 names, `.git` is also `GIT~1`, and `.ko-agent-sandbox` is also
-  `KO-AGE~1`. A path through the short name does not pass the mount.
+  `KO-AGE~1`. A path through the short name bypasses the mount.
   - Measured on Windows Server 2025 with podman 6.1.0: appends to `.git/config` and
     `.ko-agent-sandbox/egress/rule` and a `touch` under `.git/hooks` fail with
     `Read-only file system`. The same three through `GIT~1` and `KO-AGE~1` succeed and reach the
@@ -485,14 +486,14 @@ protects the path it is mounted at, from the moment of the launch. That leaves t
 - On an SELinux-enforcing host, the container reads a bind mount only under `:Z`, which relabels
   the workspace tree recursively.
 
-What serves instead:
+What is used instead:
 
 - `--workspace=read-only` is the read-only session, with no policy to enforce.
 - The probes that need a plain bind mount as their writable control run one outside the launcher
   (`../ko-agent-fs/bench/plain-bind.sh`).
 - `../ko-agent-fs/fuse/doc/verification-log.md` measures the FUSE backend's cost ("The cost of a
   path walk").
-- `bpf-lsm-cgroup.md` is the backend that mounts the workspace directory itself and judges each
+- The BPF backend (`bpf-lsm-cgroup.md`) mounts the workspace directory itself and judges each
   operation in the kernel instead: `--workspace=live,bpf` on the podman machines.
 - `bpf` is the default backend (`bpf-lsm-cgroup.md`, "Launches").
 
@@ -504,9 +505,9 @@ policy engine. Destination restriction remains the primary exfiltration control.
 
 ### No profile that allows hosts no rule names
 
-Every profile reaches the hosts its ruleset lists and nothing else. A rule file cannot grant a
-pattern (SECURITY.md, "Adding hosts, not patterns"). A profile that reads every public host that no
-line denies is rejected:
+Every profile allows only the hosts its ruleset lists. A rule file cannot grant a pattern
+(SECURITY.md, "Adding hosts, not patterns"). A profile that allows reads from every public host that
+no line denies is rejected:
 
 - Inspecting a host that no rule names needs a leaf issued at its first connection. That needs a CA
   key inside the proxy container, the process facing the internet.
@@ -518,8 +519,8 @@ line denies is rejected:
   reviewer of `.ko-agent-sandbox/egress/rule` sees a narrower policy than the session runs.
 - Work whose hosts cannot be listed in advance has a form that the rule file can list: a fetcher
   the user runs, granted `read` by one line, which fetches the URL its query names.
-  - The fetcher then holds the policy that the proxy cannot apply to the URL: the private-address
-    refusal and any per-domain denial.
+  - The fetcher must then apply the policy that the proxy cannot apply to that URL: the
+    private-address refusal and any per-domain denial.
   - The audit log records the fetcher's URL, with the target in the query.
 
 ### No upstream-proxy discovery, exclusions, chaining or negotiated authentication
@@ -534,9 +535,9 @@ proxy"). Each of these stays out of it for a reason of its own:
 - Hostname-form upstream CONNECT: some upstream proxies allow only a hostname authority and refuse
   a numeric one.
   - The launcher reports that incompatibility, and never works around it by sending the name.
-  - Given the name, the upstream proxy would resolve the origin itself. That severs the proof that
-    the address checked for private ranges is the one reached. The upstream proxy's resolver would
-    also join the trusted computing base.
+  - Given the name, the upstream proxy would resolve the origin itself. The proxy could then no
+    longer tell whether the address it checked for private ranges is the one connected to. The
+    upstream proxy's resolver would also join the trusted computing base.
 - More than one hop, SOCKS, NTLM, Kerberos and Negotiate: each adds a handshake, an identity broker
   or a chain-attribution question that no present deployment needs. A static `Basic` value is the
   only authentication.
@@ -564,8 +565,8 @@ headers. Chosen instead: the `upgrade=websocket` grant, at a path that a line na
   "Rules").
 - The Codex CLI's built-in provider opens a WebSocket to its model host, and falls back to HTTP
   after the refusal (`ko-agent-egress-proxy/doc/preset/openai-evidence.md` has the
-  measurement). Its hosts take no grant while the fallback works: with the grant, the log would
-  show one line per connection in place of a line per request.
+  measurement). The defaults grant Codex no WebSocket while the fallback works: with the grant, the
+  log would show one line per connection in place of a line per request.
   - A `403` costs each new Codex process about seven seconds and seven refused upgrades before the
     fallback. So the proxy answers a refused handshake at `chatgpt.com`'s
     `/backend-api/codex/responses` with `426`, on which Codex falls back at once.
@@ -573,16 +574,16 @@ headers. Chosen instead: the `upgrade=websocket` grant, at a path that a line na
     accept: the proxy accepts none, and sends no `Upgrade` field.
   - The host and path select the `426`, not the User-Agent, which differs by Codex's entry point
     and release. `/v1/responses` on `api.openai.com` keeps the `403`, since other OpenAI clients
-    use it, so Codex under an API key still spends the retries.
+    use it, so Codex under an API key still makes the retries.
   - The client's `supports_websockets = false` cannot be set for that provider: codex-cli 0.169.0
     keeps a built-in provider's routing and accepts only `model_catalog_url` from an override
-    (`codex-rs/model-provider-info/src/lib.rs`, `merge_configured_providers`).
+    (`codex-rs/model-provider-info/src/lib.rs`, `merge_configured_model_providers`).
   - The image's Codex configuration defines no custom `[model_providers.<name>]` with
     `supports_websockets = false` either. The image would then select a provider for every user,
     and follow Codex's configuration schema across releases.
 - Copilot CLI opens a WebSocket at its plan host's `/responses`, and after the `403` sends the
   turn over HTTP at once (`ko-agent-egress-proxy/doc/preset/github-evidence.md` has the
-  measurement). Its hosts take no grant, for Codex's reason above.
+  measurement). The defaults grant Copilot no WebSocket either, for Codex's reason above.
 - The binaries of the other installed agents hold no `wss://` literal for a model host.
   - `claude` holds one for its Remote Control bridge, `bridge.claudeusercontent.com`, which no
     default rule allows.
@@ -608,19 +609,19 @@ over an inspected connection (`agent-measurement.md`).
   `streamGenerateContent`. Inspected, each write is a line with its path, as Copilot's GitHub MCP
   calls are.
 
-Inspection reads no conversation for intent ("No DLP/entropy/LLM firewall"). Inspection alone
-refuses no foreign key: refusing that key needs the session's own key, which a preset credential
-or a brokered login supplies ("Refusing another credential at a credential-locked host").
+Inspection reads no conversation for intent ("No DLP/entropy/LLM firewall"). Inspection by itself
+refuses no foreign key: refusing that key needs the session's own key, which a preset credential or
+a brokered login supplies ("Refusing another credential at a credential-locked host").
 
 The costs, accepted:
 
 - The proxy holds every inspected model request's conversation and provider token in memory, in
   plaintext, whether or not the launch selects a credential. No launch asks for consent, and the
   banner's `<n> inspected, <m> tunnel` counts are its only mention.
-- Returning a host to a tunnel takes a workspace's whole ruleset: `deny defaults` and a `tunnel`
-  line of its own (`egress-proxy.md`, "The rule file"). `deny-unless-selected` ignores both lines,
-  so under that profile an inspected host has no way back. A client release that fails over
-  inspection leaves the user no lighter way back.
+- To return a host to a tunnel, a workspace must write its whole ruleset itself: `deny defaults` and
+  a `tunnel` line of its own (`egress-proxy.md`, "The rule file"). `deny-unless-selected` ignores
+  both lines, so under that profile an inspected host cannot return to a tunnel. A client release
+  that fails over inspection leaves the user no easier way.
 
 Not done:
 
@@ -628,20 +629,20 @@ Not done:
   writes that answer with a new credential. Such a refusal is a per-release contract with each CLI
   ("Credential brokering at the egress proxy"), and a storage behavior added at an allowed endpoint
   reopens the attack ("Preset credentials", "Left open"). The login catalog accepts that contract
-  for its few routes alone (`login-brokering-internals.md`, "Brokered agent logins").
+  only for its few routes (`login-brokering-internals.md`, "Brokered agent logins").
 - Logging a credential's value, prefix or digest. The credential index tells a reader the one fact
   needed: that the credential changed.
 - Removing query values from the logged target. The URL is the message that an allowed `GET`
-  carries, and the log records it whole (SECURITY.md, "The audit line grammar"). So a host whose
-  client sends its credential in the query stays a tunnel.
-- A launch option that returns the model hosts to tunnels. A host's treatment is chosen in the
-  ruleset alone, where a reviewer of the rule file reads it. So a launch that brokers a login
-  refuses a ruleset that makes one of the login's hosts a tunnel, rather than overriding the line
+  carries, and the log records the whole URL (SECURITY.md, "The audit line grammar"). So a host
+  whose client sends its credential in the query stays a tunnel.
+- A launch option that returns the model hosts to tunnels. A host's treatment is chosen only in the
+  ruleset, where a reviewer of the rule file reads it. So a launch that brokers a login refuses a
+  ruleset that makes one of the login's hosts a tunnel, rather than overriding the line
   (`login-brokering-internals.md`, "Brokered agent logins").
-- Request headers beyond the `User-Agent` and the credential as log fields. Claude Code's hint
-  headers wait in `TODO.md` ("Deferred — Claude Code's hint headers on the audit line"). Neither
-  Codex's nor Copilot CLI's documentation names a request header (read 2026-09-28). Revisit per
-  agent with a documented header list.
+- Request headers beyond the `User-Agent` and the credential as log fields. `TODO.md` defers Claude
+  Code's hint headers ("Deferred — Claude Code's hint headers on the audit line"). Neither Codex's
+  nor Copilot CLI's documentation names a request header (read 2026-09-28). Revisit per agent with a
+  documented header list.
 - Any log field from a body, beyond a brokered login's marks, which hold a login's name from the
   catalog, a fixed word or a count, never text from a body, and the reports of the volume's logins
   and of a held one, which hold each login's email address, user ID and names (SECURITY.md, "The
@@ -657,7 +658,7 @@ inspected connection ("Model hosts inspected by default"). That is no reason to 
 TLS everywhere and drop `tunnel`. Terminating TLS everywhere would have these costs, the most
 serious first:
 
-- It would break the agents whose clients an inspected connection cannot carry.
+- It would break the agents whose clients cannot work over an inspected connection.
   - A certificate-pinned client cannot be terminated at all.
   - An HTTP/2-only client needs a relay that the proxy lacks, and a WebSocket client needs a line
     for each path it streams at.
@@ -707,11 +708,11 @@ The run-on-host supervisor does send that request, and the request is no query e
 
 ### Proxy-Status on the proxy's own responses
 
-The proxy puts RFC 9209's response field on every response it generates itself, and on none that it
-relays. The proxy generates the responses to a refusal, a malformed request, a failed origin leg,
-the connection limit, a brokered login's checked response that it does not forward, and the `100`
-with which it answers `Expect: 100-continue` at a login's token or revoke endpoint. The field reads
-`Proxy-Status: ko-agent-egress-proxy; error=<type>; details="<why>"`.
+The proxy puts RFC 9209's response field on every response it generates itself except a CONNECT's
+`200`, and on none that it relays. The proxy generates the responses to a refusal, a malformed
+request, a failed origin leg, the connection limit, a brokered login's checked response that it does
+not forward, and the `100` with which it answers `Expect: 100-continue` at a login's token or revoke
+endpoint. The field reads `Proxy-Status: ko-agent-egress-proxy; error=<type>; details="<why>"`.
 
 - `error` is the registered proxy error type. The field's presence tells a client that the origin
   did not send this response.
@@ -729,9 +730,9 @@ with which it answers `Expect: 100-continue` at a login's token or revoke endpoi
     type for a response refused by policy, and its `http_request_denied` says that "the request
     wasn't forwarded to the next hop".
   - The `100` carries the field without an `error`: its presence alone tells the client that the
-    provider did not send it. The provider sees the request only once its body has arrived whole.
+    provider did not send it. The provider sees the request only once its whole body has arrived.
 - `details` is the audit line's `<why>`, which is also the body's first line where there is a body.
-  The next step stays in the body alone: it is a sentence for the agent, not a diagnostic.
+  The next step stays only in the body: it is a sentence for the agent, not a diagnostic.
   - The `500` names the exception's class and leaves its message to the log. The message of an
     exception nobody planned for may hold what the sandbox should not read.
   - The `503` has no `details`: `connection_limit_reached` is the whole reason.
@@ -742,7 +743,7 @@ with which it answers `Expect: 100-continue` at a login's token or revoke endpoi
   - Some responses have no body: the `400` to a malformed CONNECT, the `500`, the `503`, and any
     answer to a `HEAD` inside the tunnel (RFC 9110 §9.3.2). For them, the field is all the client
     receives.
-- Unlike Via ("No Via header", below), the field reaches the client alone, never an origin.
+- Unlike Via ("No Via header", below), the field reaches only the client, never an origin.
 - The member is the image's name, not a deployment's, against RFC 9209's advice: a session has
   one proxy, and the refusal body already starts with that name.
 
@@ -776,8 +777,8 @@ coding-agent firewall reports a blocked request with the address and the command
 - The `403` body already appears in the tool output every agent reads, at the enforcement point, so
   the body needs no integration.
 
-Revisit if an agent stops showing its tools' output to the model, which is what the body's route
-relies on.
+Revisit if an agent stops showing its tools' output to the model, since the body reaches the model
+only through that output.
 
 ### No general capability broker
 
@@ -793,7 +794,7 @@ requirement this project's operating model deliberately avoids:
 - https://github.com/mattolson/agent-sandbox/issues/122
 
 `--egress-cred` is inside this decision, not an exception to it. `--egress-cred` moves a value the
-user forwards out of the sandbox and adds no grant word. What the value may do stays with its
+user forwards out of the sandbox and adds no grant word. What the value may do still depends on its
 issuer's scope and the ruleset (SECURITY.md, "Why the ruleset is not a capability system").
 
 ### Credential brokering at the egress proxy
@@ -812,7 +813,7 @@ a response. A brokered login's token and revoke bodies and their responses are t
 - Docker Sandboxes: a `proxy-managed` sentinel, the value in the OS keychain
   (https://docs.docker.com/ai/sandboxes/);
 - anthropic-experimental/sandbox-runtime's credential masking (`injectHosts`, its README),
-  GreyhavenHQ/greywall's `greyproxy:credential:v1:…` in headers and query alone,
+  GreyhavenHQ/greywall's `greyproxy:credential:v1:…` only in headers and the query,
   89luca89/clampdown's auth-proxy container holding the real key.
 
 A forwarded SSH agent's socket is how docker/sbx-releases #121 reached a private repository under a
@@ -835,7 +836,7 @@ The binding:
   - A binding the proxy cannot substitute is refused at launch, and again at the proxy's start.
   - Otherwise the binding would show as a 401 inside the sandbox, with nothing in the log to
     explain it.
-  - A model host that the defaults inspect takes a binding, such as
+  - A model host that the defaults inspect can have a binding, such as
     `ANTHROPIC_API_KEY@api.anthropic.com:x-api-key` or `CODEX_API_KEY@api.openai.com`, with a
     fixed header and no lifecycle. Claude Code sends its key in `X-Api-Key`, not in
     `Authorization`, which a binding defaults to.
@@ -844,7 +845,7 @@ The binding:
   - The dry run mounts nothing by design.
   - A value handed to the dry run would be one more place holding the secret.
 
-The value travels by pipe and is held in memory alone (SECURITY.md, "Who holds a brokered value"):
+The value travels by pipe and is held only in memory (SECURITY.md, "Who holds a brokered value"):
 
 - Not a file: a token works from anywhere until it is revoked, and a file under the state root
   reaches backups and outlives a lost reaper. The leaf key is a file, since it serves only someone
@@ -857,13 +858,13 @@ The value travels by pipe and is held in memory alone (SECURITY.md, "Who holds a
     #32327). `ProxyContainerTest` checks the persistent volume after a brokered session.
 - Not a podman secret, whose default driver keeps it in a file (podman-secret-create(1)).
 - Not a `podman exec` writing into the proxy container: the container's root is read-only with no
-  tmpfs, and the proxy would take bindings a second way.
+  tmpfs, and the proxy would then receive bindings in a second way.
 
 Left out:
 
 - Repository scoping, as in Claude Code on the web's "attached repositories" 403. Repository scoping
-  needs path knowledge per forge API, a separate increment. SECURITY.md has what the credential
-  reaches meanwhile ("Who holds a brokered value").
+  needs path knowledge per forge API, a separate increment. SECURITY.md says what the credential can
+  reach until then ("Who holds a brokered value").
 - Response and body rewriting, and rewriting every occurrence of a token in a query.
   - Broader rewriters recurrently fail by breaking applications that carry tokens of their own
     (docker/sbx-releases #8).
@@ -928,8 +929,7 @@ VM's own provisioned session token; an attacker-embedded key is rejected by the 
 A preset credential reuses `--egress-cred`'s placeholder, value grammar, exact-token substitution,
 audit field and pipe ("Credential brokering at the egress proxy"). That section's "Left out" list
 holds what neither covers: stored credentials, refresh, OAuth flows and brokering at a tunnel host.
-The brokered logins take up the first three (`login-brokering-internals.md`, "Brokered agent
-logins").
+The brokered logins cover the first three (`login-brokering-internals.md`, "Brokered agent logins").
 
 An `--egress-cred=<name>@<host>` binding lacks three things that the refusal and a forge token need:
 
@@ -983,7 +983,7 @@ The selection:
   credential never adds a host, and selecting one does not select its preset.
 - The launch refuses a `<name>` that `--env` also names: `--env <name>` would forward the real
   value that the selection keeps out.
-- The launch refuses a proxy image whose `--print-ruleset` names another catalog digest than the
+- The launch refuses a proxy image whose `--print-ruleset` prints another catalog digest than the
   launcher's own (`EgressRules.checkCredentialCatalog`). The launch checks and shows the hosts of
   its own catalog, while the image substitutes at the hosts of the image's.
 - Nothing else selects a credential: not the agent command, the selected presets or the variable's
@@ -1060,8 +1060,8 @@ The catalog's parser and tests require:
   credential only at one of the entry's hosts.
 
 A workspace or a third-party kit cannot add an entry. A host-owned format for custom entries needs
-its own design for provenance and approval, and waits for a service that the reviewed catalog
-cannot take.
+its own design for provenance and approval, and waits for a service that the reviewed catalog cannot
+cover.
 
 The entries. The preset evidence files hold their measurements of 2026-11-21, unless an entry
 says otherwise:
@@ -1155,9 +1155,9 @@ brokers, whatever it selects (`login-brokering-internals.md`, "Brokered agent lo
   - a `GET` or `HEAD` stores no request data that the credential's owner can retrieve later;
   - a measured login request carries its codes and tokens in its body, not in a credential
     header (`github-evidence.md`, `openai-evidence.md`).
-- `git-fetch` grants a `POST` to `git-upload-pack` for fetching alone, and is no write grant here.
-- `api.github.com`, where the defaults grant reads alone, gets substitution only, so `gh`'s own
-  token and a forge binding still reach it.
+- `git-fetch` grants a `POST` to `git-upload-pack` only for fetching, and is not a write grant here.
+- `api.github.com`, where the defaults grant only reads, gets substitution only, so `gh`'s own token
+  and a forge binding still reach it.
 - A workspace rule that grants writes at an entry's host locks that host. Otherwise an
   attacker's GitHub token could create a gist of workspace files on an `api.github.com` that the
   workspace opened to `POST`. A session that needs its own token there selects it as an entry's
@@ -1257,14 +1257,14 @@ The rule, which `CredentialLock` applies to the request head as sent, before the
   forwards a token that is not a placeholder.
 
 A host command sees the placeholder too, so its run-on-host proxy substitutes the value. That proxy
-has no credential-locked host: each program's rules grant `read` alone
+has no credential-locked host: each program's rules grant only `read`
 (`RunOnHostPrereqs.egressRuleText`).
 
 - The launcher sends a record to a run-on-host proxy only when the entry names a host that the
   program's rules allow, as it sends a binding only to the proxy that inspects its host
   (`RunOnHostSandbox.credentialsFor`). The launcher's jar carries the catalog, as it carries the
   presets.
-- That proxy expands the entry to those hosts alone, all of which it inspects
+- That proxy expands the entry only to those hosts, all of which it inspects
   (`RunOnHostSandbox.credentialHosts`).
 
 ### Brokered agent logins
@@ -1288,7 +1288,7 @@ proxy (`TODO.md`, "Deferred — the egress proxy as a gateway, and as a publishe
   kind sees:
   - `home`, which the sandbox mounts at `~/persistent-volume` with podman's `subpath` mount option,
     so the paths inside the sandbox stay as they are;
-  - `store`, which the proxy alone uses.
+  - `store`, which only the proxy uses.
 - A volume without the file has layout `0.0`, with the sandbox's files at its root. The layout
   above is `0.1`. The file lets a later layout change find each volume's version.
   - A launcher refuses a volume whose layout version it does not know, and says to update the
@@ -1311,7 +1311,7 @@ proxy (`TODO.md`, "Deferred — the egress proxy as a gateway, and as a publishe
     (`pkg/specgenutil/volumes.go`, `parseMountOptions`). No launcher could then start a session on
     that volume: one with the layout fails at the mount, and one from before the layout ends at
     its entrypoint (below).
-  - The launch checks the client's version alone (`PersistentVolume.podmanRefusal`). On macOS and
+  - The launch checks only the client's version (`PersistentVolume.podmanRefusal`). On macOS and
     Windows the podman server in the podman machine mounts what the client parses, and
     `podman version` reports the server's version apart from the client's.
     - podman supports only a server of the client's version: "A configuration where the Podman
@@ -1319,10 +1319,10 @@ proxy (`TODO.md`, "Deferred — the egress proxy as a gateway, and as a publishe
     - A 4.4.0 server already applies a named volume's subpath, which `podman kube play` gained in
       that release, by joining the path. A 5.3.0 server resolves it through `safeMountSubPath`
       (`libpod/container_internal_common.go`).
-- A launch settles the layout in a short-lived container of the proxy image, which mounts the
-  volume whole and holds an exclusive lock on `ko-agent-sandbox-volume.lock` at the root. The
-  serving proxy mounts only `store`, with `subpath`, so it never sees `home` (`TODO.md`, "The
-  layout container"; `VolumeLayout.settle`).
+- A launch settles the layout in a short-lived container of the proxy image, which mounts the whole
+  volume and holds an exclusive lock on `ko-agent-sandbox-volume.lock` at the root. The serving
+  proxy mounts only `store`, with `subpath`, so it never sees `home` (`TODO.md`, "The layout
+  container"; `VolumeLayout.settle`).
   - The lock is a file because the JDK locks a file exclusively only through a descriptor open for
     writing, which a directory cannot have. A file of that name that a session wrote under layout
     `0.0` stays at the root as the lock, out of the sandbox's view.
@@ -1348,10 +1348,11 @@ proxy (`TODO.md`, "Deferred — the egress proxy as a gateway, and as a publishe
   - The layout container trusts a version file or staging directory that it finds. A session
     under layout `0.0` could plant the file with a `store` that the proxy then reads, such as an
     attacker's login. The user accepts that risk, since nothing wrote the file before this layout.
-    A planted staging directory without a collision loses its own name, and its entries land in
+    A planted staging directory without a collision loses its own name, and its entries end up in
     `home`, which the session sees anyway.
-- A launch skips the layout container on a settled volume, which a read-only script finds beside
-  `podman info`, in the podman machine or on the Linux host (`PersistentVolume.settledScript`).
+- A launch skips the layout container on a volume that a read-only script finds settled. The script
+  runs beside `podman info`, in the podman machine or on the Linux host
+  (`PersistentVolume.settledScript`).
   - Why: with the container at every launch, the start prompt on Windows waited 1,558 ms for the
     layout step, which took 3,701 ms (`launch.log`, 2026-12-20).
   - The script requires what the container would leave as it is and accept: the version file's exact
@@ -1375,8 +1376,7 @@ proxy (`TODO.md`, "Deferred — the egress proxy as a gateway, and as a publishe
   - The unwritable root ends that session before its command runs. The entrypoint seeds each
     agent directory that the root lacks, with `mktemp -d` in the root under `set -eu`
     (`ko-sandbox-entrypoint`), and a settled root holds no agent directory. The sandbox and the
-    proxy of a launcher with the layout mount `home` and `store` alone, so neither writes the
-    root.
+    proxy of a launcher with the layout mount only `home` and `store`, so neither writes the root.
   - A launcher before the layout can start between the check above and the move, while the root
     still holds the agent directories, and its session then keeps the root mounted. So the launch
     lists the volume's containers again after the layout container, and refuses as above. A
@@ -1390,15 +1390,15 @@ proxy (`TODO.md`, "Deferred — the egress proxy as a gateway, and as a publishe
     only what was written since: the user removes the root's, or moves over what they want from
     it. Every launch makes that check, in the container or in the script, so no proxy starts on
     the volume, and the store holds no login, while such an entry remains.
-  - Podman 6.2.1 left the root's mode when the container of a launcher from before the layout
-    mounted the volume's root, on macOS, Windows and native Linux ("Measured", below). Where
+  - Podman 6.2.1 left the root's mode unchanged when the container of a launcher from before the
+    layout mounted the volume's root, on macOS, Windows and native Linux ("Measured", below). Where
     such a session still starts, the user accepts that it reads the store.
 - Podman removes no volume that a container uses unless `--force` removes the containers first
   (`podman volume rm`). So a running proxy's volume is never removed or created again under it.
 - The store keeps its lock on a file that it never replaces, and writes each change to a new file
   that it syncs and renames over the old one, then syncs the directory. So a proxy that dies
-  mid-write, or a podman machine that stops, leaves the old state or the new one whole, and every
-  proxy locks the same file.
+  mid-write, or a podman machine that stops, leaves either the whole old state or the whole new one,
+  and every proxy locks the same file.
 - Every proxy on a volume then locks a file on one kernel: the podman machine's on macOS and
   Windows, the host's on Linux.
 - Not chosen: a podman named volume of its own per persistent volume. It needs a reserved name, a
@@ -1439,11 +1439,11 @@ Measured:
 - macOS, podman 6.2.1, 2026-12-13: the same launch under `--workspace=live,bpf` ended the same
   way, with the root at mode `555` and `store`'s file kept.
 - Windows, podman 6.2.1 on WSL2, 2026-12-13: the same as on macOS.
-- macOS, podman 6.2.1, 2026-12-15: a volume that `podman volume create` made takes, at its
-  first mount, the owner of that container's mount point. Under the sandbox's uid mapping,
-  a layout container whose image had a root-owned `/volume` could not create the lock at
-  the root; one that mounted the volume after a container of the sandbox image could. So
-  the proxy image's `/volume` is owned by nonroot (`ko-agent-egress-proxy/Containerfile`).
+- macOS, podman 6.2.1, 2026-12-15: a volume that `podman volume create` made gets, at its first
+  mount, the owner of that container's mount point. Under the sandbox's uid mapping, a layout
+  container whose image had a root-owned `/volume` could not create the lock at the root; one that
+  mounted the volume after a container of the sandbox image could. So the proxy image's `/volume` is
+  owned by nonroot (`ko-agent-egress-proxy/Containerfile`).
 - The BPF backend's controller records the volume's mountpoint as the volume's root
   (`KoAgentBpf.launchScript`), and the sandbox mounts `home` beneath that root. macOS, podman
   6.2.1, 2026-12-15: a launch under `--workspace=live,bpf` mounted the volume's `_data/home` at
@@ -1524,7 +1524,7 @@ outside, through a variable read on the launch path.
 - The result would be boundary code that carries a hook existing only for a test, on the path that
   decides whether the FUSE backend is mounted at all.
 
-`MountLifecycleTest` provides the same evidence without the hook; its header has how. The test does
+`MountLifecycleTest` provides the same evidence without the hook; its header says how. The test does
 not cover an interleaving at some other instant, and a pause hook would not enumerate one either.
 
 ### No scheduled or self-triggering verification
@@ -1563,7 +1563,7 @@ HEAD without a fresh approval or a recorded escalation from a `ko-review` skill
   or `AGENTS.md`, not in a hook that runs on every stop.
 
 Revisit if, in use, Claude regularly ends a turn with unreviewed changes after being told to
-review, and the instruction fix does not hold. The shape would then be a managed hook with a
+review, and the instruction fix does not work. The design would then be a managed hook with a
 per-workspace opt-in marker, still a local check that never runs Codex.
 
 ### Host resources are granted by launch options, not variables
@@ -1583,11 +1583,12 @@ Every launch prints each grant and each option the file supplies.
 - The launcher refuses each variable that an option replaced, when the variable is in its
   environment, and names the option (`AgentSandboxLauncher.ReplacedVariables`). The launcher does
   not ignore a profile that exports such a variable.
-  - The launcher refuses `KO_AGENT_SANDBOX_NESTING`, `_SESSION_START` and `_CLIPBOARD` on the host
-    alone. The launcher sets them inside the sandbox, so a launcher run in a session inherits them.
-- The launcher sets `KO_AGENT_SANDBOX_*` variables only inside the sandbox, for the agent and the
-  image's scripts to read. No variable with the prefix configures the launcher, and `--env` refuses
-  the prefix (`CommandLine.RefusedForwardPrefix`).
+  - The launcher refuses `KO_AGENT_SANDBOX_NESTING`, `_SESSION_START` and `_CLIPBOARD` only on the
+    host. The launcher sets them inside the sandbox, so a launcher run in a session inherits them.
+- The launcher sets `KO_AGENT_SANDBOX_*` variables inside the sandbox, for the agent and the image's
+  scripts to read, and `KO_AGENT_SANDBOX_RUN_ON_HOST_COMMAND` in a host command's environment, for
+  the build to read. No variable with the prefix configures the launcher, and `--env` refuses the
+  prefix (`CommandLine.RefusedForwardPrefix`).
   - Four of them state facts that the "What this session may do" section gives in words, for a
     script, which cannot read a fact out of that text:
     - `KO_AGENT_SANDBOX_WORKSPACE` holds the `--workspace` settings in force, such as `live,bpf`.
@@ -1596,12 +1597,13 @@ Every launch prints each grant and each option the file supplies.
       `available` states neither limit: git writes what the workspace mode lets it write, and a
       workspace without a repository reads `available` too.
     - `KO_AGENT_SANDBOX_HOST_OS` is `linux`, `macos` or `windows`.
-    - `KO_AGENT_SANDBOX_EGRESS_CRED` holds the `--egress-cred` bindings, one per line, without
-      their values. A launch with no binding leaves it unset.
+    - `KO_AGENT_SANDBOX_EGRESS_CRED` holds the brokered credentials' targets, one per line as
+      `--egress-cred` spells a binding, without their values: a preset credential gives a line per
+      target of its entry. A launch with no brokered credential leaves it unset.
 - An option's value follows an `=` or a space. The documents, `--help` and the messages show the
   `=`, except for an option whose value has a form with its own `=`: `--env <name>=<value>` and
   `--egress-login <login>:email=<email>` show the space (`CommandLine.valueSeparator`).
-  - The launcher's options stand before another command. In `--egress-preset openai claude`, the
+  - The launcher's options come before another command. In `--egress-preset openai claude`, the
     reader has to work out which word is the value and which the command.
   - A second `=` in one word, as in `--env=<name>=<value>`, is hard to read.
   - After a space, a forgotten value makes the command the value: `--persistent-volume claude`
@@ -1612,7 +1614,8 @@ Every launch prints each grant and each option the file supplies.
   - `--env-aws-cred` takes its value only after the `=`: the value is optional, so in
     `--env-aws-cred claude` the word could be the profile or the command.
 - Every option the file can hold has a value that returns it to its default for one launch.
-  - A closed choice names its default, and keeps refusing an empty value.
+  - An option with fixed values returns to its default when given that default, and refuses an empty
+    value.
   - A script's unset variable produces an empty value: `--workspace=$MODE` would otherwise launch
     `live`.
 
@@ -1647,12 +1650,12 @@ overlay, whose writes podman discards (SECURITY.md, "Cache overlay").
   behavior undefined then (SECURITY.md, "Cache overlay"). `plan-staged.md` rejects OverlayFS over a
   mutable lower tree for the workspace, whose contents must stay coherent. A cache's contents are
   disposable, and a miss downloads them again.
-- macOS refuses the option. The default podman machine under podman 6, libkrun through krunkit,
-  reports a shared file's owner as the process that asks, and the overlay reads its lower layer as
-  the container's root, so the session cannot add a file to an existing directory of the cache.
-  `upstream-issues.md`, containers/podman, has the evidence and the request; `TODO.md`, "Deferred —
-  `--cache-overlay` on macOS", lists what allowing it takes.
-  - Two other routes stay out: the Apple Virtualization.framework provider, since podman 6 made
+- The launcher refuses the option on macOS. The default podman machine under podman 6, libkrun
+  through krunkit, reports a shared file's owner as the process that asks, and the overlay reads its
+  lower layer as the container's root, so the session cannot add a file to an existing directory of
+  the cache. `upstream-issues.md`, containers/podman, has the evidence and the request; `TODO.md`,
+  "Deferred — `--cache-overlay` on macOS", lists what allowing it takes.
+  - Two other routes are left out: the Apple Virtualization.framework provider, since podman 6 made
     libkrun the default; and a design without an overlay on macOS, such as a read-only bind that
     Coursier reads as a local repository, since `--run-on-host` already keeps build caches there.
 - On Windows, the option reads the cache of Coursier run on Windows,
@@ -1668,13 +1671,13 @@ The reader's time at the start prompt could hide a launch step's seconds. A step
 prompt only on these conditions, with the moves measured on Windows (2026-11-21):
 
 - A step moves after the prompt only if the reader still sees what it prints. The agent's TUI
-  clears a note printed after Enter, and `--session-start=pause` exists to hold a launch's startup
+  clears a note printed after Enter, and `--session-start=pause` exists to keep a launch's startup
   lines on screen (README).
   - A refusal may come after Enter, since the launch then ends and no TUI starts. So the proxy
     starts beside the prompt, and the launch joins it just before the sandbox's create. Under
     `--session-start=immediate` the start then runs beside the BPF backend's launch script.
   - A launch through an upstream proxy (`HTTPS_PROXY`) prints the proxy's own transport line, so
-    that launch alone waits for the proxy's ready line before its launch lines and prompt.
+    only that launch waits for the proxy's ready line before its launch lines and prompt.
   - The prompt does not wait for the BPF backend's reconcile either. The reconcile saves its notes
     under the launch lock, and each launch prints the saved notes right before its prompt, under
     either backend (`printReconcileNotes`). A reconcile that ends after the prompt appears reaches
@@ -1700,8 +1703,8 @@ binary data is Rust, and so is the port of a shell program that grows past that 
 
 - The Python programs stay Python until one needs a substantial change, which then ports it:
   `ko-sandbox-mic`, `ko-sandbox-egress-check`, `ko-sandbox-markdown-link-check`,
-  `ko-sandbox-text-width` and `statusLine.py`. Their start-up shows nowhere, and porting them with
-  their suites would rewrite about 1,800 lines.
+  `ko-sandbox-text-width` and `statusLine.py`. Their start-up time is not noticeable, and porting
+  them with their suites would rewrite about 1,800 lines.
   - Each runs under `/usr/local/bin/python3 -I`, which keeps out the agent's `PYTHON*` variables,
     site-packages and `PATH`. `ko-sandbox-text-width` also runs outside the image, so it starts as
     `#!/usr/bin/env python3`.
@@ -1712,7 +1715,7 @@ binary data is Rust, and so is the port of a shell program that grows past that 
 - Rust costs a compile step in the image's build and in each test run, as `ko-agent-fs` already
   pays.
 - A Rust program's tests are Scala suites that run its binary, and a port moves a Python suite to
-  Scala. The launcher's side of each channel is Scala, and a suite that runs both sides holds the
+  Scala. The launcher's side of each channel is Scala, and a suite that runs both sides checks the
   contract between them, as `ClipboardRelayTest` does.
 - The Rust programs are one Cargo workspace, `container/ko-agent-sandbox/programs`. The image's
   build compiles it, and a suite builds the binary that it runs with `cargo`, as
@@ -1797,8 +1800,8 @@ specific issues it rests on; these are the broader sources.
   - Proxy variables cannot enforce network isolation.
   - Dedicated Windows users let firewall rules cover spawned commands, while host ACL changes carry
     setup and policy-update costs.
-  - The account does not establish protection for guarded directories created during execution.
-    That protection is the Windows host-command requirement in
+  - The article does not establish protection for guarded directories created during execution. That
+    protection is the Windows host-command requirement in
     ["Why only macOS"](run-on-host-internals.md#why-only-macos).
 
   https://openai.com/index/building-codex-windows-sandbox/
@@ -1874,7 +1877,7 @@ never its semantics: the plain ordered reading of the rules is the specification
 
 ```text
 What a session may do is decided before launch and cannot be widened by the running sandbox: the
-rule file is read on the host and frozen, a refused request names the step but grants nothing, and
+rule file is read on the host and frozen, a refusal says what to do next but grants nothing, and
 a changed file applies at the next launch.
 ```
 

@@ -46,8 +46,9 @@ object OptionsFile:
   /** The options a file supplies to a launch or an action, and where it is. */
   case class Loaded(path: Path, options: ParsedCommandLine)
 
-  /** The file's options for a launch or action from `workspaceRoot`, or None when there is no file. A missing file is
-    * refused nowhere, because only a file that the launch would read can choose the launch's grants. */
+  /** The file's options for a launch or action from `workspaceRoot`, or None when there is no file. A missing file
+    * causes no refusal, wherever it would be, because only a file that the launch would read can choose the launch's
+    * grants. */
   def load(os: Os, workspaceRoot: Path, env: String => Option[String]): Either[String, Option[Loaded]] =
     for
       path <- pathOf(os, env)
@@ -203,7 +204,7 @@ object OptionsFile:
   private def isBlank(ch: Char): Boolean = ch == ' ' || ch == '\t' || ch == '\r' || ch == '\f' || ch == '\u000b'
 
   /**
-   * One line as the argument it holds, or None for a blank line or a comment. The argument is an option alone, or
+   * One line as the argument it holds, or None for a blank line or a comment. The argument is an option by itself, or
    * `<option>=<value>`, whether the line has an `=` or a space before the value:
    * - the whitespace around the line, the option and the value is removed;
    * - `#` outside double quotes starts a comment;
@@ -268,7 +269,7 @@ object OptionsFile:
         if name.isEmpty then Left("${} names no variable; put the variable's name between the braces")
         else env(name).toRight(s"$${$name} is not set in the launcher's environment").map(_ -> (close + 1))
 
-  /** The value after its opening quote. The value takes the escapes `\"`, `\\` and `\$` and expands `${NAME}`. Only
+  /** The value after its opening quote. The value supports the escapes `\"`, `\\` and `\$` and expands `${NAME}`. Only
     * whitespace and a comment may follow the closing quote. */
   private def quoted(text: String, env: String => Option[String]): Either[String, String] =
     val out = StringBuilder()

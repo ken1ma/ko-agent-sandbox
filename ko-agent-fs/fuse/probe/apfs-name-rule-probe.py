@@ -38,8 +38,8 @@ DENIED = [
     ".git.", ".git ", ".git. ",               # trailing punctuation Win32 ignores
 ]
 # The launcher's configuration name has two letters that .git lacks. APFS resolves U+212A KELVIN
-# SIGN to k, by normalization alone, since its canonical decomposition is K. It resolves U+017F
-# LONG S to s.
+# SIGN to k by normalization and case folding together, since its canonical decomposition is K. It
+# resolves U+017F LONG S to s.
 DENIED_CONFIG = [
     ".ko-agent-sandbox", ".KO-AGENT-SANDBOX", ".Ko-Agent-Sandbox",
     ".\u212ao-agent-sandbox", ".ko-agent-\u017fandbox",

@@ -59,10 +59,9 @@ libraries that the image lacks. The default egress rules allow its download.
 1. Keep Playwright's default launch, which passes `--no-sandbox`. With `chromiumSandbox: true`,
    Chromium exits with `No usable sandbox!`: its sandbox needs a user namespace, which the default
    `--nesting=none` refuses.
-1. Unpack the shared libraries that Chromium loads, and point `LD_LIBRARY_PATH` at them for the
-   Playwright command alone, such as `npx playwright test`. An exported value would let them
-   shadow libraries for every later command, which `ko-sandbox-apt-get` avoids for its own
-   wrappers.
+1. Unpack the shared libraries that Chromium loads, and point `LD_LIBRARY_PATH` at them only for the
+   Playwright command, such as `npx playwright test`. An exported value would let them shadow
+   libraries for every later command, which `ko-sandbox-apt-get` avoids for its own wrappers.
 
    ```sh
    ko-sandbox-apt-get update
@@ -123,16 +122,22 @@ times blocks the macOS virtio-fs server"):
 
 - When a FIFO's times on the share reach the host's virtio-fs server, the server blocks the share
   for every session on the podman machine.
-- A mere write through the FIFO is enough, since the podman machine's kernel flushes the FIFO's
+- A test that only made FIFOs there and wrote through one hung the machine too, four times out of
+  four. The recorded explanation is a hypothesis: the podman machine's kernel flushes the FIFO's
   times itself.
 
-`TODO.md`, "A FIFO in the workspace hangs the podman machine", has the decision and what lifts it.
+`TODO.md`, "A FIFO in the workspace hangs the podman machine", records the decision, when it ends,
+and the research on that hypothesis.
 
 ## No extended attributes or ACLs
 
-`setfattr`, `setfacl` and other programs that make the same syscalls fail everywhere in a session,
-`~` included. The xattr syscalls answer `Operation not supported`. `chattr` fails in the workspace,
-where the share answers `Inappropriate ioctl for device`.
+Under the default `--nesting=none`, the syscalls that set or remove an extended attribute fail
+everywhere in a session, `~` included, with `Operation not supported`. Under the other modes they
+fail in the workspace: with the same error in a live session, and with `Read-only file system` under
+`--workspace=read-only`. An ACL is stored as an extended attribute, so `setfacl` can set only what
+the mode bits express: on a writable file, `setfacl -m g::r` changes the mode, and an entry for a
+named user fails. `chattr` fails in the workspace, where the share answers `Inappropriate ioctl for
+device`.
 
 1. `cp -a`, `rsync -X` and `tar --xattrs` copy the files and drop the attributes, as on a
    filesystem without them.
@@ -161,8 +166,7 @@ What the launcher does in a `--workspace=live` session:
    `read-only`.
 1. Once you start the session, it creates each build's missing `project` and `project/target` on
    the host, as sbt does at its first run, so that the directory exists for podman to mount over.
-   A build that no longer holds a build at the path found, or whose directories became symlinks,
-   is skipped instead.
+   It skips a build that is no longer at the path found, or whose directories became symlinks.
 1. Under the BPF backend, it also skips a build whose `project` or `project/target` the workspace
    policy's guard makes read-only, such as a hook directory or a listed symlink's target. The FUSE
    backend finds those paths only when it mounts, after podman creates the container, so under it
@@ -177,7 +181,8 @@ What the launcher does in a `--workspace=live` session:
 `target/` stays shared. The image moves sbt 2's compiled output out of the workspace, so host and
 session builds write their own. A build that names its own output path under `target/` writes the
 same files from both sides: run its host and session builds one at a time
-([run-on-host-internals.md](run-on-host-internals.md) has why two servers cannot share outputs).
+([run-on-host-internals.md](run-on-host-internals.md) explains why two servers cannot share
+outputs).
 
 Why: sbt's client and server keep the server's address in `<build>/project/target/active.json`,
 and no option moves that file (sbt's `NetworkClient.portfile` and `CommandExchange.portfile`).

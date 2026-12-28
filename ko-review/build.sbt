@@ -1,6 +1,6 @@
 name := "ko-review"
 // The plugin's version, which the assembly writes into .claude-plugin/plugin.json and the jar's manifest. The review
-// files carry a format version of their own (ReviewFiles.FormatVersion).
+// files have a format version of their own (ReviewFiles.FormatVersion).
 version := "0.2.0"
 scalaVersion := "3.10.1"
 

@@ -31,12 +31,13 @@ class LoginCatalogTest extends munit.FunSuite:
       val scopesOf = resolved(preset, rule).scopesOf
       def named(reaches: Login => Boolean) = Catalog.logins.filter(reaches).map(_.name)
       (named(_.reachableIn(scopesOf)), named(_.exchangesIn(scopesOf)))
-    // The catalog alone inspects platform.claude.com for its documentation, which serves no request of the login.
+    // Without a preset, the default catalog inspects platform.claude.com for its documentation, which serves no request
+    // of the login.
     assert(resolved("", "").inspected("platform.claude.com"))
     assertEquals(reaches(), (Vector.empty, Vector.empty))
     assertEquals(reaches("anthropic"), (Vector("claude"), Vector("claude")))
     assertEquals(reaches("openai"), (Vector("codex", "opencode"), Vector("codex", "opencode")))
-    // The API hosts alone serve a stored login, and no new one: both token endpoints are at auth.openai.com.
+    // Without auth.openai.com, which has both token endpoints, the API hosts serve a stored login and no new one.
     assertEquals(reaches("openai", "deny https://auth.openai.com/"), (Vector("codex", "opencode"), Vector.empty))
     // A token exchange needs a write at the endpoint's path: a read there serves neither.
     assertEquals(reaches(rule = "allow https://platform.claude.com/v1/oauth/ read"), (Vector.empty, Vector.empty))
@@ -132,7 +133,7 @@ class LoginCatalogTest extends munit.FunSuite:
     Vector("accounts/switch-workspace-token", "wham/remote/control/server/enroll", "wham/remote/control/server/refresh")
       .foreach(path => assertEquals(refused("chatgpt.com", "POST", s"/backend-api/$path"), Some("codex"), path))
     assertEquals(refused("chatgpt.com", "POST", "/backend-api/codex/responses"), None)
-    // Refused under the login's placeholder alone: the user's own API key uses these paths too.
+    // Refused only under the login's placeholder: the user's own API key uses these paths too.
     Vector(
       "realtime/client_secrets", "realtime/translations/client_secrets", "realtime/transcription_sessions",
       "realtime/sessions", "chatkit/sessions",
@@ -222,11 +223,11 @@ class LoginCatalogTest extends munit.FunSuite:
       s"$base\ntoken a id Access_Token jwt" -> "names a token's field twice",
       s"$base\ntoken a access other opaque" -> "names a token twice: access",
       s"$base\necho a token" -> "has an echo line and no revoke endpoint",
-      s"$base\npass a other id_token" -> "passes a field for other, which is no grant of it",
+      s"$base\npass a other id_token" -> "passes a field for other, which is not one of its grants",
       s"$base\npass a authorization_code access_token" -> "passes access_token, which is not its ID token's field",
-      s"$base\nrefuse a other field Do it." -> "refuses a request of other, which is no grant of it",
+      s"$base\nrefuse a other field Do it." -> "refuses a request of other, which is not one of its grants",
       s"$base\naccount a user claim access_token sub" ->
-        "reads user from the claims of access_token, which is no JWT token of it",
+        "reads user from the claims of access_token, which is not one of its JWT tokens",
       s"$base\naccount a user body a\naccount a user body b" -> "names an account field twice: user",
       s"$base\naccount a email-verified body v" -> "declares email-verified and no email",
       s"$base\nroute a h.example POST /x\nroute a h.example POST /x placeholder" ->

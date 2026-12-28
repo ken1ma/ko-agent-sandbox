@@ -33,8 +33,8 @@ def libc() -> ctypes.CDLL:
 
 
 def attempt(action) -> str:
-    """`ok`, or the platform's own words for the refusal — a Windows sharing violation names itself
-    and is the reason this returns text rather than a boolean."""
+    """`ok`, or the platform's own words for the refusal. This returns text rather than a boolean
+    because a Windows sharing violation says in its message that it is one."""
     try:
         action()
         return "ok"
@@ -216,7 +216,7 @@ def main() -> int:
     greeted = False
     while True:
         if time.monotonic() > deadline:
-            print(f"abort: nothing asked for {IDLE}s; is lower-probe.py running in a session?")
+            print(f"abort: no request for {IDLE}s; is lower-probe.py running in a session?")
             return 2
         if not os.path.isdir(WORK):
             time.sleep(0.05)

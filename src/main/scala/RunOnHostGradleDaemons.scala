@@ -4,26 +4,27 @@
 //   line names under the runner's `tmp/`.
 // - The daemon detaches itself into a process group of its own (`DaemonMain`, `setsid`). The daemon's workers and
 //   test executors are forked in that group.
-// - The runner records each daemon by pid and start time as `records/daemon-gradle-<pid>`, after every command
-//   and once more at the launch's end. The launch's end signals the group behind each record, as it signals every
-//   recorded group.
+// - The runner records each daemon by pid and start time as `records/daemon-gradle-<pid>`, after every Gradle
+//   command and once more at the launch's end. The launch's end signals the group behind each record, as it signals
+//   every recorded group.
 //   - The daemon's pid is its group id, so a daemon's record is like a leader's record, written after the fact.
 // - The daemon's initial environment identifies the daemon as the launch's:
 //   - The client starts the daemon with the client's own environment
 //     (`DefaultProcessForkOptions.getInheritableEnvironment`).
 //   - That environment's `_JAVA_OPTIONS` names the runner's `tmp/` as `java.io.tmpdir`. No process outside this
 //     launch's commands was started with that value.
-// - No path identifies a daemon. The build writes across `tmp/` and the workspace. A file that one of the user's
-//   other daemons holds open, once renamed into the registry under any name, is reported by the kernel at that
+// - No path identifies a daemon. The build can write under `tmp/` and in the workspace. If the build renames a
+//   file that one of the user's other daemons holds open into the registry, the kernel reports that file at its new
 //   name.
 // - Build code in the daemon can hide the daemon from its own launch, and from nothing else:
 //   - `ps -E` reads the strings from the daemon's own memory (`KERN_PROCARGS2`, `sysctl_procargsx`), so build
 //     code in the daemon can rewrite them.
 //   - A daemon so hidden stays unrecorded. So does a daemon started under a runner that died during the command.
-//   - Either daemon is confined, holds nothing, and exits on Gradle's idle timeout (SECURITY.md, "Run on host").
+//   - Either daemon is confined, holds nothing of the launch, and exits on Gradle's idle timeout (SECURITY.md, "Run on
+//     host").
 // - The daemons are observed on macOS only, like the supervisor, because the observations are pgrep and ps.
 //   RunnerRuntimes therefore takes `gradleDaemons` as a parameter that tests replace, and ChannelCheck
-//   (src/test/run-on-host/) measures it.
+//   (src/test/run-on-host/) checks the observation itself.
 
 package agentsandbox.launcher
 
@@ -47,9 +48,9 @@ object RunOnHostGradleDaemons:
 
   def recordName(pid: Long): String = s"$RecordPrefix$pid"
 
-  /** Whether a process's command line and initial environment carry the launch's temporary directory as the JVM
-    * option that the command environment sets (RunOnHostSandbox.commandEnvironment). `ps -wwE -o command=` prints
-    * the command line and the environment on one line.
+  /** Whether a process's command line and initial environment contain the JVM option with which the command
+    * environment sets the launch's temporary directory (RunOnHostSandbox.commandEnvironment).
+    * `ps -wwE -o command=` prints the command line and the environment on one line.
     *
     *   - The option comes first in `_JAVA_OPTIONS`, so the variable's name prefixes the option.
     *   - The option's own closing quote ends it, so a directory whose name extends this one belongs to another
@@ -63,7 +64,7 @@ object RunOnHostGradleDaemons:
    *
    *   - The pid comes from the process table, never from a registry file.
    *   - The start time is read before the attribution and checked again after it, so a pid recycled between the two
-   *     observations records no stranger.
+   *     observations never records another process.
    */
   def daemons(tmp: Path, processes: Processes): Vector[(Long, String)] =
     val real =

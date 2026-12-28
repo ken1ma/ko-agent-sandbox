@@ -54,7 +54,7 @@ class ClaudePluginsTest extends munit.FunSuite:
     val other = plugin(Files.createDirectories(root.resolve("other")), "status-band")
     val twice = refusal(band.toString, other.toString)
     assert(twice.contains("second plugin named status-band") && twice.contains(band.toString), twice)
-    // Each refusal names the option as spelled.
+    // Each refusal shows the option as spelled.
     assert(refusal(bare.toString).startsWith(s"error: $OptionName=$bare; "))
 
   test("a plugin inside a directory the session or its host commands write, or holding one, is refused"):
@@ -70,14 +70,14 @@ class ClaudePluginsTest extends munit.FunSuite:
     // workspace.
     val holder = plugin(root, "holder")
     val refused = resolved(Vector(holder.toString), holder.resolve("hooks")).swap.getOrElse("accepted")
-    assert(refused.contains("holds or is inside the workspace"), refused)
+    assert(refused.contains("contains or is inside the workspace"), refused)
     // A plugin inside a directory that --run-on-host commands write is refused, and the refusal names that
     // directory by the description that the launch gives.
     val cache = Files.createDirectories(root.resolve("cache"))
     val cached = plugin(cache.resolve("run-on-host"), "cached")
     val written = Vector(workspaceWritten(workspace), SessionWritten(cache, "the launcher's cache directory"))
     val cacheRefusal = resolve(Vector(cached.toString), written, Os.Linux, _ => true).swap.getOrElse("accepted")
-    assert(cacheRefusal.contains("holds or is inside the launcher's cache directory"), cacheRefusal)
+    assert(cacheRefusal.contains("contains or is inside the launcher's cache directory"), cacheRefusal)
     assertEquals(resolve(Vector(band.toString), written, Os.Linux, _ => true).map(_.map(_.name)), Right(Vector("band")))
     // The test checks the comparison that resolve makes between the two spellings that macOS gives one
     // directory. The test uses literal paths: a real path keeps the spelling it was given, so a
@@ -107,7 +107,7 @@ class ClaudePluginsTest extends munit.FunSuite:
     val band = plugin(external, "band")
     val roots = workspaceWritten(workspace) +: written.map(SessionWritten(_, "a --run-on-host cache"))
     val refused = resolve(Vector(band.toString), roots, Os.Linux, _ => true).swap.getOrElse("accepted")
-    assert(refused.contains("holds or is inside a --run-on-host cache"), refused)
+    assert(refused.contains("contains or is inside a --run-on-host cache"), refused)
     // A missing tree means no caches. A tree that cannot be listed, or a file in the tree's place, leaves the
     // caches unknown, which is the Left.
     assertEquals(RunOnHostPrereqs.writtenCacheDirectories(root.resolve("fresh")), Right(Vector.empty))
@@ -145,7 +145,7 @@ class ClaudePluginsTest extends munit.FunSuite:
     Files.createSymbolicLink(linked.resolve("hooks/shared"), workspace)
     val refused = resolved(Vector(linked.toString), workspace).swap.getOrElse("accepted")
     assert(refused.contains("symlink") && refused.contains(Path.of("hooks", "shared").toString), refused)
-    // A file that the workspace also names is refused: a session write through the workspace's name would
+    // A file that also has a name in the workspace is refused: a session write through the workspace's name would
     // change the module.
     val shared = plugin(root, "shared")
     Files.createLink(workspace.resolve("register-source.ts"), shared.resolve("hooks/register.ts"))
@@ -270,8 +270,8 @@ class ClaudePluginsTest extends munit.FunSuite:
       bannerLine(two, plugin => if plugin.name == "questions" then " (from ~/options)" else "", color = false),
       "claude plugins: status-band@host, questions@host (from ~/options); their hooks and mods run as managed",
     )
-    // The banner colors the plugins orange as the grant, with a gray source among them; the explanation
-    // stays plain.
+    // The banner colors the plugins orange, as it colors a grant, with a gray source among them; the
+    // explanation stays plain.
     val (orange, gray, off) = ("\u001b[38;5;208m", "\u001b[38;5;245m", "\u001b[0m")
     assertEquals(
       bannerLine(two.reverse, plugin => if plugin.name == "questions" then s" $gray(from F)$off" else "", color = true),

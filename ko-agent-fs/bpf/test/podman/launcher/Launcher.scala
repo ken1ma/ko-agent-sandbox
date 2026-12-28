@@ -14,9 +14,10 @@
 // On Windows, use `scala shebang ko-agent-fs\bpf\test\podman\launcher\Launcher.scala [options]`. The
 // jar defaults to dist/ko-agent-sandbox.jar.
 //
-// - The driver refuses to run while a sandbox container, session pins or a session record exist that
-//   it did not make, since the refusal rows and the memory row would measure them too. It checks
-//   again before those rows and at the end.
+// - The driver refuses to run while a sandbox container or session pins exist that it did not make, since
+//   the refusal rows and the memory row would measure them too. It checks again before it swaps the
+//   installed build, before those rows and at the end. A session record with neither a container nor pins
+//   is reported and does not stop it.
 // - It refuses a jar whose bundled build context differs from the worktree's, or whose copy of a source that
 //   sources.txt lists differs in code (staleSource).
 // - It prints every line and appends it to OUTDIR/transcript.log (default: out-macos/ or out-wsl-podman/
@@ -43,10 +44,11 @@
 //   volumes and run logs;
 // - one container of its own, labelled ko-agent-bpftest-launcher.session;
 // - in the podman machine, pins under /sys/fs/bpf/ko-agent-bpftest-launcher-mem and a transient cgroup
-//   ko-agent-bpftest-launcher-mem.
+//   ko-agent-bpftest-launcher-mem;
+// - the session record, pins and cgroup of the dead launch that it emulates for the reconcile.
 //
 // For one row it swaps the installed policy object for the lifecycle suite's other build, and then
-// restores it.
+// restores it. The copy it restores from, policy.bpf.o.bpftest-launcher, stays in the install directory.
 
 import scala.annotation.tailrec
 import scala.jdk.CollectionConverters.*

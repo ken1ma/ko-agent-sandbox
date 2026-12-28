@@ -30,14 +30,14 @@ object CommandLine:
    * `--workspace` takes up to three parts, in any order, each at most once per source, in one value or across several
    * `--workspace` options (joinWorkspace):
    * - the mode (WorkspaceModes);
-   * - the backend that holds the workspace's protections:
+   * - the backend that enforces the workspace's protections:
    *   - `bpf`, the BPF backend, the default of both modes (doc/bpf-lsm-cgroup.md, "Launches");
    *   - `fuse`, the FUSE backend;
    * - the socket setting: `unix-socket` allows Unix sockets in the workspace and beneath the persistent volume at the
    *   cost of the BPF backend's ninth hook, and `no-unix-socket`, the default, does not. `unix-socket` needs `bpf`,
    *   because the FUSE backend cannot honor the value.
-   *   - On Windows the share itself refuses every socket bind (`ENOTSUP`), so the value reaches only the volume there
-   *     (doc/bpf-lsm-cgroup.md, "What is gained and what is lost").
+   *   - On Windows the share itself refuses every socket bind (`ENOTSUP`), so the value applies only to the volume
+   *     there (doc/bpf-lsm-cgroup.md, "What is gained and what is lost").
    *
    * Each part has a value for every setting, defaults included, so a command line can state any part over the options
    * file's (WorkspaceValue.over).
@@ -64,8 +64,8 @@ object CommandLine:
     val Default: WorkspaceSettings = WorkspaceValue.Unstated.settings
 
   /**
-   * The parts that one source's `--workspace` states. A source parses alone, and the merge then puts the command
-   * line's parts over the file's (CommandLine.merge), so the merge knows where each part came from.
+   * The parts that one source's `--workspace` states. Each source is parsed separately, and the merge then puts the
+   * command line's parts over the file's (CommandLine.merge), so the merge knows where each part came from.
    */
   final case class WorkspaceValue(mode: Option[String], backend: Option[String], unixSocket: Option[Boolean]):
     def parts: Vector[String] =
@@ -95,9 +95,8 @@ object CommandLine:
     val Unstated: WorkspaceValue = WorkspaceValue(None, None, None)
 
   /**
-   * One source's `--workspace` value, with the parts in any order and each part once. An unclear value
-   * refuses the launch rather than being read as either side of a choice (design.md, "Security configuration must fail
-   * closed").
+   * One source's `--workspace` value, with the parts in any order and each part once. The launcher refuses an unclear
+   * value rather than reading it as either side of a choice (design.md, "Security configuration must fail closed").
    */
   def parseWorkspace(value: String): Either[String, WorkspaceValue] =
     val values = value.split(",", -1).toVector
@@ -123,7 +122,7 @@ object CommandLine:
       val parsed = WorkspaceValue(modes.headOption, backends.headOption, unixSocket)
       unixSocketRefusal(parsed.settings).map(reason => s"error: --workspace=$value; $reason").toLeft(parsed)
 
-  /** Why `settings` cannot hold, or None: the FUSE backend cannot honor `unix-socket`. */
+  /** Why no launch can run under `settings`, or None: the FUSE backend cannot honor `unix-socket`. */
   def unixSocketRefusal(settings: WorkspaceSettings): Option[String] =
     Option.when(settings.unixSocket && !settings.bpf)(
       s"$UnixSocketValue needs the BPF backend, because the FUSE backend cannot allow Unix sockets in the " +
@@ -147,7 +146,7 @@ object CommandLine:
     else
       unixSocketRefusal(joined.settings).map(reason => s"error: --workspace=${joined.spelled}; $reason").toLeft(joined)
 
-  /** Why the two sources' `--workspace` values cannot hold together once merged, or None. Each source alone passed
+  /** Why the two sources' `--workspace` values conflict once merged, or None. Each source by itself passed
     * parseWorkspace, so only parts from both sources can conflict. */
   def workspaceMergeRefusal(file: Option[WorkspaceValue], commandLine: Option[WorkspaceValue]): Option[String] =
     for
@@ -161,8 +160,8 @@ object CommandLine:
   /**
    * Each grant of a host resource comes from a launcher option, on the command line or in the options file. A grant
    * never comes from a variable that a shell profile exports to every process. Every launch prints each grant.
-   * - The clipboard is off by default, and `paste` comes before `bidirectional`, because each step hands the agent
-   *   more of the host. `paste` reads what the user last copied, and `bidirectional` also writes what the user will
+   * - The clipboard is off by default, and `paste` comes before `bidirectional`, because each step gives the agent more
+   *   access to the host. `paste` reads what the user last copied, and `bidirectional` also writes what the user will
    *   next paste (ClipboardRelay).
    * - `--audio=mic` grants the host microphone for the session (MicRelay).
    */
@@ -170,8 +169,8 @@ object CommandLine:
   val DefaultClipboardMode = "off"
 
   /**
-   * The devices that `--audio` grants, each alone. The microphone and a speaker together would close a loop from the
-   * host's speaker back into the sandbox, so doc/mic.md leaves the speaker out ("No playback to the host").
+   * The devices that `--audio` grants, each separately. The microphone and a speaker together would close a loop from
+   * the host's speaker back into the sandbox, so doc/mic.md leaves the speaker out ("No playback to the host").
    */
   final val AudioOption = "--audio"
   val AudioDevices = Vector("mic")
@@ -209,11 +208,12 @@ object CommandLine:
   final val PersistentVolumeOption = "--persistent-volume"
   final val ProxyImageOption = "--proxy-image"
 
-  /** Skips the options file for one launch or action. Only the command line takes this option (OptionsFile). */
+  /** Skips the options file for one launch or action. Only the command line can give this option (OptionsFile). */
   final val NoOptionsFileOption = "--no-options-file"
 
-  /** A closed choice's values as a refusal states them: "is one of a (default), b or c", or "is a" when there is one.
-    * - The refused value stands beside it, so a reader sees how a value that differs only in case differs.
+  /** The values of a closed choice, an option that accepts only a fixed set of values, as a refusal states them: "is
+    * one of a (default), b or c", or "is a" when there is one.
+    * - The refusal also shows the refused value, so a user can see that a value differs only in case.
     * - The default is marked because a closed choice refuses the empty value: a user returns to the default by
     *   naming it. */
   def isOneOf(values: Seq[String], default: Option[String] = None): String =
@@ -241,14 +241,17 @@ object CommandLine:
   case class EnvForward(name: String, value: Option[String])
 
   /**
-   * The only names that `--env` refuses: the launcher's own KO_AGENT_SANDBOX_* variables.
-   * - The launcher tells the sandbox what is in force through these variables: the egress ruleset, the nesting,
-   *   clipboard and session-start modes, and the microphone.
+   * The prefix of the names that `--env` refuses with or without a value: the launcher's own KO_AGENT_SANDBOX_*
+   * variables.
+   * - The launcher tells the sandbox what is in force through these variables, such as the egress ruleset and the
+   *   nesting mode.
    * - A forwarded KO_AGENT_SANDBOX_* variable would make what the agent is told differ from what is enforced. The
-   *   launcher exists to rule out that drift.
-   * - Every other variable that the launcher or the image sets is forwardable: the proxy and CA-bundle variables, TZ
-   *   and PAGER. The network has no route but the proxy, whatever the environment says. An override can therefore only
-   *   fail, visibly, under a name that the launch printed, and overriding a default is what a forward is for.
+   *   launcher must prevent that difference.
+   * - The other variables that the launcher or the image sets for itself are forwardable: the proxy and CA-bundle
+   *   variables, TZ and PAGER. The network has no route but the proxy, whatever the environment says. An override can
+   *   therefore only fail, visibly, under a name that the launch printed, and overriding a default is what a forward is
+   *   for.
+   * - checkedAcross refuses the names that a credential option passes.
    */
   val RefusedForwardPrefix = LauncherVariablePrefix
 
@@ -256,14 +259,14 @@ object CommandLine:
    * The `--env` arguments for the forwards, or the reason a forward cannot be made.
    * - A name unset on the host is an error, not an empty variable, because a forward that configures nothing would
    *   fail silently.
-   * - A forward is how a secret gets in (SECURITY.md, "Credential theft"). A value that the host holds therefore
-   *   travels as `--env=<name>`, which podman fills from this process's environment. The value is in no podman argument
-   *   and not in the create command that podman records for the container.
-   * - An explicit value is already on the launch command line or in the options file, so the value's argument carries
-   *   `<name>=<value>`.
+   * - A forward can bring a secret into the sandbox (SECURITY.md, "Credential theft"). A value from the host's
+   *   environment is therefore passed as `--env=<name>`, which podman fills from this process's environment. The value
+   *   is in no podman argument and not in the create command that podman records for the container.
+   * - An explicit value is already on the launch command line or in the options file, so it is passed as
+   *   `--env=<name>=<value>`.
    * - An empty host value uses `--env=<name>=`, because the empty value contains no secret, and the argument avoids
    *   relying on podman's handling of empty host variables.
-   * - The launcher's own output carries names alone.
+   * - The launcher's own output shows only the names.
    * - A value-less PATH is refused. The host's PATH names host directories, and on Windows podman would fill it from
    *   its own PATH, which starts with OpenSSH (HostCommands.hostProcess).
    */
@@ -327,7 +330,7 @@ object CommandLine:
     image: Option[String] = None,
     proxyImage: Option[String] = None,
     noOptionsFile: Boolean = false,
-    /** `--accept-any-login`, from the command line alone. */
+    /** `--accept-any-login`, which only the command line can give. */
     acceptAnyLogin: Boolean = false,
     dropped: Set[String] = Set.empty,
   ):
@@ -437,7 +440,7 @@ object CommandLine:
   )
 
   private val Repeateds: Vector[Repeated[?]] = Vector(
-    // The startup line shows the name alone, because a value may be a secret (forwardedEnvironment).
+    // The startup line shows only the name, because a value may be a secret (forwardedEnvironment).
     Repeated[EnvForward]("--env", _.env, (p, v) => p.copy(env = v), _.name, _.name),
     Repeated[CredentialBinding](
       "--egress-cred", _.credentialBindings, (p, v) => p.copy(credentialBindings = v), _.name,
@@ -481,7 +484,7 @@ object CommandLine:
    * The options in force for a launch or an action, and the options that the file supplied, for the startup lines.
    * - The command line's options go over the file's options, as Single and Repeated merge them. The action, the
    *   command and `--no-options-file` come from the command line.
-   * - A `--workspace` part from each source can conflict once merged, which refuses the launch
+   * - The `--workspace` parts of the two sources can conflict once merged, and the launcher then refuses the launch
    *   (workspaceMergeRefusal).
    * - The checks across options then run on the merged set, so an `--env` and an `--egress-cred` of one name fail
    *   whichever source each option comes from.
@@ -570,8 +573,8 @@ object CommandLine:
     Map("--egress-check" -> "<host>", ResetLoginAction -> s"<login>|${LoginCatalog.AllLogins}")
 
   /** The value of `option`, a key of ValuedOptions or ValuedActions, from `next`, the argument after it, or the
-    * refusal. An argument that starts with `--` is no value, so an option whose value was forgotten does not take the
-    * option after it as the value. The refusal does not show that argument, which may hold a secret. */
+    * refusal. An argument that starts with `--` is not a value, so an option whose value was forgotten does not take
+    * the option after it as the value. The refusal does not show that argument, which may hold a secret. */
   def separateValue(option: String, next: Option[String]): Either[String, String] =
     val form = optionText(option, (ValuedOptions ++ ValuedActions)(option))
     next match
@@ -586,16 +589,16 @@ object CommandLine:
    * - Outside a management action's documented operands, the first non-option is the command and ends launcher
    *   parsing. Everything after the command is passed verbatim, and no launcher option is parsed there.
    * - `--` is an optional escape for a command that could look like a launcher option.
-   * - An option that this launcher does not parse refuses the launch rather than passing through, so a spelling that
-   *   is not read never configures authority.
+   * - The launcher refuses an option that it does not parse rather than passing it through, so the user never relies on
+   *   a limit or a grant that the launcher did not read.
    * - Within one source, a single-valued option is given once, and each entry of a repeatable option is given once.
    *   `--workspace` may repeat, with each part given once (joinWorkspace).
    *   An empty value of a repeatable option drops the option's entries before that value.
    */
   def parseArguments(args: List[String]): Either[String, ParsedCommandLine] =
-    // A closed choice takes exactly one of its values, case-sensitive, and an empty value is none of them. An unclear
-    // value refuses the launch rather than being read as either side of the choice (design.md, "Security configuration
-    // must fail closed"). A closed choice's default weakens nothing.
+    // A closed choice accepts exactly one of its values, case-sensitive, and an empty value is none of them. The
+    // launcher refuses an unclear value rather than reading it as either side of the choice (design.md, "Security
+    // configuration must fail closed"). A closed choice's default weakens nothing.
     def choose(option: String, value: String, choices: Vector[String], default: String): Either[String, String] =
       if choices.contains(value) then Right(value)
       else Left(s"error: $option=$value; the value ${isOneOf(choices, Some(default))}")
@@ -694,7 +697,7 @@ object CommandLine:
                     .left.map(problem => s"error: ${optionText(LoginSelection.OptionName, value)}; $problem")
                     .flatMap(selection => update(parsed.copy(loginSettings = selection.settings)))
           },
-        // The parser keeps the paths as spelled. ClaudePlugins.resolve reads the paths against the host at launch.
+        // The parser keeps the paths as spelled. ClaudePlugins.resolve resolves the paths on the host at launch.
         () =>
           valueOf(ClaudePlugins.OptionName).map {
             case ""        => drop(ClaudePlugins.OptionName)(_.copy(claudePlugins = Vector.empty))
@@ -702,7 +705,7 @@ object CommandLine:
               Left(s"error: ${ClaudePlugins.OptionName}=$directory is given twice")
             case directory => update(parsed.copy(claudePlugins = parsed.claudePlugins :+ directory))
           },
-        // The parser keeps a directory as spelled. CacheOverlay.resolve reads it against the host at launch.
+        // The parser keeps a directory as spelled. CacheOverlay.resolve resolves it on the host at launch.
         () =>
           valueOf(CacheOverlay.OptionName).map {
             case "" => drop(CacheOverlay.OptionName)(_.copy(cacheOverlays = Vector.empty))

@@ -38,7 +38,7 @@ FILES = int(os.environ.get("FILES", "1800"))
 def stack() -> str:
     """Which stack, decided by two properties a bind mount does not have: the FUSE backend refuses
     a `.git` directory at any depth, and the BPF backend, which allows the directory
-    (doc/bpf-lsm-cgroup.md, "Directories"), refuses a hook file inside it by the name alone."""
+    (doc/bpf-lsm-cgroup.md, "Directories"), refuses a hook file inside it, judging only its name."""
     check = tempfile.mkdtemp(prefix=".entry-cost-stack-", dir=".")
     try:
         try:

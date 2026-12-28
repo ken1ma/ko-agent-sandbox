@@ -27,7 +27,7 @@ object SeatbeltProfile:
    *     first, and no grant on a child covers it.
    *   - Measured rather than reasoned: metadata alone is *not* sufficient, and `file-read*` is. Without `file-read*`, a
    *     process dies inside the loader before it has a stderr to report on.
-   *   - The rule names the directory entry, not its contents, so it reveals nothing about what is on the disk.
+   *   - The rule covers only the directory entry itself, not what lies below it.
    *   - A profile that reached for `(subpath "/")` instead would grant the whole filesystem. Such a grant is the
    *     obvious fix when only `(subpath "/")` appears to work.
    */
@@ -80,7 +80,7 @@ object SeatbeltProfile:
    *     the profile.
    *   - src/probe/RunOnHostProfileIterate.scala `mach-proxy` and `mach` measured the list. Without this name, the
    *     serving proxy dies of a segmentation fault, while `java -version` and `sbt about` run with no name at all.
-   *   - A command gets the name unmeasured (seatbelt.md, "Mach services", has the reason).
+   *   - A command gets the name unmeasured (seatbelt.md, "Mach services", gives the reason).
    */
   val MachServices: Seq[String] = Seq("com.apple.system.opendirectoryd.libinfo")
 
@@ -192,15 +192,15 @@ object SeatbeltProfile:
       case _ if program == Program.Gradle && inputs.distribution.isEmpty =>
         Left("a gradle profile needs the distribution its gradle runs from; without it the command cannot find lib/")
       case _ if program == Program.Gradle && inputs.gradleUserHome.isEmpty =>
-        Left("a gradle profile needs the user home it grants; without it every cache is a denial")
+        Left("a gradle profile needs the user home it grants; without it every cache access is denied")
       case _ if program == Program.Mvn && inputs.distribution.isEmpty =>
         Left("an mvn profile needs the distribution its mvn runs from; without it the command cannot find lib/")
       case _ if program == Program.Sbt && inputs.sbtGlobal.isEmpty =>
-        Left("an sbt profile needs the global base it grants; without it the server's own state is a denial")
+        Left("an sbt profile needs the global base it grants; without it the server cannot access its own state")
       case _ if program == Program.Sbt && inputs.ivyHome.isEmpty =>
-        Left("an sbt profile needs the Ivy home it grants; without it the local resolver is a denial")
+        Left("an sbt profile needs the Ivy home it grants; without it the local resolver is denied")
       case _ if program == Program.Mvn && inputs.m2Repository.isEmpty =>
-        Left("an mvn profile needs the local repository it grants; without it every resolution is a denial")
+        Left("an mvn profile needs the local repository it grants; without it every resolution is denied")
       case _ if networkProgram.exists(_ != program) =>
         Left(s"a ${program.name} profile has no ${networkProgram.get.name} server or daemon to reach")
       case _ if daemonPort.exists(port => port < 1 || port > 65535) =>
@@ -240,12 +240,12 @@ object SeatbeltProfile:
         ))
           .foreach(path => lines += s"(allow file-read-metadata file-test-existence ${literal(path)})")
         lines += ""
-        lines += ";; A process at all: not filesystem authority, and none of it reaches user data."
+        lines += ";; What any process needs to run: no filesystem access, and none of it exposes user data."
         lines += "(allow process-fork sysctl-read)"
         lines += ";; No other process's arguments and environment: the read succeeds while either"
         lines += ";; the name or pidinfo is allowed, and (deny default) does not cover process-info*."
         lines ++= ProcessReadRule
-        lines += ";; Signals to the command's own processes, as a build ends what it started; none to another."
+        lines += ";; Signals to the command's own processes, as a build ends what it started; to no other process."
         lines += "(allow signal (target same-sandbox))"
         lines += MachLookup
         lines += Devices
@@ -314,7 +314,7 @@ object SeatbeltProfile:
             // Mill's client checks the daemon that holds its lock with ProcessHandle.info(), which reads the daemon's
             // arguments (PidLock.isLockValid). The call throws under ProcessReadRule, because the daemon runs under a
             // sandbox-exec of its own. An allow of the one sysctl name `kern.procargs2.<pid>`, after the rule, opens
-            // that read for the daemon alone (seatbelt.md, "Processes").
+            // that read only for the daemon (seatbelt.md, "Processes").
             lines += ";; The daemon's arguments, which Mill's client reads to check the daemon holds its lock; the" +
               " runner gave the daemon the client's own environment."
             lines += s"""(allow sysctl-read (sysctl-name "kern.procargs2.$pid"))"""
@@ -328,8 +328,8 @@ object SeatbeltProfile:
           case Network.ProxyOnly | Network.SbtClient(_) => ()
         lines += ""
         lines += ";; Workspace files a host program executes on an event, and the components their names"
-        lines += ";; pass through: the file rules in order, then the workspace policy's guard paths and the"
-        lines += ";; rules' rests below where symlinks lead. Reads stay allowed."
+        lines += ";; pass through: the file rules in order, then the workspace policy's guard paths and,"
+        lines += ";; below each directory a symlink leads to, the rest of the rule. Reads stay allowed."
         for (protection, filter) <- fileRuleFilters.getOrElse(Vector.empty) do
           protection match
             case Protection.Writable  => lines += s"(allow file-write* $filter)"
@@ -351,6 +351,8 @@ object SeatbeltProfile:
    *
    *   - what the proxy runs from: the native image, or the JDK of the jar form;
    *   - what the proxy loads: the class-path entries of the jar form;
+   *   - what the proxy serves with: the directory of its leaf certificate and key (RunOnHostInspection), which
+   *     RunOnHostProxy.startProxy adds;
    *   - the system paths that the command profile grants.
    */
   case class ProxyInputs(executables: Seq[Path], reads: Seq[Path], systemPaths: SystemPaths)
@@ -381,19 +383,19 @@ object SeatbeltProfile:
           .foreach(path => lines += s"(allow file-read-metadata file-test-existence ${literal(path)})")
         // The resolver's client spells its socket /var/run/mDNSResponder, and the root link is not in the canonical
         // chain above. Without this rule, every lookup fails with "nodename nor servname provided". The run-on-host
-        // checks' proxy fetch rows measured this, and /var alone suffices.
+        // checks' proxy fetch rows measured this, and a rule for only /var is enough.
         lines += ";; The root link the resolver's socket path goes through."
         lines += s"(allow file-read-metadata file-test-existence ${literal(ResolverSocketLink)})"
         lines += ""
         // The JVM needs sysctl-read, and mach-lookup (MachServices). src/probe/RunOnHostProfileIterate.scala measured
         // this with ops on the JDK, then with the proxy itself and each family added in turn. No process-fork, because
         // the proxy forks nothing.
-        lines += ";; A process at all."
+        lines += ";; What any process needs to run."
         lines += "(allow sysctl-read)"
         lines += MachLookup
         lines += Devices
         lines += ""
-        lines += ";; The system paths as reads alone: the proxy executes nothing but itself."
+        lines += ";; The system paths, only for reading: the proxy executes nothing but itself."
         (inputs.systemPaths.reads ++ inputs.systemPaths.executes).foreach: path =>
           lines += s"(allow file-read* ${subpath(path)})"
         lines += ""
@@ -430,7 +432,7 @@ object SeatbeltProfile:
       "and resolve symlinks before rendering the profile"
 
   /** An SBPL string literal. Paths here contain spaces, `+` and percent signs. Only a quote or a backslash needs
-    * escaping, and neither occurs in a path that this supervisor accepts. */
+    * escaping. */
   private def sbpl(value: String): String =
     "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
@@ -442,7 +444,7 @@ object SeatbeltProfile:
    * What a file-rule filter does to writes:
    *
    *   - ReadOnly denies writes to the entry and everything below it;
-   *   - Immovable denies creating and removing the entry alone;
+   *   - Immovable denies creating and removing the entry itself, not writes below it;
    *   - Writable allows writes again to the entry and everything below it.
    */
   enum Protection:
@@ -454,8 +456,8 @@ object SeatbeltProfile:
    *
    *   - Each line becomes a regex anchored after the workspace root's own path, with `*` as any run within one
    *     component. A `read-only` line becomes a deny, and a `writable` line an allow. The anchor keeps a directory
-   *     above the workspace root that bears a listed name, such as a directory named `mise`, from matching.
-   *   - Before the line, each interior component of the line becomes a deny on the entry alone. A later line that
+   *     above the workspace root that has a listed name, such as a directory named `mise`, from matching.
+   *   - Before the line, each interior component of the line becomes a deny only on the entry itself. A later line that
    *     matches the entry or an ancestor overrides that deny, as the workspace policy's pruning does.
    *     - The deny covers `file-write-create`, `file-write-unlink` and `file-link`. Seatbelt checks a rename's two
    *       sides, and both sides of a `RENAME_SWAP` exchange, as `file-write-create` and `file-write-unlink`
@@ -468,12 +470,12 @@ object SeatbeltProfile:
    *     immovable. A `writable` line that lifts part of a rest under the symlink's name stays unlifted here, although
    *     the workspace policy lifts it (doc/run-on-host-internals.md).
    *
-   * An allow grants `file-write*` alone, the workspace's own grant, so it never widens the profile. A hard link to a
+   * An allow grants only `file-write*`, the workspace's own grant, so it never widens the profile. A hard link to a
    * file that a `writable` line lifts inside a read-only directory stays denied.
    */
   def fileRuleFilters(workspaceRoot: Path, resolved: FileRules.Resolved): Either[String, Vector[(Protection, String)]] =
     val root = workspaceRoot.toString
-    if root.contains('"') then Left(s"$workspaceRoot holds a double quote, which no SBPL regex can spell")
+    if root.contains('"') then Left(s"$workspaceRoot contains a double quote, which an SBPL regex cannot express")
     else
       val prefix = "^" + escapeRegex(root) + "/(.*/)?"
       val lineFilters = resolved.lines.flatMap: line =>
@@ -506,7 +508,7 @@ object SeatbeltProfile:
           underDirectories.find(_.contains('"')) match
             case Some(relative) =>
               Left(
-                s"the workspace policy's guard named '$relative', whose double quote no SBPL regex can spell; " +
+                s"the workspace policy's guard named '$relative', whose double quote an SBPL regex cannot express; " +
                   "rename it on the host, then relaunch",
               )
             case None =>
@@ -536,13 +538,13 @@ object SeatbeltProfile:
   /**
    * A guarded name (FileRules.GuardedComponents) at any depth under the workspace root.
    *
-   *   - The rule is a pattern by intent, and the only regex besides the file rules' (fileRuleFilters). Everything else
-   *     is a supervisor-supplied path, which a regex would mangle. The Coursier JDK home alone contains a
+   *   - The rule is a pattern by intent, and the only path regex besides the file rules' (fileRuleFilters). Everything
+   *     else is a supervisor-supplied path, which a regex would mangle: the Coursier JDK home, for example, contains a
    *     percent-encoded `+`, a literal `+` and dots.
    *   - The workspace root itself is kept out of the pattern the same way. `(require-all (subpath …) (regex …))`
    *     conjoins a literal filter with the name pattern.
    *   - The trailing `(/|$)` is what stops `.gitignore` and `.github` from matching.
-   *   - The pattern is lowercase alone. On a case-insensitive volume, it matches the other spellings measured
+   *   - The pattern has only lowercase letters. On a case-insensitive volume, it matches the other spellings measured
    *     (seatbelt.md, "Paths").
    */
   private def anyDepth(name: String): String =

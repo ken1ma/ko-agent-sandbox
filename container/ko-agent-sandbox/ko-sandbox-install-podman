@@ -1,14 +1,15 @@
 #!/bin/sh
 #
-# Installs a rootless podman in this session, configured the one way that works here.
+# Installs a rootless podman in this session, with the only configuration that works here.
 #
 #     ko-sandbox-install-podman
 #     export XDG_RUNTIME_DIR=/tmp/xdg          # in every shell that runs podman
 #     podman run --rm docker.io/library/alpine:latest echo hello
 #
-# The script refuses unless the session was launched with --nesting=same-uid. At the default `none`, the container
-# deliberately lacks what a runtime needs. Every pull would then die at layer unpack, and the failure would read like
-# a podman bug rather than the decision it is.
+# The script refuses unless the session was launched with --nesting=same-uid. Under the other modes, the container
+# deliberately lacks what a runtime needs. Podman would then fail to create its user namespace under the default `none`,
+# and every pull would die at layer unpack under `user-namespace`. Either failure would read like a podman bug rather
+# than a deliberate restriction.
 #
 # Everything installs under $HOME and dies with the session, so the next session runs this script again.
 set -eu

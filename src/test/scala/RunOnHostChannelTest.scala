@@ -4,14 +4,15 @@
 // - the shim's FIFO directory is rewritten;
 // - scripts that the tests choose replace the supervisor.
 //
-// The suite holds the channel's contract:
+// The suite tests the channel's contract:
 // - framing under bounds;
 // - the working-directory boundary;
-// - streamed output, carried whole, with the command's own exit code;
+// - streamed output, complete, with the command's own exit code;
 // - teardown by descriptor lifetime: a dead shim ends the running command, a handshake whose requester died expires
 //   with no command started, and a competing shim waits its turn rather than attaching to a predecessor's streams.
 //
-// ChannelCheck (src/test/run-on-host/) reruns the protocol against real sbt. The rows of this suite hold everywhere.
+// ChannelCheck (src/test/run-on-host/) reruns the protocol against real sbt. This suite needs no sbt, and its
+// end-to-end tests skip where a program that they run, such as flock, is not on PATH.
 
 package agentsandbox.launcher
 
@@ -83,7 +84,7 @@ class RunOnHostChannelTest extends munit.FunSuite:
     assertEquals(readRequest(in), Right(Some(Request("mill", "/Users/me/app", Vector.empty))))
     assertEquals(readRequest(in), Right(None))
 
-  test("a stream that cannot frame a request is refused whole"):
+  test("a stream that cannot frame a request is refused"):
     def refused(bytes: Array[Byte]): Unit =
       assert(readRequest(ByteArrayInputStream(bytes)).isLeft, String(bytes, UTF_8))
     refused("sbt\n".getBytes(UTF_8)) // no argument count
@@ -95,9 +96,9 @@ class RunOnHostChannelTest extends munit.FunSuite:
     refused(Array.fill(MaxLineBytes + 1)('a'.toByte)) // a header that never ends
     refused("sbt 2\n/Users/me/app\u0000only-one\u0000".getBytes(UTF_8)) // ends inside the request
 
-  test("the request bound charges the NUL delimiters, as the drain does"):
-    // An empty argument is its delimiter alone, so MaxArguments empty arguments put into the frame the most NULs that
-    // an accepted request can hold.
+  test("the request bound counts the NUL delimiters, as the drain does"):
+    // An empty argument is only its delimiter, so a frame with MaxArguments empty arguments has the most NULs that an
+    // accepted request can hold.
     def withCwdOf(bytes: Int): Array[Byte] =
       framed("sbt", "a" * bytes, Vector.fill(MaxArguments)("")*)
     val fits = withCwdOf(MaxRequestBytes - MaxArguments - 1)
@@ -105,10 +106,10 @@ class RunOnHostChannelTest extends munit.FunSuite:
     assert(readRequest(ByteArrayInputStream(fits)).isRight, "a request at the bound")
     val over = ByteArrayInputStream(withCwdOf(MaxRequestBytes - MaxArguments))
     assert(readRequest(over).isLeft, "one byte past it")
-    assertEquals(over.available(), 0, "the refused frame is drained whole")
+    assertEquals(over.available(), 0, "the whole refused frame is drained")
 
   test("a NUL-dense frame is bounded by bytes, not by its claimed field count"):
-    // The drain must charge the NUL delimiters too. With an argument count near Int.MaxValue and an endless all-NUL
+    // The drain must count the NUL delimiters too. With an argument count near Int.MaxValue and an endless all-NUL
     // stream, only the byte budget ends this read.
     // - The assertion is that the read returns at all.
     // - The overflow of argc + 1 must not end the read early either.
@@ -170,11 +171,11 @@ class RunOnHostChannelTest extends munit.FunSuite:
   /**
    * Serves the runner as production does, with the same exec argument pattern. `podman` is a script that runs the
    * exec locally.
-   * - The shim's mount is spelled as the workspace root itself, so the shim's own $PWD is a request that every host
-   *   can make.
-   * - The supervisor command is the test's, run under the real lock holder, because dispatch speaks the lock
+   * - The service's mount path is the workspace root itself, so the runner accepts the $PWD that a shim on this host
+   *   sends.
+   * - The supervisor command is the test's, run under the real lock holder, because dispatch follows the lock
    *   holder's protocol.
-   * - `runtime` is what the runner's word carries.
+   * - `runtime` gives the options, or the refusal, that the runner's word passes on.
    */
   private def channel(
     supervisorCommand: (String, Path, Seq[String]) => Seq[String],
@@ -188,8 +189,8 @@ class RunOnHostChannelTest extends munit.FunSuite:
     val workspace = Files.createDirectory(dir.resolve("workspace")).toRealPath()
     val lockFile = host.resolve("build-lock")
     // On the host, `podman exec` returns tens of milliseconds after the container-side process ends, as measured in a
-    // session's channel log. The protocol can observe only the exit writer's lateness, because the shim's ctl closes
-    // before the runner sees that writer end. The stub therefore delays that exec alone.
+    // session's channel log. The protocol can observe only the exit writer's delay, because the shim's ctl closes
+    // before the runner sees that writer end. The stub therefore delays only that exec.
     executable(
       host.resolve("podman"),
       """#!/bin/sh
@@ -273,8 +274,8 @@ class RunOnHostChannelTest extends munit.FunSuite:
       // The service learns of the command's end, with its program, once the child is gone.
       assertEquals(endedPrograms.asScala.toList, List("sbt"))
       // The shim leaves as soon as it has its exit code. The log records that as the answer's end, never as a requester
-      // lost mid-command. The exit line lands after the shim's own return, when the exit writer ends, so the test waits
-      // for the line.
+      // lost mid-command. The runner logs the exit line after the shim has returned, when the exit writer ends, so the
+      // test waits for the line.
       var waited = 0
       while !runnerLog().contains("exit 7") && waited < 100 do
         Thread.sleep(100)
@@ -319,7 +320,7 @@ class RunOnHostChannelTest extends munit.FunSuite:
       val (exit, out, err) = shimCall(workspace, "sbt")
       assertEquals(exit, 0)
       // The channel hides only what the supervisor's own injection causes:
-      // - another VM-options variable is the host environment's to explain;
+      // - another VM-options variable comes from the host's environment, not from the supervisor;
       // - a line that merely quotes the banner belongs to the command;
       // - the JVM does not write the announcement to stdout.
       assertEquals(err, s"complaint\nPicked up JAVA_TOOL_OPTIONS: -Dx=1\n[warn] $banner\n")
@@ -395,7 +396,7 @@ class RunOnHostChannelTest extends munit.FunSuite:
       assertEquals(err, "refused: the command was ended before it started\n")
       assert(lockFree)
 
-  test("the runtime reaches the supervisor as options; a refusal or an exception preparing it is the command's"):
+  test("the supervisor gets the runtime as options; a refusal or an exception preparing it refuses the command"):
     val prepared = java.util.concurrent.atomic.AtomicReference[(String, Path, Seq[String])]()
     channel(
       (_, _, args) => Seq("sh", "-c", "printf '%s\\n' \"$@\"", "sh", "--") ++ args,
@@ -531,7 +532,7 @@ class RunOnHostChannelTest extends munit.FunSuite:
       assertEquals(second.waitFor(), 0)
       assertEquals(out, s"done in $workspace\n")
 
-  test("output arrives whole, however large"):
+  test("all of the output arrives, however large"):
     val payload = 1 << 20
     channel((_, _, _) =>
       Seq("sh", "-c", s"i=0; while [ $$i -lt ${payload / 1024} ]; do printf '%01024d' $$i; i=$$((i+1)); done"),
@@ -593,7 +594,7 @@ class RunOnHostChannelTest extends munit.FunSuite:
       assertEquals(left, Set("req", "lock"))
     // Nobody reads the req: the runner died, and its FIFO stays on the container's tmpfs.
     unanswered(None)
-    // A runner takes the handshake and the request, then dies before opening the streams.
+    // A runner reads the handshake and the request, then dies before opening the streams.
     unanswered(Some(s"id=$$(head -n 1 $FifoDir/req); cat $FifoDir/ctl.$$id > /dev/null"))
 
   test("a watchdog marker left without its signal does not turn the command's exit into 70"):
@@ -623,7 +624,7 @@ class RunOnHostChannelTest extends munit.FunSuite:
     "open failure" -> 2,
     "broken request pipe" -> 141,
   ) do
-    test(s"$ending during startup retires the watchdog before cleanup"):
+    test(s"$ending during startup ends the watchdog before cleanup"):
       assume(programs.forall(onPath), s"needs ${programs.mkString(", ")} on PATH")
       deleteRecursively(FifoDir)
       Files.createDirectories(FifoDir)

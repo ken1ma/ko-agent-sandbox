@@ -27,8 +27,8 @@
 //   SandboxWorkspace.scala      the workspace root: real path, refusals, identity, mount guards
 //   PersistentVolume.scala      the persistent volume's layout: the podman it needs, the layout container, the
 //                               mounts of `home` and the egress proxy's `store`
-//   InspectionCa.scala          the CAs the launcher creates; the proxy's CertificateHelper checks them
-//   JdkTrust.scala              making the image's JVM reach the proxy: locate, prepare, mount
+//   InspectionCa.scala          the CAs the launcher creates
+//   JdkTrust.scala              making the image's JVM use the proxy: locate, prepare, mount
 //   FFMHelper.scala             the downcalls into libc and kernel32
 //   FileRules.scala             the file rules: defaults, the workspace's rule file, grammar, resolution
 //   EgressCredentials.scala     --egress-cred: the bindings, their values, placeholders and proxies
@@ -53,7 +53,7 @@
 //    |      - live, the default, mounts the ko-agent-fs mountpoint RW, with Git
 //    |        entries and launcher configuration protected (mountKoAgentFs).
 //    |        Under the bpf backend, live mounts the raw tree RW, and a BPF
-//    |        policy on the container's cgroup holds the same protections
+//    |        policy on the container's cgroup enforces the same protections
 //    |        (KoAgentBpf).
 //    |      - read-only binds the raw tree with podman's `ro` option. Under the
 //    |        bpf backend, a policy also refuses every write on the share.
@@ -67,8 +67,9 @@
 //    |                                       (~/.claude, ~/.config/anthropic, ~/.codex,
 //    |                                        ~/.gemini, ~/.kiro, ~/.local/share/kiro-cli,
 //    |                                        ~/.copilot and opencode's XDG directories
-//    |                                        are symlinks into it). The volume's store,
-//    |                                        beside home, is the egress proxy's alone
+//    |                                        are symlinks into it). A session's sandbox
+//    |                                        does not mount the volume's store, beside
+//    |                                        home: only its egress proxy does
 //    |                                        (PersistentVolume.scala)
 //    |
 //    +-- --cache-overlay (opt-in): a host cache --> its kind's directory, ~/.cache/coursier/v1,
@@ -180,7 +181,7 @@ object AgentSandboxLauncher:
    *   - Inner podman 6.0.2 behaves identically to the 5.4.2 that the recipe installs: the vendored unpack is the same
    *     code, and this outer container's filter decides.
    * - /dev/fuse is deliberately absent: nested storage runs on kernel-native overlay in the user namespace. Measured:
-   *   the container rootfs mounts as `overlay`, and the matrix passes with the fuse-overlayfs binary removed.
+   *   the container rootfs mounts as `overlay`, and the test matrix passes with the fuse-overlayfs binary removed.
    *
    * The session's environment always holds the resolved mode, `none` included, so an agent reads one variable with
    * one spelling instead of also handling an unset variable.
@@ -195,8 +196,8 @@ object AgentSandboxLauncher:
 
   /**
    * How the sandbox addresses the proxy: a name that `--add-host` puts in /etc/hosts, so no resolver is involved, and
-   * the port that the proxy listens on. The host and the port are named apart rather than only spelled into a URL,
-   * because a JVM wants them as two properties rather than one (JdkTrust.jdkJavaOpts).
+   * the port that the proxy listens on. The host and the port are separate values, not only parts of a URL, because a
+   * JVM reads them from two properties (JdkTrust.jdkJavaOpts).
    */
   val EgressProxyHost = "egress-proxy"
   val EgressProxyPort = AgentEgressProxy.ListenPort
@@ -240,8 +241,8 @@ object AgentSandboxLauncher:
   /**
    * Waits for the proxy to report ready, or fails with what the proxy wrote.
    * - `podman start` returns once the process is spawned, and says nothing about whether the process stayed up. A
-   *   proxy that refuses at start, such as for a leaf naming other than its inspected set, would otherwise leave a
-   *   sandbox with no egress and the reason in a log that nobody was shown.
+   *   proxy that refuses at start, such as for a leaf whose names differ from its inspected set, would otherwise leave
+   *   a sandbox with no egress and the reason in a log that nobody was shown.
    * - The method reads the run's host log, the file that the proxy tees to before the proxy does anything else. The
    *   method reads until AgentEgressProxy.ReadyLine comes from a proxy that is still running, or the container stops
    *   running, or `bound` elapses. Each failure reports what the proxy wrote.
@@ -249,12 +250,12 @@ object AgentSandboxLauncher:
    *   once is gone, with its output, before a follower attaches, and the file outlives the container.
    *
    * - A log that cannot be read ends the wait: the log is the only sign of readiness, so the launch cannot tell
-   *   whether the proxy is ready. A missing log is one too, since the launch creates the log before the proxy's
+   *   whether the proxy is ready. A missing log ends the wait too, since the launch creates the log before the proxy's
    *   container and the proxy writes through that file's bind.
    *
-   * When the proxy is ready, the method gives ProxyReady: the proxy's networks as ProxyNetworksFormat prints them, from
-   * an inspect that found the proxy running, so the launch need not ask podman for the networks again, and the log
-   * text that held the ready line.
+   * When the proxy is ready, the method returns ProxyReady: the proxy's networks as ProxyNetworksFormat prints them,
+   * from an inspect that found the proxy running, so the launch need not ask podman for the networks again, and the log
+   * text that contains the ready line.
    */
   def awaitProxyReady(
     podman: String,
@@ -297,7 +298,7 @@ object AgentSandboxLauncher:
         case Some(ProxyState.Running(networks)) => Right(ProxyReady(networks, text))
         case Some(ProxyState.Unknown(reason))   => Left(reason)
         case _                                  => exitedAfterReady(text)
-    // The last write may arrive after the liveness answer, so the method reads once more to name which exit this is.
+    // The last write may arrive after the liveness answer, so the method reads once more to tell which exit this is.
     // - If the proxy could not open its log, the refusal may appear only in podman's logs. `--rm` may also have
     //   removed the container, and the refusal with it, before this read. A log that is missing or cannot be read says
     //   nothing of what the proxy wrote.
@@ -367,12 +368,12 @@ object AgentSandboxLauncher:
       * neither says whether the proxy runs, so the wait ends with this reason. */
     case Unknown(reason: String)
 
-  /** A running proxy's networks as ProxyNetworksFormat prints them, and its log text that held the ready line. `input`
-    * is its standard input under --accept-any-login (startAnsweredProxy). */
+  /** A running proxy's networks as ProxyNetworksFormat prints them, and its log text that contains the ready line.
+    * `input` is its standard input under --accept-any-login (startAnsweredProxy). */
   case class ProxyReady(networks: String, log: String, input: Option[ProxyInput] = None)
 
-  /** The standard input of a proxy, open through the attached `podman start` that `client` is. Its end tells the proxy
-    * that no answer comes (LoginBrokering.settleHeld), also where this process is killed. */
+  /** The standard input of a proxy, which `client`, the attached `podman start`, keeps open. Its end tells the proxy
+    * that no answer comes (LoginBrokering.settleHeld), also when this process is killed. */
   final class ProxyInput private[AgentSandboxLauncher] (client: Process, threads: Vector[Thread]):
     def writeLine(line: String): Unit =
       client.getOutputStream.write(s"$line\n".getBytes(StandardCharsets.UTF_8))
@@ -403,9 +404,9 @@ object AgentSandboxLauncher:
    *   src/probe/podman-attach-stdin.sh).
    * - The remote client leaves `--sig-proxy` out of its help but honours the flag (podman's
    *   `cmd/podman/containers/start.go`).
-   * - The client's output is the proxy's own output, which the log has.
-   * - Each podman call has EgressProxyReadyBound (runWithin), as awaitProxyReady's own are, since the launch joins the
-   *   start under the launch lock (createUnderLaunchLock).
+   * - The client's output is the proxy's own output, which the log also contains.
+   * - EgressProxyReadyBound limits each podman call (runWithin), as `bound` limits awaitProxyReady's own calls, since
+   *   the launch joins the start under the launch lock (createUnderLaunchLock).
    */
   def startProxyContainer[Ready](
     podman: String,
@@ -443,14 +444,14 @@ object AgentSandboxLauncher:
         )
       catch case ex: IOException => Left(failedStep(ProxyStartFailed, ex.toString))
     client.flatMap: process =>
-      // The write runs on its own thread, because a client that never reads would hold the write, and the wait is
+      // The write runs on its own thread, because a client that never reads would block the write, and the wait is
       // bounded.
       val writing = Thread.startVirtualThread: () =>
         try
           process.getOutputStream.write(first)
           process.getOutputStream.flush()
         catch case _: IOException => ()
-      // What podman says when the start itself fails, of which the end is enough. Once the client is attached, the
+      // The end of what podman writes when the start itself fails, which is enough. Once the client is attached, the
       // output is the proxy's own, for as long as the client runs.
       var said = ""
       val reading = Thread.startVirtualThread: () =>
@@ -469,10 +470,10 @@ object AgentSandboxLauncher:
 
   /**
    * Waits until the attached start moves the container out of `created`. The client runs on its own, and
-   * awaitProxyReady takes a container that is not running for an exited proxy, so awaitProxyReady would misread a
+   * awaitProxyReady treats a container that is not running as an exited proxy, so awaitProxyReady would misread a
    * container that is still `created`. A container that already exited has run, and awaitProxyReady reports why from
-   * its log; so has a container that podman reports gone, since `--rm` removes it after its run. A failed inspect of a
-   * container still present ends the wait, since it says nothing about the start.
+   * its log. A container that podman reports gone has run too, since `--rm` removes it after its run. A failed inspect
+   * of a container still present ends the wait, since it says nothing about the start.
    */
   private def awaitStarted(
     podman: String,
@@ -507,10 +508,12 @@ object AgentSandboxLauncher:
   /**
    * Everything a launch prints, such as the workspace mode, the egress rules and every warning, stays on screen only
    * until the agent starts, because claude's fullscreen TUI and codex both clear the screen as they start.
-   * - The launcher therefore waits for input after printing the launch information and before starting the agent.
-   * - `--session-start=immediate` skips that wait, for whoever has read the lines enough times. Without a terminal,
-   *   the launcher cannot wait for input.
-   * - The variable tells the session the mode, and the entrypoint holds its own warning under the mode.
+   * - The launcher therefore waits for input after printing the launch information and before starting the agent. The
+   *   launcher's comments call this wait the hold.
+   * - `--session-start=immediate` skips that wait, for a user who knows the lines. Without a terminal, the launcher
+   *   cannot wait for input.
+   * - The variable tells the session the mode: the entrypoint waits for input after its own warning unless the mode is
+   *   `immediate`.
    */
   final val SessionStartVariable = "KO_AGENT_SANDBOX_SESSION_START"
 
@@ -521,10 +524,10 @@ object AgentSandboxLauncher:
    * The variables that an option replaced, each with that option.
    * - A shell profile that exported such a variable would otherwise configure nothing, silently, so the launcher
    *   refuses each variable in its environment.
-   * - The launcher refuses the variables that it sets inside the sandbox (`inSandbox`) on the host alone, because a
+   * - The launcher refuses the variables that it sets inside the sandbox (`inSandbox`) only on the host, because a
    *   launcher run in a session inherits them from the session.
-   * - The option names are CommandLine's `final val` constants, inlined here. Initializing CommandLine from this
-   *   object's initializer would read LauncherVariablePrefix before it is set (CommandLine.RefusedForwardPrefix).
+   * - The option names are CommandLine's `final val` constants, inlined here, so this object's initializer does not
+   *   initialize CommandLine.
    */
   val ReplacedVariables: Vector[(String, String, Boolean)] = Vector(
     ("KO_AGENT_SANDBOX_MEMORY", "--memory", false),
@@ -537,8 +540,9 @@ object AgentSandboxLauncher:
   )
 
   /** Why the environment fails every invocation of the launcher. The reason names each replaced variable that the
-    * environment sets, and the option to pass instead. The reason offers a value back only when the option takes it.
-    * `env` is the raw environment, so an exported empty variable is refused too, since it configures nothing either. */
+    * environment sets, and the option to pass instead. The reason repeats the variable's value only when the option
+    * accepts it. `env` is the raw environment, so an exported empty variable is refused too, since it configures
+    * nothing either. */
   def replacedVariablesRefusal(env: String => Option[String], inSession: Boolean): Option[String] =
     val refused = ReplacedVariables.filterNot((_, _, inSandbox) => inSession && inSandbox).flatMap:
       (variable, option, _) =>
@@ -549,16 +553,16 @@ object AgentSandboxLauncher:
     Option.when(refused.nonEmpty)(refused.mkString("\n"))
 
   /** Whether this process runs inside a sandbox session, which the image's `/etc/ko-agent-sandbox` shows. A host does
-    * not have that directory (src/probe/PodmanMachineMemoryReclaim.scala asks the same). */
+    * not have that directory (src/probe/PodmanMachineMemoryReclaim.scala makes the same check). */
   def inSandboxSession(os: Os): Boolean = os == Os.Linux && Files.isDirectory(Paths.get("/etc/ko-agent-sandbox"))
 
   /**
-   * The decision that the reader takes on the workspace and egress lines above.
+   * The user's decision whether to start, after the printed workspace and egress lines.
    * - Enter or y starts, n declines, EOF at the prompt counts as n, and any other answer asks again.
    * - Ctrl-C ends the JVM through the shutdown hook, which is the same outcome as n.
-   * - The prompt shows the full command, since the command's arguments are part of what the reader agrees to.
-   * - With no reader, because there is no terminal or the mode is not pause, there is nothing to hold.
-   * - When the hold returns, the hold's line is closed: by the reader's Enter, or by the hold itself at EOF, which
+   * - The prompt shows the full command, since the command's arguments are part of what the user agrees to.
+   * - With no reader, because there is no terminal or the mode is not pause, the launch starts without asking.
+   * - When the method returns, the prompt's line has ended: by the user's Enter, or by the method itself at EOF, which
    *   echoes nothing.
    */
   def confirmStart(mode: String, command: Seq[String], reader: Option[Reader]): Boolean =
@@ -566,31 +570,32 @@ object AgentSandboxLauncher:
       case None         => true
       case Some(reader) => agreed(reader, s"\nstart: ${command.map(renderArgument).mkString(" ")} [Y/n] ")
 
-  /** The reader that the start prompt asks through, if the prompt asks at all. A consent that rides on that prompt
-    * depends on this reader, such as joining a mount under other file rules (KoAgentFs.joinUnderOtherRules). */
+  /** The reader that the start prompt asks through, if the prompt asks at all. A consent that the user gives at that
+    * prompt depends on this reader, such as joining a mount under other file rules (KoAgentFs.joinUnderOtherRules). */
   def startPrompt(mode: String, reader: Option[Reader]): Option[Reader] = reader.filter(_ => mode == "pause")
 
   /**
    * Whether a launch from a linked worktree shares its main worktree's agent-state volume.
-   * - The answer is the reader's, taken as confirmStart takes its own. The answer is None where the launch holds
-   *   nothing and so asks nothing (RunOnHostProvisioning follows the same rule).
-   * - The launch asks under the lines that name the two directories, before anything else is printed or created.
-   * - The default is yes, unlike the provisioning prompt's unconfined host run. The launch is from the repository that
-   *   the main worktree checks out, and the volume shares the same user's logins for that repository.
+   * - The user answers as at confirmStart's prompt. The result is None where confirmStart would not ask either
+   *   (RunOnHostProvisioning follows the same rule).
+   * - The launch asks below the lines that show the two directories, before anything else is printed or created.
+   * - The default is yes, unlike at the provisioning prompt, which asks about an unconfined host run. The launch is
+   *   from the repository that the main worktree checks out, and the volume shares the same user's logins for that
+   *   repository.
    */
   def confirmSharedVolume(mode: String, reader: Option[Reader]): Option[Boolean] =
     reader.filter(_ => mode == "pause").map: reader =>
       reader.prompt(SharedVolumeExplained)
       agreed(reader, "\nReuse persistent volume? [Y/n] ")
 
-  /** The launch prints this text once before the question, not with each repeat of the question. The text is one
-    * line, as every launcher message is, and the terminal wraps it. */
+  /** The launch prints this text once before the question, not with each repeat of the question. The text is one line,
+    * and the terminal wraps it. */
   val SharedVolumeExplained: String =
     "\nDetected a linked worktree. Reusing the main worktree's persistent volume shares agent " +
       "credentials, history, configuration and MCP state.\n"
 
   /** One yes-or-no question. y agrees, n declines, EOF declines and closes the line, and any other answer asks again.
-    * `enter` is what Enter alone answers, yes by default, or None where it asks again too. */
+    * `enter` is the answer that an empty line gives, yes by default, or None where it asks again too. */
   private[launcher] def agreed(reader: Reader, prompt: String, enter: Option[Boolean] = Some(true)): Boolean =
     reader.prompt(prompt)
     reader.readLine() match
@@ -607,14 +612,13 @@ object AgentSandboxLauncher:
           case Some(yes) => yes
           case None      => agreed(reader, prompt, enter)
 
-  /** What a hold prompts on and reads from. readLine answers None at EOF. */
+  /** What a question is printed to and its answer read from. readLine returns None at EOF. */
   final case class Reader(prompt: String => Unit, readLine: () => Option[String])
 
   /**
    * The process's terminal, if stdin is one. Every prompt of the launcher asks through this reader.
-   * - The method checks isTerminal, not only null. A console provider may answer a Console for a redirected stream,
-   *   which is what Console.isTerminal exists to tell. Holding a pipe open would hang a scripted launch instead of
-   *   skipping the hold.
+   * - The method checks isTerminal, not only null, because a console provider may return a Console for a redirected
+   *   stream. Waiting for an answer from a pipe would hang a scripted launch instead of skipping the question.
    * - On Temurin 25.0.4.1's default provider, System.console() is null when stdin or stdout is redirected (measured
    *   2026-10-08), so the two checks agree there.
    */
@@ -638,16 +642,15 @@ object AgentSandboxLauncher:
    *   on native Linux. Podman, the FUSE backend's daemon and the kernel need that 1 GiB to keep answering while the
    *   sandbox is at its limit.
    * - The limit is no more than the memory available there at launch, where that figure is known
-   *   (hostMemoryAvailable). A native host is already running everything else, and a podman machine that is short is
-   *   short.
+   *   (hostMemoryAvailable), since a native host is already running everything else.
    * - One limit cannot bound the sum: two sessions in one podman machine or on one Linux host, or a host workload that
    *   increases after the launch, still add up past the limit. `--memory` is for that case.
    *
    * The one exception to the available bound is MinimumMemoryLimit, or the total where it is smaller than that. The
    * limit never goes below that floor:
-   * - Podman reads `--memory=0` as no limit at all. A host with nothing available would otherwise get no limit at the
-   *   moment it can least afford it.
-   * - A sandbox capped under what its agent needs dies before the agent says anything.
+   * - Podman reads `--memory=0` as no limit at all. A host with nothing available would otherwise get no limit exactly
+   *   when it has no memory to spare.
+   * - A sandbox limited to less than its agent needs dies before the agent prints anything.
    * - With under 1 GiB available, the sandbox may therefore still take 1 GiB. The entrypoint's warning tells the user
    *   that memory was that short.
    * - A podman machine or Linux host under 2 GiB gets the same floor.
@@ -663,8 +666,8 @@ object AgentSandboxLauncher:
   /**
    * MemAvailable of this host, in bytes: what podman's containers can take before the host itself reclaims.
    * - The figure exists only where the launcher shares the kernel with the containers, on native Linux.
-   * - On a podman machine, `podman info` reports MemFree, which a warm page cache makes meaningless, and the podman
-   *   machine belongs to the sandbox alone.
+   * - On a podman machine, `podman info` reports MemFree, which a warm page cache makes meaningless, and the
+   *   host's other programs do not run in the podman machine.
    */
   def hostMemoryAvailable(os: Os, meminfo: => String): Option[Long] =
     os match
@@ -684,12 +687,12 @@ object AgentSandboxLauncher:
    * - The threshold lies below the cold-build peak that the warning quotes, on purpose. A 4 GiB podman machine, the
    *   size on which the threshold was chosen, idles near 3.3–3.6 GiB available. A threshold of that size trips at
    *   idle, and users learn to ignore such a warning.
-   * - 3 GiB tells the two machine states apart. The warning stays quiet on an idle 4 GiB machine and speaks once
-   *   running sessions hold real memory, the state in which a build degrades every session on the machine.
-   * - The user answers, not the launcher, through a `[y/N]` prompt rather than a refusal. The builder's own heap is
+   * - 3 GiB distinguishes the two machine states. The launcher does not warn on an idle 4 GiB machine, and warns once
+   *   running sessions use substantial memory, the state in which a build degrades every session on the machine.
+   * - The user decides, not the launcher, through a `[y/N]` prompt rather than a refusal. The builder's own heap is
    *   limited (the proxy Containerfile), so proceeding risks a slow or OOM-killed build rather than a frozen machine.
-   *   The user at the console may accept that price. No stays the default, because the sessions at stake may not be
-   *   that user's to spend.
+   *   The user at the console may accept that risk. No is the default, because the sessions that the build would harm
+   *   may not be that user's.
    * - With no console, nobody can be asked, and the build proceeds with the warning. One instant of MemAvailable is
    *   too noisy to stop automation on.
    */
@@ -754,9 +757,9 @@ object AgentSandboxLauncher:
       gauged(_, scale(availableBytes), color),
     )
 
-  /** The kernel release that the containers run on, as the `using:` line's tail, so that a pasted launch says which
-    * kernel a report is about. On Windows the podman machine runs WSL's kernel. None when `podman info` gave no
-    * release.
+  /** The kernel release that the containers run on, for the end of the `using:` line, so that a bug report that pastes
+    * the launch's output shows the kernel. On Windows the podman machine runs WSL's kernel. None when `podman info`
+    * gave no release.
     * - The release's version stays plain, since the user upgrades by it. The suffix from the first `.` or `-` that a
     *   letter follows is gray (lookedUp): `.fc44.aarch64`, `-microsoft-standard-WSL2`, Debian's `-arm64`. */
   def machineKernel(os: Os, answer: HostCommands.Run, color: Boolean = colorStderr): Option[String] =
@@ -775,8 +778,8 @@ object AgentSandboxLauncher:
   /**
    * MemAvailable where the image builds run: this host on native Linux, and elsewhere the podman machine through
    * `podman machine ssh`.
-   * - `podman machine ssh` is the one route to a machine figure, since `podman info` offers only MemFree
-   *   (hostMemoryAvailable says why MemFree reads meaningless).
+   * - Only `podman machine ssh` gives a machine's figure, since `podman info` offers only MemFree
+   *   (hostMemoryAvailable says why MemFree is meaningless).
    * - None, for a missing field or a refused ssh, skips the warning rather than blocking a build.
    */
   def machineMemoryAvailable(os: Os, meminfo: => String, machineSsh: => HostCommands.Run): Option[Long] =
@@ -785,8 +788,8 @@ object AgentSandboxLauncher:
       case _        => Some(machineSsh).filter(_.ok).flatMap(answer => memoryAvailable(answer.text))
 
   /**
-   * `--memory-swap` equal to `--memory` forbids swap. Swap is the thrash that a limit exists to prevent, and podman's
-   * default of twice the memory in swap is on the wrong side of that. An explicit limit gets the same treatment, for
+   * `--memory-swap` equal to `--memory` forbids swap. A limit exists to prevent the thrashing that swap causes, and
+   * podman's default for `--memory-swap`, twice the memory, allows swap. An explicit limit gets the same treatment, for
    * the same reason.
    */
   def memoryArguments(
@@ -802,9 +805,10 @@ object AgentSandboxLauncher:
 
   /**
    * The prefix of the variables that the launcher sets inside the sandbox to say what is in force
-   * (CommandLine.RefusedForwardPrefix). No variable with this prefix configures the launcher. A variable that the
-   * launcher sets for one of its own components has another prefix, `KO_AGENT_<component>_`, as KO_AGENT_FS_SOURCE_ID
-   * and RunOnHostSandbox.carrierName have.
+   * (CommandLine.RefusedForwardPrefix), and of RunOnHostSandbox.HostCommandVariable, which it sets in a host command's
+   * environment. No variable with this prefix configures the launcher. A variable that the launcher sets for one of its
+   * own components has another prefix, `KO_AGENT_<component>_`, as KO_AGENT_FS_SOURCE_ID and
+   * RunOnHostSandbox.carrierName have.
    */
   final val LauncherVariablePrefix = "KO_AGENT_SANDBOX_"
 
@@ -896,9 +900,10 @@ object AgentSandboxLauncher:
    *     and the next action, usually --build, brings the podman machine up itself.
    *   - The check gives the total memory, which the launch reuses: the podman machine's, or the host's on native
    *     Linux. Changing a podman machine's total (`podman machine set --memory`) needs that machine stopped.
-   *   - The check asks for the available memory beside `podman info`. On macOS and Windows the question goes through
-   *     `podman machine ssh`, a second round trip to the machine. The check asks a machine that it starts again.
-   *   - The check prints the `using:` line once `podman info` has said the kernel (machineKernel), and without the
+   *   - The check asks for the available memory while `podman info` runs. On macOS and Windows the question goes
+   *     through `podman machine ssh`, a second round trip to the machine. When the check starts the machine, it asks
+   *     again.
+   *   - The check prints the `using:` line once `podman info` has reported the kernel (machineKernel), and without the
    *     kernel before a failure that `podman info` causes.
    *   - The caller's own reads (`beside`) start with the memory probe, and are discarded and started again with it
    *     when the machine was stopped.
@@ -938,8 +943,9 @@ object AgentSandboxLauncher:
               ),
             )
           case _ =>
-            // The probe's answer is discarded, since a stopped podman machine gives no answer. The probe is settled
-            // first, so the probe does not run into the start. The caller's reads go the same way.
+            // The probe's answer is discarded, since a stopped podman machine gives no answer. The check waits for the
+            // probe to end first, so that the probe does not overlap the start, and does the same with the caller's
+            // reads.
             awaitAvailable()
             beside.discard()
             System.err.println("podman info failed; starting the podman machine in case it is stopped")
@@ -968,8 +974,8 @@ object AgentSandboxLauncher:
   /** The refusal when `podman info` failed and `podman machine start` could not repair it. The start names no
     * machine, so podman starts its default machine, and says `<name>: VM does not exist` when that one is absent
     * (ErrVMDoesNotExist in podman's pkg/machine/define/errors.go). Another machine may exist, but the launcher's
-    * `podman machine ssh` names none either, so only the default machine serves. Any other start error, such as a
-    * machine that already runs, leaves the info error as the cause. */
+    * `podman machine ssh` names none either, so the launcher can use only the default machine. Any other start error,
+    * such as a machine that already runs, leaves the info error as the cause. */
   def machineStartRefusal(infoError: String, startError: String): String =
     if startError.contains("VM does not exist") then
       s"""error: podman machine could not be started: the default machine does not exist
@@ -994,7 +1000,7 @@ object AgentSandboxLauncher:
   val MinimumWsl = "3.0.5"
 
   /** The warning for a WSL older than MinimumWsl, or for a version that Wsl.version did not read. A WSL podman machine
-    * runs, so its WSL is expected to name a version. */
+    * runs, so its WSL is expected to report a version. */
   def wslUpgradeWarning(version: Either[String, String]): Option[String] =
     version match
       case Left(reason) =>
@@ -1005,7 +1011,8 @@ object AgentSandboxLauncher:
         )
 
   /**
-   * Reads of the podman machine that a caller of requirePodman starts beside `podman info`, once podman resolves.
+   * Reads of the podman machine that a caller of requirePodman runs in parallel with `podman info`, once podman
+   * resolves.
    * - `start` starts the reads in the background (inBackground), and must neither print nor touch `podman`, whose
    *   first use prints the `using:` line before requirePodman knows the kernel; the reads use `unannouncedPodman`.
    * - A stopped machine answers none of them. requirePodman then calls `discard`, which waits for the started reads
@@ -1020,7 +1027,7 @@ object AgentSandboxLauncher:
       def start(): Unit = ()
       def discard(): Unit = ()
 
-    /** Reads that `begin` starts, of which the caller takes the last set started (`started`). */
+    /** Reads that `begin` starts. The caller uses the last set started (`started`). */
     final class Restartable[A](begin: () => A, settle: A => Unit) extends BesideInfo:
       @volatile private var current: Option[A] = None
       def start(): Unit = current = Some(begin())
@@ -1069,10 +1076,10 @@ object AgentSandboxLauncher:
    *   podman no controllers, and podman then fails the proxy's start with `crun: open memory.max for writing` (podman
    *   issue 29966). That error names no fix. A machine that podman 6.2.0 creates runs WSL's own systemd and lists the
    *   controllers.
-   * - Only Windows refuses: no other OS has shown the empty list. Native Linux inside a WSL distribution runs
-   *   podman without a machine, so its WSL kernel does not make it refuse.
-   * - Only the WSL provider's refusal names the remedies, which are WSL's; no Hyper-V machine has shown the list.
-   * - An answer that is not a `[...]` list refuses nothing; the container's own error then shows.
+   * - The launcher refuses only on Windows: no other OS has shown the empty list. Native Linux inside a WSL
+   *   distribution runs podman without a machine, so its WSL kernel does not cause a refusal.
+   * - Only the WSL provider's refusal gives the remedies, which are WSL's; no Hyper-V machine has shown the empty list.
+   * - An answer that is not a `[...]` list causes no refusal; the container's own error then shows.
    */
   def limitControllerRefusal(os: Os, wsl: Boolean, answer: HostCommands.Run): Option[String] =
     val listed = Option.when(answer.ok)(answer.text.trim).filter(text => text.startsWith("[") && text.endsWith("]"))
@@ -1128,7 +1135,7 @@ object AgentSandboxLauncher:
       s"error: $subject not found: $image\n${inspected.err}\n\n$absentStep"
     else stepFailure(s"could not inspect $subject $image", inspected.err)
 
-  /** The next step for an image whose answer this launcher cannot read, as an image of another build gives. */
+  /** The next step for an image whose answer this launcher cannot read, such as an image of another build. */
   def otherBuildImageStep(option: String, overridden: Boolean): String =
     if overridden then s"Drop $option to run the image this launcher builds."
     else "Rebuild the image with --build."
@@ -1177,7 +1184,7 @@ object AgentSandboxLauncher:
 
   /**
    * The per-run TLS mount-source directories that a launch may sweep: the directories named for a run
-   * (`run-<8 hex>`) that no container names.
+   * (`run-<8 hex>`) whose suffix no container's name contains.
    * - `liveRuns` is a listing taken under the workspace lock, and a launch creates its proxy under that lock before
    *   releasing the lock. A directory that another launch can see therefore belongs to a run with a container, or to
    *   a launch that died, and never to a launch in flight.
@@ -1190,12 +1197,12 @@ object AgentSandboxLauncher:
       .filterNot(name => liveRuns.contains(name.stripPrefix(tlsRunDir(""))))
 
   /**
-   * Removes the retained logs and the TLS mount copies of `workspaceId`'s runs that no container in `containers`
-   * names, rather than letting them accumulate; the resets remove the rest. Gives the note for a failed listing,
-   * which prunes nothing (prepareRunFiles says why).
+   * Removes the retained logs and the TLS mount copies of `workspaceId`'s runs whose suffix no name in `containers`
+   * contains, rather than letting them accumulate; the resets remove the rest. Returns the note for a failed listing,
+   * after which nothing is pruned (prepareRunFiles says why).
    * - `ownRunDirs`, this run's directories, are left out. The listing may predate this run's proxy, and
    *   runLogDirsToPrune keeps one fewer than RetainedRuns, so this run's directory brings the count to RetainedRuns.
-   * - A run's log directory names its run in the same suffix as its containers.
+   * - The names of a run's log directory and of its containers end with the same run suffix.
    */
   def pruneEndedRuns(
     workspaceId: String,
@@ -1212,7 +1219,7 @@ object AgentSandboxLauncher:
       "note: could not list this workspace's containers; keeping every retained log and run file\n" + err
 
   /**
-   * Lists the containers with `list` and prunes with pruneEndedRuns, in the background. The returned function gives
+   * Lists the containers with `list` and prunes with pruneEndedRuns, in the background. The returned function returns
    * the pruning's note.
    * - A launch refused before it asks for the note still prunes, since its exit waits for the step (inBackground).
    *   Otherwise each refused launch would add a log directory that nothing prunes.
@@ -1232,8 +1239,8 @@ object AgentSandboxLauncher:
     inBackground("this workspace's container listing and pruning", register):
       pruneEndedRuns(workspaceId, list(), logDir, tlsDir, ownRunDirs)
 
-  /** The run suffixes of `workspaceId` that a container in `containerNames` names, the run's proxy or its sandbox.
-    * None when the listing failed, so that nothing is pruned (prepareRunFiles says why either container counts). */
+  /** The run suffixes of `workspaceId` for which `containerNames` has the run's proxy or its sandbox. None when the
+    * listing failed, so that nothing is pruned (prepareRunFiles says why either container counts). */
   def liveRunsOf(workspaceId: String, containerNames: Option[Vector[String]]): Option[Set[String]] =
     containerNames.map: names =>
       Vector(proxyRunContainer, sandboxRunContainer)
@@ -1242,8 +1249,8 @@ object AgentSandboxLauncher:
 
   /**
    * Creates the network fresh every run. The name includes a random run suffix, so nothing can already have the name,
-   * nothing is ever reused, and no pre-existing object's properties need vetting before the boundary rests on them. A
-   * creation failure is a failed launch, stated with podman's own reason.
+   * nothing is ever reused, and the launcher need not check an existing network's properties before the boundary
+   * depends on them. When the creation fails, the launch fails with podman's own reason.
    */
   def createNetwork(network: String, internal: Boolean): Unit =
     networkCreated(network, internal).foreach(fail(_))
@@ -1264,9 +1271,9 @@ object AgentSandboxLauncher:
    * - `unreachable <dir>` when that ancestor is a directory that the sandbox user cannot enter, such as `/root`, so
    *   nothing mounted beneath it can be reached;
    * - `absent` otherwise. Podman creates the missing directories of a bind target inside the read-only root, so a
-   *   path that the image has nothing at needs no scaffolding.
-   * The launcher asks the image rather than a list, so no list goes stale. Only a Linux host spells such a path:
-   * `/Users/…` and `/mnt/<drive>/…` sit beside the image's tree.
+   *   path where the image has nothing needs no preparation.
+   * The launcher asks the image rather than a list, so no list goes stale. Only a Linux host can have a workspace at a
+   * path that the image has: the image has nothing at `/Users/…` and `/mnt/<drive>/…`.
    */
   val MountPathProbeScript: String =
     """p=$1
@@ -1282,8 +1289,8 @@ object AgentSandboxLauncher:
       |done
       |echo absent""".stripMargin
 
-  /** The command passes `--entrypoint=` and `--network=none`, because the image's own program and egress are not the
-    * question (readImageFile has the same form). */
+  /** The command passes `--entrypoint=` and `--network=none`, because the probe needs neither the image's own program
+    * nor egress (readImageFile has the same form). */
   def mountPathProbeCommand(podman: String, image: String, mountPath: String): Vector[String] =
     Vector(podman, "run", "--rm", "--pull=never", "--network=none", "--entrypoint=", image) ++
       quoteFreeSh(MountPathProbeScript, mountPath)
@@ -1299,8 +1306,8 @@ object AgentSandboxLauncher:
   /**
    * The file at `path` in `imageId`, None when the image has no readable file there, or Left the run's stderr when the
    * run or the read failed.
-   * - The run passes `--entrypoint=`, because the answer must be the script's stdout alone, whatever ENTRYPOINT the
-   *   image declares (JdkTrust.jdkMounts has the argument).
+   * - The run passes `--entrypoint=`, because the answer must be only the script's stdout, whatever ENTRYPOINT the
+   *   image declares (JdkTrust.jdkMounts gives the reason).
    */
   def readImageFile(podman: String, imageId: String, path: String): Either[String, Option[Array[Byte]]] =
     val read = run(
@@ -1313,8 +1320,8 @@ object AgentSandboxLauncher:
 
   /**
    * The stamp under which an image's answer about `mountPath` is cached. The probe reads only the image, so the answer
-   * holds while the image Id, the probe script and the path are the ones the probe was asked with. The path is hashed,
-   * because the stamp is one line.
+   * is valid while the image Id, the probe script and the path are the ones that the probe ran with. The path is
+   * hashed, because the stamp is one line.
    */
   def mountPathProbeStamp(imageId: String, mountPath: String): String =
     s"$imageId ${sha256Hex(MountPathProbeScript)} ${sha256Hex(mountPath)}"
@@ -1337,13 +1344,13 @@ object AgentSandboxLauncher:
       cacheMountPathAnswer(file, imageId, mountPath, asked)
       asked
 
-  /** Caches `answer` in `file` when the answer is `absent`. Every other answer refuses, and the next launch asks
-    * again. */
+  /** Caches `answer` in `file` when the answer is `absent`. On every other answer the launcher refuses the launch, and
+    * the next launch asks again. */
   def cacheMountPathAnswer(file: Path, imageId: String, mountPath: String, answer: HostCommands.Run): Unit =
     if answer.ok && answer.text.trim == "absent" then
       writeStamped(file, mountPathProbeStamp(imageId, mountPath), "absent")
 
-  /** Why the image cannot take the workspace root at `mountPath`, read from the probe's answer, or None. */
+  /** Why the workspace root cannot be mounted at `mountPath` in the image, read from the probe's answer, or None. */
   def mountPathRefusal(
     answer: String,
     workspaceRoot: Path,
@@ -1357,8 +1364,8 @@ object AgentSandboxLauncher:
         Some(
           refusing +
             s"The sandbox image has an entry at $mountPath, which the workspace's mount would cover, and the\n" +
-            "container relies on what the image has there. Move the workspace root to a path the image has\n" +
-            "nothing at (/tmp/app binds into /tmp; /tmp itself does not) and run this again.",
+            "container relies on what the image has there. Move the workspace root to a path where the image\n" +
+            "has nothing (/tmp/app works; /tmp does not) and run this again.",
         )
       case s"file $path" =>
         Some(
@@ -1375,7 +1382,7 @@ object AgentSandboxLauncher:
       case other =>
         Some(
           s"error: the sandbox image gave no answer about $mountPath\n$other\n" +
-            s"${otherBuildImageStep("--image", imageOverridden)} If the answer stays, report it.",
+            s"${otherBuildImageStep("--image", imageOverridden)} If that does not help, report it.",
         )
 
   // -------------------------------------------------------------------------
@@ -1395,7 +1402,7 @@ object AgentSandboxLauncher:
 
   def main(args: Array[String]): Unit =
     // The private actions come before the ordinary parse and appear in no usage text, because they are not launch
-    // options, and nothing outside this codebase spells them. Each private action re-invokes the launcher's own
+    // options, and nothing outside this codebase uses them. Each private action re-invokes the launcher's own
     // executable, jar or native image (RunOnHostSandbox.selfInvocation).
     // - --serve-proxy-on-host hosts a command's egress proxy, configured by the EGRESS_* environment as in the
     //   container.
@@ -1424,8 +1431,8 @@ object AgentSandboxLauncher:
     EgressEffectiveReads - "--egress-cred" - EgressCredentials.PresetCredentialOption - LoginSelection.OptionName
 
   /**
-   * Whether KoAgentBpf.NoBpfOption is among an action's operands, which take nothing else. Native Linux refuses the
-   * option, since it has only the FUSE backend and the option would select nothing.
+   * Whether KoAgentBpf.NoBpfOption is among an action's operands. Any other operand is refused. On native Linux the
+   * option is refused too, since native Linux has only the FUSE backend and the option would select nothing.
    */
   def noBpfOperand(action: String, operands: List[String], os: Os): Either[String, Boolean] =
     val (stated, others) = operands.partition(_ == KoAgentBpf.NoBpfOption)
@@ -1444,14 +1451,14 @@ object AgentSandboxLauncher:
 
     val commandLine = parseArguments(args.toList).fold(fail(_), identity)
 
-    // The action refusals below read the command line alone.
+    // The action refusals below read only the command line.
     def inForce(used: Set[String]): OptionsInForce =
       OptionsFile.inForce(commandLine, used)(
         OptionsFile.load(currentOs, resolveWorkspaceRoot(currentOs), name => Option(System.getenv(name))),
       ).fold(fail(_), identity)
 
-    // The actions that read no session option refuse such an option rather than ignoring it, because a selection that
-    // configures nothing is the silent failure mode that the options must not have.
+    // The actions that read no session option refuse such an option rather than ignoring it, because an option must not
+    // silently configure nothing.
     val givenOnCommandLine =
       givenOptions(commandLine) ++ Option.when(commandLine.acceptAnyLogin)(LoginSelection.AnyOption)
     def refuseGiven(action: String, readable: Set[String] = Set.empty): Unit =
@@ -1484,7 +1491,7 @@ object AgentSandboxLauncher:
         refuseGiven("--reset", ResetReads)
         val givenIds = workspaceIdOperands("--reset", rest).fold(fail(_), identity)
         val options = inForce(ResetReads)
-        // The resets only remove what carries this launcher's names, so the resets run under a rootful podman too.
+        // The resets remove only what has this launcher's names, so the resets run under a rootful podman too.
         requirePodman(currentOs, refuseRootful = false)
         resetWorkspace(currentOs, givenIds, options.parsed.persistentVolume, options.from(PersistentVolumeOption))
 
@@ -1495,8 +1502,8 @@ object AgentSandboxLauncher:
         requirePodman(currentOs)
         resetLogin(currentOs, login, options.parsed.persistentVolume, options.from(PersistentVolumeOption))
 
-      // This action has no id form. A gone workspace's cache goes with `--reset <id>`, and this action exists for the
-      // live workspace, whose directory is there to run from.
+      // This action has no id form. `--reset <id>` removes the cache of a workspace that no longer exists, and this
+      // action is for a workspace whose directory the user can run it from.
       case Some(("--reset-run-on-host", rest)) =>
         noSessionOptions("--reset-run-on-host")
         if rest.nonEmpty then fail("error: --reset-run-on-host takes no further arguments")
@@ -1510,8 +1517,8 @@ object AgentSandboxLauncher:
         requirePodman(currentOs, refuseRootful = false)
         resetAll(currentOs)
 
-      // This action calls no requirePodman(). The report is read-only and reads host directories either way, and the
-      // live section degrades to a note when podman or the podman machine is not there to answer.
+      // This action calls no requirePodman(). The report is read-only and reads host directories either way, and prints
+      // a note in place of the live section when podman or the podman machine does not answer.
       case Some(("--stats", rest)) =>
         noSessionOptions("--stats")
         if rest.nonEmpty then fail("error: --stats takes no further arguments")
@@ -1611,9 +1618,9 @@ object AgentSandboxLauncher:
    * - The variables cover programs with a trust store of their own (certifi, Node's roots).
    * - The JDK files cover the JVM, which reads neither.
    *
-   * The CA on its own is for ko-sandbox-jdk-use-proxy. A JVM that the agent installs itself is out of the launcher's
-   * reach, and that script hands the JVM this file. The file adds no exposure, because the same certificate is already
-   * inside the bundle. The file only saves a script from parsing the certificate out.
+   * The CA on its own is for ko-sandbox-jdk-use-proxy, which gives this file to a JVM that the agent installs itself:
+   * the launcher cannot configure that JVM. The file adds no exposure, because the same certificate is already inside
+   * the bundle. The file only saves the script from extracting the certificate.
    */
   def sandboxFileArgs(
     caBundle: Path,
@@ -1634,7 +1641,7 @@ object AgentSandboxLauncher:
    * The workspace's `--volume` value, which is never relabeled.
    * - A FUSE mountpoint must not be relabeled.
    * - Under `--workspace=read-only`, launchWorkspace's SELinux check established that the tree is already
-   *   container-readable, and relabeling is the host write that this mode withholds.
+   *   container-readable, and relabeling would write to the host's tree, which this mode must not do.
    */
   def workspaceBind(fuseMountpoint: Option[String], workspaceRoot: Path, mountPath: String): String =
     fuseMountpoint match
@@ -1646,9 +1653,9 @@ object AgentSandboxLauncher:
    * relabel. Such a context has a container type with no MCS categories.
    * - A context with categories, as a previous run's `:Z` leaves, is private to the container it was assigned to and
    *   unreadable to a new container, so the context does not count.
-   * - The method asks only about the root. A partially labeled tree fails at runtime with EACCES on the stray files,
-   *   and the host's own labeling must finish the tree.
-   * - The method fails closed: a missing stat, an unreadable context or an unexpected context all answer false.
+   * - The method checks only the root. A partially labeled tree fails at runtime with EACCES on the files without the
+   *   label, and the user must finish labeling the tree on the host.
+   * - The method fails closed: it returns false for a missing stat, an unreadable context and an unexpected context.
    *
    * stat resolves through findOnPath like every host executable, because this method runs before the sandbox exists,
    * and the working directory is the workspace root.
@@ -1666,8 +1673,8 @@ object AgentSandboxLauncher:
    *   zone the JVM cannot map to a name. POSIX reads the sign the other way round from ISO: `TZ=GMT+09:00` is nine
    *   hours *behind* UTC to every native program, while the JVM would read the value as ahead.
    * - Seconds are dropped. glibc honours `UTC-5:45:30`, but a JVM reads the value as `+05:45` (measured on Java 25), so
-   *   passing seconds on would split the sandbox's own programs two ways. No zone has had a seconds offset for over
-   *   fifty years.
+   *   passing seconds on would give the sandbox's own programs two different offsets. No zone has had a seconds offset
+   *   for over fifty years.
    */
   def posixTz(zone: ZoneId): String =
     val offset = zone.normalized() match
@@ -1813,9 +1820,10 @@ object AgentSandboxLauncher:
     val runSuffix = newRunSuffix()
     val logDir = logStateRoot(os).resolve(workspaceId)
     val runLogs = logDir.resolve(runLogDir(logStamp(Instant.now()), runSuffix))
-    // The launch names the log directory before the directory exists. prepareRunFiles creates the directory after
-    // pruning, and a launch refused earlier has written nothing there. Creating the directory here would let each
-    // refused launch's empty directory count toward the RetainedRuns that pruning keeps.
+    // The launch prints the log directory's path before the directory exists. prepareRunFiles creates the directory
+    // while the pruning runs, which skips this run's own directory, and a launch refused earlier has written nothing
+    // there. Creating the directory here would let each refused launch's empty directory count toward the RetainedRuns
+    // that pruning keeps.
     System.err.println(pathLine("log dir", runLogs, os, tint = lookedUp(_)))
 
     val images = timings.timed("checked the images")(launchImages(settings, workspace, awaitImage, awaitProxyImage, os))
@@ -1859,9 +1867,9 @@ object AgentSandboxLauncher:
     // The launch reads the BPF backend's probe now.
     // - A live session that the backend cannot serve is refused with what the podman machine lacks, each line with its
     //   remedy.
-    // - A read-only session keeps the raw `ro` bind alone and says so. The no-root policy is the read-only mode's
-    //   defence against a descriptor that a live session passes, and the bind refuses the session's own writes either
-    //   way (ko-agent-fs/bpf/doc/architecture.md, "The hooks", `file_receive`).
+    // - A read-only session runs under only the raw `ro` bind, and the launch prints a note. The no-root policy is the
+    //   read-only mode's defence against a descriptor that a live session passes, and the bind refuses the session's
+    //   own writes either way (ko-agent-fs/bpf/doc/architecture.md, "The hooks", `file_receive`).
     val bpfFacts: Option[KoAgentBpf.Facts] = startedBpfChecks.flatMap: awaitChecks =>
       val checks = timings.timed("waited for the BPF backend's probe")(awaitChecks())
       if !checks.ok then
@@ -1883,8 +1891,9 @@ object AgentSandboxLauncher:
         )
         None
     if bpfFacts.isEmpty then reconcileShell.foreach(_.close())
-    // The backend's reconcile runs at this launcher's start (ko-agent-fs/bpf/doc/architecture.md, "Lifecycle", step
-    // 7), under the launch lock, so the reconcile does not take a launch in flight's pins for an orphan's.
+    // The backend's reconcile runs in every launch under `bpf` whose probe passes (ko-agent-fs/bpf/doc/architecture.md,
+    // "Lifecycle", step 7), under the launch lock, so the reconcile does not mistake the pins of a launch in flight for
+    // an orphan's.
     // - The reconcile runs beside the launch's next steps, none of which takes the launch lock. `FileChannel.lock`
     //   refuses a second holder in one JVM, so the launch joins it before createUnderLaunchLock.
     // - The reconcile saves its notes before it releases the lock, so the saves keep the reconciles' order, and an exit
@@ -1912,7 +1921,7 @@ object AgentSandboxLauncher:
     // The launch checks the FUSE backend before any volume is assembled, and mounts the FUSE backend once the
     // sandbox container exists (the lifecycle banner above koAgentFsMountScript has the layout).
     // - The FUSE backend enforces every live session that selects `fuse`, on every platform.
-    // - Under the bpf backend, the policy's teardown takes the reap's place (KoAgentBpf.teardownScript).
+    // - Under the bpf backend, the policy's teardown replaces the reap (KoAgentBpf.teardownScript).
     //
     // The reap is derived from the mode rather than from the mount, so the reap exists before the mount does. The
     // mount script writes this session's marker as its first act (KoAgentFs, koAgentFsMountScript), and a failure after
@@ -1927,8 +1936,8 @@ object AgentSandboxLauncher:
     // - The launch derives the shared state under the workspace lock further down.
     // - A container mounts the per-run copy. A later launch's legitimate rewrite, such as for a rebuilt image or an
     //   edited rule file, therefore cannot take a mounted file from a session that is already running.
-    // - A bind mount does not survive its source's inode being replaced, and these files have nothing behind them to
-    //   fall through to.
+    // - A bind mount does not survive its source's inode being replaced, and the session has no fallback for these
+    //   files.
     val tlsDir = tlsStateRoot(os).resolve(workspaceId)
     createPrivateDirectories(tlsDir)
     val runFiles = tlsDir.resolve(tlsRunDir(runSuffix))
@@ -1936,12 +1945,11 @@ object AgentSandboxLauncher:
     // Everything this run creates, in one place. The shutdown hook and the resident teardown both run exactly this
     // function, so the two cannot drift into removing different sets.
     //
-    // The notice opens on a fresh line unless the line is known to be closed.
+    // The notice starts with a newline unless the launcher knows that the cursor is at the start of a line.
     // - The terminal echoes a Ctrl-C as `^C` and stops there, a signal leaves the cursor wherever it was, and a child
     //   may end mid-line. The hook cannot see any of these.
-    // - The one line that the launcher knows to be closed is the hold's line, which the reader's Enter or the hold
-    //   itself ends (confirmStart).
-    // - Elsewhere an empty line is the price, after a refusal too.
+    // - The launcher knows it only after the start prompt, whose line the user's Enter or confirmStart itself ends.
+    // - In every other case the newline may print an empty line, after a refusal too.
     var heldLineClosed = false
     val resourceSteps = ResourceSteps()
     val removeWhatThisRunCreated = () =>
@@ -1950,8 +1958,8 @@ object AgentSandboxLauncher:
       System.err.println((if heldLineClosed then "" else "\n") + "removing the sandbox")
       val began = Instant.now()
       val quitTimings = LaunchTimings()
-      // Best effort, as on the reaper's path. This run's session marker goes now rather than with the reap that finds
-      // the run's container gone, and the mount follows if no other session holds the mount. The shell connects while
+      // Best effort, as on the reaper's path. The reap removes this run's session marker now, not only when a later
+      // reap finds the run's container gone, and unmounts if no other session uses the mount. The shell connects while
       // the containers are removed.
       val teardownShell = fuseReap.map(script => (script, MachineShell.start(podman, os)))
       quitTimings.timed("waited for the launch's steps")(resourceSteps.settle())
@@ -2012,7 +2020,7 @@ object AgentSandboxLauncher:
     // - The launch does not use --log-opt path=, because conmon interprets that path inside the podman machine.
     // - The mount is a single file. The run's directory would hand the proxy this run's other logs, and the
     //   workspace's log directory would hand the proxy every previous session's record.
-    // - The file is owner-only, because refusal lines carry full URLs, and a URL can carry a secret.
+    // - The file is owner-only, because refusal lines contain full URLs, and a URL can contain a secret.
     createPrivateDirectories(logDir)
 
     val hostLogFile = runLogs.resolve("proxy.log")
@@ -2037,11 +2045,12 @@ object AgentSandboxLauncher:
         hostLogFile, awaitNetworks, awaitVolume, os,
       )
 
-    // The proxy starts beside the start prompt, and the launch joins it just before the sandbox's create, the first
+    // The proxy starts during the start prompt, and the launch joins it just before the sandbox's create, the first
     // step that needs the proxy's address (createUnderLaunchLock). A launch through an upstream proxy joins it before
     // the launch lines instead. Under --session-start=immediate the start then also runs beside the listing of the live
     // sessions and the BPF backend's launch script.
-    // - A proxy that fails refuses the launch after Enter. The refusal ends the launch, so no TUI clears it.
+    // - When the proxy fails, the launcher refuses the launch after Enter. The refusal ends the launch, so no TUI
+    //   clears it.
     // - The start is a resource step, so a Ctrl-C or a declined prompt waits for the start before removing the proxy.
     val startingProxy = resourceSteps.start("egress proxy start"):
       timings.timed("started the egress proxy and waited until it was ready"):
@@ -2056,7 +2065,7 @@ object AgentSandboxLauncher:
     val sbtVolumes = awaitSbtVolumes.map: await =>
       timings.timed("waited for the sbt build walk")(await())
     // A launch through an upstream proxy prints the proxy's own transport line, which the user must see before the
-    // prompt (doc/design.md, "What may move across the start prompt"). That launch alone waits for the start here.
+    // prompt (doc/design.md, "What may move across the start prompt"). Only that launch waits for the start here.
     val transportLine = Option.when(upstreamProxyArgs(env).nonEmpty):
       upstreamTransportLine(
         () => timings.timed("waited for the egress proxy's transport line")(startingProxy()).map(_.log),
@@ -2069,8 +2078,8 @@ object AgentSandboxLauncher:
     )
 
     // Before the hold, the launch offers the run that provisions each executable whose absence would make the first
-    // mill, gradle or mvn command refuse (RunOnHostProvisioning). The reader is the hold's reader, so a launch that
-    // holds nothing tells and asks nothing.
+    // mill, gradle or mvn command refuse (RunOnHostProvisioning). The reader is the hold's reader, so a launch without
+    // the hold prints the warnings and asks nothing.
     if runOnHost.nonEmpty then timings.timed("checked the run-on-host programs"):
       RunOnHostProvisioning.run(
         workspaceRoot,
@@ -2093,13 +2102,13 @@ object AgentSandboxLauncher:
     //   - Where no reaper runs, on Windows or after a failed POSIX spawn, the launcher stays resident. A resident
     //     launcher killed outright leaves the created container, and with it the marker and the mount, to a reset, as
     //     it leaves the proxy.
-    // - The mount comes after both, because the container names this session to the FUSE backend's reap, which asks
-    //   podman for the container by name (KoAgentFs, koAgentFsReapScript).
+    // - The mount comes after both, because the FUSE backend's reap recognizes this session by asking podman for its
+    //   container by name (KoAgentFs, koAgentFsReapScript).
     //   - Written after the create, the session marker is never on disk without the container.
     //   - A launcher that dies during the mount leaves the marker to the reap that follows the reaper's removal of the
     //     container.
-    // - The cost: the notes below print after the release, and the TUI then clears them with the rest. The notes say
-    //   that the reaper could not be spawned, or which branch the mount took.
+    // - The cost: the notes below print after the user's answer, and the TUI then clears them with the rest. The notes
+    //   say that the reaper could not be spawned, or which branch the mount took.
     printReconcileNotes(os)
     val started = timings.timed("waited for the answer to the start prompt"):
       confirmStart(sessionStartMode, if command.isEmpty then Vector("bash") else command, terminalReader)
@@ -2164,7 +2173,7 @@ object AgentSandboxLauncher:
     )
 
   /** Saves the volume's login report for the banner, and adds the confirmed login's account to the options file.
-    * The answer is the lines that tell the user what to do next. */
+    * Returns the lines that tell the user what to do next. */
   private def allowedLines(
     workspace: LaunchWorkspace,
     proxyLog: Path,
@@ -2198,8 +2207,7 @@ object AgentSandboxLauncher:
   /**
    * Prints the reconcile notes that the reconciles saved, this launch's own included when its reconcile has ended,
    * right before the start prompt. The prompt does not wait for the reconcile, which can end a second after the run's
-   * files are ready. A refused session recurs in each reconcile, so its line reaches the screen at most one launch
-   * late.
+   * files are ready. A refused session recurs in each reconcile, so its line prints at most one launch late.
    * - A launch under the FUSE backend prints the notes too, since they concern the podman machine.
    * - A host that has never saved notes gets no state directory from the check.
    */
@@ -2295,7 +2303,7 @@ object AgentSandboxLauncher:
     val (proxyImage, proxyImageOverridden) = proxyImageChoice(parsed.proxyImage)
 
     val nesting = parsed.nestingMode
-    // This check runs before anything is created, because a launch under podman's default profile is the weaker
+    // This check runs before anything is created, because a launch under podman's default profile would have a weaker
     // boundary.
     if nesting == "none" then SeccompProfile.missingReason(stateRoot(os)).foreach(fail(_))
     val sessionStartMode = parsed.sessionStartMode
@@ -2323,7 +2331,7 @@ object AgentSandboxLauncher:
     KoAgentBpf.placementRefusal(parsed.workspaceSettings, os, parsed.nestingMode).foreach(fail(_))
 
     // --run-on-host is macOS only (run-on-host-internals.md, "Why only macOS"). Elsewhere there is no Seatbelt backend,
-    // and a container build already runs at host speed on host memory.
+    // and on Linux a container build already runs at host speed on host memory.
     val runOnHost = parsed.runOnHost.getOrElse(Vector.empty)
     if runOnHost.nonEmpty && os != Os.Mac then
       fail("error: --run-on-host is available on macOS only; on this host, run those programs in the container")
@@ -2367,19 +2375,19 @@ object AgentSandboxLauncher:
     // (SECURITY.md, "What the persistent volume holds"). The user therefore logs in separately for each workspace.
     // - --persistent-volume opts into sharing that state across workspaces through the named volume. The launch says
     //   so on a line of its own, whichever source gave the option.
-    // - A linked worktree may instead share its main worktree's volume. The reader agrees to that right here, under
-    //   the two lines that name both directories, and before podman announces itself, because the question is about
-    //   those two lines and nothing that follows.
-    // - A launch that holds nothing keeps this worktree's own volume and says so. The line names the option through
-    //   which a launch without the prompt shares. After a launch that agreed, a scripted launch would otherwise seem to
-    //   have lost the main worktree's logins.
+    // - A linked worktree may instead share its main worktree's volume. The user agrees to that right here, below the
+    //   two lines that show both directories, and before the `using:` line, because the question is only about those
+    //   two lines.
+    // - A launch without the hold keeps this worktree's own volume and says so. The line shows the option that shares
+    //   the volume without the prompt. After a launch that agreed, a scripted launch would otherwise seem to have lost
+    //   the main worktree's logins.
     val sharedVolume = parsed.persistentVolume.map: shared =>
       sharedVolumeNameRefusal(shared).foreach(reason => fail(s"error: $reason"))
       shared
     // The launch finds the main worktree under the option too, where nothing is asked, because the read-only git mount
     // reads the main worktree.
     val mainWorktree = SandboxWorkspace.mainWorktreeOf(workspaceRoot, homeProtection, os)
-    // The container has the workspace at the same path, so nothing on either side translates
+    // The container has the workspace at the same path, so neither side translates paths
     // (SandboxWorkspace.mountPathOf). Once the image is known, below, the launch asks what the image has at that path,
     // or reads the cache of an earlier answer, still before any per-workspace resource exists.
     val mountPath = mountPathOf(os, workspaceRoot, MountedPath.WorkspaceRoot).fold(fail(_), identity)
@@ -2397,7 +2405,7 @@ object AgentSandboxLauncher:
     mainWorktree.foreach(main => System.err.println(pathLine("main git worktree", main, os)))
     sharedVolume.foreach: shared =>
       System.err.println(sharedVolumeLine(shared, settings.options.from(PersistentVolumeOption, os)))
-    // The launch says the answer back, as the workspace root and egress lines say their modes, because an answer is a
+    // The launch prints the answer, as the workspace root and egress lines print their modes, because an answer is a
     // choice, and either answer continues the launch.
     val sharedWithMain: Option[Path] = mainWorktree.filter(_ => sharedVolume.isEmpty).filter: _ =>
       confirmSharedVolume(sessionStartMode, terminalReader) match
@@ -2423,9 +2431,9 @@ object AgentSandboxLauncher:
         .exists(path => run(path.toString).text.trim == "Enforcing")
 
     // A plain bind mount on an SELinux-enforcing host is readable to the container only after :Z relabels the
-    // workspace. The relabel is a recursive host-metadata write, which is exactly the authority that the read-only mode
-    // withholds. The launch refuses rather than relabels, unless the tree already has a shared container-accessible
-    // context, where a plain read-only bind needs no host write.
+    // workspace. The relabel is a recursive host-metadata write, which the read-only mode must not make. The launch
+    // refuses rather than relabels, unless the tree already has a shared container-accessible context, where a plain
+    // read-only bind needs no host write.
     if !parsed.acceptAnyLogin && workspaceMode == "read-only" && selinuxEnforcing
       && !selinuxContainerReadable(workspaceRoot)
     then
@@ -2456,9 +2464,9 @@ object AgentSandboxLauncher:
     val persistentVolume = sharedVolume
       .orElse(sharedWithMain.map(mainWorktreeVolume(_, os)))
       .getOrElse(persistentVolumeName(workspaceId))
-    // The launch reads the plugin directories against the host here, before anything is created, like the rule files.
-    // The directories are bound into the sandbox unrelabeled, so the launch asks an enforcing host whether the
-    // container can read them, as it asks about the workspace.
+    // The launch checks the plugin directories on the host here, before anything is created, as it reads the rule
+    // files. The directories are bound into the sandbox unrelabeled, so the launch checks on an enforcing host whether
+    // the container can read them, as it does for the workspace.
     val claudePlugins =
       if parsed.claudePlugins.isEmpty then Vector.empty
       else
@@ -2477,7 +2485,7 @@ object AgentSandboxLauncher:
   /**
    * The `--cache-overlay` caches, checked before any resource exists (CacheOverlay.resolve). The protected directories:
    * - the workspace and the directories that `--run-on-host` commands write, which the session changes;
-   * - the launcher's state, which holds the inspection CA's key;
+   * - the launcher's state, which holds the running sessions' TLS leaf keys and the audit logs;
    * - podman's storage: the client's `containers` directory, which holds a podman machine's disk images, and on native
    *   Linux the roots that `podman info` reports. A machine keeps its own roots in the machine, where no host path
    *   names them.
@@ -2520,7 +2528,10 @@ object AgentSandboxLauncher:
         else CacheOverlay.parseMountInfo(Files.readString(Paths.get("/proc/self/mountinfo")))
       val protectedDirectories =
         (CacheOverlay.Protected(settings.workspaceRoot, "the workspace, which the session writes") +: sessionWritten)
-          ++ Vector(CacheOverlay.Protected(stateRoot(os), "the launcher's state, which holds the inspection CA's key"))
+          ++ Vector(CacheOverlay.Protected(
+            stateRoot(os),
+            "the launcher's state, which holds the running sessions' TLS leaf keys and the audit logs",
+          ))
           ++ (dataHomes.map(_.resolve("containers")) ++ podmanRoots).map(CacheOverlay.Protected(_, "podman's storage"))
       parsed.cacheOverlays.map: request =>
         CacheOverlay.resolve(
@@ -2540,17 +2551,17 @@ object AgentSandboxLauncher:
         store.field(key).collect { case JsonText.Json.Str(value) if value.nonEmpty => value }.toRight(key)
       roots.collect { case Left(key) => key } match
         case Vector() => Right(roots.collect { case Right(value) => Paths.get(value) })
-        case missing  => Left(s"the store names no ${missing.mkString(", ")}")
+        case missing  => Left(s"the store has no ${missing.mkString(", ")}")
 
   /**
    * The directories outside the workspace that `--run-on-host` commands write (SeatbeltProfile.render's grants):
    * - the caches under the launcher's cache root, where each cache lies once a symlink is followed
    *   (RunOnHostPrereqs.writtenCacheDirectories);
    * - every session's `tmp/` under the host commands' root.
-   * The method names the cache root and the host commands' root whole, because a reset removes the cache tree, and
-   * the host commands' root holds every session's directory. The method names them whether or not the launch runs
-   * host commands, because a plugin there is also under a reset's removal. The Left, where the caches cannot be found,
-   * refuses every directory that `option` names, a `what`, because none can be shown to lie outside the caches.
+   * The method returns the whole cache root and the whole host commands' root, because a reset removes the cache tree,
+   * and the host commands' root holds every session's directory. The method returns them whether or not the launch runs
+   * host commands, because a reset would also remove a plugin there. Where the caches cannot be found, the Left refuses
+   * every directory given to `option`, called a `what`, because none can be shown to lie outside the caches.
    */
   private def hostCommandWrites(
     os: Os,
@@ -2572,7 +2583,7 @@ object AgentSandboxLauncher:
       ClaudePlugins.SessionWritten(root, s"the host commands' directory $root, which --run-on-host commands write")
     caches.map(_ ++ sessions)
 
-  /** hostCommandWrites' refusal of the `option` that names a `what`, when the run-on-host caches cannot be listed. */
+  /** hostCommandWrites' refusal of `option`, which gives a `what`, when the run-on-host caches cannot be listed. */
   private[launcher] def unlistedCachesRefusal(option: String, what: String, reason: String): String =
     s"error: $option: no $what can be shown to lie outside the run-on-host caches: $reason, then launch again"
 
@@ -2652,9 +2663,9 @@ object AgentSandboxLauncher:
           imageOverridden)),
       )
     val imageInspect = imageInspected.text
-    // Every later run of the image names this Id rather than `image`. A build or a retag can move the name after this
-    // inspect, and the version lock checks this Id, and the caches below are stamped with it. The launch uses the
-    // proxy image's Id the same way.
+    // Every later run of the image uses this Id rather than `image`. A build or a retag can move the name after this
+    // inspect, the version lock checks this Id, and the caches below are stamped with it. The launch uses the proxy
+    // image's Id the same way.
     val imageId = imageInspect.linesIterator.nextOption().getOrElse("")
     val imageLabel = imageInspect.linesIterator.drop(1).nextOption().getOrElse("")
     val imageEnv = imageInspect.linesIterator.drop(2).mkString("\n")
@@ -2690,7 +2701,7 @@ object AgentSandboxLauncher:
 
     if !proxyInspected.ok then
       val step =
-        "The sandbox has no route to the Internet of its own; this proxy is\nwhat it reaches instead.\n" +
+        "The sandbox has no route to the Internet of its own: every connection goes through this\nproxy.\n" +
           missingImageStep(proxyImage, ProxyImageOption, proxyImageOverridden)
       fail(imageInspectRefusal(podman, "egress proxy image", proxyImage, proxyInspected, step))
     val proxyImageId = versionLockedProxyImageId(proxyImage, proxyImageOverridden, proxyInspected.text)
@@ -2781,8 +2792,8 @@ object AgentSandboxLauncher:
     // The leaf's names, from the dry run (inspectedHostsOf). A ruleset change reissues the leaf (prepareRunFiles). An
     // empty list means no leaf and no inspection material.
     val inspectedHosts = inspectedHostsOf(rulesetText, settings.proxyImageOverridden).fold(fail(_), identity)
-    // The launch builds the banner now, so a dry run that the banner cannot state fails the launch before its proxy
-    // starts.
+    // The launch builds the banner now, so a dry run whose result the banner cannot show fails the launch before its
+    // proxy starts.
     val egressLine = egressBanner(
       rulesetText, settings.options.from("--egress", os),
       settings.options.presetsFrom(presets.toVector.flatMap(_.split(",")), os),
@@ -2791,8 +2802,8 @@ object AgentSandboxLauncher:
       proxyImageOverridden = settings.proxyImageOverridden,
     ).fold(fail(_), identity)
 
-    // Each binding must reach a proxy that inspects the binding's host: the session's proxy, or a selected program's
-    // proxy, which inspects every host of the program's rules (RunOnHostSandbox.credentialHosts).
+    // Each binding needs a proxy that inspects the binding's host: the session's proxy, or a selected program's proxy,
+    // which inspects every host of the program's rules (RunOnHostSandbox.credentialHosts).
     EgressCredentials.checkHosts(
       parsed.credentialBindings, inspectedHosts.toSet, tunnelHostsOf(rulesetText).toSet,
       programRules.map((program, hosts) => program.name -> RunOnHostSandbox.credentialHosts(program, hosts)).toMap,
@@ -2830,7 +2841,7 @@ object AgentSandboxLauncher:
     // A linked worktree's main gitdir, bound read-only where the container can follow the pointer there
     // (SandboxWorkspace.linkedGitdirBind) and can read the directory once bound:
     // - the image must have nothing at the target, which the workspace root's probe, asked again of this path, checks;
-    // - on an SELinux-enforcing host, the directory must carry a container-readable label, which the launcher never
+    // - on an SELinux-enforcing host, the directory must have a container-readable label, which the launcher never
     //   gives a workspace (SECURITY.md, "the workspace's SELinux labels");
     // - the repository must not set the extension that the image's git refuses
     //   (SandboxWorkspace.setsRelativeWorktrees).
@@ -2852,7 +2863,7 @@ object AgentSandboxLauncher:
       else
         val probe = mountPathAnswer(podman, imageId, bind.target, rulesetCacheDir.resolve("gitdir-mount-path.answer"))
         Option.when(!probe.ok || probe.text.trim != "absent"):
-          s"the sandbox image cannot take a mount at ${bind.target}"
+          s"it cannot be mounted at ${bind.target} in the sandbox image"
     val mountedGitdir = gitdirBind.filter(_ => gitdirBindRefusal.isEmpty)
     val gitInstruction = mountedGitdir
       .map(SandboxWorkspace.readOnlyGitInstruction(_, mountPath))
@@ -2860,7 +2871,7 @@ object AgentSandboxLauncher:
     GitAccess(noGit, mountedGitdir, gitdirBindRefusal, gitInstruction)
 
   /** Prepares this workspace's TLS state and agent instructions, this run's copies of what the containers mount, and
-    * the proxy container, all under the workspace lock. The answer is the sandbox container's file arguments. */
+    * the proxy container, all under the workspace lock. Returns the sandbox container's file arguments. */
   private def prepareRunFiles(
     parsed: ParsedCommandLine,
     settings: LaunchSettings,
@@ -2893,21 +2904,21 @@ object AgentSandboxLauncher:
     // -----------------------------------------------------------------------
     //
     // Each run creates the CA that its sandbox trusts for TLS inspection, and never writes the CA's key: the key signs
-    // this run's leaf in memory and ends with this JVM. Only the leaf and the leaf's own key reach the proxy
+    // this run's leaf in memory and ends with this JVM. The proxy gets only the leaf and the leaf's own key
     // (SECURITY.md, "Who holds the CA key", has the reasoning).
     //
     // The steps run under the workspace lock, because the caches below are check-then-act over shared files.
     // - The lock spans the checks through the per-run copies and the proxy's create, so what this run mounts is one
     //   launch's consistent set.
-    // - The lock cannot span further, because podman resolves bind sources at container *start*, past the interactive
-    //   hold. The per-run copies close that remainder.
+    // - The lock cannot span further, because podman resolves bind sources at container *start*, after the hold. The
+    //   per-run copies protect the mounts once the lock is released.
     // - A launch that died while it wrote a cache left the cache's stamp empty, so the next launch rebuilds the cache
     //   (FileHelper.rewriteStampedCache).
     val imageBundleFile = tlsDir.resolve("image-ca-bundle.crt")
     val imageBundleStampFile = tlsDir.resolve("image-ca-bundle.stamp")
 
     withFileLock(tlsDir.resolve(".lock")):
-      // Which of this workspace's runs a container still names, for every pruning decision that this launch makes.
+      // Which of this workspace's runs still have a container, for every pruning decision that this launch makes.
       // - The launch lists the containers under the lock and in every state. A run's directories, of logs and of mount
       //   copies, are created under this lock, and the run's proxy is created before the lock is released. A run whose
       //   files another launch can see therefore has a container in that launch's listing, or died before creating
@@ -2979,8 +2990,8 @@ object AgentSandboxLauncher:
         val bundleFile = runFiles.resolve("sandbox-ca-bundle.crt")
         writeReadable(bundleFile, Files.readString(imageBundleFile) + ca.certificatePem)
 
-        // The JVM reads a `cacerts` keystore and no proxy variable, so the bundle above and the HTTPS_PROXY family
-        // cannot reach the JVM. JdkTrust.scala handles the JVM's trust and proxy, and an empty answer means that the
+        // The JVM reads a `cacerts` keystore and no proxy variable, so the bundle above and the HTTPS_PROXY family do
+        // not affect the JVM. JdkTrust.scala handles the JVM's trust and proxy, and an empty answer means that the
         // image ships no JDK.
         val jdkFileMounts =
           jdkMounts(podman, imageId, imageEnv, tlsDir, runFiles, ca.certificate, EgressProxyHost, EgressProxyPort)
@@ -3010,7 +3021,7 @@ object AgentSandboxLauncher:
           ).stripPrefix("\n"),
         )
 
-        // The container's own `.git` pointer, where the host's names the gitdir in a spelling the container lacks
+        // The container's own `.git` pointer, where the host's pointer has a path that does not exist in the container
         // (SandboxWorkspace.GitdirBind). podman mounts it after the workspace, since it orders mounts by the depth of
         // their destination (`sortMounts`, libpod/util.go).
         val gitPointerArgs = git.mountedGitdir.flatMap(_.pointer).toVector.map: pointer =>
@@ -3021,8 +3032,8 @@ object AgentSandboxLauncher:
         // This run's copies, made while the lock still holds, so no concurrent launch's rewrite can happen between a
         // staleness check above and a copy below.
         // - A file that this run wrote into its own directory is mounted where it is.
-        // - Modes travel with the copy: the leaf key stays owner-only, and the run directory itself allows only this
-        //   user.
+        // - A copy keeps its source's mode: the leaf key stays owner-only, and the run directory itself allows only
+        //   this user.
         def carried(source: Path): Path =
           if source.startsWith(runFiles) then source
           else
@@ -3058,7 +3069,7 @@ object AgentSandboxLauncher:
         )
           ++ ClaudePlugins.mountArgs(marketplaceRoot, pluginDropIn, claudePlugins, selinuxEnforcing)
           ++ gitPointerArgs
-          // The JDK files' facts once more, as `-D` words, for the JVMs that read no file (JdkTrust.scala).
+          // The JDK files' settings again, as `-D` options, for the JVMs that read no file (JdkTrust.scala).
           ++ javaHomeOf(imageEnv).map(home =>
             s"--env=KO_AGENT_SANDBOX_JAVA_OPTS=${jdkJavaOpts(home, EgressProxyHost, EgressProxyPort)}"
           ).toVector
@@ -3072,10 +3083,10 @@ object AgentSandboxLauncher:
         // - The audit-log bind and the persistent volume's `store` are the proxy's only writable paths, because the
         //   native executable needs no scratch filesystem.
         // - The launch creates the proxy here, still under the lock. No sweep that lists under the lock (the top of
-        //   this block) then sees this run's files above without a container that names the run. A launch that dies
-        //   before this create leaves files that no container names, and that sweep exists for those files.
+        //   this block) then sees this run's files above without a container of the run. A launch that dies before this
+        //   create leaves files without a container, and that sweep exists for those files.
         // - The launch starts the proxy once the lock is released.
-        // - The proxy mounts the persistent volume's `store` alone, whether or not it keeps a placeholder there, so no
+        // - Of the persistent volume, the proxy mounts only `store`, whether or not it keeps a placeholder there, so no
         //   `podman volume rm` removes the volume while the launch waits at its start prompt.
         awaitNetworks()
         awaitVolume()
@@ -3187,8 +3198,8 @@ object AgentSandboxLauncher:
     if rulesetWarnings.nonEmpty then System.err.println(emphasized(rulesetWarnings))
     if inspectedHosts.isEmpty then
       System.err.println("egress tls inspection: this ruleset inspects no hosts; no leaf issued")
-    // The line prints names only, because a forwarded value may be a secret. This line is the one place that states
-    // the forward aloud, since the variable is otherwise indistinguishable from the image's own variables.
+    // The line prints only names, because a forwarded value may be a secret. Without this line, the user could not tell
+    // a forwarded variable from the image's own variables.
     if parsed.env.nonEmpty then
       val fromFile = options.fileValues("--env").toSet
       val source = options.from("--env", os)
@@ -3196,7 +3207,7 @@ object AgentSandboxLauncher:
     awsCredential.foreach: resolved =>
       val source = options.from(AwsCredential.OptionName, os)
       System.err.println(AwsCredential.bannerLine(resolved, Instant.now(), fromFile = source.nonEmpty) + source)
-    // The line is loud as a loosening. The plugins are code that runs in the session without a tool call, chosen on
+    // The line is tinted as a loosening. The plugins are code that runs in the session without a tool call, chosen on
     // the host, which the image's allowManagedHooksOnly otherwise keeps out (SECURITY.md).
     // - A plugin counts as the file's when the file names the plugin's directory.
     // - The command line supplies a directory that both sources spell alike (CommandLine.merge).
@@ -3240,14 +3251,14 @@ object AgentSandboxLauncher:
       EgressCredentials.bannerLines(credentials, sourceOf, locked = CredentialCatalog.lockedHostsOf(rulesetText))
         .foreach(System.err.println)
       System.err.println(s"note: ${EgressCredentials.SubstitutionNote}")
-    // The line is loud as a loosening: the session reads a host directory outside the workspace.
+    // The line is tinted as a loosening: the session reads a host directory outside the workspace.
     cacheOverlays.foreach: overlay =>
       val fromFile = options.fileValues(CacheOverlay.OptionName).exists(_.takeWhile(_ != ':') == overlay.kind.name)
       val source = if fromFile then options.from(CacheOverlay.OptionName, os) else ""
       System.err.println(CacheOverlay.line(overlay, source, os))
 
   /** The latest report of the volume's logins, for the banner: the saved one, or one that this workspace's earlier runs
-    * on the volume logged since. A report that cannot be read or saved costs the report and gives a note instead. */
+    * on the volume logged since. When a report cannot be read or saved, the result has a note instead of a report. */
   private def reportedLogins(
     workspace: LaunchWorkspace,
     os: Os,
@@ -3289,7 +3300,7 @@ object AgentSandboxLauncher:
           s"volumes (${RepositoryDocument.at("doc/limitations.md")}, \"sbt in a build made during a session\"):"
         (heading +: leftOut.map(path => s"  $path")).mkString("\n")
 
-  /** The sandbox container's `podman create`. The method prints each loosening that the command carries. */
+  /** The sandbox container's `podman create`. The method prints each loosening that the command contains. */
   private def sandboxCreateCommand(
     parsed: ParsedCommandLine,
     settings: LaunchSettings,
@@ -3333,8 +3344,8 @@ object AgentSandboxLauncher:
     ) ++ proxyVariables(egressProxyUrl).map((name, value) => s"--env=$name=$value") ++ Vector(
 
       // Keep the proxy's resolved rules available on demand.
-      // - Metadata about the workspace's rule file stays with the terminal. The agent needs the grants actually in
-      //   force (rulesetLinesOf).
+      // - Metadata about the workspace's rule file is printed only on the terminal. The agent needs the grants actually
+      //   in force (rulesetLinesOf).
       // - Revealing the rules grants no access. An agent could discover the rules by probing, slowly and noisily, and
       //   mistake refusals for a broken environment in the meantime.
       s"--env=KO_AGENT_SANDBOX_EGRESS_RULESET=${rulesetLinesOf(rulesetText)}",
@@ -3344,26 +3355,26 @@ object AgentSandboxLauncher:
       s"--env=$SessionStartVariable=$sessionStartMode",
     ) ++ sandboxFiles
 
-    // The rule lines that the session's writes are held to, for the agent to consult on a refusal. What the workspace
+    // The rule lines that limit the session's writes, for the agent to consult on a refusal. What the workspace
     // policy's guard adds comes later, at the FUSE backend's mount or in the BPF backend's launch script, and is not
     // among these lines.
     val fileRuleArgs = Option.when(fileRulesInForce)(
       s"--env=KO_AGENT_SANDBOX_FILE_RULES=${sessionRuleLines.map(_.text).mkString("\n")}",
     ).toVector
 
-    // The settings are the mount's, which the container's label also carries, never the parsed ones.
+    // The settings are the mount's, which the container's label also records, never the parsed ones.
     val sessionFacts =
       sessionFactArguments(
         Option.when(!parsed.acceptAnyLogin)(mount.settings), mountedGitdir.nonEmpty, git.noGit.nonEmpty,
         credentials.map(_.binding), os,
       )
 
-    // The launch prints the nesting line in every session to which a nesting loosening applies, because the weaker
-    // boundary must never be the silent one.
+    // The launch prints the nesting line in every session to which a nesting loosening applies, because a weaker
+    // boundary must never apply silently.
     if nesting != "none" then System.err.println(nestingLine(nesting, settings.options.from("--nesting", os)))
     val nestedArgs = nestingArguments(nesting, stateRoot(os))
 
-    // The clipboard line is loud for the same reason.
+    // The clipboard line prints for the same reason.
     // - The launch sets WAYLAND_DISPLAY, because Claude Code and Copilot copy through wl-copy only when they see a
     //   display. Otherwise they copy through OSC 52, which Terminal.app ignores.
     // - The value names the shim, so nothing mistakes the value for a compositor.
@@ -3374,15 +3385,15 @@ object AgentSandboxLauncher:
         Vector(s"--env=$ClipboardVariable=$mode") ++
           (if mode == "bidirectional" then Vector("--env=WAYLAND_DISPLAY=ko-sandbox-clipboard") else Vector.empty)
 
-    // The microphone line is loud for the same reason. The entrypoint starts the daemon that these variables name.
+    // The microphone line prints for the same reason. The entrypoint starts the daemon that these variables configure.
     val micArgs =
       if mic.isEmpty then Vector.empty
       else
         System.err.println(micLine(settings.options.from(AudioOption, os)))
         MicRelay.sandboxEnvironment().map((name, value) => s"--env=$name=$value")
 
-    // The run-on-host lines are loud for the same reason: host-native execution is authority that a container session
-    // alone does not have. SECURITY.md, "Run on host", bounds that authority.
+    // The run-on-host lines print for the same reason: host-native execution is authority that a container session does
+    // not otherwise have. SECURITY.md, "Run on host", describes the limits of that authority.
     val runOnHostArgs =
       if runOnHost.isEmpty then Vector.empty
       else
@@ -3397,8 +3408,8 @@ object AgentSandboxLauncher:
     // -----------------------------------------------------------------------
     //
     // Under the bpf backend, a live session binds the raw tree writable. The policy attached to the container's cgroup
-    // holds the protections that the FUSE backend holds elsewhere (KoAgentBpf). No launch binds the tree so without the
-    // policy attached and verified (startSandbox's order).
+    // enforces the protections that the FUSE backend enforces elsewhere (KoAgentBpf). No launch binds the tree this way
+    // without the policy attached and verified (startSandbox's order).
     val workspaceVolume =
       if parsed.acceptAnyLogin then Vector.empty
       else if bpf.isDefined && workspaceMode == "live" then Vector("--volume", s"$workspaceRoot:$mountPath:rw")
@@ -3458,8 +3469,8 @@ object AgentSandboxLauncher:
       ++ Vector(
 
       // The host's zone, because the JVM resolves the zone on every platform that the launcher runs on. The image
-      // ships tzdata, and nothing else sets a zone. Without this variable, a commit made in the sandbox carries +0000,
-      // and the agent's "today" turns over at the wrong hour.
+      // ships tzdata, and nothing else sets a zone. Without this variable, a commit made in the sandbox has the offset
+      // +0000, and the agent's date changes at the wrong hour.
       s"--env=TZ=${posixTz(ZoneId.systemDefault())}",
     ) ++ forwardedEnv ++ awsCredential.toVector.flatMap(_.names.map(name => s"--env=$name"))
       // A preset credential's placeholder comes once the proxy reports it (createUnderLaunchLock's proxyArguments).
@@ -3475,7 +3486,7 @@ object AgentSandboxLauncher:
 
       // This volume persists auth and config: ~/.claude, ~/.config/anthropic, ~/.codex, ~/.gemini, ~/.kiro,
       // ~/.copilot, ~/.local/share/kiro-cli and opencode's XDG directories are symlinks into it. The volume is
-      // podman-owned storage, not a bind mount into the host HOME. The sandbox mounts the volume's `home` alone, and
+      // podman-owned storage, not a bind mount into the host HOME. The sandbox mounts only the volume's `home`, and
       // never the egress proxy's `store` beside it (PersistentVolume).
       "--mount", PersistentVolume.homeMount(persistentVolume, ContainerHome),
       PersistentVolume.LabelArgument,
@@ -3493,7 +3504,7 @@ object AgentSandboxLauncher:
    *   the socket setting must equal those of every live session that shares the volume or a raw mount
    *   (ko-agent-fs/bpf/doc/architecture.md, "The hooks", `file_receive`).
    * - `prepare` runs the backend's steps 1 to 3 where the backend serves this run, under the lock too. Another
-   *   launcher's reconcile takes a session with pins and no container for an orphan
+   *   launcher's reconcile treats a session with pins and no container as an orphan
    *   (ko-agent-fs/bpf/doc/architecture.md, "Lifecycle", step 7).
    * - `identities` gives each path's identity in the podman machine, as the labels record it.
    * - `sbtVolumeMounts` creates the sbt builds' mount points after `prepare`, given the guard's additions that the
@@ -3542,7 +3553,7 @@ object AgentSandboxLauncher:
       val mine = mountPaths.map: path =>
         val identity = known.getOrElse(
           path,
-          fail(s"error: the podman machine answered no identity for $path; launch again, and report this if it recurs"),
+          fail(s"error: the podman machine gave no identity for $path; launch again, and report this if it recurs"),
         )
         if identity == KoAgentBpf.IdentityGone then
           fail(
@@ -3571,7 +3582,7 @@ object AgentSandboxLauncher:
 
   /**
    * The live sessions, each with its labels, or the refusal that createUnderLaunchLock makes.
-   * - A container that is gone by its inspect is no live session. A session can end without the launch lock, and the
+   * - A container that is gone by its inspect is not a live session. A session can end without the launch lock, and the
    *   listing runs beside the launch script, which takes seconds.
    * - The method neither prints nor calls `fail`, since it runs in the background (inBackground).
    */
@@ -3596,7 +3607,7 @@ object AgentSandboxLauncher:
     sessions
 
   /** `podman init` of the created container, in the background and timed there. The launch joins the init after the
-    * relays and the runner, so the join's wait alone can understate the init. */
+    * relays and the runner, so the join's wait can be shorter than the init. */
   private[launcher] def startInit(
     podman: String,
     container: String,
@@ -3665,8 +3676,8 @@ object AgentSandboxLauncher:
         timings.since("waited for the image-build lock", asked)
         timings.timed("ran the launch script")(machineShell.run(script))
       if !ran.ok then fail(KoAgentBpf.launchFailure(workspaceSettings, os, ran.text, ran.err), ran.exit)
-      // A reason that FileRules.parseResolved gives carries its own prefix and step; the others are answers this
-      // launcher did not expect.
+      // A reason from FileRules.parseResolved has its own prefix and step; the others are answers this launcher did not
+      // expect.
       KoAgentBpf.parseLaunched(ran.text).fold(
         reason =>
           if reason.startsWith("error: ") then fail(s"$reason\n${ran.text}")
@@ -3680,7 +3691,7 @@ object AgentSandboxLauncher:
         if paths.isEmpty then Map.empty
         else launched.map(_.identities).filter(known => paths.forall(known.contains)).getOrElse:
           val asked = machineShell.run(KoAgentBpf.identScript(paths))
-          if !asked.ok then fail(stepFailure("the podman machine did not answer the mounts' identities", asked.err))
+          if !asked.ok then fail(stepFailure("the podman machine did not report the mounts' identities", asked.err))
           KoAgentBpf.parseIdentities(asked.text)
     val (launched, created) = createUnderLaunchLock(
       createCommand, sbtVolumeMounts, proxyArguments, workspaceSettings, settings.nesting, persistentVolume,
@@ -3707,13 +3718,13 @@ object AgentSandboxLauncher:
       fail(stepFailure("could not ask podman whether the egress proxy runs", proxyState.err))
     if proxyState.text.trim != "true" then
       fail(
-        "error: the egress proxy stopped before the sandbox started, as `podman volume rm --force` of the persistent " +
-          "volume stops it; launch again, and report it if it recurs",
+        "error: the egress proxy stopped before the sandbox started; `podman volume rm --force` of the persistent " +
+          "volume is one cause; launch again, and report it if it recurs",
       )
     launched.foreach: done =>
       KoAgentBpf.appendLog(backendLogFile, KoAgentBpf.stepsLogLine(done))
       if done.preloaded then
-        KoAgentBpf.appendLog(backendLogFile, "a program set for the next launch is being verified behind this one")
+        KoAgentBpf.appendLog(backendLogFile, "a program set for the next launch is being verified in the background")
       KoAgentBpf.appendLog(backendLogFile, KoAgentBpf.machineStepsLogLine(done))
 
     // The status file lies in this run's own directory, where the reaper's microphone job reports its probe.
@@ -3735,9 +3746,9 @@ object AgentSandboxLauncher:
           micJob,
         )
     if os != Os.Windows && !parsed.acceptAnyLogin && !reaperArmed then
-      // A failed spawn is fatal when a relay was asked for. The sandbox would otherwise wait the clipboard shim's bound
-      // on every paste, or dictate nothing, for a relay that never comes. The cleanup hook removes what was created,
-      // the never-started sandbox included (removeRunResources).
+      // A failed spawn is fatal when the user asked for a relay. Without the relay, every paste in the sandbox would
+      // wait for the clipboard shim's bound, and dictation would record nothing. The cleanup hook removes what was
+      // created, the never-started sandbox included (removeRunResources).
       if clipboard != "off" then
         fail(
           s"error: could not spawn the proxy reaper, which serves --clipboard=$clipboard; launch again, or without it",
@@ -3749,7 +3760,8 @@ object AgentSandboxLauncher:
       timings.timed("started the clipboard relay"):
         ClipboardRelay.startResident(powershell, podman, sandboxContainer, clipboard)
 
-    // The launch probe runs before the sandbox starts, and the recorder that delivers becomes the session's recorder.
+    // The launch probe runs before the sandbox starts, and the first recorder that delivers bytes becomes the session's
+    // recorder.
     // A launch whose microphone cannot record fails here, and its cleanup hook removes what was made.
     mic.foreach: recorders =>
       val probing = System.nanoTime()
@@ -3798,7 +3810,7 @@ object AgentSandboxLauncher:
       resolvedFileRules.foreach(resolved => writePrivate(runnerFileRules, resolved.text))
       if !timings.timed("spawned the command runner")(RunOnHostChannel.spawnRunner(
           podman, sandboxContainer, workspaceRoot, runOnHost, channelLogFile, mountPath,
-          // A brokered name reaches a host command as the sandbox has the name: with its placeholder.
+          // A host command gets a brokered name with its placeholder, as the sandbox does.
           forwards = parsed.env ++ awsCredential.toVector.flatMap(_.forwards) ++ brokered().map(credential =>
             EnvForward(credential.binding.name, Some(credential.placeholder)),
           ).distinct,

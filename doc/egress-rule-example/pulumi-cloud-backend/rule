@@ -4,13 +4,14 @@
 #   with a resource group and a storage account in one subscription, through azure-native and
 #   Azure Resource Manager. Stack secrets use Pulumi Cloud's own provider, so the stacks need no
 #   key service.
-# - The lines are inspected and use no wildcards. Each line names one host, and --egress-log shows
-#   every request. Each line grants the methods its SDK sends: `read` for GET and HEAD, `method=`
-#   for the writes and for the AWS reads that travel in a POST body. The proxy refuses a write whose
-#   path needs a `%` escape or a dot segment (doc/egress-proxy.md, "The rule file").
-# - Each credential comes in by --env. The launcher forwards nothing from ~/.aws, ~/.config/gcloud
-#   or ~/.azure, so the CLIs' own logins stay on the host. doc/cloud-credentials.md gives the steps
-#   and what forwarding costs.
+# - The proxy inspects these hosts, and no line uses a wildcard. Each line names one host, and
+#   --egress-log shows every request. Each line grants the methods its SDK sends: `read` for GET and
+#   HEAD, `method=` for the writes and for the AWS reads that the SDK sends as a POST. The proxy
+#   refuses a write whose path needs a `%` escape or a dot segment (doc/egress-proxy.md, "The rule
+#   file").
+# - Forward each credential with the option below. The launcher forwards nothing from ~/.aws,
+#   ~/.config/gcloud or ~/.azure, so the CLIs' own logins stay on the host. doc/cloud-credentials.md
+#   gives the steps and what forwarding costs.
 #   - Pulumi Cloud: --env PULUMI_ACCESS_TOKEN, an access token from app.pulumi.com/account/tokens.
 #   - AWS: --env-aws-cred[=<profile>], a login's temporary credentials.
 #   - Google Cloud: --env GOOGLE_OAUTH_ACCESS_TOKEN --env GOOGLE_PROJECT --env GOOGLE_REGION. The
@@ -21,7 +22,7 @@
 #     login, is not in the sandbox.
 # - For a preview, forward a read-only AWS role's profile, Google account and Azure principal. Give
 #   the Azure principal the Reader role, since its secret is long-lived.
-#   - Each permission set is its own authority: a read-only set makes `pulumi up` fail at that
+#   - Each cloud enforces its own permission set: a read-only one makes `pulumi up` fail at that
 #     cloud's API.
 #   - The Pulumi Cloud token's scope decides whether the session can write state, which
 #     `--refresh` does even in a preview.

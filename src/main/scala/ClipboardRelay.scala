@@ -1,6 +1,6 @@
 // The relays offer the host clipboard to the sandbox on request. This file holds:
 //
-// - the protocol that both relays speak;
+// - the protocol that both relays follow;
 // - the POSIX relay's shell, which runs as a job of the reaper (SandboxLifecycle);
 // - the Windows relay, which runs as a thread of the resident launcher.
 //
@@ -22,23 +22,23 @@ object ClipboardRelay:
    * The directory of the channel's two FIFOs in the sandbox. The relay's first exec makes both FIFOs, so a
    * session without a relay has neither and the shim fails at once.
    *
-   * - The shim opens `req` once per request and writes one line: `types`, `get image/png`, or
+   * - The shim opens `req` once per request and writes one line: `types`, `get image/<type>`, or
    *   `set <bytes>`, `set image/png <bytes>` or `primary <bytes>` followed by that many bytes of text or PNG.
    * - A `primary` sets a Linux host's primary selection, which a middle click pastes, and leaves the
    *   clipboard as it is. macOS and Windows have no such selection, so their relays drop the body.
    * - The shim then reads `rsp` to EOF. For `types`, the response is the MIME type or nothing. For
-   *   `get`, the response is the PNG or nothing.
+   *   `get`, the response is the PNG, or nothing, as for every type other than `image/png`.
    * - For `set` and `primary`, the response is one word, which the shim turns into its exit status and
    *   message:
    *   - `ok`: the host clipboard or primary selection is set, or the relay has dropped the body, as
    *     paste mode drops every copy and a macOS or Windows host drops a `primary`.
    *   - `failed`: the host's clipboard program failed.
-   *   - `not-png`: the body of a `set image/png` lacks the PNG signature. The Windows relay alone
+   *   - `not-png`: the body of a `set image/png` lacks the PNG signature. Only the Windows relay
    *     checks the body ([[startsAsPng]]).
    * - The relay reads requests through an exec that ends with the FIFO's writers, whether one open of
    *   the FIFO or several that overlap. The relay parses the requests by line and count, and answers
    *   each request through an exec of its own.
-   * - The sandbox therefore opens nothing outward, and the host runs nothing it did not start.
+   * - The sandbox therefore opens no connection to the host, and starts no process there itself.
    * - The response writer is bounded from inside the sandbox, because the host may have no `timeout`.
    *   A shim that gave up waiting therefore cannot hold the relay on a FIFO that nobody reads.
    */
@@ -52,9 +52,9 @@ object ClipboardRelay:
    * - The stream is cut here, whatever a request declares.
    * - The relay refuses a `set` or `primary` whose count passes this limit. The largest text copy a TUI makes is a
    *   transcript, well under a megabyte.
-   * - The relay sends no response to a request that passes this limit. The shim holds the same limit, and
+   * - The relay sends no response to a request that passes this limit. The shim has the same limit, and
    *   fails a longer copy, text or PNG, before it sends the request.
-   * - The relay copies a body only whole, so neither the cut nor a writer that stopped short puts part
+   * - The relay copies only a whole body, so neither the cut nor a writer that stopped short puts part
    *   of a body on the clipboard.
    * - A request that the grammar refuses ends the reading of the stream, and the rest of the stream
    *   stays unread.
@@ -64,8 +64,8 @@ object ClipboardRelay:
   /**
    * The most that the Windows relay reads of one host command's output, and of the registered `PNG` format's handle.
    *
-   * - Any host program can put a format of any size on the clipboard, and the resident launcher holds the response
-   *   whole before writing it to `rsp`. This limit bounds that heap.
+   * - Any host program can put a format of any size on the clipboard, and the resident launcher holds the whole
+   *   response before writing it to `rsp`. This limit bounds that heap.
    * - A paste is bounded as a copy is ([[MaxRequestBytes]]): a response past it reads as no image.
    * - The POSIX relay streams the clipboard program's output into the response exec and holds none of it.
    */
@@ -102,10 +102,10 @@ object ClipboardRelay:
    * - The relay tries xclip first, and the Wayland program answers when xclip fails, as on a Wayland
    *   session without XWayland.
    * - The relay serves one request at a time, which the shim's lock guarantees.
-   * - A subshell parses an exec's stream, cut at [[MaxRequestBytes]], as the requests the stream
-   *   carries ([[requests]] is the same grammar in Scala).
-   * - The relay reads a copy that paste mode will not make by its count, drops the body, and answers
-   *   `ok` as for a copied body, because the drop is the mode working as asked.
+   * - A subshell parses an exec's stream, cut at [[MaxRequestBytes]], as the requests the stream contains.
+   *   [[requests]] is the same grammar in Scala, except that it refuses a short body in paste mode too.
+   * - In paste mode, the relay reads a copy's body by its count, drops the body, and answers `ok` as for
+   *   a copied body, because that mode is meant to drop copies.
    * - A stream with no request in it pauses the loop for a second: an exec that failed, or a writer
    *   that wrote nothing. A container that is gone, or a writer that opens and closes the FIFO, then
    *   costs one exec a second rather than a spin.
@@ -167,7 +167,7 @@ object ClipboardRelay:
       |    "$1" """.stripMargin + ExecWithInput.mkString(" ") + """ "$2" sh -c '""" +
       sandboxRequestReader(sandboxDir) + s"""' |
       |      head -c $MaxRequestBytes | {
-      |        # A line the grammar refuses ends the reading, the rest of the stream unread. The
+      |        # A line the grammar refuses ends the reading and leaves the rest of the stream unread. The
       |        # status is 1 until a request is served; `|| sleep 1` reads it.
       |        status=1
       |        while IFS= read -r line; do
@@ -185,7 +185,7 @@ object ClipboardRelay:
       |              [ "$${#arg}" -le ${MaxRequestBytes.toString.length} ] || exit $$status
       |              [ "$$arg" -le $MaxRequestBytes ] || exit $$status
       |              if [ "$$3" = bidirectional ]; then
-      |                # Copied only whole: head -c stops without a word at the writer's end or the cut.
+      |                # Only a whole body is copied: head -c gives no error where the writer or the cut ends it.
       |                # The file is unlinked before a byte reaches it and read through descriptors
       |                # opened first: the reaper KILLs this tree at the session's end, a copy blocked
       |                # in the clipboard program included, and a named file would outlive that.
@@ -225,7 +225,7 @@ object ClipboardRelay:
   // PowerShell rather than pwsh: Windows PowerShell is always present, and the clipboard API demands
   // its default STA apartment.
 
-  // Each command goes as -EncodedCommand, as MicRelay's diagnostics go: Java's Windows argument quoting does not
+  // Each command is passed as -EncodedCommand, as MicRelay's diagnostics are: Java's Windows argument quoting does not
   // escape a double quote inside an argument, and Png's declarations hold double quotes.
   private val PowerShellArgs = Vector("-NoProfile", "-NonInteractive", "-Sta", "-EncodedCommand")
 
@@ -249,8 +249,8 @@ object ClipboardRelay:
     xclip: String = "",
     wlPaste: String = "",
     wlCopy: String = "",
-    /** The `ps` with which the reaper ends the relay's process tree. The field is empty on Windows and
-      * under off. */
+    /** The `ps` with which the reaper ends a relay's process tree. The field is empty on Windows, and where neither
+      * the clipboard nor the microphone has a relay. */
     ps: String = "",
   )
 
@@ -261,7 +261,7 @@ object ClipboardRelay:
    * - On Linux, xclip serves both directions. Without xclip, the relay needs wl-paste, and wl-copy when
    *   the mode writes.
    * - macOS always has osascript and pbcopy.
-   * - Linux and macOS both need the `ps` that the reaper's cleanup rests on (probedPs).
+   * - Linux and macOS both need the `ps` that the reaper's cleanup uses (probedPs).
    */
   def hostBackend(mode: String, os: Os, pathValue: String): Either[String, HostBackend] =
     def program(name: String): String = findOnPath(name, pathValue, os).map(_.toString).getOrElse("")
@@ -285,8 +285,8 @@ object ClipboardRelay:
    * this host before it accepts the `option` that needs a relay.
    *
    * - An absent `ps`, or a `ps` that answers `ps -A -o pid=,ppid=` with nothing, would leave a blocked
-   *   clipboard program or a recorder alive after the session. The cleanup would silently end the job
-   *   alone. BusyBox's `ps` prints another format.
+   *   clipboard program or a recorder alive after the session. The cleanup would silently end only the
+   *   job itself. A BusyBox built without CONFIG_DESKTOP has a `ps` without `-o`.
    * - The proof is this launcher's own row in exactly the output that the reaper parses: the launcher's
    *   pid, and its parent's pid when the JVM knows the parent.
    */
@@ -501,8 +501,8 @@ object ClipboardRelay:
    * The bitmap of a copied PNG, or nothing when the sandbox gives none that [[isStorableBitmap]] accepts.
    *
    * The relay decodes no PNG on the host, so the PNG goes back into the sandbox, where the image's converter decodes
-   * it. Nothing is a failure of the copy: an exec that cannot start or be read, an image without the converter, a
-   * PNG that does not decode, a bitmap past the limit and a converter that is cut all leave the PNG stored alone.
+   * it. No failure here fails the copy: an exec that cannot start or be read, an image without the converter, a PNG
+   * that does not decode, a bitmap past the limit and a converter that `timeout` ends all leave the PNG stored alone.
    */
   private[launcher] def sandboxBitmap(podman: String, sandboxContainer: String, png: Array[Byte]): Array[Byte] =
     val (bitmap, status) =
@@ -529,7 +529,7 @@ object ClipboardRelay:
     case Primary
 
   /**
-   * The requests that one stream carries, in order. A stream is one exec's output, at most
+   * The requests that one stream contains, in order. A stream is one exec's output, at most
    * [[MaxRequestBytes]]. The method stops at the first request that it cannot read, and reads nothing
    * past that request:
    *
@@ -537,10 +537,10 @@ object ClipboardRelay:
    * - a line outside the grammar;
    * - a `set` or `primary` whose count is not digits without a leading zero, within the cap's width, or a
    *   `set` whose type is other than `image/png`;
-   * - a `set` or `primary` whose body the stream does not hold whole, whether the writer stopped short or
-   *   the cut did.
+   * - a `set` or `primary` whose whole body is not in the stream, because the writer stopped short or the
+   *   relay cut the stream.
    *
-   * The POSIX relay keeps this grammar in `hostShellFunctions`.
+   * The POSIX relay parses this grammar in `hostShellFunctions`, whose comment gives the one difference.
    */
   def requests(stream: Array[Byte]): Vector[Request] =
     val found = Vector.newBuilder[Request]

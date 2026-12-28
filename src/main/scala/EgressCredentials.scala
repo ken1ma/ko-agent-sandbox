@@ -119,8 +119,8 @@ object EgressCredentials:
       else bits(LettersAndDigits.size)
     .sum
 
-  /** Whether `value`'s placeholder takes the value's format. The placeholder does when the value starts
-    * with a recognized prefix and the format leaves the placeholder MinimumPlaceholderBits. */
+  /** Whether `value`'s placeholder has the value's format: it does when the value starts with a recognized
+    * prefix and the format gives the placeholder at least MinimumPlaceholderBits. */
   def keepsFormat(value: String): Boolean =
     recognizedPrefix(value).nonEmpty && formatBits(value) >= MinimumPlaceholderBits
 
@@ -163,8 +163,8 @@ object EgressCredentials:
   /**
    * Refuses a binding that no proxy of the launch would substitute. The session's proxy inspects
    * `sessionInspected`, and a run-on-host proxy inspects each host of its program's rules. A tunnel host that
-   * no proxy inspects gets a refusal that names the tunnel, because no substitution can happen inside a
-   * tunnel.
+   * no proxy inspects gets a refusal of its own, which says that the host is a tunnel, because no
+   * substitution can happen inside a tunnel.
    * - The session's `profile` decides whether the workspace's allow line can help: deny-unless-selected and
    *   deny-all ignore it (egress-proxy.md, "Choosing an egress profile"), and a program's rule file applies under
    *   every profile.
@@ -333,7 +333,7 @@ object EgressCredentials:
         case Some(host)                          => s"refused: $host is not allowed here"
       s"preset credential: ${entry.spelled} -> $targets; $where"
 
-  val SubstitutionNote = "brokered values are substituted in the bound header or parameter only"
+  val SubstitutionNote = "brokered values are substituted only in the bound header or parameter"
 
   // ---------------------------------------------------------------------------
   // The launcher's own environment
@@ -344,7 +344,7 @@ object EgressCredentials:
    * the runner, the reaper and the handover's exec.
    *
    * - A child started without a changed environment inherits the process's current environment, so
-   *   removing the names there reaches every such start.
+   *   removing the names there is enough for every such start.
    * - A child whose environment a ProcessBuilder edits starts from the JVM's copy, taken at JVM start,
    *   which still has the names (`scrub`). `HostCommands.hostProcess` edits every child's.
    */
@@ -371,9 +371,9 @@ object EgressCredentials:
 
   /** Removes the withheld names from a ProcessBuilder's copy of the environment, for a builder whose
     * environment the code edits.
-    * - On Windows, every spelling of a name goes: `System.getenv(String)` resolved the binding without case,
-    *   while the copy is a case-sensitive map.
-    * - Java's ProcessImpl adds SystemRoot back to an edited Windows environment, so `withholdingRefusal` names it. */
+    * - On Windows, every spelling of a name is removed: `System.getenv(String)` ignored case when it read the
+    *   binding's variable, while the copy is a case-sensitive map.
+    * - Java's ProcessImpl adds SystemRoot back to an edited Windows environment, so `withholdingRefusal` refuses it. */
   def scrub(builder: ProcessBuilder, os: HostCommands.Os = HostCommands.currentOs): ProcessBuilder =
     val environment = builder.environment
     if os == HostCommands.Os.Windows then

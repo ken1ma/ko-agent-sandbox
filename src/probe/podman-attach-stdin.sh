@@ -1,7 +1,7 @@
 #!/bin/sh
-# Measures whether a container's standard input carries a secret to its process without the secret reaching
-# `podman inspect` or `podman logs`. Also measures whether the podman process that carried the secret can end while
-# the container runs on (SECURITY.md, "Who holds a brokered value").
+# Measures whether a container's process can receive a secret on standard input without the secret appearing in
+# `podman inspect` or `podman logs`. Also measures whether the podman process that passed the secret on can end while
+# the container keeps running (SECURITY.md, "Who holds a brokered value").
 #
 # The proxy image has no shell, so the script measures a container of an image that has one. The script creates
 # that container with the proxy container's options that bear on this measurement: a read-only root with no tmpfs,
@@ -10,7 +10,7 @@
 #
 #   sh src/probe/podman-attach-stdin.sh [image]     # default: ko-agent-sandbox:latest
 #
-# A row reads ERROR when the script could not make an observation, which answers neither way. The exit status is 0 only
+# A row reads ERROR when the script could not make an observation, so the row answers nothing. The exit status is 0 only
 # when no row reads FAIL or ERROR. Run the script on each podman machine that the launcher supports, and on each new
 # podman release.
 set -u

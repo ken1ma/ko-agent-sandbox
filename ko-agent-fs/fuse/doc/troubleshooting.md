@@ -107,7 +107,7 @@ launcher fills in, and `…` marks left-out text.
   - `the installed ko-agent-fs is not this launcher's build`
   - `the installed ko-agent-fs, whose guard compiles the policy's records, is not this launcher's
     build`
-- A version check that did not run says nothing of the build: run `--build` if the error says the
+- A version check that did not run says nothing about the build: run `--build` if the error says the
   program is missing; otherwise fix the error, then launch again.
   - `could not run the installed ko-agent-fs-fuse --version`
   - `<program> --version failed as shown above` or
@@ -140,9 +140,9 @@ launcher fills in, and `…` marks left-out text.
       a shared directory outside the workspace, or its link inside `.git` must be replaced with what
       it names.
   - `<subject> resolves to the workspace root itself` or
-    `<subject> resolves to <path>, which holds the workspace`: a hook setting such as
+    `<subject> resolves to <path>, which contains the workspace`: a hook setting such as
     `core.hooksPath = .`, or a listed entry's symlink such as `.vscode -> ..`, points at the
-    workspace root or above it. The workspace policy cannot hold that read-only. Point it at a
+    workspace root or above it. The workspace policy cannot keep that read-only. Point it at a
     directory of its own.
 - `this workspace's concurrent sessions (<sessions>) run under other file rules than
   .ko-agent-sandbox/file/rule gives, and joining them needs the start prompt's consent` — someone
@@ -167,8 +167,8 @@ launcher fills in, and `…` marks left-out text.
      - If it prints an error, stop here and fix that first.
   1. Once it prints nothing, list what was created in the bare directory:
      `podman machine ssh "podman unshare find <path>"`.
-  1. Remove what you have inspected, from the deepest directory up. This removes empty directories
-     alone: `podman machine ssh "podman unshare rmdir <directory> …"`.
+  1. Remove what you have inspected, from the deepest directory up. This removes only empty
+     directories: `podman machine ssh "podman unshare rmdir <directory> …"`.
      - Empty directories that end in `project/target` are mountpoints that podman made for the sbt
        build volumes of a container that started without the mount.
      - A file there may be a session's work that never reached the workspace. Copy it out first.
@@ -205,10 +205,11 @@ What shortens it, set on the host, since a session cannot write `.git/config`:
   FUSE backend's cost per operation, which `TODO.md`, "Performance", works on.
 
 A build in the session that writes its output into the workspace pays that cost for each file it
-writes, and a compiler writes deep:
+writes, and a compiler writes at deep paths:
 
-- This repository's sbt compile takes 604s into `target/out`, and 28s into a directory outside
-  the mount (`verification-log.md`, "an sbt build").
+- This repository's sbt compile with one test suite takes 604s into `target/out`, and 43s into a
+  directory outside the mount, dependency downloads included in both (`verification-log.md`, "an sbt
+  build").
 - The image moves what an sbt 2 build derives from `rootOutputDirectory` to `~/.cache/sbt-out`. By
   default, a jar that `sbt package` builds in a session is therefore there, not under `target/`,
   and is discarded with the session.

@@ -10,11 +10,11 @@
   path.
 
   Run the probe on the macOS HOST after upgrading sbt or reinstalling sbt with cs: the distribution path contains the
-  sbt version that Coursier fetched, so the path moves.
+  sbt version that Coursier fetched, so the path changes with it.
 
       src/probe/SbtExecChain.scala [OUT]      # OUT defaults to /tmp/sbt-exec-chain.txt
 
-  The probe writes to a file rather than the terminal. A program that Coursier installs carries an appended jar, so
+  The probe writes to a file rather than the terminal. A program that Coursier installs has a jar appended, so
   printing the program dumps binary and fills the scrollback.
 */
 

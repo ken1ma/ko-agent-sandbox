@@ -68,7 +68,7 @@ class EgressCredentialsTest extends munit.FunSuite:
       Right(Vector.empty),
     )
 
-  test("a value on the command line is refused naming the variable alone"):
+  test("a value on the command line is refused, and the refusal shows only the variable's name"):
     val refused = parseCommandLine(List("--egress-cred=GH_TOKEN=ghp_secretvalue@api.github.com"))
     assertEquals(
       refused,
@@ -128,7 +128,7 @@ class EgressCredentialsTest extends munit.FunSuite:
     )
     refusals.foreach: (args, refusal) =>
       assertEquals(parseCommandLine(args), Left(refusal), args.take(2).mkString(" "))
-    // No refusal echoes the value: a secret can stand anywhere in it, in the name's place too
+    // No refusal echoes the value: a secret can be anywhere in it, in the name's place too
     // (OptionsFileTest has the options file's expansion there).
     val secret = "ghp_" + "s3cret" * 6
     for spelled <- Vector(
@@ -158,7 +158,7 @@ class EgressCredentialsTest extends munit.FunSuite:
     assertEquals(placeholders(1), placeholders(2))
     assertEquals(placeholders(3), placeholders(4))
     assertEquals(placeholders.distinct.size, 3)
-    // A recognized prefix keeps the value's format, as for a binding; an entry's prefix comes with letters and digits.
+    // A recognized prefix keeps the value's format, as for a binding; letters and digits follow an entry's prefix.
     assert(EgressCredentials.keepsFormat(ghValue) && placeholders(1).startsWith("ghp_"), placeholders(1))
     assertEquals(placeholders(1).length, ghValue.length)
     val prefixed = s"at-[A-Za-z0-9]{${CredentialGrammar.UnformattedPlaceholderLength}}"
@@ -182,7 +182,7 @@ class EgressCredentialsTest extends munit.FunSuite:
       selected: Set[String] = Set.empty,
     ) = EgressCredentials.checkPresetHosts(entries, inspected, tunnels, profile, selected)
     val codex = Vector(entry("CODEX_API_KEY@openai"))
-    // An entry's host that only defaults/host names, which no first entry has.
+    // An entry whose host defaults/host allows and the entry's preset does not. The image's catalog has no such entry.
     val catalogOnly =
       CredentialCatalog.parse("test", "credential T@anthropic api.github.com\naccepts api.github.com").entries
     assertEquals(checked(Vector(entry("GH_TOKEN@github")), Set("api.github.com", "github.com")), Right(()))
@@ -213,7 +213,7 @@ class EgressCredentialsTest extends munit.FunSuite:
     )
     refusals.foreach((refused, expected) => assertEquals(refused, Left(expected)))
 
-  test("a launch hands a preset credential only to an image whose dry run names this launcher's catalog"):
+  test("a launch gives a preset credential only to an image whose dry run prints this launcher's catalog digest"):
     val entries = Vector(entry("GH_TOKEN@github"))
     val dryRun = s"egress profile: deny-unless-allowed\nruleset summary: 1 inspected hosts; 0 tunnel hosts; 0 " +
       s"widening lines\n${CredentialCatalog.DigestLine}"
@@ -246,7 +246,7 @@ class EgressCredentialsTest extends munit.FunSuite:
     )
     assertEquals(EgressRules.rulesetLinesOf(s"allow https://a.example/ read\n${LoginCatalog.DigestLine}"),
       "allow https://a.example/ read")
-    // The digest line and the locked line are metadata, outside the ruleset that the sandbox's variable carries.
+    // The digest line and the locked line are metadata, outside the ruleset that the sandbox's variable holds.
     assertEquals(EgressRules.rulesetLinesOf(s"allow https://a.example/ read\n${CredentialCatalog.DigestLine}"),
       "allow https://a.example/ read")
     assertEquals(
@@ -266,7 +266,7 @@ class EgressCredentialsTest extends munit.FunSuite:
       s"allow https://a.example/ read\n${CredentialCatalog.DigestLine}\n",
     )
 
-  test("--egress-effective names each selected entry's targets, and whether the session's proxy substitutes there"):
+  test("--egress-effective lists each selected entry's targets, and whether the session's proxy substitutes there"):
     assertEquals(
       EgressCredentials.effectivePresetLines(
         Vector(entry("GH_TOKEN@github"), entry("CODEX_API_KEY@openai")), Set("api.github.com", "github.com"),
@@ -309,7 +309,7 @@ class EgressCredentialsTest extends munit.FunSuite:
       "preset credential: GH_TOKEN@github -> api.github.com (Authorization), github.com (Authorization); " +
         "credential-locked at github.com",
     )
-    // The agent instructions name the selected entries' locked hosts alone, and say nothing of locks without one.
+    // The agent instructions name only the selected entries' locked hosts, and say nothing of locks without one.
     val locked = EgressCredentials.lockedHostsOf(credentials, Set("github.com", "api.openai.com"))
     assertEquals(locked, Vector("github.com"))
     // An entry is named as such, apart from the binding, with each of its targets.
@@ -411,7 +411,7 @@ class EgressCredentialsTest extends munit.FunSuite:
     assert(old.left.exists(_.contains(s"no '$head' line")), old.toString)
     assert(old.left.exists(_.contains("Rebuild the image with --build")), old.toString)
     assert(brokeredParagraph(Vector.empty, Vector(github)).contains("`GH_TOKEN` (`GH_TOKEN@github`: "))
-    // A run-on-host proxy is given the targets that its program allows, and the pipe carries the entry once.
+    // A run-on-host proxy is given the targets that its program allows, and the entry is written to its pipe once.
     val forProgram = EgressCredentials.bindingsFor(credentials, Set("github.com"))
     assertEquals(forProgram.map(_.binding.host), Vector("github.com"))
     assertEquals(CredentialGrammar.bindingInput(forProgram), s"1\npreset GH_TOKEN@github PHgh $ghValue\n")
@@ -432,7 +432,7 @@ class EgressCredentialsTest extends munit.FunSuite:
     assert(unreported.left.exists(_.contains("reported no placeholder for --egress-preset-cred=GH_TOKEN@github")),
       unreported)
 
-  test("a recognized token's placeholder keeps its prefix, length and separators, each other character's class"):
+  test("a recognized token's placeholder keeps its prefix, length and separators, and each other character's class"):
     val random = SecureRandom()
     def placeholder(value: String) = EgressCredentials.placeholderFor(value, Set(value), random)
     def classOf(char: Char): String =
@@ -474,7 +474,7 @@ class EgressCredentialsTest extends munit.FunSuite:
     val unformatted = Vector(
       "a", "short-secret", "hunter2", "1234567890123456789", "a.b.c.d.e.f.g.h.i.j.k.l.m", "sv=2024&sig=abc%2F#x",
       "eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiIxMjM0NSJ9.c2lnbmF0dXJl", "v" * CredentialGrammar.MaxValueBytes,
-      // A recognized prefix alone, and a prefix whose format leaves fewer than 64 bits.
+      // A recognized prefix with nothing after it, and a prefix whose format leaves fewer than 64 bits.
       "ghp_", "ghp_abc", "ghp_" + "a" * 13, "glpat-" + "1" * 19, "ghp_" + "-._~" * 10,
     )
     for value <- unformatted do
@@ -495,7 +495,7 @@ class EgressCredentialsTest extends munit.FunSuite:
     val resolved = EgressCredentials.resolve(Vector(binding("K@a.example:x-api-key")), Map("K" -> "hunter2").get)
     assertEquals(resolved.map(_.map(_.placeholder.length)), Right(Vector(UnformattedPlaceholderLength)))
 
-  test("a binding must reach a proxy that inspects its host: the session's, or a selected program's"):
+  test("a binding needs a proxy that inspects its host: the session's, or a selected program's"):
     val sessionInspected = Set("api.github.com", "api.anthropic.com", "api.openai.com")
     val tunnels = Set("q.us-east-1.amazonaws.com")
     val programs = Map("sbt" -> Set("repo1.maven.org", "maven.pkg.github.com"))
@@ -521,7 +521,7 @@ class EgressCredentialsTest extends munit.FunSuite:
           ".ko-agent-sandbox/run-on-host/sbt/egress/rule",
       ),
     )
-    // Under the profiles that ignore the workspace's allow lines, that line alone would get the same refusal.
+    // Under the profiles that ignore the workspace's allow lines, adding only that line would get the same refusal.
     val selected = EgressCredentials.checkHosts(
       Vector(binding("T@gitlab.com:PRIVATE-TOKEN")), Set.empty, Set.empty, Map.empty, "deny-unless-selected",
     )
@@ -642,7 +642,7 @@ class EgressCredentialsTest extends munit.FunSuite:
     repathed.environment.put(name, "copied")
     HostCommands.withPath(repathed, Some("/usr/bin"), HostCommands.currentOs)
     assert(!repathed.environment.containsKey(name))
-    // Windows resolved the binding without case, so every spelling of it goes there.
+    // Windows resolved the binding without case, so the scrub removes every spelling of the name there.
     val respelled = name.toLowerCase
     val windowsEdited = ProcessBuilder(printEnvironment*)
     windowsEdited.environment.put(respelled, "copied")
@@ -659,7 +659,7 @@ class EgressCredentialsTest extends munit.FunSuite:
             "export the value under another name",
         ),
       )
-    // Another variable on POSIX.
+    // On POSIX, `Path` is another variable.
     assertEquals(EgressCredentials.withholdingRefusal(Vector(binding("Path@a.example")), Os.Linux), None)
     assertEquals(
       EgressCredentials.withholdingRefusal(

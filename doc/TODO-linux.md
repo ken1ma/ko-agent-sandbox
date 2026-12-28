@@ -1,6 +1,6 @@
 # TODO — Linux
 
-This file lists the remaining work that only a Linux host has, under the criteria that `TODO.md`
+This file lists the remaining work that concerns only Linux hosts, under the criteria that `TODO.md`
 states for its own items. The Linux rows of a section that covers every host stay in `TODO.md`.
 
 ## Copies to the primary selection
@@ -27,5 +27,5 @@ host opens under a name that a file rule lists.
   host.
 - [ ] If the host finds them, drop the property's ranges in every copy of the fold: `policy.rs`,
   `../ko-agent-fs/bpf/policy.bpf.c` and `FileRules.fold`.
-  - The BPF backend does not run on native Linux, but `bpf_equivalence.rs` requires one answer from
-    both backends. Measure what the added branches cost its verifier.
+  - The BPF backend does not run on native Linux, but `bpf_equivalence.rs` requires both backends to
+    give the same answer. Measure what the added branches cost its verifier.

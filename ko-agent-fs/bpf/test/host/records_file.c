@@ -17,8 +17,9 @@ typedef int32_t __s32;
 
 static struct records_root roots[ROOTS];
 
-// Reads like backend.h's read_records, which the controller uses, with the error returned rather than
-// fatal and the memory kept for the caller.
+// Reads like backend.h's read_records, which the controller uses, but returns the error instead of
+// exiting, and keeps the memory for the caller. It does not check a root's kind, or that its path is
+// plain relative.
 int records_file_read(const char *path, struct records_file *out, char *error, size_t error_bytes)
 {
 	struct records_header header;

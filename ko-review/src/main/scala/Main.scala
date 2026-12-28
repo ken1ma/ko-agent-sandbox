@@ -17,7 +17,7 @@ object Main:
       |                          review the working tree on a new reviewer thread (REVIEWER: codex or claude), after
       |                          deleting the reviews not updated for 30 days
       |  continue REVIEW_ID --message-file FILE [--instructions-file FILE]
-      |                          send the author's response to the review's thread; new instructions replace the earlier
+      |                          send the author's response to the thread; new instructions replace the earlier ones
       |  escalate REVIEW_ID --message-file FILE
       |                          record the coordinator's agreement that the user must decide
       |  check-approval REVIEW_ID succeed only if the approval covers the current working tree
@@ -110,7 +110,7 @@ object Main:
         context.out.flush()
         1
 
-  /** Runs the command, or answers None for a usage error. */
+  /** Runs the command, or returns None for a usage error. */
   private def parse(commands: Commands, arguments: Seq[String]): Option[Option[JsonObject]] =
     def options(rest: Seq[String], names: Set[String]): Option[(Map[String, String], Seq[String])] =
       rest match

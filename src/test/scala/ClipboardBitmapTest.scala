@@ -1,6 +1,6 @@
 // Runs the image's PNG converter, which the suite builds with cargo, and compares what it writes with the bitmap
-// that the Windows relay accepts. The converter is Rust and the relay is Scala, so each holds its own copy of the
-// header, and this suite holds the contract between the two (doc/design.md, "The image's programs: shell while
+// that the Windows relay accepts. The converter is Rust and the relay is Scala, so each has its own copy of the
+// header, and this suite checks the contract between the two (doc/design.md, "The image's programs: shell while
 // simple, Rust otherwise").
 
 package agentsandbox.launcher
@@ -17,15 +17,15 @@ class ClipboardBitmapTest extends munit.FunSuite:
 
   private val Workspace = Paths.get("container/ko-agent-sandbox/programs")
 
-  // cargo keeps its output here between runs, under the directory that sbt's own output already makes git ignore.
+  // cargo keeps its output here between runs, under the directory that .gitignore lists for sbt's output.
   private val TargetDir = Paths.get("target/ko-sandbox-programs")
 
   private def onPath(program: String): Boolean =
     sys.env.getOrElse("PATH", "").split(java.io.File.pathSeparator).exists: dir =>
       Files.isExecutable(Paths.get(dir, program))
 
-  /** The converter, built as the image builds it, or a skipped test where no cargo is. The first build downloads the
-    * crates that Cargo.lock names. */
+  /** The converter, built as the image builds it, or a skipped test where cargo is absent. The first build downloads
+    * the crates that Cargo.lock lists. */
   private lazy val built: Either[String, Path] =
     val build = ProcessBuilder(
       "cargo", "build", "--locked", "--release",
@@ -111,7 +111,7 @@ class ClipboardBitmapTest extends munit.FunSuite:
 
   test("the converter writes a 3840×2160 PNG's bitmap within the relay's limit"):
     val (width, height) = (3840, 2160)
-    // Blocks of one color each, so that the PNG stays within what a request carries.
+    // Blocks of one color each, so that the PNG stays within a request's limit.
     val source = png(ClipboardBitmaps.image(width, height)((x, y) => (x / 64 * 0x030507) ^ (y / 64 * 0x0b0d11)))
     assert(source.length <= ClipboardRelay.MaxRequestBytes, source.length)
     val (found, status) = convert(source, Most)
@@ -132,7 +132,7 @@ class ClipboardBitmapTest extends munit.FunSuite:
     assertEquals(plainStatus -> linearStatus, 0 -> 0)
     assertEquals(linear.toVector, plain.toVector)
 
-  test("the converter refuses a bitmap past the most bytes, and writes nothing of it"):
+  test("the converter refuses a bitmap larger than the byte limit, and writes nothing of it"):
     val source = png(drawn(4, 3, BufferedImage.TYPE_INT_RGB)((x, y) => x * y))
     val bytes = ClipboardRelay.BitmapHeaderBytes + 4 * 3 * 4
     assertEquals(convert(source, bytes.toString)._1.length -> convert(source, bytes.toString)._2, bytes -> 0)

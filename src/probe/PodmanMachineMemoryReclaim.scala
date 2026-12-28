@@ -74,7 +74,7 @@
   - The working set stays near its build peak through "after": WSL kept the memory.
   - WSL's Cached falls while its MemFree rises, with no matching fall in the working set: WSL's kernel freed the
     memory, and Windows did not get it back.
-  A control run makes the reading a measurement of the setting. Run it with reclamation disabled:
+  To learn whether the setting causes the return, make a control run with reclamation disabled:
 
       Add-Content -Path "$env:USERPROFILE\.wslconfig" -Value "`r`n[experimental]`r`nautoMemoryReclaim=disabled"
       wsl --shutdown
@@ -85,7 +85,7 @@
   added lines afterwards, and run `wsl --shutdown` again, to return to the default.
 
   A machine that has run sessions is already fully resident at baseline. The build phase then shows no growth, and
-  a later fall undoes whatever its kernel freed earlier, not the build. On a freshly started machine, the kernel's
+  a later fall returns what its kernel freed earlier, not the build's memory. On a freshly started machine, the kernel's
   untouched memory is not resident on the host, so the build's growth shows.
 */
 
@@ -265,7 +265,7 @@ def windowsSamples(phase: String): Seq[Sample] =
       if krunkit.isEmpty then say("krunkit", "MISSING (the provider above is not libkrun, or krunkit is not on PATH)")
       else
         say("krunkit", krunkit)
-        // The dylib's install name carries the version that Homebrew built; 1.19.0 or later means MADV_FREE.
+        // The dylib's install name contains the version that Homebrew built; 1.19.0 or later means MADV_FREE.
         output("otool", "-L", krunkit).linesIterator.filter(_.toLowerCase.contains("libkrun"))
           .foreach(line => println(s"    ${line.trim}"))
         val brew = output("brew", "list", "--versions", "libkrun", "krunkit")

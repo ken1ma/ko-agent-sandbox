@@ -9,21 +9,21 @@ import java.nio.charset.StandardCharsets
 
 case class BadRequest(message: String) extends RuntimeException(message)
 
-/** A connection that closed after zero bytes. Pooled clients close routinely this way after the ruleset allowed
+/** A connection that closed after zero bytes. Pooled clients routinely close this way after the ruleset allowed
   * the connection. The proxy logs such a close as `error`, since the ruleset refused nothing (SECURITY.md, "The
   * audit line grammar"). */
 case class ClosedWithoutRequest() extends RuntimeException("closed without sending a request")
 
 /** A response-body framing or I/O failure after the proxy forwarded the response head. A message that starts with
   * `client: ` is a failed write to the client; any other is the origin's. Unlike an IOException, this failure
-  * requires an abortive close of the client: a 502 would land inside the response body, and a clean TLS shutdown
+  * requires an abortive close of the client: a 502 would appear inside the response body, and a clean TLS shutdown
   * would make a close-delimited body appear complete. */
 case class TruncatedResponse(message: String) extends RuntimeException(message)
 
 /** A read from or a write to the client of an inspected request that failed before the response body: the request
-  * body ended early, broke or stalled, or the client reset before a response head reached it. The JDK names a reset
-  * alike on either leg (`Connection reset`, `Connection reset by peer`), so only this type tells the log which peer
-  * failed. */
+  * body ended early, broke or stalled, or the client reset before a response head reached it. The JDK gives a
+  * reset the same messages on either leg (`Connection reset`, `Connection reset by peer`), so only this type tells the
+  * log which peer failed. */
 case class ClientFailure(message: String) extends RuntimeException(message)
 
 /** A refusal that the ruleset made. The refused party receives the refusal as a 403 body of two lines
@@ -43,24 +43,24 @@ case class Refusal(
 ) extends RuntimeException(message)
 
 /**
- * The next step that each refusal names for the agent reading the 403 body inside the sandbox. The step is one the
+ * The next step that each refusal gives the agent reading the 403 body inside the sandbox. The step is one the
  * agent can take there, or the one instruction to pass to the user.
  *
- * - A step never names a way around the ruleset, and never a host that this session's ruleset does not allow.
- *   forRefusedPost checks before naming a host.
+ * - A step never suggests a way around the ruleset, and never names a host that this session's ruleset does not
+ *   allow, except the request's own (hostNotAllowed). forRefusedPost checks before naming a host.
  * - A host command's proxy sends these bodies too (doc/run-on-host-internals.md, "The command's egress proxy"). So a
  *   step that is the user's says "outside the sandbox": a refused host command already runs on the host.
  * - A body holds fixed text plus what the request itself named, so a body never carries workspace data or a
  *   credential. An allowed login's refusals also show two accounts, the launch's and the login's
  *   (loginOtherAccount, loginToOtherAccount), which no audit line has.
- * - This object is the whole table, with one member per refusal. The audit line keeps the short reason alone.
+ * - This object is the whole table, with one member per refusal. The audit line keeps only the short reason.
  */
 object RefusalAdvice:
   /** The step depends on why the host is refused.
     *
     * - A host that only unselected presets' rules name needs one of those presets, under either profile that
-    *   admits presets. The rule file's `allow preset` line counts under deny-unless-allowed alone.
-    * - The rule file's allow lines count under deny-unless-allowed alone (resolveRuleset). So under deny-all or
+    *   admits presets. The rule file's `allow preset` line counts only under deny-unless-allowed.
+    * - The rule file's allow lines count only under deny-unless-allowed (resolveRuleset). So under deny-all or
     *   deny-unless-selected, the step is a relaunch, named as necessary and never as sufficient. This session's
     *   resolution says nothing about what that profile would apply from the workspace's file, a denial of this
     *   very host included.
@@ -130,7 +130,7 @@ object RefusalAdvice:
 
   val upgrade = "Only a WebSocket GET can upgrade, at a path a line grants. Use a plain request."
 
-  /** The line names the refused path whole, so the user reads the one path it opens. */
+  /** The line gives the whole refused path, so the user reads the one path it opens. */
   def webSocketNotGranted(host: String, path: String): String =
     s"No line grants a WebSocket here. Use a plain request; if the work needs this WebSocket, ask the user to add " +
       s"'${RulesetHelper.allowLine(host, path, RulesetHelper.Grant.WebSocket)}' to ${RulesetHelper.WorkspaceRuleFile}."
@@ -210,7 +210,7 @@ object RefusalAdvice:
       "with an API key of the user's own."
 
   val loginIssue =
-    "The proxy keeps the token that answers this request with the volume's brokered login, so the request needs that " +
+    "The proxy stores the token from this request's answer in the volume's brokered login, so the request needs that " +
       "login's current placeholder, and no other credential. Log in with the client, then start the feature again."
 
   def loginIssuedFull(login: String): String =
@@ -218,9 +218,9 @@ object RefusalAdvice:
       s"under the $login login, or ask the user to run ${AgentEgressProxy.ResetLoginFlag}=$login on the host."
 
   val loginResponse =
-    "The proxy reads an answer that can bring a login's token whole, and forwards none that its login catalog does " +
-      "not describe. The provider has acted on the request, so do not send it again: tell the user, with the line " +
-      "above. A login starts over."
+    "The proxy reads the whole of an answer that can hold a login's token, and forwards only an answer that its " +
+      "login catalog describes. The provider has acted on the request, so do not send it again: tell the user, with " +
+      "the line above. A login starts over."
 
   val originForm = "Send the path, not the absolute URL."
 
@@ -232,12 +232,12 @@ object RefusalAdvice:
     "Spell the path in printable ASCII without dot segments, backslashes, semicolons, # or empty segments. " +
       "Percent-encode only non-ASCII text and spaces, and nothing at all in a POST, PUT, PATCH or DELETE."
 
-  /** The paths are the ruleset's own words for this host, so naming them names nothing new. */
+  /** The paths are the ruleset's own words for this host, so showing them reveals nothing new. */
   def pathOutside(paths: Set[String]): String =
     s"This host is allowed under ${paths.toVector.sorted.mkString(" and ")} only. " +
       "Ask the user; do not look for another route."
 
-  /** The ClientHello stage answers after the 200, so this step reaches no client; the agent instructions carry the
+  /** The ClientHello stage answers after the 200, so this step reaches no client; the agent instructions contain the
     * sentence. The step exists all the same, because the constructor requires one. */
   val clientHello = "Send SNI naming the CONNECT host, without Encrypted ClientHello."
 
@@ -246,7 +246,7 @@ object RefusalAdvice:
    * reader of the audit log who has the line's `<why>` and no 403 body: the run-on-host supervisor, reporting for a
    * program that printed none.
    * The match uses the reasons that authorizeInspectedRequest and RulePath throw with; the refusal table's test
-   * holds the two together.
+   * checks that the two match.
    */
   def requestStep(reason: String): Option[String] =
     if reason == "only origin-form request targets are allowed" then Some(originForm)
@@ -260,8 +260,8 @@ object RefusalAdvice:
   def grantRefused(reason: String): Boolean =
     reason.endsWith(" not granted") || reason == "path under no line" || reason.endsWith(" ref discovery")
 
-  /** Chosen by the path that the request named, which this proxy parsed and never read from a body. The two POSTs
-    * whose refusal costs a read get the read's other route: GraphQL (`/graphql` on GitHub, `/api/graphql` on
+  /** Chosen by the path that the request named, which this proxy parsed and never read from a body. For the two POSTs
+    * that also serve reads, the step gives another way to read: GraphQL (`/graphql` on GitHub, `/api/graphql` on
     * GitLab) and the LFS batch endpoint. */
   def forRefusedPost(host: String, path: String, allowed: String => Boolean): String =
     if path.endsWith("/graphql") then graphql
@@ -284,7 +284,7 @@ case class ResponseRefused(
 ) extends RuntimeException(message)
 
 /** A read or a write of the persistent volume's store that failed while a request waited on it. The message names
-  * the store's path, so it goes to the log alone. */
+  * the store's path, so it goes only to the log. */
 case class StoreFailure(message: String) extends RuntimeException(message)
 
 object Refusals:
@@ -300,13 +300,14 @@ object Refusals:
   val ProxyStatusMember = "ko-agent-egress-proxy"
 
   /**
-   * RFC 9209's response field, on every response that this proxy generates itself and on none that it relays.
+   * RFC 9209's response field, on every response that this proxy generates itself except a CONNECT's `200`, and on none
+   * that it relays.
    *
    * - `error` is the registered proxy error type, which also tells a client that the origin did not send this
    *   response. `details` is the audit line's `<why>`.
    * - The status goes in a header, because clients that discard a failed CONNECT's body still show its header
    *   section (`curl -v`). The run-on-host supervisor reads the header too (RunOnHostProxy.unwritableProxyLog).
-   * - A Structured Fields String holds printable ASCII alone, so any other character is sent as `?`.
+   * - A Structured Fields String holds only printable ASCII, so any other character is sent as `?`.
    */
   def proxyStatus(proxyError: String, detail: Option[String]): String =
     val details = detail.map: text =>

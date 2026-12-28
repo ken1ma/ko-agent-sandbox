@@ -2,10 +2,10 @@
 //! serve over the tree, with the guard's additions, or refuses the tree as the workspace policy
 //! would.
 //!
-//! The launcher builds the `--run-on-host` profile from that output, and the BPF backend takes the
+//! The launcher builds the `--run-on-host` profile from that output, and the BPF backend loads the
 //! records `--bpf-records` writes (`bpf_records.rs`). The FUSE backend's daemon,
 //! `ko-agent-fs-fuse`, resolves the same rules itself when it mounts; this binary is named
-//! `ko-agent-fs` so that the launch scripts' calls outlive the FUSE backend.
+//! `ko-agent-fs` so that the launch scripts' calls need no change if the FUSE backend is removed.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -75,7 +75,7 @@ fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Args, ExitCode> {
     }
 }
 
-/// `--bpf-records`: the records of the resolved rules and the guarded objects, written whole.
+/// `--bpf-records`: writes the records of the resolved rules and the guarded objects to one file.
 fn write_bpf_records(
     path: &Path,
     rules: &FileRules,

@@ -49,7 +49,7 @@
 // - walk-cost.py runs once per stack.
 //
 // During each run, a sampler in the podman machine records /proc/stat, /proc/meminfo and the pressure files
-// each second. After each run under the policy, the program's counters are read and zeroed. Every
+// each second. The program's counters are zeroed before each run under the policy and read after it. Every
 // line is printed and appended to OUTDIR/transcript.log (default: out-macos/ or out-wsl-podman/ beside this
 // script, ignored by git). The raw outputs go beside it, and results.txt holds the tables. Send OUTDIR
 // back: "Benchmark on macOS" and "Benchmark on WSL podman" are filled from the transcript and the tables.
@@ -389,10 +389,10 @@ object Benchmark:
     Files.createDirectories(out)
     val transcript = Transcript(out / "transcript.log")
     val vm = Vm(transcript)
-    // In the home directory, on the share the podman machine mounts. Not under the repository: a sandbox session
-    // may hold it, and the launcher would then refuse the fuse stack's session under another backend
-    // ("The mechanism"). Not under ~/.cache either, since the launcher refuses a workspace below a
-    // directory whose name starts with a dot.
+    // In the home directory, on the share the podman machine mounts. Not under the repository: a sandbox
+    // session's workspace may contain it, and the launcher would then refuse the fuse stack's session under
+    // another backend ("The mechanism"). Not under ~/.cache either, since the launcher refuses a workspace
+    // below a directory whose name starts with a dot.
     val scratchDir =
       Path.of(System.getProperty("user.home")) / s"ko-agent-bpftest-benchmark.${ProcessHandle.current().pid()}"
     val fuseLauncher = Option.when(options.stacks.contains(Stack.Fuse))(launcherOf(options, repoDir))

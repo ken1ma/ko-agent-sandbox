@@ -5,7 +5,7 @@
 // - The launch checks every build directory of the workspace before the session starts. On the user's yes, the
 //   stock script's own run provisions what is missing.
 // - The launch misses a version that a build file changes during the session, and a build directory that a later
-//   edit creates. The first command from such a directory refuses and names the same run.
+//   edit creates. The first command from such a directory is refused, and the refusal names the same run.
 
 package agentsandbox.launcher
 
@@ -30,7 +30,7 @@ object RunOnHostProvisioning:
     *   - for mill, a directory holding a `mill` bootstrap;
     *   - for Gradle, a directory holding a Gradle wrapper's properties file. The supervisor keys a Gradle build
     *     directory on that file and reads the distribution from it;
-    *   - for Maven, the workspace root alone, holding `mvnw`. */
+    *   - for Maven, only the workspace root, when it holds `mvnw`. */
   final case class BuildDirectory(program: Program, path: Path)
 
   /** What a command from one build directory would be refused for, before it runs. */
@@ -118,16 +118,16 @@ object RunOnHostProvisioning:
   /**
    * Takes each build directory in turn and reports its finding as a warning.
    *
-   *   - A directory's finding is taken only when the directory's turn comes, since one run can provision several
+   *   - A directory's finding is computed only when the directory's turn comes, since one run can provision several
    *     directories that share a version.
    *   - The warning uses the supervisor's wording, so the run it names is the run the first command would name.
    *   - For a provisionable finding, given a reader, this method asks whether to run the command now.
    *   - The run is the user's own act on a workspace script, unconfined and in the launcher's environment, like the
    *     manual run the refusal asks for (SECURITY.md, "Run on host"). The prompt says so, tinted as a weakened
    *     boundary is tinted (HostCommands.weakened). Only an explicit yes starts the run.
-   *   - Without a reader, the warning is the whole report. A launch has no reader when it has no terminal, or when
-   *     its start mode holds nothing.
-   *   - After a run, the finding is taken again, so a script that exits zero without provisioning is reported now
+   *   - Without a reader, the warning is the whole report. A launch has no reader when it has no terminal, or when it
+   *     does not pause before the agent starts.
+   *   - After a run, the finding is computed again, so a script that exits zero without provisioning is reported now
    *     rather than at the first command.
    */
   def provision(
@@ -170,6 +170,6 @@ object RunOnHostProvisioning:
       Right(builder.start().waitFor())
     catch case ex: IOException => Left(ex.getMessage)
 
-  /** The whole of a launch's provisioning: `provision` takes every build directory of the programs. */
+  /** All of a launch's provisioning: `provision` for every build directory of the programs. */
   def run(workspaceRoot: Path, programs: Set[Program], env: String => Option[String], reader: Option[Reader]): Unit =
     provision(buildDirectories(workspaceRoot, programs), finding(_, env), reader, runInBuildDirectory)

@@ -1,5 +1,5 @@
 // The refusal at a credential-locked host (doc/design.md, "Refusing another credential at a credential-locked host").
-// The check is pure, so the tests exercise it on heads alone. AgentEgressProxy applies it before the rewrite
+// The check is pure, so the tests exercise it with only heads. AgentEgressProxy applies it before the rewrite
 // substitutes any value, so the check judges the head as the sandbox sent it.
 
 package agentsandbox.egress
@@ -41,7 +41,7 @@ case class CredentialLock(
    * - A refused WebSocket handshake at the path where authorizeInspectedRequest answers an ungranted upgrade with
    *   426 gets the same answer, so the client falls back to HTTP at once (RulesetHelper.answersUpgradeRequired).
    * - `logins` are the placeholders of the run's logins at the host. An allowed login's passes whatever account
-   *   the store's login has, so that what the lock accepts is the launch's alone;
+   *   the store's login has, so that only the launch decides what the lock accepts;
    *   LoginBrokering.Request.checkLogin then compares the account. A login that the launch does not accept is refused
    *   with the options that accept it.
    */
@@ -69,10 +69,10 @@ case class CredentialLock(
   private def grantsAt(path: String): Set[String] =
     RulePath.longestMatch(scopes.keys, path).fold(Set.empty)(scopes)
 
-  /** A request that writes nothing for the credential's owner to read back: a `GET` or `HEAD` that opens no
-    * WebSocket, or a Git fetch's `POST` to `git-upload-pack` where the scope grants `git-fetch`. A `POST` grant alone
-    * makes such a path a write: any service can serve a path that looks like Git's. Any `Upgrade` makes a request no
-    * read, whatever its value. */
+  /** A request that writes nothing for the credential's owner to read back: a `GET` or `HEAD` that opens no WebSocket,
+    * or a Git fetch's `POST` to `git-upload-pack` where the scope grants `git-fetch`. Where the scope grants `POST` and
+    * not `git-fetch`, such a request is a write: any service can serve a path that looks like Git's. A request with any
+    * `Upgrade` is not a read, whatever the value. */
   def isRead(head: HttpRequestHead): Boolean =
     head.method match
       case "GET" | "HEAD" => head.values("Upgrade").isEmpty
@@ -92,8 +92,8 @@ object CredentialLock:
   val MoreThanOne = "credential-locked: more than one credential"
   val WriteWithoutCredential = "credential-locked: a write without a credential"
 
-  /** The headers of `head` in one of `forms`, and its query's pieces in one, each occurrence of a repeated one. A
-    * header that this hop removes is left out, as the origin never receives it. */
+  /** The headers of `head` and the pieces of its query whose place is one of `forms`, with each occurrence of a
+    * repeated one. A header that this hop removes is left out, as the origin never receives it. */
   def credentialsIn(
     head: HttpRequestHead, forms: Vector[CredentialPlace],
   ): (Vector[(String, String)], Vector[String]) =
@@ -130,7 +130,7 @@ object CredentialLock:
       host -> CredentialLock(host, forms, atHost, routes, scopesOf(host))
     .toMap
 
-  /** The proxy log's line naming the hosts that this run locks, in the catalog's order. */
+  /** The proxy log's line that lists the hosts that this run locks, in the catalog's order. */
   def logLine(locks: Map[String, CredentialLock], catalog: Catalog): Option[String] =
     val hosts = catalog.entries.flatMap(_.hosts).distinct.filter(locks.contains)
     Option.when(hosts.nonEmpty)(s"${CredentialCatalog.LockedLineHead}${hosts.mkString(" ")}")

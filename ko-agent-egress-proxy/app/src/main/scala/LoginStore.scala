@@ -11,7 +11,7 @@ import java.nio.file.Path
 /**
  * What makes a string a token's placeholder: the whole placeholder of an opaque token, or the signature of a JWT's.
  * A JWT's placeholder keeps the real token's header and claims, which the client reads, so any header and claims
- * with this signature are the placeholder, and a client that kept an older one is not stranded.
+ * with this signature are the placeholder, and an older one that a client kept still works.
  */
 case class Placeholder(shape: TokenShape, secret: String):
 
@@ -27,7 +27,7 @@ case class Placeholder(shape: TokenShape, secret: String):
       case TokenShape.Jwt    => TokenBody.jwtParts(sent).exists(_(2) == secret)
 
 /** The account that a login's response named. `scopes` are the login's, which bound every refresh. `email` is
-  * recorded only where the login's entry holds the address verified. */
+  * recorded only where the response says that the address is verified, for a login that declares `email-verified`. */
 case class StoredAccount(
   user: Option[String] = None,
   org: Option[String] = None,
@@ -87,7 +87,7 @@ final class LoginStore(directory: Path, now: () => java.time.Instant = () => jav
     * parse is refused with IllegalArgumentException, naming the file. */
   def logins(): Map[String, StoredLogin] = reading(identity)
 
-  /** Runs `use` on the logins under the shared lock, so that no change lands before `use` returns. */
+  /** Runs `use` on the logins under the shared lock, so that no change happens before `use` returns. */
   def reading[A](use: Map[String, StoredLogin] => A): A = lock.holding(shared = true)(use(stored()))
 
   /**
@@ -97,8 +97,8 @@ final class LoginStore(directory: Path, now: () => java.time.Instant = () => jav
    *
    * - `change` gets no issued token that ended long ago (StoredLogin.withoutEnded), so every write drops those of every
    *   login.
-   * - The file is written only when `change` changes the logins that it got, whole (VolumeLayout.replaceStoreFile). A
-   *   request that changes no login, such as a revoke of another token, then needs no write that could fail.
+   * - The whole file is written, and only when `change` changes the logins that it got (VolumeLayout.replaceStoreFile).
+   *   A request that changes no login, such as a revoke of another token, then needs no write that could fail.
    * - A `change` that throws leaves the file as it is.
    * - `written` gets the logins before and after a write, still under the lock, so that what it reports keeps the
    *   order of the writes across proxies.
@@ -123,8 +123,9 @@ object LoginStore:
   /** The longest logins file that a proxy reads. A login holds two tokens of at most a request head's length. */
   val MaxBytes: Int = 1024 * 1024
 
-  /** The longest file that an issued token may leave. The rest is for the logins and refreshes that follow: a proxy
-    * reads no file over MaxBytes, and a process in the sandbox can ask for issued tokens without a limit. */
+  /** The longest file that a write for an issued token may produce. The rest is for the logins and refreshes that
+    * follow: a proxy reads no file over MaxBytes, and a process in the sandbox can ask for issued tokens without a
+    * limit. */
   val MaxBytesIssuing: Int = MaxBytes / 2
 
   /** How long an issued token stays after its end. Its client then gets the provider's answer to an expired token, not
@@ -231,6 +232,6 @@ object LoginStore:
         fields.collectFirst { case ("issued", value) => value } match
           case None                          => Vector.empty
           case Some(BodyValue.Items(values)) => values.map(issued(_, subject))
-          case Some(_)                       => refuse(s"$subject's issued tokens are no list"),
+          case Some(_)                       => refuse(s"$subject's issued tokens are not a list"),
       )
     .toMap

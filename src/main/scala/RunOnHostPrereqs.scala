@@ -4,11 +4,11 @@
 // - which JDK, executable and distribution a command of each program runs from;
 // - which directory a request from inside the sandbox may name as a working directory.
 //
-// run-on-host-internals.md is the reference. This file is the contract's prerequisite half, and holds no backend.
+// run-on-host-internals.md is the reference. This file decides the prerequisites, and applies no sandbox itself.
 //
-// - Everything here except readProgramRules, which reads the workspace's run-on-host/ tree, is pure over (Os,
-//   environment, filesystem layout). The macOS answers are therefore testable from any host, the technique that
-//   LauncherState.stateRootOf already uses.
+// - Everything here is pure over (Os, environment, filesystem layout), except readProgramRules, which reads the
+//   workspace's run-on-host/ tree, and writtenCacheDirectories, which lists the cache tree. The macOS answers are
+//   therefore testable on any host, as LauncherState.stateRootOf's are.
 // - A refusal is a value rather than an exit, because the same classification serves the launch's provisioning
 //   (RunOnHostProvisioning), a channel request, and the tests that prove unsupported layouts stay unsupported.
 
@@ -62,7 +62,7 @@ object RunOnHostPrereqs:
     case PrereqMvnDistributionMissing(distributionUrl: String, home: Path)
     case PrerequisiteFileUnreadable(path: Path, reason: String)
     case CacheRootUnusable(reason: String)
-    /** Kept apart from [[CacheRootUnusable]] because this case alone proves that the workspace's commands never wrote
+    /** Kept apart from [[CacheRootUnusable]] because only this case proves that the workspace's commands never wrote
       * under this root: the commands refuse the root by this same check. */
     case CacheRootInsideWorkspace(root: Path, workspaceRoot: Path)
     case CachePathOverlapsStateRoot(path: Path, stateRoot: Path)
@@ -76,8 +76,8 @@ object RunOnHostPrereqs:
    *
    *   - Every case is worded here. A case that the supervisor would print through its enum spelling is therefore a
    *     compile error, not a message with a class name in it.
-   *   - `shown` spells each host path. The launcher's terminal takes HostCommands.displayPath. The agent, whose `~` is
-   *     the container's home, takes the absolute path.
+   *   - `shown` spells each host path: HostCommands.displayPath for the launcher's terminal, and the absolute path for
+   *     the agent, whose `~` is the container's home.
    */
   def wording(refusal: Refusal, shown: Path => String = _.toString): String = refusal match
     case Refusal.PrereqJvmNotCoursier(found) =>
@@ -94,7 +94,7 @@ object RunOnHostPrereqs:
         s"`MILL_VERSION=$launcherVersion ./mill version` once on the host"
     case Refusal.PrereqMillNativeLauncher(millVersion) =>
       s"the build directory's mill version $millVersion names the native launcher, which the launch does not run: " +
-        "the image takes no _JAVA_OPTIONS, which carry the command's proxy, trust store and " +
+        "that launcher ignores _JAVA_OPTIONS, which set the command's proxy, trust store and " +
         "java.net.preferIPv4Stack settings; " +
         s"set the mill version to `${millVersion.stripSuffix("-native")}` or " +
         s"`${millVersion.stripSuffix("-native")}-jvm`"
@@ -169,10 +169,11 @@ object RunOnHostPrereqs:
   // ---------------------------------------------------------------------------
 
   /**
-   * The run-on-host cache root: XDG_CACHE_HOME when set and absolute, otherwise $HOME/.cache.
+   * The run-on-host cache root: under XDG_CACHE_HOME when set, otherwise under $HOME/.cache, and on Windows under
+   * LOCALAPPDATA. A relative value is refused.
    *
-   *   - The root is discovered exactly as [[LauncherState.stateRootOf]] discovers the state root, so that the two
-   *     answer alike on one host.
+   *   - The root is found exactly as [[LauncherState.stateRootOf]] finds the state root, so that the two agree on one
+   *     host.
    *   - On macOS, an unset XDG_CACHE_HOME is the ordinary case rather than the exception, and mill's own bootstrap
    *     takes the same fallback there. The fallback is therefore the path most runs use.
    */
@@ -211,7 +212,7 @@ object RunOnHostPrereqs:
   /**
    * Every workspace's run-on-host caches: the one tree under the cache root that the launcher owns.
    *
-   *   - `--reset-all` removes the tree whole.
+   *   - `--reset-all` removes the whole tree.
    *   - The cache root itself is shared. On Windows it is the state root, `%LOCALAPPDATA%\ko-agent-sandbox`. On
    *     POSIX, `XDG_CACHE_HOME` and `XDG_STATE_HOME` can name one directory. The built images' journal and the
    *     workspace records beside this tree therefore never belong to this tree.
@@ -224,8 +225,8 @@ object RunOnHostPrereqs:
    *
    *   - The path is refused unless it is disjoint from the launcher's state root, or lies under the state root's own
    *     run-on-host tree, which is the shared-root layout.
-   *   - A path that holds the state root, which `XDG_STATE_HOME` can place there, would hand the CA signing key, the
-   *     built images' journal and the workspace records to the commands and to `--reset-all`.
+   *   - A path that holds the state root, which `XDG_STATE_HOME` can place there, would hand the running sessions' leaf
+   *     keys, the built images' journal and the workspace records to the commands and to `--reset-all`.
    *   - A path under a state subtree would go with that subtree's reset. `XDG_CACHE_HOME=<state root>/tls/A` puts
    *     every workspace's caches under workspace A's TLS directory, which `--reset A` removes.
    *   - `path` must be canonical. A symlinked `run-on-host` or per-workspace directory places the path wherever the
@@ -249,8 +250,8 @@ object RunOnHostPrereqs:
    *     a content-addressed store under its global base (`cache/v2/{cas,ac}`), and leaves `target/` outputs as
    *     symlinks into it (measured on this host). A build against a temporary base would have its own outputs dangle
    *     the moment the command's directory is removed.
-   *   - The base lies beside the Coursier cache, and shares that cache's poison scope, which is later commands of the
-   *     same workspace, themselves sandboxed. The base also shares `--reset-run-on-host`'s removal.
+   *   - The base lies beside the Coursier cache, in the workspace's own cache directory, which `--reset-run-on-host`
+   *     removes. SECURITY.md, "Cache poisoning stops at the workspace", says who can run what a command writes there.
    */
   def sbtGlobalOf(cacheRoot: Path, workspaceId: String): Path =
     runOnHostCacheDir(cacheRoot, workspaceId).resolve("sbt-global")
@@ -259,7 +260,7 @@ object RunOnHostPrereqs:
    * The confined command's `sbt.ivy.home`, which the launcher otherwise derives as `~/.ivy2`, a path the profile
    * denies.
    *
-   *   - run-on-host-internals.md, "sbt", has what sbt writes there, and when the redirect may be retired.
+   *   - run-on-host-internals.md, "sbt", says what sbt writes there, and when the redirect may be retired.
    *   - The Ivy home lies beside the global base, for the same reasons the global base lies where it does.
    */
   def ivyHomeOf(cacheRoot: Path, workspaceId: String): Path =
@@ -320,7 +321,7 @@ object RunOnHostPrereqs:
 
   /**
    * Refuses a cache root inside the workspace, the check that [[LauncherState.requireStateRootOutside]] makes for the
-   * state root. A cache that the workspace can reach is a cache that the sandbox can rewrite between commands.
+   * state root. The sandbox could rewrite a cache inside the workspace between commands.
    */
   def cacheRootOutsideWorkspace(
     cacheRoot: Path,
@@ -329,8 +330,8 @@ object RunOnHostPrereqs:
     canonicalize: Path => Either[String, Path],
   ): Either[Refusal, Path] =
     // Canonicalized before the overlap check. XDG_CACHE_HOME can be a symlink whose text is outside the workspace and
-    // whose target is inside it, and the lexical answer would pass it. The canonical root is the answer, and every
-    // path derived from the root must come from that answer, not from cacheRoot as given.
+    // whose target is inside it, and a comparison of the text would pass it. The result is the canonical root, and
+    // every path under the root must be derived from that result, not from cacheRoot as given.
     canonicalize(cacheRoot) match
       case Left(reason) => Left(Refusal.CacheRootUnusable(reason))
       case Right(root) =>
@@ -339,8 +340,9 @@ object RunOnHostPrereqs:
         else Right(root)
 
   /**
-   * The user's Coursier directories that hold unpacked archives, read for the JDK and the sbt distribution and never
-   * granted whole (run-on-host-internals.md, "The JVM", "sbt", "The run-on-host cache").
+   * The user's Coursier directories that hold unpacked archives. The launcher reads them for the JDK and the sbt
+   * distribution, and never grants a whole directory (run-on-host-internals.md, "The JVM", "sbt", "The run-on-host
+   * cache").
    *
    * @param archive where Coursier unpacks archives, the sbt distribution and a current Coursier's JDKs among them
    * @param jvm where a Coursier before its archive cache unpacked JDKs
@@ -398,7 +400,7 @@ object RunOnHostPrereqs:
   // ---------------------------------------------------------------------------
 
   /**
-   * The JDK the command runs on, from JAVA_HOME alone.
+   * The JDK the command runs on, taken only from JAVA_HOME.
    *
    *   - `java` on PATH is not a second source. It is `/usr/bin/java`, a stub that resolves through JAVA_HOME
    *     or java_home, and so reports the right JVM at the wrong path. Validating the binary establishes nothing about
@@ -501,8 +503,8 @@ object RunOnHostPrereqs:
    *   - The distribution's `sbt` is checked as the script itself is: canonical, an executable file, and still inside
    *     the archive cache once symlinks are followed.
    *   - The distribution's layout is checked too: `<home>/bin/sbt`, with the home strictly inside the archive cache.
-   *   - A grant is the home, so `arc/bin/sbt` would grant the whole archive cache. The layout is what keeps a grant a
-   *     distribution.
+   *   - The grant is the home, so `arc/bin/sbt` would grant the whole archive cache. The layout check keeps the grant
+   *     to one distribution.
    */
   def validateSbtDistribution(
     inner: Path,
@@ -672,9 +674,10 @@ object RunOnHostPrereqs:
    *   - The fallback is the assignment at the top of the script, which mill documents as the recommended way to manage
    *     the version (`./mill updateMillScripts`).
    *   - The script also honours `MILL_VERSION` and `DEFAULT_MILL_VERSION` from its environment, and this method
-   *     deliberately does not. The command's environment is a closed set (RunOnHostSandbox.commandEnvironment) that
-   *     carries neither variable, so the script resolves the version from the build directory alone. Reading the
-   *     variables here would grant an executable that the script then does not run.
+   *     deliberately does not. The command's environment is a closed set (RunOnHostSandbox.commandEnvironment): it
+   *     holds neither variable from the user's environment, and sets `MILL_VERSION` to the launcher of the version that
+   *     this method returns. Reading the user's variables here would grant an executable that the script then does not
+   *     run.
    */
   def millVersion(
     buildDirectory: Path,
@@ -714,7 +717,7 @@ object RunOnHostPrereqs:
    * as the bootstrap spells it. A version `<v>` with no suffix and a version `<v>-jvm` give the same launcher.
    *
    *   - The bootstrap would run the native image for `<v>`, and that image cannot be the launch's client.
-   *   - The native image takes no `_JAVA_OPTIONS`, which carry the command's proxy, trust store and `preferIPv4Stack`
+   *   - The native image ignores `_JAVA_OPTIONS`, which set the command's proxy, trust store and `preferIPv4Stack`
    *     properties (run-on-host-internals.md, "`mill`").
    *   - A version `<v>-native` asks for that one launcher by name, and is refused.
    */
@@ -762,27 +765,27 @@ object RunOnHostPrereqs:
     readLines: Path => Option[Seq[String]],
   ): Either[Refusal, MillJvm] =
     def lines(name: String): Option[Seq[String]] = readLines(buildDirectory.resolve(name))
-    // No environment interpolation, though mill's reader does it. A value that needs the environment to become
-    // `system` is not literally `system`, and refusing it fails closed.
+    // This method does not interpolate environment variables, though mill's reader does. A value that needs the
+    // environment to become `system` is not literally `system`, and refusing it fails closed.
     def optsFile(name: String): Option[Option[String]] =
       lines(name).map(_.find(line => line.trim.nonEmpty && !line.trim.startsWith("#")))
     // A recognizer, not a YAML parser. The only question is "is this exactly `system` or one id?", so the accepted
     // spellings are enumerated: plain or quoted, with an optional comment after whitespace, as YAML requires. Every
-    // other value, `system#x` and an unmatched quote included, is returned as found and refused below. Conservative
-    // false rejects fail closed, and a parser that guessed would fail open.
+    // other value, `system#x` and an unmatched quote included, is returned as found and refused below. Refusing a valid
+    // spelling fails closed, and a parser that guessed would fail open.
     def topLevel(all: Seq[String]): Option[String] =
-      // mill parses one YAML document. A `---` or `...` marker starts territory that mill never reads, and a key there
-      // would be recognized here and ignored there. Such a file is refused, and the refusal is the value.
+      // mill parses one YAML document. A `---` or `...` marker starts a part that mill never reads, and a key there
+      // would be recognized here and ignored by mill. Such a file is refused, and the refusal is the value.
       if all.exists(line => DocumentMarker.matches(line)) then Some("multi-document YAML")
       else all.collect { case TopLevelJvmKey(value) => value } match
         case Seq()      => None
         case Seq(ScalarSpelling(plain, double, single)) => Option(plain).orElse(Option(double)).orElse(Option(single))
         case Seq(value) => Some(value.trim)
-        // Which key mill's parsed map keeps is its parser's business. Two keys are never `system`.
+        // Which key mill's parsed map keeps depends on its parser, so two keys never count as `system`.
         case _ => Some("duplicate mill-jvm-version keys")
     // The //| lines as readBuildHeader takes them:
     //
-    // - `//|` alone is an empty line, and `//| ...` is data.
+    // - A bare `//|` is an empty line, and `//| ...` is data.
     // - Anything else starting with `//|` is an error.
     // - A `//|` line after the initial run is an error too, because readBuildHeader scans the whole file.
     // - An error there is a refusal here, returned as the value.
@@ -816,8 +819,8 @@ object RunOnHostPrereqs:
   /**
    * Accepts an unset `mill-jvm-version` under a launcher that resolves it as it resolves an id, to the id built into
    * the launcher. The grant is then millRecordedJdk's. An earlier launcher, and a launcher whose version does not
-   * start with two numbers, is refused. run-on-host-internals.md, "An unset `mill-jvm-version`", has what each launcher
-   * does.
+   * start with two numbers, is refused. run-on-host-internals.md, "An unset `mill-jvm-version`", says what each
+   * launcher does.
    */
   def millUnsetJvmAccepted(jvm: MillJvm, launcherVersion: String): Either[Refusal, Unit] =
     def resolvesUnsetAsAnId = launcherVersion match
@@ -848,8 +851,8 @@ object RunOnHostPrereqs:
       major.toIntOption.zip(minor.toIntOption).exists(Ordering[(Int, Int)].gteq(_, MillDaemonReadsLauncherSince))
     case _ => false
 
-  /** `---` or `...` at line start, bare or followed by whitespace and anything. Both markers start territory that
-    * mill's single-document parse never reads. */
+  /** `---` or `...` at line start, bare or followed by whitespace and anything. Both markers start a part of the file
+    * that mill's single-document parse never reads. */
   private val DocumentMarker = raw"""(?:---|\.\.\.)(?:\s.*)?""".r
 
   /** The colon must be followed by whitespace or end the line. YAML's `key:value` is one scalar, not a mapping, and
@@ -860,8 +863,8 @@ object RunOnHostPrereqs:
     raw"""\s*(?:([A-Za-z0-9.:+_-]+)|"([A-Za-z0-9.:+_-]+)"|'([A-Za-z0-9.:+_-]+)')(?:\s+#.*)?\s*""".r
 
   /** A Coursier JVM id as `mill-jvm-version` takes one: a version, or a name, a colon and a version. The id must start
-    * with a letter, since a plain scalar of digits and dots is a number to YAML, and what mill makes of a number is
-    * its parser's business. */
+    * with a letter, since a plain scalar of digits and dots is a number to YAML, and what mill makes of a number
+    * depends on its parser. */
   private val JvmId = raw"""[A-Za-z][A-Za-z0-9.+_-]*(?::[A-Za-z0-9.+_-]+)?""".r
 
   /**
@@ -903,8 +906,8 @@ object RunOnHostPrereqs:
     * whoever runs the build, daemon or not (`SharedOutLockManager`, `MillNoDaemonMain`, 1.3.0). */
   val MillOutLockFile = "out/mill-out-lock"
 
-  /** The file's whole text under `MillLauncherCache.Json`: a JSON pair of strings, the key then the home, neither
-    * holding an escape. mill writes no escape for the paths this pattern accepts, and a refused escape fails closed. */
+  /** The file's whole text under `MillLauncherCache.Json`: a JSON pair of strings without escapes, the key then the
+    * home. mill writes no escape for the paths this pattern accepts, and a refused escape fails closed. */
   private val RecordedJavaHome = raw"""\["([^"\\]*)","([^"\\]*)"\]""".r
   /** The file's whole text under `MillLauncherCache.Lines`: two quoted lines, the key then the home. */
   private val RecordedJavaHomeLines = raw"""("[^\n]*")\n("[^\n]*")""".r
@@ -926,8 +929,8 @@ object RunOnHostPrereqs:
    *     sets one, the repositories are a YAML list, and the id of an unset version is built into the launcher. A file
    *     that mill itself rejects on those parts fails the command at mill's fetch.
    *
-   * Mill runs whatever directory the file names (the same probe), and a command can write the file. The checks here
-   * are therefore what keep the grant a JDK the user provisioned.
+   * Mill runs whatever directory the file names (the same probe), and a command can write the file. Only the checks
+   * here therefore ensure that the grant is a JDK the user provisioned.
    */
   def millRecordedJdk(
     id: Option[String],
@@ -971,7 +974,7 @@ object RunOnHostPrereqs:
     else Left(Refusal.PrereqMillExecutableMissing(launcherVersion, downloadDir))
 
   /**
-   * What Mill's launcher restarts the daemon on (`ServerLauncher.DaemonConfig`, 1.1.10).
+   * The inputs whose change makes Mill's launcher restart the daemon (`ServerLauncher.DaemonConfig`, 1.1.10).
    *
    *   - The inputs are the launcher's version, the resolved JVM, `mill-jvm-opts` and `mill-repositories`.
    *   - Each of the last three comes from the source that `MillProcessLauncher.loadMillConfig` selects: `.<key>`, else
@@ -986,14 +989,14 @@ object RunOnHostPrereqs:
    *
    * The value holds the sources' text, not their parsed values, and the whole header.
    *
-   *   - Mill parses the header as YAML, where a key has spellings no recognizer enumerates. Any header edit therefore
-   *     restarts the daemon, rather than letting any key edit slip past. That is the cheaper error, since an edit to
-   *     `build.mill.yaml` changes the build anyway.
+   *   - Mill parses the header as YAML, where a key has more spellings than a recognizer can enumerate. Any header edit
+   *     therefore restarts the daemon, so that no key edit goes unnoticed. An unneeded restart is the cheaper error,
+   *     since an edit to `build.mill.yaml` changes the build anyway.
    *   - Each source is named with its text. An empty file, which Mill selects like any other, then differs from an
    *     absent one, and one file's lines never read as another's.
    *   - The version is read as the bootstrap reads it (millVersion), and the JVM version as Mill reads it.
-   *   - `javaHome` is the text of the launcher's `MillLauncherCache.javaHomeFile`, taken under a `mill-jvm-version`
-   *     that names an id or is unset, and not under `system`. The text names the JDK that the daemon runs on and
+   *   - `javaHome` is the text of the launcher's `MillLauncherCache.javaHomeFile`, included for a `mill-jvm-version`
+   *     that names an id or is unset, and not for `system`. The text names the JDK that the daemon runs on and
    *     that its profile grants, so a daemon started from another text is replaced.
    */
   def millDaemonConfig(
@@ -1065,7 +1068,7 @@ object RunOnHostPrereqs:
     def defaultOnly(properties: Properties, key: String, default: String): Either[Refusal, Unit] =
       setting(properties, key, default).flatMap: value =>
         if value == default then Right(())
-        else unreadable(s"$key is '$value'; only the wrapper's default, $default, is served")
+        else unreadable(s"$key is '$value'; only the wrapper's default, $default, is supported")
     for
       properties <- load("gradle/wrapper/gradle-wrapper.properties", propertiesText)
       project <- load("gradle.properties", projectPropertiesText.getOrElse(""))
@@ -1158,7 +1161,7 @@ object RunOnHostPrereqs:
    *     - A line is what a newline terminates, so a last line without a newline ends the loop unread.
    *     - The key is everything before the line's first `=`, matched exactly, and the value is everything after.
    *     - The last matching line wins.
-   *     - `tr -d '[:space:]'` removes the six ASCII whitespace characters from the value, inside it included.
+   *     - `tr -d '[:space:]'` removes the six ASCII whitespace characters from the value, also inside it.
    *   - Then `MVNW_REPOURL`, when set, replaces everything up to and including the first `/org/apache/maven/`. That
    *     replacement is the documented mirror override, applied before hashing.
    *   - A `maven-mvnd-*` distribution is refused, because mvnd is a daemon.
@@ -1234,7 +1237,7 @@ object RunOnHostPrereqs:
    *   - The server side refuses a longer path with a message. The client's JNI connect has no such check, and dies in
    *     memcpy with `Trace/BPT trap: 5`. Measured: 52 runs, 56 traps.
    *   - The supervisor points `XDG_RUNTIME_DIR`, `SBT_GLOBAL_SERVER_DIR` and `java.io.tmpdir` at a session's `tmp/`,
-   *     the command's or the runner's (RunOnHostSandbox.temporaryDirectories), so every session's `tmp/` is held to
+   *     the command's or the runner's (RunOnHostSandbox.temporaryDirectories), so every session's `tmp/` must fit
    *     this budget.
    */
   val SessionTmpMaxLength: Int = 104 - 1 - "/.sbt/sbt-socket".length - "-9223372036854775808".length -
@@ -1322,9 +1325,9 @@ object RunOnHostPrereqs:
       val allowed = if path == dir then programs.toSet else Set("egress")
       listed.map(_.getFileName.toString).filterNot(SandboxWorkspace.isMetadataEntry).filterNot(allowed).sorted
         .map(name => HostCommands.shown(s"$path/$name"))
-    // run-on-host first, so that a file in its place refuses as one before its programs' entries fail to inspect.
-    // Then the program directories, from run-on-host's listing: one that the listing names and the inspection after
-    // it misses refuses, rather than reading as absent and dropping its rules.
+    // run-on-host comes first, so that a file in its place is refused as a file, before the inspection of its programs'
+    // entries fails. The program directories come next. A directory that run-on-host's listing shows and the inspection
+    // after it does not find is a refusal: reading the directory as absent would drop its rules.
     val stray =
       directoryPresent(dir).flatMap: present =>
         if !present then Right(Vector.empty)
@@ -1337,7 +1340,7 @@ object RunOnHostPrereqs:
                     if present then Right(dirs :+ path)
                     else if listed.contains(path) then Left(SandboxWorkspace.listedThenMissing(path))
                     else Right(dirs)
-            // A program directory's `egress` that its listing names must be there when inspected, as above.
+            // A program directory's `egress` that its listing shows must be there when inspected, as above.
             def egressListed(path: Path, entries: Vector[Path]): Either[String, Unit] =
               val egress = path.resolve("egress")
               if !entries.contains(egress) then Right(())
@@ -1395,8 +1398,8 @@ object RunOnHostPrereqs:
    * lines.
    *
    *   - The input states the whole ruleset, so the container's catalog contributes nothing.
-   *   - The hosts are deduplicated, so a host that the file restates is not warned as a redundant grant at every
-   *     command.
+   *   - The hosts are deduplicated, so that the proxy does not warn of a redundant grant at every command when the file
+   *     restates the program's host.
    */
   def egressRuleText(program: Program, fileHosts: Vector[String]): String =
     val lines = programHosts(program, fileHosts).map(agentsandbox.egress.RulesetHelper.hostReadLine)
@@ -1415,12 +1418,12 @@ object RunOnHostPrereqs:
   /**
    * Translates a working directory that the sandbox supplied into a host path.
    *
-   *   - The working directory is the one value in the design that arrives from inside the container, so it is validated
-   *     rather than trusted.
+   *   - The working directory is the one part of a request from the container that becomes a host path in the launcher,
+   *     so it is validated rather than trusted.
    *   - The value never becomes the workspace that the profile grants, which is always the launcher's canonical
-   *     workspace root. The value reaches the backend only as the child's cwd.
-   *   - Validating the value anyway turns a request that names somewhere else into one answer instead of a wall of
-   *     denials.
+   *     workspace root. The value selects the child's working directory and the build whose prerequisites are granted
+   *     (RunOnHostSandbox.assemble).
+   *   - Validating the value also turns a request from another directory into one refusal instead of many denials.
    *
    * `mount` is the path at which the workspace root is mounted inside the container (SandboxWorkspace.mountPathOf):
    * the root's own path on macOS and Linux, and its `/mnt/<drive>/` spelling on Windows.
@@ -1465,7 +1468,7 @@ object RunOnHostPrereqs:
 
   /**
    * Containment, folding case where the platform's filesystem does. APFS is case-insensitive by default, so a
-   * comparison that does not fold accepts a path that the filesystem treats as the same path. `policy.rs`'s
+   * comparison that does not fold gives false for a path that the filesystem finds under the ancestor. `policy.rs`'s
    * `folds_to` exists to prevent the same disagreement on the workspace policy's side.
    */
   def startsWith(path: Path, ancestor: Path, os: Os): Boolean =

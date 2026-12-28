@@ -72,7 +72,8 @@ object Transcript:
     * A line that may be code stays as written, so a misreading can leave a heading unshifted but never change code.
     * Any line that could open a fence opens one, and only a line that certainly closes the fence closes it. Such a
     * closing line repeats the opening line's containers, with their list markers as spaces. After the containers, the
-    * closing line has at most three spaces, a run of the fence's character at least as long, and nothing else.
+    * closing line has at most three spaces, a run of the fence's character at least as long, and then only spaces and
+    * tabs.
     */
   def shifted(markdown: String): String =
     var fence: Option[(String, Char, Int)] = None // containers a closing line repeats, the character, the length

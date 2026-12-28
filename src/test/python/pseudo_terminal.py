@@ -1,5 +1,5 @@
-"""A command in a pseudo-terminal, which a test drives by typing and reads by its screen. ko_sandbox_mic_test.py runs it
-on the host, and AgentClipboardCommandsTest copies it into a session."""
+"""A command in a pseudo-terminal: a test types into it and reads its screen. ko_sandbox_mic_test.py runs it on the
+host, and AgentClipboardCommandsTest copies it into a session."""
 
 import os
 import re
@@ -17,8 +17,8 @@ def screen_text(screen):
 
 
 class Terminal:
-    """A command in a pseudo-terminal, read until a condition holds. Each read names the stage it waits for, and fails
-    with that stage and the screen's end when the command ends or the stage times out."""
+    """A command in a pseudo-terminal, read until a condition holds. Each read is given the stage that it waits for, and
+    fails with that stage and the screen's end when the command ends or the stage times out."""
 
     def __init__(self, command, cwd, env):
         self.leader, follower = os.openpty()
@@ -60,7 +60,7 @@ class Terminal:
             self.read(stage, min(remaining, 0.2))
 
     def type(self, text):
-        """Types `text`, and gives the screen's length before it, from which `shows` searches."""
+        """Types `text`, and returns the screen's length before it, from which `shows` searches."""
         since = len(self.screen)
         os.write(self.leader, text.encode())
         return since

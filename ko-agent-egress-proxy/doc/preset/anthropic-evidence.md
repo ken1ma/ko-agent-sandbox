@@ -418,7 +418,7 @@ credential listed there ("Remote Control", above). `/v1/code/sessions` and
     the answer held a new `environment_secret`.
   - That run then sent `POST /v1/environments/<id>/bridge/reconnect` twice. The first, with a
     `session_id` that starts with `session_`, was answered 400. The second, with one that starts
-    with `cse_`, was answered an `environment_id` alone, so it renews no token.
+    with `cse_`, was answered only an `environment_id`, so it renews no token.
 - A `GET /v1/environments/<id>/work/poll` answer with a work item held a `secret`, which decodes as
   base64 JSON. The answers were 13,204 bytes, and 15,008 for a session with one claude.ai connector.
   - The `secret` holds the session token twice, as `session_ingress_token` and as `auth[].token`.
@@ -492,7 +492,7 @@ a token near its end.
 
 - Each renewed token came in the answer that had brought the first one:
   - `POST /v1/code/sessions/<id>/bridge` answered a new `worker_jwt` each of 125 times;
-  - each of 22 `POST /v1/environments/<id>/bridge/reconnect` answered an `environment_id` alone, and
+  - each of 22 `POST /v1/environments/<id>/bridge/reconnect` answered only an `environment_id`, and
     the next work item of `GET /v1/environments/<id>/work/poll` brought the session a new
     `session_ingress_token`;
   - a second `POST /v1/environments/bridge`, 42.5 minutes after the first and with its
@@ -639,15 +639,15 @@ Pro, Max and Ultra in interactive terminal sessions
   skips that request.
 - The authorize request asks for the `org:create_api_key` scope beside the claude.ai scopes.
 - The subscription login sends Claude Code's `CLIENT_ID`. The keyless Console login sends the
-  Anthropic profile client, and writes it into the profile. Claude Code takes a profile of that
+  Anthropic profile client, and writes it into the profile. Claude Code treats a profile of that
   client as its own login, and refuses a profile of any other client. `ant auth login` uses the
   profile client too (anthropic-cli `pkg/cmd/cmd_auth.go`, `oauthClientIDProd`).
 
 ## Read in the claude 2.1.330 binary on 2026-12-18: Remote Control, connectors and token hosts
 
 The npm package `@anthropic-ai/claude-code-linux-arm64` 2.1.330 holds Claude Code's JavaScript as
-text beside its bytecode, and these findings come from reading that text. 2.1.352 holds bytecode
-alone: its strings include the messages, field names and the feature flag below, but its code
+text beside its bytecode, and these findings come from reading that text. 2.1.352 holds only
+bytecode: its strings include the messages, field names and the feature flag below, but its code
 could not be read, so a later release is compared by those strings or by a measurement.
 
 - Remote Control decodes a work item's `secret` as base64url JSON with `version` 1,
@@ -750,7 +750,7 @@ text, and 2.1.339 does not.
 - A new account's sign-up can fail with "The email you used is either associated with an existing
   account or an account that was active within the last 30 days"
   (https://support.claude.com/en/articles/12109679-creating-a-new-account-after-deletion). The page
-  does not say that the address takes a new account after a waiting period.
+  does not say that a new account can use the address after a waiting period.
 
 ## References
 

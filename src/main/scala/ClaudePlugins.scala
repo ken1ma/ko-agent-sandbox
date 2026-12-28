@@ -71,7 +71,7 @@ object ClaudePlugins:
 
   /**
    * A directory that the session writes, directly or through a host command that `--run-on-host` lets
-   * the session run. `what` names the directory as the refusal names it: "the workspace, which the
+   * the session run. `what` is a refusal's wording for the directory: "the workspace, which the
    * session writes".
    */
   case class SessionWritten(directory: Path, what: String)
@@ -86,17 +86,17 @@ object ClaudePlugins:
    *   - a directory name or manifest name that an image plugin or an earlier plugin of the launch has.
    *     Claude Code loads one hooks module per manifest name and leaves the other plugin's module out
    *     (the loading reference, "Hooks when two enabled plugins share a name").
-   *   - a directory that holds or is inside one of `written`, in any of the host's spellings of either.
-   *     `written` holds the workspace and the directories that `--run-on-host` commands write. A mod
-   *     there would be the session's to change and the next launch's to run.
+   *   - a directory that contains or is inside one of `written`, in any of the host's spellings of either.
+   *     `written` holds the workspace and the directories that `--run-on-host` commands write. The
+   *     session could change a mod there, and the next launch would run it.
    *   - a symlink under the directory. Claude Code does not follow a symlink out of a plugin either.
    *   - an entry that is neither a regular file nor a directory: a Windows junction, a device or a pipe.
    *     Java reports a junction as a directory and not as a symlink, so a walk would enter it.
    *   - a file with a second name, through which a write changes the file in place, or a file whose
    *     names the host cannot count.
-   *   - where `containerReadable` says so, a directory that an SELinux-enforcing host would let the
-   *     container read only after a relabel. The relabel is a host-metadata write on the user's
-   *     directory, which the launcher does not make.
+   *   - a directory that `containerReadable` rejects: an SELinux-enforcing host would let the container
+   *     read it only after a relabel. The relabel is a host-metadata write on the user's directory,
+   *     which the launcher does not make.
    */
   def resolve(
     spelled: Vector[String],
@@ -146,7 +146,7 @@ object ClaudePlugins:
         case Some(directory) =>
           roots.find(root => overlapsInAnySpelling(os, directory, root.directory)) match
             case Some(root) =>
-              refuse(spelling, s"it holds or is inside ${root.what}; keep plugins the session runs outside it")
+              refuse(spelling, s"it contains or is inside ${root.what}; keep plugins the session runs outside it")
             case None => named(spelling, directory)
     spelled.foldLeft[Either[String, Vector[Resolved]]](Right(Vector.empty)): (acc, spelling) =>
       acc.flatMap: plugins =>
@@ -186,9 +186,9 @@ object ClaudePlugins:
       case _ => Left(s"its $ManifestFile is not a JSON object")
 
   /**
-   * Why the tree under `directory` is not the plugin's alone, if it is not: the first symlink, the first
-   * entry that is neither a file nor a directory, the first file with a second name, or the first file
-   * whose names the host cannot count. The method does not examine the directory itself.
+   * Why the tree under `directory` does not belong only to the plugin, if so: the first symlink, the
+   * first entry that is neither a file nor a directory, the first file with a second name, or the first
+   * file whose names the host cannot count. The method does not examine the directory itself.
    */
   private def notItsOwn(directory: Path): Option[String] =
     try

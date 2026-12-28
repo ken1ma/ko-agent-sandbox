@@ -48,7 +48,8 @@ object AwsCredential:
   def command(aws: Path, profile: String): Vector[String] =
     Vector(aws.toString, "configure", "export-credentials", "--profile", profile, "--format", "env-no-export")
 
-  /** Prints the profile's `region` from the config file alone, and exits 1 when the profile has none. */
+  /** Prints the profile's `region` from the config and credentials files, never from the environment, and exits 1 when
+    * the profile has none. */
   def regionCommand(aws: Path, profile: String): Vector[String] =
     Vector(aws.toString, "configure", "get", "region", "--profile", profile)
 
@@ -58,7 +59,7 @@ object AwsCredential:
    *
    * @param locate        the executable on the host's PATH
    * @param run           runs the command and returns its exit, output and error text
-   * @param forwardRegion false when `--env AWS_REGION` is given, which then names the region itself
+   * @param forwardRegion false when `--env AWS_REGION` is given, which sets the region itself
    */
   def resolve(
     request: Request,
@@ -90,8 +91,8 @@ object AwsCredential:
       val region = Option.when(forwardRegion)(run(regionCommand(aws, profile))).filter(_.ok).map(_.text.trim)
       resolved.copy(region = region.filter(_.nonEmpty))
 
-  /** Parses `env-no-export` output into the values. The method refuses a set without an expiration, which a static
-    * key and a session token the shared-credentials file holds both lack, and a set whose expiration has passed. */
+  /** Parses `env-no-export` output into the values. The method refuses a set without an expiration, such as a static
+    * key or a session token from the shared credentials file, and a set whose expiration has passed. */
   def parse(request: Request, profile: String, output: String, now: Instant): Either[String, Resolved] =
     val lines = output.linesIterator.map(_.span(_ != '=')).collect {
       case (name, value) if value.startsWith("=") => name -> value.drop(1)
@@ -130,7 +131,7 @@ object AwsCredential:
 
   /**
    * The launch's line for the forward. The line names the credentials but not their values, which are
-   * secrets. The line also says how long the values serve, and gives the region, which is no secret.
+   * secrets. The line also says how long the values stay valid, and gives the region, which is no secret.
    * The line tints the profile as what the user chose (HostCommands.chosen).
    */
   def bannerLine(resolved: Resolved, now: Instant, color: Boolean = colorStderr, fromFile: Boolean = false): String =

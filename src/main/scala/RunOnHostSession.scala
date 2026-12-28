@@ -5,7 +5,7 @@
 //   runtimes that the runner's commands share (RunnerRuntimes).
 // - A session's directory is published by rename, so it is never seen half-made.
 // - A session's lock marks its owner as live, and its records identify the child processes.
-// - The filesystem and process operations are injected, so unit tests check the kill interleavings without
+// - The process operations and the server's shutdown are injected, so unit tests check the kill interleavings without
 //   requiring macOS or a real SIGKILL.
 //
 // The records keep one rule: no process may outlive its record.
@@ -119,11 +119,11 @@ object RunOnHostSession:
     case GroupSkipped(pgid: Long, reason: String)
     case ServerShutDown(socket: Path)
     case ServerSkipped(reason: String)
-    /** The server is alive but does not answer. The server's condemned directory is kept, and the next start
-      * retries. */
+    /** A server may be alive and did not confirm the shutdown. The server's condemned directory is kept, and the next
+      * start retries. */
     case ServerUnanswered(socket: Path, reason: String)
-    /** Another process held the record's retirement lock past the bound, or the lock could not be opened. Nothing
-      * was read or signalled, the record is kept, and the next collection retries. */
+    /** Another process, or another thread of this one, held the record's retirement lock past the bound, or the lock
+      * could not be opened. Nothing was read or signalled, the record is kept, and the next collection retries. */
     case RetirementBusy(record: String, reason: String)
 
     /** Whether this outcome keeps the directory, records and all, for the next collection. */
@@ -136,7 +136,8 @@ object RunOnHostSession:
     case ShutDown
     /** The connect itself failed before reaching a server, so there is no server to stop. */
     case Unreachable(reason: String)
-    /** A server accepted the connect but did not finish shutting down before the bound. */
+    /** The shutdown was not confirmed: there was no connect or no answer before the bound, or a failure that does not
+      * prove the server gone. */
     case Unanswered(reason: String)
 
   // ---------------------------------------------------------------------------
@@ -175,7 +176,7 @@ object RunOnHostSession:
             case _              => true)
         then Left(s"$root is not this user's; refusing a shared root")
         else if permissions.exists(othersReach) then
-          Left(s"$root is reachable past its owner; refusing (chmod 700 it, or remove it)")
+          Left(s"$root is accessible to users other than its owner; refusing (chmod 700 it, or remove it)")
         else Right(root)
     catch case ex: (IOException | UnsupportedOperationException) => Left(s"$root: ${ex.getMessage}")
 
@@ -230,8 +231,8 @@ object RunOnHostSession:
   private val Nul = 0.toChar.toString
 
   /** The runner's word to a lock holder: one line of NUL-separated fields, the verdict first. Each field is escaped,
-    * so that a refusal of several lines, such as quoted server output, and an argument holding a newline or a NUL
-    * arrive whole. */
+    * so that a refusal of several lines, such as quoted server output, and an argument containing a newline or a NUL
+    * arrive unchanged. */
   def runWord(arguments: Seq[String]): String = ("run" +: arguments.map(escapeField)).mkString(Nul) + "\n"
 
   def refusedWord(message: String): String = s"refused$Nul${escapeField(message)}\n"
@@ -295,8 +296,8 @@ object RunOnHostSession:
    *
    * Why a lock of its own:
    *
-   *   - Two processes running that check-then-signal on one group would correlate the pid recycling window. The first
-   *     process's kill frees the pids at the moment the second process's kill is on its way, its check already passed.
+   *   - Two processes running that check-then-signal on one group would make pid recycling likelier to do harm. The
+   *     first process's kill frees the pids just when the second process, its check already passed, sends its kill.
    *   - The build lock would not do, because a command holds it for its whole life. A teardown would then wait on
    *     another launch's build before ending its own server.
    *   - The record is read only under the lock, so a holder acts on what the previous holder left.
@@ -308,7 +309,8 @@ object RunOnHostSession:
    *   - Scavenging holds the condemned entry's lock.
    *   - Nothing takes a build lock, a session lock or the monitor while holding a retirement lock, and no process holds
    *     two retirement locks at once. No wait can therefore cycle.
-   *   - Death releases the lock and not the group, so the next holder validates as every holder does.
+   *   - A holder's death releases the lock but does not end the group, so the next holder checks the leader's start
+   *     time, as every holder does.
    *   - A lock that is not free within RetirementDeadlineMillis gives Collected.RetirementBusy, which keeps the record
    *     for the next collection.
    *   - The lock files are never deleted, like the build locks (buildLockFile explains why). The scavenge's root scan
@@ -327,7 +329,7 @@ object RunOnHostSession:
    *
    * Only the records that name a runtime another launch could end map to a lock (retirementLockName). A command
    * session's own records and the Gradle daemons' records are ended by their session's owner. Once the owner is dead,
-   * the collector that holds the session's lock ends them, and that lock already excludes every other ender.
+   * the collector that holds the session's lock ends them, and that lock already excludes every other collector.
    */
   def retirementLockFile(root: Path, name: String): Path =
     Files.createDirectories(root.resolve(RetireLockDir), ownerOnly).resolve(name)
@@ -353,7 +355,8 @@ object RunOnHostSession:
 
   private val RuntimeRecordName = raw"(proxy|server|daemon)-([a-z]+)-([0-9a-f]{16})".r
 
-  /** Longer than the fifteen seconds that a holder's TERM, grace period and KILL take at most (termThenKill). */
+  /** Longer than the fifteen seconds that a holder's TERM, grace period and KILL sleep at most (termThenKill), with
+    * room for the ps before each of the 150 polls. */
   val RetirementDeadlineMillis = 20_000L
 
   /** This process's one permit per lock file, held from the channel's open to its close. A thread that takes a lock
@@ -427,7 +430,7 @@ object RunOnHostSession:
   /** Every runner session directory under the root, locked or not.
     *
     *   - A just-crashed owner's session is unlocked but not yet condemned, and its server group can still be running.
-    *     runtimeOwner must therefore weigh that session too.
+    *     runtimeOwner must therefore consider that session too.
     *   - A runtime found in such a session is taken over, never attached to, and the next start's scavenge collects
     *     the session. */
   def allRunnerSessions(root: Path, except: Path): Vector[Path] =
@@ -451,8 +454,8 @@ object RunOnHostSession:
    *
    *   - The owner can be any runner session under the root, live or just crashed and not yet collected. The owner can
    *     also be a session under `condemned/` whose teardown or scavenge has not finished.
-   *   - This method only reads the record. Only the record's owner, or the launch taking the runtime over, ends the
-   *     record's group, under the retirement lock (RunnerRuntimes.takeOver).
+   *   - This method only reads the record. The record's group is ended by its owner, by the launch taking the runtime
+   *     over (RunnerRuntimes.takeOver) or by the scavenger, under the retirement lock.
    *   - A dead owner's runtime is taken over this time, and the next start's scavenge collects the owner's session.
    *     The owner's server or daemon is therefore never left running beside a fresh one.
    *
@@ -488,7 +491,7 @@ object RunOnHostSession:
     *
     *   - The group is gone when the leader is gone and no member is listed.
     *   - The group is also gone when the leader's pid was recycled. The recycling proves that the group was empty at
-    *     some instant, and that its number has belonged to a stranger since (endRecordedGroup).
+    *     some instant, and that its number has belonged to an unrelated process since (endRecordedGroup).
     *   - A record that does not parse, and an observation that ps could not make, prove nothing, and give false. */
   def groupIsDead(record: Path, processes: Processes): Boolean =
     readRecord(record).exists: known =>
@@ -499,8 +502,8 @@ object RunOnHostSession:
       catch case _: IOException => false
 
   /** Whether the leader that a record names still runs its command: the leader is alive with the recorded start time,
-    * and no exit is published beside the record. Neither condition alone answers. The leader outlives its command by
-    * design, and a group killed whole publishes no exit. */
+    * and no exit is published beside the record. Neither condition is enough by itself. The leader outlives its command
+    * by design, and a group whose leader was killed with it publishes no exit. */
   def leaderLives(record: Path, processes: Processes): Boolean =
     readRecord(record).exists(known => processes.startOf(known.pgid).contains(known.leaderStart))
       && !Files.exists(exitRecord(record))
@@ -577,13 +580,13 @@ object RunOnHostSession:
    *
    * The teardown's server, lock, logs and fallback:
    *
-   *   - The scavenger reaches the leaderless orphan by asking the server by protocol. Here the leader is alive with
-   *     its recorded start time, so the group is signalled. TERM is the clean end, since the server flushes its
-   *     portfile on TERM.
+   *   - The scavenger ends an sbt server whose leader is gone by asking the server by protocol. Here the leader is
+   *     alive with its recorded start time, so the group is signalled. TERM is the clean end, since the server flushes
+   *     its portfile on TERM.
    *   - The session's own lock is held through the collection and released only after it. Every other collector
    *     respects that exclusivity (scavenge).
-   *   - `beforeRemoval` sees the condemned directory once its groups are ended. That is the supervisor's moment to
-   *     read the session's logs (RunOnHostSandbox.appendSessionLogs).
+   *   - `beforeRemoval` gets the condemned directory once its groups are ended. The supervisor and the runner read the
+   *     session's logs in it (RunOnHostSandbox.appendSessionLogs).
    *   - A failed rename falls back to ending the recorded groups and removing the directory in place. No shutdown is
    *     then sent to any socket, and no logs are read: at the original pathname, a process the command started could
    *     still redirect a read.
@@ -615,16 +618,17 @@ object RunOnHostSession:
   // ---------------------------------------------------------------------------
 
   /**
-   * Every start runs this before publishing its own session.
+   * The runner's startup and a supervisor that no runner dispatched run this before publishing their own session. The
+   * runner runs it again before each command that it dispatches (RunnerRuntimes.prepare).
    *
    *   - The scavenge collects the condemned entries first, the work that an earlier, killed scavenger left.
    *   - The scavenge then condemns and collects every unlocked published entry.
-   *   - The scavenge then clears the staging litter under the root lock.
+   *   - The scavenge then deletes the entries left in staging, under the root lock.
    *
    * Two rules keep concurrent collectors apart:
    *
-   *   - A condemned entry is collected only under its own lock, the same lock its session held. Two starts, or a start
-   *     and the supervisor's own teardown, therefore never signal or delete the same entry concurrently.
+   *   - A condemned entry is collected only under its own lock, the same lock its session held. Two collectors, each a
+   *     scavenge or a session's own teardown, therefore never signal or delete the same entry concurrently.
    *   - The build locks and the retirement locks are skipped by name, because a directory without a `lock` file reads
    *     as a dead session here.
    *
@@ -683,12 +687,13 @@ object RunOnHostSession:
   /**
    * Ends what one condemned directory's records name, then deletes the directory.
    *
-   *   - The directory is kept when a server was asked and did not answer, or when a group is still listed after its
-   *     KILL. The directory, records and socket then stay for the next start to retry. Deleting them would strand a
-   *     live server that nothing can reach, or a group that nothing else names.
+   *   - The directory is kept when an outcome `keeps` it: a server that did not confirm its shutdown, a group whose end
+   *     was not observed, or a retirement lock that was not free. The directory, records and socket then stay for the
+   *     next start to retry. Deleting them would strand a live server that nothing can reach, or a group that nothing
+   *     else identifies.
    *   - A group is signalled only while its recorded leader is alive with the recorded start time. A dead or
-   *     mismatched leader frees the pgid for strangers. Such groups are skipped, and only the portfile-attributed
-   *     server is ended, by asking it.
+   *     mismatched leader frees the pgid for unrelated groups. Such groups are skipped, and only the server that the
+   *     portfile names is ended, by asking it.
    */
   def collect(root: Path, condemned: Path, processes: Processes,
     shutdown: Path => ServerAnswer, beforeRemoval: Path => Unit = _ => (),
@@ -701,8 +706,8 @@ object RunOnHostSession:
       if !actions.exists(_.keeps) then deleteSessionTree(condemned)
     actions
 
-  /** Sends TERM and waits up to ten seconds for `gone`, then sends KILL and waits up to five more. Returns whether
-    * `gone` held. */
+  /** Sends TERM and polls `gone` up to a hundred times, ten seconds of sleep, then sends KILL and polls up to fifty
+    * times more. Returns whether `gone` was true. */
   def termThenKill(gone: => Boolean, signal: String => Unit): Boolean =
     def waited(polls: Int) = (1 to polls).exists(_ => gone || { Thread.sleep(100); false })
     signal("TERM")
@@ -711,10 +716,10 @@ object RunOnHostSession:
       waited(50)
     }
 
-  /** Removes the record and its exit file, and answers Right(ended).
+  /** Removes the record and its exit file, and returns Right(ended).
     *
     *   - `ended` is the group's ending (endRecordedGroup). When `ended` keeps the record for the next start to retry,
-    *     this method removes nothing and answers Left(kept).
+    *     this method removes nothing and returns Left(kept).
     *   - A failed removal goes to `removalFailed`. */
   def forgetUnlessKept(
     record: Path, ended: Option[Collected], removalFailed: IOException => Unit,
@@ -740,8 +745,8 @@ object RunOnHostSession:
     *
     *   - The method runs under the record's retirement lock (retirementLockFile), and reads the record only once the
     *     lock is held.
-    *   - The record outlives everything but an observed end or an observed absence. These outcomes are GroupAlive,
-    *     which every deleter of records keeps:
+    *   - The record outlives everything but an observed end or an observed absence. These outcomes are GroupAlive, for
+    *     which every deleter of records but RunOnHostGradleDaemons.record keeps the record:
     *     - a group with a member listed after its KILL;
     *     - a group with a member listed behind a leader that is gone. The members may still be the record's, since a
     *       pgid is not reused while its group has a member;
@@ -749,12 +754,12 @@ object RunOnHostSession:
     *   - A recycled leader proves that the group was empty at some point. What its pgid lists now belongs to another
     *     group.
     *   - The listed members are never ended by their own pid and start time:
-    *     - A group that is empty at any unobserved instant frees its number, and a stranger's group can then hold it.
-    *     - That stranger's leader can exit and leave children.
+    *     - A group that is empty at any unobserved instant frees its number, and an unrelated group can then get it.
+    *     - That unrelated group's leader can exit and leave children.
     *     - A start-time recheck binds the signal to the process observed, never to the record.
-    *   - A leaderless group with members is reached when its owner's teardown, or the scavenger, asks the server by
-    *     protocol at the socket resolved inside the condemned session (collectServers). Until then, the group blocks
-    *     admission. */
+    *   - A leaderless group of an sbt server is ended when its owner's teardown, or the scavenger, asks the server by
+    *     protocol at the socket resolved inside the condemned session (collectServers). Any other leaderless group is
+    *     never signalled, and keeps its record until the group is empty. Until then, the group blocks admission. */
   def endRecordedGroup(
     root: Path, file: Path, processes: Processes, retirementDeadlineMillis: Long = RetirementDeadlineMillis,
   ): Option[Collected] =
@@ -780,9 +785,9 @@ object RunOnHostSession:
       catch case ex: IOException => Collected.GroupAlive(record.pgid, s"ps could not answer: ${ex.getMessage}")
 
   /**
-   * The portfile attribution, for each build directory that the session's build files name. Those are the
-   * directories its servers ran in. For a session without build files, the attribution covers its recorded workspace
-   * root.
+   * Shuts down the session's sbt servers, found through the portfile of each build directory that the session's build
+   * files name. Those are the directories its servers ran in. For a session without build files, the directory is its
+   * recorded workspace root.
    *
    *   - The directory's `project/target/active.json` names a `local://` socket. A socket under the session's
    *     *original* path is our server and no other.
@@ -838,8 +843,8 @@ object RunOnHostSession:
   def sbtPortfile(buildDirectory: Path): Path =
     buildDirectory.resolve("project").resolve("target").resolve("active.json")
 
-  /** The portfile's `{"uri":"local://<path>"}`. Nothing else is for this code to shut down, such as TCP mode or a
-    * format that a newer sbt writes. */
+  /** The portfile's `{"uri":"local://<path>"}`. This code shuts down no other server, such as one in TCP mode or one
+    * whose portfile has a newer sbt's format. */
   def portfileSocket(json: String): Option[Path] =
     val Uri = raw""".*"uri"\s*:\s*"local://([^"]+)".*""".r
     json.linesIterator.mkString match
@@ -855,8 +860,7 @@ object RunOnHostSession:
    *
    *   - perl makes itself its own group's leader. perl publishes `<pgid> <leader start>` beside the record path and
    *     renames the file into place, then runs the command as its child.
-   *   - Any failed step gives exit 71 instead. Exit 71 means that the leader ended itself after a condemnation won the
-   *     race.
+   *   - Any failed step gives exit 71 instead, such as the rename after a condemnation moved the directory.
    *   - When the command ends, the leader publishes its exit status the same way, as `<record>.exit`. A signal death
    *     gives 128+signal, the shell's convention.
    *   - The leader stays until its group is ended. A group is signalled only behind a live leader, and a command can
@@ -864,9 +868,9 @@ object RunOnHostSession:
    *   - The leader closes its standard input after forking. When the command exits without reading its input, the
    *     writer then gets EPIPE instead of blocking. A run-on-host proxy's bindings are such input
    *     (RunOnHostProxy.startProxyUnder).
-   *   - A `.pending` file that a kill leaves behind still parses. The file names a group whose leader either matches,
-   *     and is ours and ended, or is gone, and is skipped. The scavenger therefore reads the records directory without
-   *     special cases.
+   *   - A `.pending` file that a kill leaves behind is either empty, and so no record, or complete. A complete one
+   *     names a group whose leader either matches, and is ours and ended, or is gone, and is skipped. The scavenger
+   *     therefore reads the records directory without special cases.
    *
    * Why perl, and not a shell or Python:
    *
@@ -876,10 +880,10 @@ object RunOnHostSession:
    *   - The lock script needs `flock` held across `exec` (lockedSpawn), which no macOS command offers.
    *   - Python is not part of macOS. Python 2.7 was removed in 12.3, and `/usr/bin/python3` is a stub that installs
    *     the Command Line Tools.
-   *   - perl is in macOS through 26. perl has been deprecated with Python and Ruby since Catalina, but not removed.
+   *   - perl is in macOS through 27. perl has been deprecated with Python and Ruby since Catalina, but not removed.
    *   - The JVM cannot set a child's group through `ProcessBuilder`, and a compiled helper would need a toolchain on
    *     the host.
-   *   - Should perl go, a bundled helper replaces these two scripts.
+   *   - If macOS removes perl, a bundled helper replaces these two scripts.
    */
   def registeredSpawn(record: Path, command: Seq[String]): Seq[String] =
     Seq("/usr/bin/perl", "-e", RegistrationScript, record.toString) ++ command
@@ -911,8 +915,7 @@ object RunOnHostSession:
 
   /**
    * The command's exit status. The leader stays alive after publishing it, so the file, not the process, holds the
-   * answer. A leader gone without a published status was killed, or ended itself (exit 71) after losing a
-   * condemnation race.
+   * answer. A leader gone without a published status was killed, or ended itself at a failed step (exit 71).
    */
   def awaitExit(exitFile: Path, leader: Process): Either[String, Int] =
     var result = exitSoFar(exitFile, leader)
@@ -934,7 +937,7 @@ object RunOnHostSession:
     else None
 
   /**
-   * The observations on the real host, with `ps` spellings that exist on macOS. This object runs on macOS alone.
+   * The observations on the real host, with `ps` spellings that exist on macOS. This object runs only on macOS.
    *
    *   - The group gets TERM first and KILL after a grace period, because the server flushes its portfile away on TERM.
    *   - Every listing also selects this process, since ps ORs its selection criteria, and this object looks for that
@@ -980,7 +983,8 @@ object RunOnHostSession:
     private[launcher] def lines(command: String*): Vector[String] = linesOf(HostCommands.run(command*))
 
     /** `lines` of `ps` in the C locale. macOS's ps spells `lstart` in the locale's date order, and a record's writer
-      * and its reader inherit different environments: the proxy's is empty (RunOnHostProxy.startProxyUnder). */
+      * and its reader inherit different environments: the proxy's has no locale variable
+      * (RunOnHostProxy.startProxyUnder). */
     private[launcher] def ps(arguments: String*): Vector[String] =
       linesOf(HostCommands.runWithEnvironment(Map("LC_ALL" -> "C"), (Ps +: arguments)*))
 
@@ -997,7 +1001,7 @@ object RunOnHostSession:
   /** What a collector's claim on a condemned entry came to. */
   private enum Claim:
     case Taken(lock: FileChannel)
-    /** Another collector holds the entry: a concurrent start, or the supervisor ending its own session. */
+    /** Another collector holds the entry: a scavenge, or a session's own teardown. */
     case Held
     /** The entry has no lock file. deleteSessionTree unlinks the lock last, so the entry is a dead collector's
       * leftover, removed without signalling, since only the lock chain proves ownership. */

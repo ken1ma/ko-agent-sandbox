@@ -1,7 +1,7 @@
 // Each sbt build in a live workspace gets a container volume over its project/target, so that the host's sbt and the
 // session's do not replace each other's server address file, project/target/active.json. Only that directory is
-// hidden; target/ stays shared. doc/limitations.md, "sbt in a build made during a session", has the failure and the
-// builds this leaves out.
+// hidden; target/ stays shared. doc/limitations.md, "sbt in a build made during a session", describes the failure and
+// the builds that get no volume.
 
 package agentsandbox.launcher
 
@@ -71,7 +71,7 @@ object SbtBuildVolumes:
    * - when the last of `ruleLines` that names its `project`, its `project/target` or an ancestor is `read-only`, so
    *   that the launch neither creates a directory there nor hides what is there. The guard's own additions, a hook
    *   directory or a listed symlink's target, are known only later (prepare).
-   * mountPathOf refuses a `:`, which a `--volume` value cannot carry.
+   * mountPathOf refuses a `:`, which a `--volume` value cannot contain.
    */
   def plan(workspaceRoot: Path, ruleLines: Vector[FileRules.Line], os: Os): Planned =
     val realWorkspace = workspaceRoot.toRealPath()
@@ -105,10 +105,11 @@ object SbtBuildVolumes:
    *   them at its mount, after the create, so its launches pass none.
    * - A build directory that no longer holds a build, or whose real path changed or lies outside the workspace, as
    *   when an ancestor became a symlink, is skipped and nothing is created in it.
-   * - Each directory is created alone, which never follows a symlink at its own name, and is read again afterwards.
+   * - Each directory is created by a `mkdir` of its own, which never follows a symlink at that name, and is read again
+   *   afterwards.
    * - A change between those reads and the creation or podman's mount still redirects them: java.nio has no
    *   directory-relative `mkdir` that would create under the checked parents (doc/TODO.md, "Deferred — the sbt
-   *   build volumes' host creation, relative to the checked directories"). The creation then lands wherever the
+   *   build volumes' host creation, relative to the checked directories"). The directory is then created wherever the
    *   changed path leads, and the mount stays inside the container.
    */
   def prepare(planned: Planned, guard: FileRules.Resolved, os: Os): (Vector[String], Vector[(Path, String)]) =

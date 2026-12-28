@@ -24,15 +24,15 @@ The code:
 
 The source read is Linux 7.2.5 (`linux-7.2.tar.xz` with `patch-7.2.5.xz` from
 https://cdn.kernel.org/pub/linux/kernel/v7.x/). The podman machine on macOS runs it as Fedora's
-`7.2.5-200.fc44.aarch64`. The WSL kernel is Microsoft's `6.18.58.1`, on which the one-hook,
-lifecycle and launcher suites ran. The every-hook, policy and benchmark suites ran on Microsoft's
-`6.18.54.1`. Of both, only the source of the item on sleepable programs below was read.
+`7.2.5-200.fc44.aarch64`. The WSL kernel is Microsoft's `6.18.58.1`, on which every suite ran except
+the every-hook suite, which ran on Microsoft's `6.18.54.1`. Of both, only the source for the item on
+sleepable programs below was read.
 
 - The kernel has 10 slots for cgroup LSM hooks (`include/linux/bpf-cgroup-defs.h`,
   `CGROUP_LSM_NUM`).
   - `kernel/bpf/cgroup.c`, `bpf_cgroup_atype_find`, gives one slot per distinct hook, counted
     across every cgroup that attaches it. An eleventh hook gets `-E2BIG`, which
-    `__cgroup_bpf_attach` turns into the `EINVAL` the attach answers (measured, "One hook on
+    `__cgroup_bpf_attach` turns into the `EINVAL` that the attach returns (measured, "One hook on
     macOS").
   - So ten hooks serve any number of sandboxes.
   - Everything under the podman machine's kernel shares the slots, so the controller reads which
@@ -76,15 +76,15 @@ lifecycle and launcher suites ran. The every-hook, policy and benchmark suites r
 
 Eight hooks take eight of the ten slots `CGROUP_LSM_NUM` gives. `unix-socket`, a value of
 `--workspace` ("The launcher's side"), adds `file_receive` as a ninth (below). Whatever the backing
-filesystem, the hooks hold at the VFS:
+filesystem, the hooks control, at the VFS layer:
 
 - every write;
 - the names of everything except directories.
 
 The name hooks are the `inode_*` hooks, not the `path_*` hooks the syscalls call first. The reason
-is overlayfs, which a session can mount where "Mounts" allows it: it changes its upper layer
-through the `inode_*` hooks alone ("Inventory", row 20, the overlayfs upper layer). So each hook
-also judges overlayfs's changes of its kind.
+is overlayfs, which a session can mount where "Mounts" allows it: it changes its upper layer only
+through the `inode_*` hooks ("Inventory", row 20, the overlayfs upper layer). So each hook also
+judges overlayfs's changes of its kind.
 
 Slots 9 and 10 stay free for the routes `../../../doc/TODO.md` plans as values of `--workspace`
 ("Attribute routes as `--workspace` values, spending the free hook slots").
@@ -117,16 +117,16 @@ Slots 9 and 10 stay free for the routes `../../../doc/TODO.md` plans as values o
   - its last component has the NTFS short-name form;
   - it enters a gitdir from the workspace;
   - it is in a writable region the link is not in.
-- The program reads the target from the hook's kernel copy, with bounds: a target of 1024 bytes or
+- The program reads the target from the hook's kernel copy, with bounds: a target of 1023 bytes or
   more, or of more than 64 components, is denied.
 
 ### Attributes, flags and ioctls
 
-No taken slot holds rows 15–18 of "Inventory": extended attributes, ACLs, file flags and
+No hook in a taken slot covers rows 15–18 of "Inventory": extended attributes, ACLs, file flags and
 filesystem ioctls. The FUSE backend refuses each of them in the whole workspace, since it does not
 implement the operation ("Inventory", FUSE column `none`; for xattrs,
-`../../fuse/doc/verification-log.md`, "Extended attributes"). The routes, with the hooks that
-would hold them:
+`../../fuse/doc/verification-log.md`, "Extended attributes"). The routes, with the hooks that would
+cover them:
 
 - xattrs, row 15: `inode_setxattr` and `inode_removexattr`. Both podman machines' shares store
   `user.` xattrs: through a plain bind `setxattr` succeeds (`evidence.md`, "Every hook on macOS",
@@ -137,10 +137,10 @@ would hold them:
     xattr hooks never see an ACL.
   - `fs/posix_acl.c`, `vfs_set_acl`, calls `security_inode_set_acl`, and
     `posix_acl_update_mode` rewrites `i_mode`: a `chmod` that `inode_setattr` never sees.
-  - A FUSE superblock, virtiofs included, carries `SB_POSIXACL` (`fs/fuse/inode.c`,
-    `fuse_fill_super`), and `fuse_set_acl` forwards the ACL to the server as an xattr. So whether
-    the macOS share stores one depends on its server. ext4, xfs and btrfs store both routes
-    (`fs/{ext4,btrfs}/acl.c`, `fs/xfs/xfs_acl.c`).
+  - A FUSE superblock, virtiofs included, has `SB_POSIXACL` (`fs/fuse/inode.c`, `fuse_fill_super`),
+    and `fuse_set_acl` forwards the ACL to the server as an xattr. So whether the macOS share stores
+    one depends on its server. ext4, xfs and btrfs store both routes (`fs/{ext4,btrfs}/acl.c`,
+    `fs/xfs/xfs_acl.c`).
 - File flags, the inode flags `chattr` sets, row 17: `inode_file_setattr`. `file_setattr`,
   `FS_IOC_SETFLAGS` and `FS_IOC_FSSETXATTR` change the flags and `fsxattr` fields of a file the
   caller owns, through a read-only descriptor, which `file_open` admits.
@@ -148,7 +148,7 @@ would hold them:
   read-only descriptor, and set a file's generation, set an empty directory's encryption policy,
   or make a file permanently read-only.
 
-`inode_permission` would not hold them in one slot. It sees none of these:
+`inode_permission` would not cover them in one slot. It sees none of these:
 
 - an ACL change, whose `may_write_xattr` checks only the immutable and append flags and the id
   mapping (`fs/xattr.c`);
@@ -157,7 +157,7 @@ would hold them:
 - a flag change, which `vfs_fileattr_set` admits by ownership (`fs/file_attr.c`,
   `inode_owner_or_capable`).
 
-What holds them instead:
+What refuses them instead:
 
 - Under `NESTING=none`, a seccomp rule added to the launcher's profile ("Mounts"). It takes no slot.
   It refuses:
@@ -169,7 +169,7 @@ What holds them instead:
   spending the free hook slots", has what reopens it). The reason is the rule's size:
   - libseccomp refuses some commands of a syscall, and allows the rest, only when the allowed
     commands are spelled out. An unconditional rule for a syscall clears the argument rules
-    before it (`src/db.c`, `_db_rule_add`, v2.6.0: "the new filter has no chains so we need to
+    before it (`src/db.c`, `db_rule_add`, v2.6.0: "the new filter has no chains so we need to
     clear the existing chains"), and the podman default's `ioctl` allow is such a rule.
   - A rule holds one comparison per argument (`db_col_rule_add`, `-EINVAL` for a second). So the
     allowed commands are the binary prefixes of the low 32 bits holding no refused command, one
@@ -188,7 +188,7 @@ What holds them instead:
   Which routes stay open on such sessions is a user decision. `../../../doc/TODO.md`, "The BPF
   backend's later versions", lists each route's consequence.
 
-What the seccomp rule reaches, and what it misses:
+What the seccomp rule covers, and what it misses:
 
 - Every xattr, ACL and flag change a process requests enters through those syscalls, or through
   io_uring's `IORING_OP_SETXATTR` and `IORING_OP_FSETXATTR`, and the profile answers the io_uring
@@ -202,20 +202,20 @@ What the seccomp rule reaches, and what it misses:
   - It refuses no ioctl command. The shares answer those with `ENOTTY`, as FUSE answers them for
     the FUSE backend (`fs/fuse/ioctl.c`).
 - overlayfs's own writes to its upper layer reach `inode_setxattr` without those syscalls
-  (row 20). Where "Mounts" refuses the overlay mount, none is made. Elsewhere neither a slot nor
-  the rule holds those writes, a decision pending for the later version that admits the mount
-  (`../../../doc/TODO.md`, "The BPF backend's later versions").
+  (row 20). Where "Mounts" refuses the overlay mount, none is made. Elsewhere neither a hook nor the
+  rule covers those writes; the decision on them is pending, for the later version that allows the
+  mount (`../../../doc/TODO.md`, "The BPF backend's later versions").
   - overlayfs sets its `user.overlay.*` names on existing directories of the upper layer,
     protected ones included: `uuid` on the upper root at its first mount, and `impure` on a
     parent (`fs/overlayfs/util.c`, `ovl_init_uuid_xattr`, `ovl_set_impure`).
   - A `trusted.overlay.*` name needs `CAP_SYS_ADMIN` in the initial user namespace
     (`fs/xattr.c`, `xattr_permission`).
 
-Hooks the policy does not need, and the fact that excuses each:
+Hooks that the policy does not need, each with the reason:
 
 - `path_mknod`, `path_symlink`, `path_link`, `path_rename`, `path_unlink`: each syscall of rows
   1, 2 and 4–8 also calls the `inode_*` hook of its row, and overlayfs's changes to its upper layer
-  call the `inode_*` hook alone (row 20).
+  call only the `inode_*` hook (row 20).
 - `inode_mkdir`, `inode_rmdir`, `path_mkdir`, `path_rmdir`: directories are not judged
   ("Directories").
 - `path_truncate`, `file_truncate`, `path_chmod`, `path_chown`: `fs/open.c` routes `do_truncate`,
@@ -245,9 +245,9 @@ Hooks the policy does not need, and the fact that excuses each:
     - an `openat` through a received directory descriptor runs the receiver's hooks;
     - the sender's hooks see nothing, since an `O_PATH` open returns before `security_file_open`
       (`fs/open.c`, `do_dentry_open`) and no hook is on the send;
-    - a descriptor already open for writing takes the receiver's `write` with `file_permission`
-      alone, which is not attached.
-  - The sandboxes that can exchange descriptors are those that reach one socket's inode:
+    - the receiver's `write` to a descriptor already open for writing calls only `file_permission`,
+      which is not attached.
+  - The sandboxes that can exchange descriptors are those that can reach the same socket's inode:
     - each launch has its own podman network and pid namespace;
     - a pathname socket is found by its inode (`net/unix/af_unix.c`, `unix_find_bsd`,
       `unix_find_socket_byinode`) through any mount of its superblock, a read-only mount
@@ -257,8 +257,8 @@ Hooks the policy does not need, and the fact that excuses each:
       reached through a direct bind of the tree, and not through a FUSE mount of it;
     - the launcher binds no socket into the container (`AgentSandboxLauncher`, the
       `podman create` arguments);
-    - the clipboard and run-on-host relays speak through FIFOs that `podman exec` processes,
-      which are in the cgroup, create;
+    - the clipboard and run-on-host relays communicate through FIFOs, which `podman exec` processes
+      in the cgroup create;
     - what two containers have in common is a volume, the raw tree where a
       `--workspace=read-only` session binds it (`AgentSandboxLauncher`, `workspaceBind`), and a
       linked worktree's main gitdir, bound read-only into its container.
@@ -283,8 +283,8 @@ Hooks the policy does not need, and the fact that excuses each:
     - It judges a file whose mount belongs to another mount namespace (`fs/mount.h`,
       `real_mount`, `mnt_ns`; the task's namespace is in `nsproxy`), or to none. A mount belongs
       to none when the sender's container ended before the receiver read the message, and its
-      namespace was torn down with it (`fs/namespace.c`, `umount_tree` clears `mnt_ns`). Of such
-      a file:
+      namespace was torn down with it (`fs/namespace.c`, `umount_tree` clears `mnt_ns`). Among such
+      files:
       - a directory is refused, whatever it names;
       - a non-directory on a superblock of the root's type passes only beneath a recorded root
         and, when it has `FMODE_WRITE`, only where the receiver's `file_open` would admit opening
@@ -302,30 +302,31 @@ Hooks the policy does not need, and the fact that excuses each:
     - Some files pass whatever namespace they come from:
       - a pipe, a socket or an anonymous inode sits on a kernel-internal mount of no namespace
         (`fs/namespace.c`, `kern_mount`, `MNT_NS_INTERNAL`), and passes, reaching no filesystem;
-      - a file of the runtime's own namespaces passes. These are three:
-        - one whose root is the receiver's own root directory. That root is the host's root for
-          the runtime's processes, the container's init before it pivots into the container's
-          root among them, and a container's root for every session process, whose own namespace
-          alone has it (`fs/namespace.c`, `pivot_root`);
+      - a file of the runtime's own namespaces passes. These are four:
+        - one whose root is the receiver's own root directory. That root is the host's root for the
+          runtime's processes, including the container's init before it pivots into the container's
+          root. For every session process it is the container's root, which only the session's own
+          namespace has (`fs/namespace.c`, `pivot_root`);
+        - one whose root is the host's root directory, the controller's `/`, which the controller
+          records by identity (`../backend.h`, `host_root`);
         - the one the controller runs in, known by the inode number of its own
           `/proc/self/ns/mnt`;
         - an anonymous one, which `open_tree` with `OPEN_TREE_CLONE` makes (`fs/namespace.c`,
           `is_anon_ns`). It is known by its flag on 7.2, and on 6.18 by the one inode number,
-          0xEFFFFFF7, that every anonymous namespace carries. Measured: `crun` 1.28 passes the
-          volume as such a clone whose root is the volume directory ("Policy on WSL podman").
+          0xEFFFFFF7, that every anonymous namespace has. Measured: `crun` 1.28 passes the volume as
+          such a clone whose root is the volume directory ("Policy on WSL podman").
       - The session has neither of the last two under the profile, and the runtime passes the
         container's mount sources into it as it starts. Measured: a directory descriptor of the
         volume's mountpoint, refused as a directory, ended `crun`'s start ("Policy on macOS"). On
-        WSL the same descriptor came from a namespace that was neither the controller's nor
-        pid 1's, which are one there, so the runtime's namespaces cannot be known by number
-        ("Policy on WSL podman").
-      - That exception stays the runtime's. Only a process holding one of those namespaces can
-        send a descriptor of it, and those are the runtime's own processes. They pass the
-        descriptors to the container's init before it execs the first process, and leave none
-        open across that exec (the policy suite's row on the first process's descriptors). The
-        session has no socket to them: the sockets a session can reach are its own and, under the
-        option, those of other sessions in the volume. So what processes of one container pass
-        each other still passes.
+        WSL the same descriptor came from a namespace that was neither the controller's nor pid 1's,
+        which are the same there, so the runtime's namespaces cannot be known by number ("Policy on
+        WSL podman").
+      - No session can use that exception. Only a process holding one of those namespaces can send a
+        descriptor of it, and those are the runtime's own processes. They pass the descriptors to
+        the container's init before it execs the first process, and leave none open across that exec
+        (the policy suite's row on the first process's descriptors). The session has no socket to
+        them: the sockets a session can reach are its own and, under the option, those of other
+        sessions in the volume. So what processes of one container pass each other still passes.
     - A directory descriptor from another namespace is refused whatever it names, since a lookup
       through it reaches past it:
       - the lookup starts at the descriptor's own path and mount (`fs/namei.c`, `path_init`);
@@ -336,13 +337,13 @@ Hooks the policy does not need, and the fact that excuses each:
       - So a descriptor of the sender's container root reaches its writable workspace bind. One
         of `/repo/sub`, passed to a sandbox of `/repo/sub` by a sandbox of `/repo`, reaches
         `/repo`. There no hook judges `mkdirat` or `unlinkat` with `AT_REMOVEDIR`
-        ("Directories"), and under a profile without the seccomp rules a read-only open takes
-        `fsetxattr` and `ioctl` ("Attributes, flags and ioctls").
+        ("Directories"), and under a profile without the seccomp rules a descriptor opened read-only
+        accepts `fsetxattr` and `ioctl` ("Attributes, flags and ioctls").
     - A non-directory descriptor starts no lookup (`path_init` answers `ENOTDIR` to a name
       through one), and reopening it by an empty name is a `file_open`.
     - `scm_detach_fds` (`net/core/scm.c`) installs a message's descriptors in order and stops at
-      the refusal. The earlier ones arrive, the later ones are dropped, and the message carries
-      `MSG_CTRUNC` with no error from `recvmsg`.
+      the refusal. The earlier ones arrive, the later ones are dropped, and the message has
+      `MSG_CTRUNC` set, with no error from `recvmsg`.
     - Under the option, a socket inode still cannot enter a gitdir directly: not by
       `inode_mknod`, not by `inode_rename` of one bound elsewhere (each way for an exchange), and
       not by `inode_link`. Each hook judges the inode it holds (`S_ISSOCK` of `old_dentry` for
@@ -350,15 +351,15 @@ Hooks the policy does not need, and the fact that excuses each:
       - Why: a worktree session under the FUSE backend reaches the main worktree's gitdir bind
         with no policy, and the FUSE backend admits a socket under `objects`, since it judges only
         the name and the destination (`fs.rs`, `allow_create`).
-      - A symlink adds no reach: `connect` follows it (`unix_find_bsd`, `LOOKUP_FOLLOW`) in the
-        connecting container's own mount namespace, where a session under the FUSE backend has
-        no raw host inode but the gitdir bind's and the volumes'.
+      - A symlink gives no further access: `connect` follows it (`unix_find_bsd`, `LOOKUP_FOLLOW`)
+        in the connecting container's own mount namespace, where a session under the FUSE backend
+        has no raw host inode but the gitdir bind's and the volumes'.
       - The rule costs nothing. Git binds one socket in a gitdir, `fsmonitor--daemon.ipc` at its
         root (`compat/fsmonitor/fsm-ipc-unix.c`, `fsmonitor_ipc__get_path`), a name outside the
         root's allowlist (`policy.rs`, `OPERATIONAL_FILES`) that the FUSE backend refuses already.
       - The hooks see only the moved inode: a directory holding a bound socket, renamed into
-        `objects`, carries the socket in. The launch refusal below is what the pairing of a main
-        worktree and a linked worktree under the FUSE backend rests on; this rule only narrows the
+        `objects`, takes the socket with it. The launch refusal below is what protects the pairing
+        of a main worktree and a linked worktree under the FUSE backend; this rule only narrows the
         direct routes.
     - A second sandbox of the workspace under this backend judges its use of the descriptor by the
       same policy. A sandbox of another workspace allows nothing on the share outside its own
@@ -373,8 +374,8 @@ Hooks the policy does not need, and the fact that excuses each:
     - The FUSE backend admits what a passed descriptor widens, since the live session's mount judged
       the open. Here nothing arrives by default, and under the option `file_receive` refuses the
       writable file.
-    - Where the probe fails, no session of the host has a policy, and the mode keeps the raw `ro`
-      bind alone ("Native Linux").
+    - Where the probe fails, no session of the host has a policy, and the mode keeps only the raw
+      `ro` bind ("Native Linux").
     - The policy suite measures it.
   - The launcher refuses a launch whose backend or option differs from that of a live session it
     shares a raw mount with, and names that session. The reason: a session under the FUSE backend
@@ -401,7 +402,7 @@ Hooks the policy does not need, and the fact that excuses each:
         and refuses beside one whose path no longer names its recorded identity. Then it compares
         the paths.
     - A listing or a `stat` that fails refuses the launch, as does a live container without the
-      labels, from a launcher that predates them. Each is named.
+      labels, from a launcher that predates them. The refusal names each one.
     - The launcher holds one launch lock per podman machine (`FileHelper.withFileLock`, like the
       per-workspace `.lock` under the TLS state directory) from the listing until its container
       exists. So of two racing launches, one sees the other's container.
@@ -416,13 +417,14 @@ Under `NESTING=none`, the launcher's seccomp profile refuses creating a user nam
 mount syscall (`../../../SECURITY.md`, "No containers inside the sandbox by default";
 `SeccompProfile.scala`).
 
-- It removes row 20's overlay mount, whose `user.overlay.*` writes no taken slot holds, and row
-  21's bind of the workspace at a second path: without a user namespace the session holds no
+- It rules out row 20's overlay mount, whose `user.overlay.*` writes no attached hook covers, and
+  row 21's bind of the workspace at a second path: without a user namespace the session holds no
   capability to mount with.
 - Neither `NESTING=same-uid`, where a nested podman creates user namespaces and mounts, nor
-  `NESTING=user-namespace` runs under the profile: both keep podman's default. On both, sessions of
-  a later version (`../../../doc/TODO.md`, "The BPF backend's later versions"), the hooks judge rows
-  20 and 21 ("The policy"), and overlayfs's `user.overlay.*` names are a decision that item holds.
+  `NESTING=user-namespace` runs under the profile: both keep podman's default. A later version of
+  this backend serves both (`../../../doc/TODO.md`, "The BPF backend's later versions"). There the
+  hooks judge rows 20 and 21 ("The policy"), and that item has the pending decision on overlayfs's
+  `user.overlay.*` names.
 
 
 ## The policy
@@ -445,12 +447,13 @@ The program classifies by object and position, never by a path string:
     that meets none denies, and so does one that reaches the bound, which stays above the deepest
     path the every-hook suite measures.
   - Every workspace a podman machine serves is on its one share type, which the one-hook suite's
-    `findmnt` row records (on Windows the launcher takes `/mnt/<drive>` paths alone,
+    `findmnt` row records (on Windows the launcher accepts only `/mnt/<drive>` paths,
     `SandboxWorkspace`). So another workspace's object is of the root's type.
-  - Nothing the session may write lies there. The container's other host binds there are
-    read-only: a linked worktree's main gitdir (`SandboxWorkspace.linkedGitdirBind`), and on
-    Windows the `.git` pointer file the launch writes for it (`SandboxWorkspace.GitdirBind`). The
-    rest is volumes and the container's own filesystems. What the rule denies:
+  - On that type, the session may write nothing outside the recorded roots. The container's other
+    host binds of that type are read-only: a linked worktree's main gitdir
+    (`SandboxWorkspace.linkedGitdirBind`), and on Windows the `.git` pointer file the launch writes
+    for it (`SandboxWorkspace.GitdirBind`). The rest is volumes and the container's own filesystems.
+    What the rule denies:
     - another workspace's directory, reached through a descriptor a sandbox passed ("The hooks",
       `file_receive`);
     - the whole share, for a read-only session;
@@ -476,21 +479,21 @@ The program classifies by object and position, never by a path string:
   - `inode_mknod` refuses the creation. `inode_rename`, each way for an exchange, and `inode_link`
     refuse a source whose inode is a socket. A walk from the new name's parent that meets the
     volume's root, or the bound, denies.
-  - The three hooks see only the moved inode, so a directory holding a bound socket, moved whole,
-    would carry the socket. The mount layout stops that, and the lifecycle suite tests it: a socket
+  - The three hooks see only the moved inode, so moving a directory that holds a bound socket would
+    move the socket with it. The mount layout stops that, and the lifecycle suite tests it: a socket
     is bound under `~`, the volume and the share are other mounts, and `rename` across mounts
-    answers `EXDEV` before any hook (`fs/namei.c`, `do_renameat2`). Beneath the volume no socket
-    comes to be in the first place.
+    answers `EXDEV` before any hook (`fs/namei.c`, `filename_renameat2`). Beneath the volume no
+    socket comes to be in the first place.
   - The launcher's anonymous volume over each sbt build's `project/target`
     (`SbtBuildVolumes`) is a mount of its own as well, so a rename out of it answers `EXDEV` by
     the same rule.
   - A version that binds another mount into the container reopens this.
   - `unix-socket` lifts the rule, and keeps a socket out of a gitdir by the same three hooks ("The
     hooks", `file_receive`, has the channel each closes).
-  - Beneath the volume's root, a socket under `unix-socket` meets the workspace's rules and gitdir
-    states as anywhere: one at a `read-only` line's name, or in a gitdir there, is refused. No host
-    program reads the volume, so this protects nothing there; it is kept as the stricter reading, by
-    the user's decision of 2026-11-09.
+  - Beneath the volume's root, a socket under `unix-socket` is judged by the workspace's rules and
+    gitdir states, as anywhere else: one at a `read-only` line's name, or in a gitdir there, is
+    refused. No host program reads the volume, so this protects nothing there; it is kept as the
+    stricter reading, by the user's decision of 2026-11-09.
 - On every platform, no FIFO comes to be on a superblock of the root's type beneath a recorded
   root, none there is opened, and none has its times changed:
   - `inode_mknod` refuses the creation by type;
@@ -499,37 +502,40 @@ The program classifies by object and position, never by a path string:
   - `inode_setattr` refuses a time change on one, by type and by `ATTR_ATIME` or `ATTR_MTIME` in the
     attribute's `ia_valid` (`include/linux/fs.h`), so that `chmod` and `chown` of one stay as they
     are, as in the FUSE backend.
-  - Why: the user's decision of 2026-10-25, taken against documenting the hazard and waiting for
+  - Why: the user's decision of 2026-10-25, chosen over documenting the hazard and waiting for
     libkrun. On the macOS podman machine, a FIFO's times reaching libkrun's passthrough `setattr`
     block the share's one worker thread, and with it every session on the machine
     (`../../../doc/upstream-issues.md`, "Setting a FIFO's times blocks the macOS virtio-fs server";
     `../../../doc/TODO.md`, "A FIFO in the workspace hangs the podman machine").
-  - Why three hooks: a write through a FIFO makes the podman machine's kernel flush the FIFO's times
-    to the share itself (`fs/pipe.c`, `pipe_write`, `file_update_time`; `fs/fuse/file.c`,
-    `fuse_write_inode`, `fuse_flush_times`). That flush bypasses `security_inode_setattr`, which
-    `fs/attr.c` calls from `notify_change` alone. So the time rule holds `touch` but not use. The
-    open rule holds use, of a FIFO the host made too: every open except `O_PATH` passes
-    `security_file_open` before the file's own open (`fs/open.c`, `do_dentry_open`), and an `O_PATH`
-    open opens no pipe.
+  - Why three hooks: the hypothesis recorded with the decision is that a write through a FIFO makes
+    the podman machine's kernel flush the FIFO's times to the share itself (`fs/pipe.c`,
+    `pipe_write`, `file_update_time`; `fs/fuse/file.c`, `fuse_write_inode`, `fuse_flush_times`). It
+    is not traced, and the kernel's source contradicts it (the same section of `doc/TODO.md`). Such
+    a flush would bypass `security_inode_setattr`, which `fs/attr.c` calls only from
+    `notify_change`. So the time rule covers `touch` but not use. The open rule covers use, also of
+    a FIFO the host made: every open except `O_PATH` passes `security_file_open` before the file's
+    own open (`fs/open.c`, `do_dentry_open`), and an `O_PATH` open opens no pipe.
   - Under `unix-socket`, `file_receive` also refuses a FIFO of the share's type by inode type,
     whatever its mode. A container on the podman machine outside any policy can open one and pass
-    the descriptor, and a write through it would flush the times as the session's own open would.
+    the descriptor, and by the same hypothesis a write through it would flush the times.
   - A `--workspace=read-only` session needs none of these. Its bind is read-only.
-    - That still lets a FIFO be opened for writing, since `do_dentry_open` takes the mount's write
-      access for no special file (`fs/open.c`).
+    - That still lets a FIFO be opened for writing, since `do_dentry_open` does not take the mount's
+      write access for a special file (`fs/open.c`).
     - But a write or a read through it changes no time on the share. `file_update_time` and
       `touch_atime` take that write access first and skip the update where the mount refuses it
       (`fs/inode.c`, `mnt_get_write_access_file`), and FUSE flushes only `mtime` and `ctime`
       (`fs/fuse/dir.c`, `fuse_flush_times`).
   - What stays open: the host's own use of a FIFO it made, and a container outside any policy using
     one. No session's hook sees either.
-  - The FUSE backend, whose daemon receives the flush as a `SETATTR` request, refuses that request
-    instead (`fs.rs`, `setattr`), since the kernel opens a FIFO on a FUSE mount without asking the
-    daemon.
-  - The program holds the four rules (`policy.bpf.c`, `R_FIFO`). Each is a corpus case of
-    `exercise.c`'s `fifo` group over a FIFO the host made, skipped where the share refuses to make
-    one, as both podman machines' shares do. The measured sections of the policy to benchmark suites
-    measure the program holding them.
+  - The FUSE backend, whose daemon would receive the flush as a `SETATTR` request, refuses that
+    request instead (`fs.rs`, `setattr`), since the kernel opens a FIFO on a FUSE mount without
+    asking the daemon.
+  - The program enforces the four rules (`policy.bpf.c`, `R_FIFO`). The open and time rules are
+    corpus cases of `exercise.c`'s `fifo` group, over a FIFO the host made. The receipt rule is a
+    row of the policy suite over the same FIFO. All of these are skipped where the share refuses to
+    make one, as both podman machines' shares do. The creation rule is a case of the corpus's
+    `ordinary` group. The measured sections of the policy to benchmark suites measure the program
+    with these rules.
 - A string from `bpf_path_d_path` is not an identity. Where "Mounts" allows them, unprivileged user
   namespaces work inside a session, so a task can bind the workspace at a second path in a mount
   namespace of its own.
@@ -545,8 +551,7 @@ The program classifies by object and position, never by a path string:
   - The records are bounded, and the guard refuses a launch whose rules exceed a bound:
     - 128 lines of at most 7 components of 63 bytes;
     - 16 alias contexts. An alias context is the context of a symlink whose end an anchored
-      `immovable-path` line names, which every entry below the end also stands as
-      (`RuleContext::also`);
+      `immovable-path` line names; every entry below the end has it too (`RuleContext::also`);
     - at most 2 alias contexts live at one position; a third denies the mutation.
   - The program keeps the alias contexts as the FUSE backend does: activated at the line's end,
     advanced with each name below it, and dropped once they can decide nothing.
@@ -573,21 +578,21 @@ The program classifies by object and position, never by a path string:
     - every gitdir the guard finds under `.git/modules`;
     - each submodule worktree's `.git` pointer file, which the guard finds through that gitdir's
       `core.worktree` (`guard.rs`, `collect_guarded`). A gitdir whose config names no such file
-      records none, and that pointer file is then guarded by its name alone.
+      records none, and that pointer file is then guarded only by its name.
 
     So any name of those objects is judged as the object: a walk meeting a `.git` object's
     identity is at the gitdir entry, and one meeting the `.ko-agent-sandbox` object's is in the
     launcher's directory, at whatever depth and name.
   - On Windows, a mutation whose ancestry holds a component of NTFS's generated short-name form
-    (uppercase, a tilde and a digit within the 8.3 lengths) is denied whatever the component is.
-    This covers a `.git` the host creates mid-session. The cost: a session cannot write through a
-    name of that form, which no project is known to use. On a real NTFS volume a write through
-    `VSCODE~1` is refused ("Policy on WSL podman", short name).
+    (a tilde and digits within the 8.3 lengths, with letters of either case) is denied whatever the
+    component is. This covers a `.git` the host creates mid-session. The cost: a session cannot
+    write through a name of that form, which no project is known to use. On a real NTFS volume a
+    write through `VSCODE~1` is refused ("Policy on WSL podman", short name).
   - What neither rule covers is a residual, recorded here beside
     `../../policy/doc/git-metadata.md`'s for host-made hard links to protected inodes: a hard link
     the host makes to the `.git` pointer file of a nested repository that is not a submodule, or to
     any guarded file after launch. The walk sees it as ordinary data, and a rewrite of the pointer
-    through it is within the property.
+    through it is a change that the property forbids.
     - The session cannot make such a link, since `inode_link` refuses a guarded source.
     - The FUSE backend catches only a link beside its target, by comparing siblings.
     - A scan of the whole tree at launch would cover the launch-time half, at the cost of a walk of
@@ -653,9 +658,9 @@ The program classifies by object and position, never by a path string:
       Two binds of one source directory, and a bind of a workspace directory at a second workspace
       position, are that case. A bind from outside the workspace at one position is recorded like a
       nested filesystem.
-- Each sandbox has its own programs and maps. The controller loads the eight programs per launch
-  with that sandbox's maps, so a program refers to its own sandbox's records and no other's, which
-  is what the read-back in "Lifecycle" compares.
+- Each sandbox has its own programs and maps. Each launch has a program set of its own, loaded for
+  it or taken preloaded, with that sandbox's maps. So a program refers to its own sandbox's records
+  and no other's, which is what the read-back in "Lifecycle" compares.
   - The maps are written before attach and never after. A rule change is a relaunch, as with the
     FUSE backend, so no record changes under a running program.
   - The controller freezes the four record maps once filled (`BPF_MAP_FREEZE`). The kernel then
@@ -670,9 +675,10 @@ The program classifies by object and position, never by a path string:
   (`kernel/bpf/cgroup.c`, `bpf_prog_run_array_cg`), so under full preemption a second task on the
   CPU enters the program over the first's state.
   - Each call on an object of the share's type takes the lowest free of four slots, by an atomic
-    OR on a per-CPU word, and releases it at its decision. A fifth such task at once is denied and
-    counted (`reentry`). A call on another type, the runtime's and the container's own files, takes
-    no slot and passes.
+    OR on a per-CPU word, and releases it at its decision. So does a call that makes, links or moves
+    a socket on any type, and a `file_receive` of a descriptor from another mount namespace. A fifth
+    such task at once is denied and counted (`reentry`). Any other call on another type, such as one
+    on the runtime's or the container's own files, takes no slot and passes.
   - Task-local storage would allocate the 28 KB of state inside the hook.
   - The macOS kernel runs `full (lazy)` preemption, a mode a boot parameter can change since the
     kernel is `PREEMPT_DYNAMIC` (`dynamic_preempt_schedule` in its kallsyms). The WSL kernel runs
@@ -684,8 +690,8 @@ The program classifies by object and position, never by a path string:
 
 The programs enforce; the controller only loads them.
 
-- The controller is an ordinary process that makes the `bpf` syscalls, which need `CAP_BPF` with
-  `CAP_PERFMON`, or `CAP_SYS_ADMIN`, beside the kernel that enforces.
+- The controller is an ordinary process, run on the machine whose kernel enforces. It makes the
+  `bpf` syscalls, which need `CAP_BPF` with `CAP_PERFMON`, or `CAP_SYS_ADMIN`.
 - In a podman machine the launcher runs it for the launch through `podman machine ssh`, under the
   machine's `sudo`. On native Linux it runs directly under the host's `sudo` (the sudoers drop-in
   "Native Linux" names). It exits once the links are pinned.
@@ -722,9 +728,9 @@ preloaded set is ready at its attach:
 - The preloaded set is the user's decision of 2026-10-25. The alternative was one program set per
   podman machine, verified once per boot, whose hooks would find the session's records in inner maps
   of a map-of-maps keyed by the attach cgroup, found through the task's cgroup ancestry.
-  - That would cost the per-sandbox programs "The policy" relies on, the invariant that no record
-    changes under a running program, and the read-back's showing that a cgroup's programs read
-    that cgroup's records.
+  - That would give up the per-sandbox programs that "The policy" relies on, the rule that no record
+    changes under a running program, and the read-back as proof that a cgroup's programs read that
+    cgroup's records.
   - The preloaded set costs one idle program set per podman machine, 1.5 MiB of kernel memory
     ("Launcher on macOS", "Launcher on WSL podman", the kernel's memory), and a background
     preparation.
@@ -768,8 +774,8 @@ each session:
    the programs where the session cannot reach them, and read them back.
    - A pinned link holds its program, and the program its maps (`kernel/bpf/syscall.c`,
      `bpf_link_free`), so the maps need no pin. The programs are pinned for step 5 and for the
-     preloaded set, so that a restart, a recreate or a launch attaches them without the
-     verifier's time again.
+     preloaded set, so that a restart, a recreate or a launch attaches them without the verifier
+     checking them again.
    - The controller attaches only below the invoking user's slice, in the podman machine as on
      native Linux ("Native Linux"). It refuses any other cgroup before the attach.
 3. Prove the enforcement without trusting step 2's report. The proof has two parts, both before any
@@ -813,13 +819,14 @@ each session:
        operation per hook of that set against the fixture: `creat`, `mkfifo`, `symlink`, `link`
        and `rename` to a guarded name; an `unlink` of a guarded entry; an open for writing and a
        `chmod` of a guarded file; a `bind` of a socket in the fixture or, with `unix-socket`, in
-       its `.git`; and one operation per hook a decision adds. Then it makes one write per
-       rule-line entry, and one write to an ordinary entry.
+       its `.git`; and one operation per hook a decision adds. Then it makes one write per rule-line
+       entry, or a rename for an `immovable-path` line; one write to each of two ordinary entries;
+       and one to `.ko-agent-sandbox/file/rule`.
      - Each write's expected answer is derived from the whole ordered rule set, as the FUSE backend
        decides it (`../../../doc/file-rules.md`, "The rule file"): refused under a `read-only`
        line, allowed under a `writable` line such as the defaults' `writable node_modules`, and the
-       later line's answer where lines overlap. The fixture holds an overlapping pair on purpose.
-       Every answer must be the expected one.
+       later line's answer where lines overlap. The lifecycle suite's rules hold an overlapping pair
+       on purpose. Every answer must be the expected one.
    - A difference in either part ends the launch.
    - Together the parts catch a controller that attached nothing, attached a subset, attached
      another build, loaded the wrong records, or whose program uses another map. They do not catch
@@ -841,8 +848,8 @@ each session:
        controller bug that depends on the session's cgroup or on whether the launch took the
        preloaded set. The read-back still proves the attached set, the tags, the records and the
        frozen maps.
-4. Create and start the container. Its scope, or its directory under cgroupfs, lands below the
-   proven cgroup.
+4. Create and start the container. Its scope, or its directory under cgroupfs, is below the proven
+   cgroup.
    - `podman init` makes the container first, and the start waits for the podman machine to confirm
      the placement. A watcher, which the script of steps 1 to 3 leaves behind, reads the cgroup of
      the process `State.Pid` names and reports it in the run's directory, on the share
@@ -877,8 +884,8 @@ each session:
        guarantee. The window is left open, since a check before `start` would leave one of its
        own.
    - The check does not cover the `createContainer` hooks, which run during `init`, before it.
-     Their placement stays with the hook rows of "One hook on macOS" and "One hook on WSL podman",
-     and the rerun rule of "Environment evidence".
+     Their placement rests on the hook rows of "One hook on macOS" and "One hook on WSL podman", and
+     on the rerun rule of "Environment evidence".
 5. A restart or recreate repeats steps 1–4. Step 2 attaches the pinned programs to the new cgroup
    by link and loads nothing, when step 3's read-back of the pinned programs finds the installed
    object's tag and the records the guard produces for this launch.
@@ -887,19 +894,21 @@ each session:
    - Step 3 then proves the attached set as at launch.
    - A stop of the container does not detach. `podman exec` joins the container's cgroup and needs
      nothing.
-   - No container with a writable workspace is started by anything but the launcher's steps 1–4.
-     The launcher creates it with `--restart=no`, so that `podman-restart.service`, which starts
-     containers under `always` or `unless-stopped` when the podman machine boots, never starts one
-     whose pins the restart lost. A start by a unit or by hand outside the launcher is outside the
-     supported lifecycle.
+   - Only the launcher's steps 1–4 start a container with a writable workspace. The launcher
+     creates it with `--restart=no`, so that `podman-restart.service`, which starts containers under
+     `always` or `unless-stopped` when the podman machine boots, never starts one whose pins the
+     restart lost. A start by a unit or by hand outside the launcher is outside the supported
+     lifecycle.
 6. On teardown, end every task under the cgroup, then detach and unpin the sandbox's links and
    programs, whose release frees the programs and maps, and remove the cgroup.
-7. Reconcile at every launcher start, under the launch lock per podman machine ("The hooks",
-   `file_receive`). List the pinned links, programs and attach cgroups beside podman's containers.
+7. Reconcile at every launch under `bpf` whose capability probe passes ("The launcher's side"),
+   under the launch lock per podman machine ("The hooks", `file_receive`). List the pinned links,
+   programs and attach cgroups beside podman's containers.
    - The preloaded set's pin directory is kept while its tags are the installed object's, and
      unpinned otherwise.
    - A directory named for a session that the lock holder is not launching, and that no container
-     names, is a launch that died after taking the preloaded set. It goes as an orphan.
+     names, is from a launch that died after taking the preloaded set. The reconcile removes it as
+     an orphan.
    - A pin and its cgroup are removed only when all of these hold:
      - no container, a stopped or initialized one included, names the cgroup;
      - no launch or restart holds the lock;
@@ -911,18 +920,18 @@ each session:
      does not count.
    - A stopped container keeps its pins (step 5), so an empty cgroup alone is no orphan.
    - Under cgroupfs the controller removes the cgroup before the pins: an `rmdir` that fails with
-     `EBUSY` names a cgroup a task entered since the check, and that cgroup keeps its pins. A
+     `EBUSY` means that a task entered the cgroup since the check, and that cgroup keeps its pins. A
      session whose cgroup is gone with its pins in place, as a reconcile killed between the two
-     removals leaves, is removed with its pins once every link reads detached (`cgroup_id` 0,
-     which the kernel sets at the cgroup's removal); a link still attached refuses it.
+     removals leaves, is removed with its pins once every link reads detached (`cgroup_id` 0, which
+     the kernel sets at the cgroup's removal); a link still attached prevents the removal.
    - A record whose session has no container, no attach cgroup and no pins, as a podman machine
      restart leaves a live session, is dropped by the launcher's reconcile script without running
      the controller (`KoAgentBpf.reconcileScript`).
-   - A listing or a label that cannot be read leaves every pin in place and is reported, each
-     named.
+   - A listing or a label that cannot be read leaves every pin in place, and the reconcile reports
+     each by name.
    - A refused session keeps its pins and cgroup, and each later reconcile reports the session
-     again. No reset removes them; a podman machine restart clears both, and the record then goes as
-     above.
+     again. No reset removes them; a podman machine restart clears both, and the next reconcile then
+     drops the record as above.
    - The reconcile removes only cgroups below the user's slice and pins below the controller's own
      directory, each by the identity the launcher recorded. It refuses a symlink, another
      filesystem or a path outside those roots, since a cleanup guard elsewhere has admitted `.` and
@@ -941,7 +950,7 @@ At every launch under `bpf`, a capability probe (`KoAgentBpf.checksScript`) chec
 - `bpffs` and `securityfs` mounted, which the launcher mounts where the podman machine does not
   ("Environment evidence", Windows);
 - the share's type among the measured ones;
-- a container placed below the attach cgroup, with the WSL setting named where that fails.
+- a container placed below the attach cgroup; where that fails, the message names the WSL setting.
 
 What a failed probe leaves: `../../../doc/bpf-lsm-cgroup.md`, "Launches".
 
@@ -950,7 +959,7 @@ How the steps of "Lifecycle" map onto the code:
 - `--build` builds the backend's sources in the podman machine, against its kernel, where the
   probe's kernel checks and the kernel's BTF pass. Otherwise it names what is missing and builds
   nothing (`KoAgentBpf.buildFailures`). `--build --no-bpf` leaves the backend out instead, for a
-  podman machine that launches under `fuse` alone.
+  podman machine that launches only under `fuse`.
   - The backend's build and install run after the rest. If they fail on a kernel those checks
     cannot tell apart, the build completes the rest and then fails.
   - It installs the binaries beside the FUSE backend's daemon under
@@ -977,10 +986,10 @@ How the steps of "Lifecycle" map onto the code:
 ## Inventory
 
 The inventory compares the program with `fuse/ko-agent-fs` at commit
-`0fe166a159c1f3cc75dd966a8b0e2d4faae5aa31`, the last to change `src/{policy,fs,guard,rulefile}.rs`.
-A later change to those files reopens the rows it touches. The program may refuse more than the FUSE
-backend, which it is meant to replace (`../../../doc/bpf-lsm-cgroup.md`, "What is gained and what
-is lost").
+`832b2e3fb65af63a1524e0853b21999512d9558f`. A later change to that directory's
+`src/{policy,fs,guard,rulefile}.rs`, whose places are `../../policy/src/` and `../../fuse/src/`,
+reopens the rows it touches. The program may refuse more than the FUSE backend, which it is meant to
+replace (`../../../doc/bpf-lsm-cgroup.md`, "What is gained and what is lost").
 
 The macOS and WSL columns hold the answer under the attached programs:
 
@@ -1042,8 +1051,9 @@ The rows, where the table does not say it all:
     content (`may_dedupe_file`).
 - Row 14: `ftruncate`, `fchmod`, `fchmodat2`, `lchown`, `utimensat`, `utimes` and `futimesat`
   too; each reaches `notify_change` (`fs/attr.c`).
-- Row 17: no slot holds it. The seccomp rule that "Attributes, flags and ioctls" names refuses
-  `file_setattr`, and the podman machines' shares answer the two ioctl commands with `ENOTTY`.
+- Row 17: no hook in a taken slot covers it. The seccomp rule that "Attributes, flags and ioctls"
+  names refuses `file_setattr`, and the podman machines' shares answer the two ioctl commands with
+  `ENOTTY`.
   - `FS_IOC_SETFLAGS` and `FS_IOC_FSSETXATTR` take a read-only descriptor
     (`fs/file_attr.c`, `ioctl_fssetxattr`), and `vfs_fileattr_set` admits the owner.
   - Only the append-only and immutable flags need `CAP_LINUX_IMMUTABLE` in the initial user
@@ -1072,10 +1082,11 @@ The rows, where the table does not say it all:
     - `BTRFS_IOC_SNAP_CREATE`, `BTRFS_IOC_SNAP_CREATE_V2`, `BTRFS_IOC_SUBVOL_CREATE` and
       `BTRFS_IOC_SUBVOL_CREATE_V2` create a subvolume, a snapshot's whole tree among them, at a new
       name under the descriptor's directory, through `btrfs_mksubvol` and `may_create_dentry`
-      (`fs/namei.c`, `inode_permission` alone). They call no `inode_*` hook.
+      (`fs/namei.c`, only `inode_permission`). They call no `inode_*` hook.
     - `BTRFS_IOC_SNAP_DESTROY` and `BTRFS_IOC_SNAP_DESTROY_V2` remove one through
       `may_delete_dentry`, under `CAP_SYS_ADMIN` or the `user_subvol_rm_allowed` mount option.
-    - The rule lists these eight.
+    - These eight are among the 19 commands that "Attributes, flags and ioctls" counts; no seccomp
+      rule refuses them.
     - `BTRFS_IOC_DEFRAG` changes only the layout, and `BTRFS_IOC_ENCODED_WRITE` needs
       `CAP_SYS_ADMIN` and a writable descriptor.
   - FUSE answers a server's `ENOSYS` with `ENOTTY` (`fs/fuse/ioctl.c`).
@@ -1083,8 +1094,8 @@ The rows, where the table does not say it all:
   links it. The FUSE backend implements no `tmpfile`, and FUSE answers a server's `ENOSYS` there
   with `EOPNOTSUPP` (`fs/fuse/dir.c`).
 - Row 20: no `path_*` hook runs. Measured in a session on 2026-10-15: after `unshare -Urm`,
-  `mount -t overlay` with `userxattr` and layers on `tmpfs` succeeds, and `mkdir merged/.git`
-  lands in the upper layer. "Mounts" refuses the mount under `NESTING=none`;
+  `mount -t overlay` with `userxattr` and layers on `tmpfs` succeeds, and `mkdir merged/.git` makes
+  the directory in the upper layer. "Mounts" refuses the mount under `NESTING=none`;
   `NESTING=user-namespace` keeps podman's default profile.
   - overlayfs changes the upper layer through `vfs_create`, `vfs_mkdir`, `vfs_rename` and
     their siblings, `notify_change` and `vfs_setxattr` (`fs/overlayfs/overlayfs.h`), which call
@@ -1145,7 +1156,7 @@ The BTF of 7.2.5 and of WSL's 6.18.54.1 lists every hook named in the table:
     ported to Rust (`../../../doc/TODO.md`, "The BPF backend's later versions"). That is a
     scheduling choice: a Rust controller needs no CO-RE from `rustc`; only the program needs it.
     Aya is the port's candidate, under the relocation suite that item names.
-- Prior art for container-scoped BPF policy, none of which carries this policy: KubeArmor
+- Prior art for container-scoped BPF policy, none of which implements this policy: KubeArmor
   (https://github.com/kubearmor/KubeArmor), BPFContain
   (https://github.com/willfindlay/bpfcontain-rs), Aegis-BPF (https://github.com/ErenAri/Aegis-BPF).
 - Git at `master` on 2026-10-20 (https://github.com/git/git), `compat/fsmonitor/fsm-ipc-unix.c`,

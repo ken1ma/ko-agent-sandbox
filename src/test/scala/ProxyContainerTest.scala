@@ -1,6 +1,6 @@
-// Inspects the egress proxy's own container from the host. The suite holds the half of the
-// hardening rows that no session can see, because from inside the sandbox the proxy is reachable
-// and opaque, which is the proxy's purpose.
+// Inspects the egress proxy's own container from the host. The suite checks the hardening rows that
+// no session can see, because from inside the sandbox the proxy is reachable and opaque, which is
+// the proxy's purpose.
 //
 // The suite runs only under testWithPodman, like the other container-launching suites (WithPodman has the
 // condition):
@@ -86,8 +86,8 @@ class ProxyContainerTest extends munit.FunSuite:
 
       // The mounts are the leaf certificate with its own key, this run's audit log, and the persistent
       // volume's store, which the proxy writes (VolumeLayout.keepPlaceholders). The run's CA key is never
-      // written, because "Who holds the CA key" is the whole of SECURITY.md's argument. An earlier run's
-      // log would hand this proxy a record that the proxy never wrote.
+      // written: SECURITY.md's argument ("Who holds the CA key") rests on that. An earlier run's log
+      // would give this proxy a record that the proxy never wrote.
       val binds = inspect(proxy, "{{range .HostConfig.Binds}}{{println .}}{{end}}")
         .linesIterator.map(_.trim).filter(_.nonEmpty).toVector
       val sources = binds.map(_.takeWhile(_ != ':'))
@@ -186,14 +186,14 @@ class ProxyContainerTest extends munit.FunSuite:
       session = Some(live)
 
       // The value-less pass-through resolved on this platform: the variable is in the proxy's
-      // environment, and the create command carries the variable's name alone.
+      // environment, and the create command contains only the variable's name.
       val environment = inspect(live.proxy, "{{range .Config.Env}}{{println .}}{{end}}")
       assert(environment.linesIterator.contains(s"HTTPS_PROXY=$value"), environment)
       val created = inspect(live.proxy, "{{json .Config.CreateCommand}}")
       assert(created.contains("\"--env=HTTPS_PROXY\"") && !created.contains("s3cret"), created)
 
-      // A host value forwarded with --env reaches the sandbox the same way: in the sandbox's
-      // environment, and in the sandbox's create command by name alone (SECURITY.md, "Credential theft").
+      // A host value forwarded with --env reaches the sandbox the same way: in the sandbox's environment,
+      // and in the sandbox's create command only by name (SECURITY.md, "Credential theft").
       val sandboxEnvironment = inspect(live.container, "{{range .Config.Env}}{{println .}}{{end}}")
       assert(sandboxEnvironment.linesIterator.contains("FORWARDED_TOKEN=f0rwarded-s3cret"), sandboxEnvironment)
       val sandboxCreated = inspect(live.container, "{{json .Config.CreateCommand}}")
@@ -202,13 +202,13 @@ class ProxyContainerTest extends munit.FunSuite:
         sandboxCreated,
       )
 
-      // The banner names the endpoint from the proxy's own parse, and never names the credential.
+      // The banner shows the endpoint from the proxy's own parse, and never shows the credential.
       val banner = live.output
       assert(banner.contains(s"egress transport: upstream proxy $endpoint -> "), banner)
       assert(!banner.contains("s3cret") && !banner.contains("alice"), banner)
 
       // The proxy reaches an inspected host through the tunnel. The proxy opens the tunnel to a numeric
-      // address, never to the name, and sends the credential on that CONNECT alone. The sandbox's own
+      // address, never to the name, and sends the credential only on that CONNECT. The sandbox's own
       // variables still name this run's proxy.
       val checked = exec(live, "ko-sandbox-egress-check", "docs.python.org")
       val firewall =
@@ -313,7 +313,7 @@ class ProxyContainerTest extends munit.FunSuite:
         ),
         audit,
       )
-      // The placeholder appears on the line that reports it to the launcher alone (VolumeLayout.placeholderLine).
+      // The placeholder appears only on the line that reports it to the launcher (VolumeLayout.placeholderLine).
       assert(!audit.contains(value), audit)
       assertEquals(
         audit.linesIterator.filter(_.contains(placeholder)).map(line => LogHelper.unstamped(line).getOrElse(line))
@@ -343,14 +343,14 @@ class ProxyContainerTest extends munit.FunSuite:
     val runs = EgressRules.runLogDirs(LauncherState.logStateRoot(currentOs).resolve(session.id))
     Files.readString(runs.find(_.getFileName.toString.endsWith(s"-${session.suffix}")).get.resolve(name))
 
-  test("the sandbox sees the volume's home at ~/persistent-volume, and the proxy's store sits beside it unseen"):
+  test("the sandbox sees the volume's home at ~/persistent-volume, and cannot see the proxy's store beside it"):
     requireTestWithPodman()
 
     val workspace = scratchWorkspace()
     var session: Option[Session] = None
     try
       val volume = SandboxWorkspace.persistentVolumeName(launcherId(workspace))
-      // A volume of the layout before: the sandbox's files at the root, among them entries named home and store.
+      // A volume of the earlier layout: the sandbox's files at the root, among them entries named home and store.
       assert(runOk(podman, "volume", "create", volume))
       val seeded = run(
         podman, "run", "--rm", "--pull=never", AgentSandboxLauncher.UidGidMapping, "--entrypoint=sh",
@@ -415,7 +415,7 @@ class ProxyContainerTest extends munit.FunSuite:
         Placeholder(TokenShape.Opaque, "REFRESHPLACEHOLDER"), "notreal",
         None, StoredAccount(user = Some("user"), email = Some("a@example.com")),
       )
-      // The store's JSON crosses base64-encoded, since a Windows command line loses its quotes (quoteFreeSh).
+      // The store's JSON is passed base64-encoded, since a Windows command line loses its quotes (quoteFreeSh).
       val logins = LoginStore.text(Map("claude" -> login)).getBytes(StandardCharsets.UTF_8)
       val seeding = quoteFreeSh(
         s"""umask 077 && printf %s "$$1" | base64 -d > /store/${LoginStore.File}""",
@@ -429,7 +429,7 @@ class ProxyContainerTest extends munit.FunSuite:
       )
       assert(seeded.ok, seeded.err)
 
-      // The launch saves its proxy's start report only once podman has named the volume's creation.
+      // The launch saves its proxy's start report only once podman has reported the volume's creation.
       val live = launch(workspace, workspace.resolve("session-2.log"))
       session = Some(live)
       assertEquals(saved(), Some(Map("claude" -> ReportedLogin(Some("a@example.com"), id = Some("user")))), live.output)
@@ -462,7 +462,7 @@ class ProxyContainerTest extends munit.FunSuite:
     // The reset that discards the workspace removes its volume, and the report with it.
     assertEquals(saved(), None)
 
-  test("a brokered value reaches the proxy by its attached start alone, and the proxy runs on without that client"):
+  test("a brokered value reaches the proxy only by its attached start, and the proxy runs on without that client"):
     requireTestWithPodman()
 
     val workspace = scratchWorkspace()
@@ -485,7 +485,7 @@ class ProxyContainerTest extends munit.FunSuite:
 
       assertNotRecorded(live, value)
 
-      // The sandbox holds the placeholder, which the proxy substitutes on the bound host alone.
+      // The sandbox holds the placeholder, which the proxy substitutes only on the bound host.
       val placeholder = execSh(live, "printf %s \"$BROKERED_TOKEN\"").text
       assertEquals(placeholder.length, CredentialGrammar.UnformattedPlaceholderLength)
       assertNotEquals(placeholder, value)

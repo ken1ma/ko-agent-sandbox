@@ -1,11 +1,12 @@
 // The BPF cgroup-LSM backend of ko-agent-fs/bpf/doc/architecture.md: what the controller, the
-// read-back and the fixture share. That is the formats, and the readings each side takes for itself.
+// read-back and the fixture share: the formats, and the functions with which each of them reads mounts,
+// identities and records for itself.
 //
 // - policy.bpf.c takes the records' layout from records.h, as this file does, and defines the other
 //   map values the controller fills itself: struct ident, root and policy_config. Those layouts here
 //   must equal the program's, and the read-back compares the kernel's map info with this table.
-// - No action of the controller's is here: the read-back learns what is attached from the kernel
-//   alone. loader.h holds what the programs that call libbpf share.
+// - No action of the controller's is here: the read-back learns what is attached only from the
+//   kernel. loader.h holds what the programs that call libbpf share.
 // - The launcher installs the three binaries built from this directory (Containerfile) into the
 //   podman machine (KoAgentBpf.scala). The policy, lifecycle and benchmark suites build the same
 //   sources (their sources.txt).
@@ -174,7 +175,7 @@ __attribute__((format(printf, 1, 0))) static inline void vprint_escaped(const ch
 		printf("...");
 }
 
-// One stdout line whose fields carry a path of the workspace, escaped as vprint_escaped escapes them.
+// One stdout line whose fields contain a path of the workspace, escaped as vprint_escaped escapes them.
 __attribute__((format(printf, 1, 2))) static inline void print_escaped_line(const char *format, ...)
 {
 	va_list args;
@@ -249,7 +250,7 @@ struct mount_entry {
 	char fstype[64];
 };
 
-// /proc/self/mountinfo unescapes its octal escapes (`\040` for a space in a mountpoint).
+// Decodes the octal escapes of /proc/self/mountinfo (`\040` for a space in a mountpoint).
 static inline void unescape(char *text)
 {
 	char *out = text;
@@ -283,8 +284,8 @@ static inline int read_mounts(struct mount_entry **out)
 	if (!file)
 		die("open /proc/self/mountinfo: %s", strerror(errno));
 	count = 0;
-	// getline reads each line whole: a mountpoint escaped to four bytes per character outgrows any fixed
-	// line, and a cut line would be read as a mount of its own.
+	// getline reads the whole line: a mountpoint escaped to four bytes per character outgrows any fixed
+	// buffer, and the rest of a cut line would be read as a mount of its own.
 	while (getline(&line, &capacity, file) >= 0) {
 		char *save = NULL, *field, *dash;
 		int index = 0;
@@ -487,7 +488,7 @@ static inline void read_records(const char *path, struct records *out)
 	    fgetc(file) != EOF)
 		die("%s: its size does not match its counts", path);
 	fclose(file);
-	// The volume's root is the controller's own (`--volume`), never a record's. A path is the
+	// The volume's root comes from the controller's `--volume`, never from a record. A path is the
 	// workspace root itself, or plain components below it.
 	for (__u32 i = 0; i < out->header.root_count; i++)
 		if (out->guarded[i].len >= PATH_BYTES || out->guarded[i].path[out->guarded[i].len] != 0 ||
@@ -538,8 +539,8 @@ static inline void add_root(struct policy *policy, __u32 kind, const char *path)
 
 // A guarded object of the records, resolved below the workspace's descriptor rather than by path: the
 // workspace is shared live, and a directory swapped for a symlink between the guard's resolve and this
-// one would otherwise record another object's identity. Any symlink or mount on the way refuses the
-// launch; the last component is taken as itself, as statx's AT_SYMLINK_NOFOLLOW takes it.
+// one would otherwise record another object's identity. The launch is refused for any symlink or mount
+// on the way; a symlink as the last component is not followed, as with statx's AT_SYMLINK_NOFOLLOW.
 static inline void add_guarded_root(struct policy *policy, int workspace_fd, const char *workspace,
 				    const struct guarded_path *guarded)
 {
@@ -622,7 +623,8 @@ static inline __u32 parse_flags(const char *text)
 }
 
 // The expectation shared by the controller's attach and the read-back's verify and check-pins: the
-// options after the positional operands, then the hooks. `--no-root` marks the read-only session's.
+// options after the positional operands, then the hooks. `--no-root` marks a read-only session's
+// expectation.
 struct expectation {
 	const char *tags_path;
 	const char *records;

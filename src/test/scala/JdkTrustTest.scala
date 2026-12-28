@@ -81,7 +81,7 @@ class JdkTrustTest extends munit.FunSuite:
       val refused = prepare(jdk)
       assert(!refused.ok && refused.err.contains("is on the persistent volume"), s"$jdk: ${refused.err}")
       assert(refused.err.contains("KO_AGENT_SANDBOX_JAVA_OPTS"), refused.err)
-    // Without the variable, from an image that declares no JDK, the refusal names the other way out.
+    // Without the variable, from an image that declares no JDK, the refusal says to use a JDK outside the volume.
     val withoutOptions = prepare(onVolume, javaOpts = "")
     assert(withoutOptions.err.contains("outside ~/persistent-volume"), withoutOptions.err)
     assertEquals(Files.readString(onVolume.resolve("conf/net.properties")), "unprepared\n")

@@ -34,8 +34,9 @@ TICK_SECONDS = 5.0
 # After a delivered `start`, the controller waits this long for a writer before it sends the next `start`, so a slow
 # exec still gets its writer started.
 START_WAIT_SECONDS = 3.0
-# The controller retries a `start` that the relay did not take this soon, rather than at the next tick. The relay
-# takes no `start` while its FIFO is missing, or while nobody reads the FIFO, as between two of the relay's execs.
+# After a `start` that did not reach the relay, the controller waits this long to send the next one, not until the next
+# tick. No `start` reaches the relay while its FIFO is missing, or while nobody reads the FIFO, as between two of the
+# relay's execs.
 UNDELIVERED_RETRY_SECONDS = 0.2
 # While `req` stays missing or no FIFO, the controller kills the relay's stale reader at most this often
 # (Controller.recover_reader).
@@ -80,8 +81,8 @@ def recording_streams(source):
 
 
 def start_time(pid):
-    """Returns field 22 of /proc/<pid>/stat, which together with the pid names one process. A pid alone outlives
-    its process in a file, and the kernel reuses it."""
+    """Returns field 22 of /proc/<pid>/stat, which together with the pid identifies one process. A pid by itself does
+    not: it stays in a file after its process ends, and the kernel reuses it."""
     try:
         with open(f"/proc/{pid}/stat", "rb") as file:
             text = file.read()
@@ -140,7 +141,7 @@ class Writer(NamedTuple):
 
 
 class Controller:
-    """The one holder of the recording state inside the sandbox. The controller is level-triggered: it reconciles
+    """The only holder of the recording state inside the sandbox. The controller is level-triggered: it reconciles
     demand (a client stream on the microphone) with supply (a live writer) on every source-output event and on the
     timer."""
 
@@ -157,7 +158,7 @@ class Controller:
         self.reconciled_at = clock()
 
     def deadline(self):
-        """Returns the seconds until the next reconciliation that the timer owes, or zero or less when it is due.
+        """Returns the seconds until the timer's next reconciliation, or zero or less when it is due.
         The count starts from the last reconciliation, so a wakeup that reconciles nothing does not postpone the
         next one."""
         due = self.reconciled_at + (UNDELIVERED_RETRY_SECONDS if self.undelivered else TICK_SECONDS)
@@ -211,7 +212,7 @@ class Controller:
                 self.reader_killed_at = None
             return False
         try:
-            # A regular file in the FIFO's place takes the write, and no reader sees it.
+            # A write to a regular file in the FIFO's place succeeds, and no reader sees it.
             if not stat.S_ISFIFO(os.fstat(fd).st_mode):
                 self.recover_reader(request_fifo)
                 return False

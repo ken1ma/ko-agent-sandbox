@@ -4,19 +4,20 @@
 
 /*
   Runs the measurement modes that need no person, inside a session whose agents are logged in
-  (doc/agent-measurement.md, "The measurement suite"). The session's proxy log then goes to MeasurementReport on
-  the host. Each mode prints its UTC start and end, so that the report can be matched with the modes.
+  (doc/agent-measurement.md, "The measurement suite"). MeasurementReport then reads the session's proxy log on the
+  host. Each mode prints its UTC start and end, so that the report can be matched with the modes.
 
-  Run it in the session, from the repository root. Every agent runs when none is named:
+  Run it in the session, from the repository root. Without an argument it runs every agent:
 
       scala $KO_AGENT_SANDBOX_JAVA_OPTS run --workspace ~/.cache/measure-agents \
           src/test/measurement/MeasureAgents.scala -- [claude] [codex] [agy] [kiro-cli] [copilot] [opencode]
 
   - The image's native scala launcher reads no proxy settings, so the options go on its command line.
-  - --workspace keeps Scala CLI's build state out of the workspace, where a host's run of another script would trip
-    over the container's compiler paths.
+  - --workspace keeps Scala CLI's build state out of the workspace, where the host's Scala CLI, run on another
+    script, would report the container's jars as missing.
 
-  It exits 1 when a mode did not complete, and 2 on a usage error. The manual items for the release follow the modes.
+  It exits 1 when a mode did not complete, and 2 on a usage error. After the modes, it prints the manual
+  items for the release.
 */
 
 import agentsandbox.launcher.AgentEvents.*
@@ -93,7 +94,7 @@ object MeasureAgents:
     finish(if succeeded then problem else Some(s"no successful $outcome; see $seen"))
 
   /** Runs the turn that resumes the first turn's session, and ends its mode. `sessionWord` is the agent's own word for
-    * a session. A first turn that named no session leaves nothing to resume, and the mode fails. */
+    * a session. A first turn that reported no session leaves nothing to resume, and the mode fails. */
   private def resumedTurn(
     work: Path,
     name: String,
@@ -119,7 +120,7 @@ object MeasureAgents:
     finish(Option.when(answer.endsWith("000"))(s"no answer from $url: $answer"))
     start(s"$host upload, chunked and cut short")
     // The trace's "=> Send data" line shows the chunk leaving curl, after the tunnel's and TLS's own records.
-    // One file per upload, so that no earlier upload's trace answers for this one.
+    // One file per upload, so that no earlier upload's trace is taken for this one's.
     val trace = work.resolve(s"$host.trace")
     Files.deleteIfExists(trace)
     // Without `Expect: 100-continue`, which GitHub answers with its 401 at once, so that curl sends no body.
@@ -140,8 +141,8 @@ object MeasureAgents:
     finish(Option.unless(cut)(s"curl sent no chunk before the cut; see ${tail(trace)}"))
 
   /** An upload under a made-up key to a host that the session credential-locks for the agent's login, which the proxy
-    * refuses before the origin sees it. The path is no agent's, so that the record's `refused` line for it accepts no
-    * refusal of an agent's own request. */
+    * refuses before the origin sees it. No agent uses the path, so that the record's `refused` line for it accepts
+    * no refusal of an agent's own request. */
   private def refusedUpload(host: String, headers: String*): Unit =
     start(s"$host upload under a made-up key, refused")
     val url = s"https://$host/ko-measurement-upload"
@@ -151,7 +152,8 @@ object MeasureAgents:
       s"the proxy did not refuse the key at $url: ${answer.takeRight(300)}",
     ))
 
-  // Claude Code's print mode, with the flags that ko-review gives it apart from its tool list and schema.
+  // Claude Code's print mode, with the flags that ko-review gives it apart from its tool list, its schema and
+  // --disable-slash-commands.
   private def measureClaude(work: Path): Unit =
     start("claude -p with a tool call and a subagent")
     val run = turn(
@@ -214,7 +216,7 @@ object MeasureAgents:
       "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent",
       "-H", "Authorization: Bearer ya29.measurement-not-a-token", "-H", "Content-Type: application/json")
 
-  // Each mode names V3: a headless run that names no engine takes V2 without --trust-all-tools
+  // Each mode passes --v3: without an engine option and without --trust-all-tools, a headless run uses V2
   // (https://kiro.dev/docs/cli/headless/), and defaults/preset/aws has no line for V2's model host.
   private def measureKiro(work: Path): Unit =
     val chat = Vector("kiro-cli", "chat", "--no-interactive", "--trust-all-tools", "--output-format", "stream-json")
@@ -236,7 +238,7 @@ object MeasureAgents:
     val prompt = Vector("copilot", "--allow-all-tools", "--output-format", "json", "-p")
     start("copilot -p with a shell call and a subagent")
     // 1.0.111's task agent asks for a model of its own, which the origin refused for an individual plan
-    // (model_not_supported); a general-purpose agent takes the session's.
+    // (model_not_supported); a general-purpose agent uses the session's.
     val first = turn(work, "copilot", (prompt :+
       "Use the shell to run 'wc -l words.txt'. Then start one general-purpose subagent with your task tool, and " +
         "have it run 'ls notes' with its own bash tool, not glob. Answer in one line with the line count and the " +
@@ -249,8 +251,8 @@ object MeasureAgents:
       Vector("copilot", s"--resume=$id") ++ prompt.drop(1) :+
         "Now run 'cat words.txt' in the shell and answer with its last line. Do not modify anything."
     start("copilot -p with the GitHub MCP server")
-    // The read names no repository. github-mcp-server 1.12 refuses a call with an `owner` or `repo` that arrives
-    // without its Mcp-Param-* header, and copilot 1.0.114 sends none (github/github-mcp-server#3311).
+    // The prompt asks for nothing in a repository. github-mcp-server 1.12 refuses a call with an `owner` or `repo` that
+    // arrives without its Mcp-Param-* header, and copilot 1.0.114 sends none (github/github-mcp-server#3311).
     val mcp = turn(work, "mcp", (prompt :+
       "Use your GitHub MCP tools, not the shell, to read the login of the logged-in GitHub user. Answer with the " +
         "login only. Do not modify anything.")*)
@@ -262,8 +264,8 @@ object MeasureAgents:
     upload(work, "api.githubcopilot.com", "https://api.githubcopilot.com/responses",
       "-H", "Authorization: Bearer gho_measurement-not-a-token")
 
-  // OpenCode has no preset of its own, and the ChatGPT login is the one route measured
-  // (ko-agent-egress-proxy/doc/preset/openai-evidence.md). Without --model, opencode run takes
+  // OpenCode has no preset of its own, and the ChatGPT login is the only route measured
+  // (ko-agent-egress-proxy/doc/preset/openai-evidence.md). Without --model, opencode run uses
   // opencode/big-pickle, whose posts to opencode.ai the defaults refuse.
   val OpencodeModel = "openai/gpt-6-astra"
 
@@ -297,10 +299,10 @@ object MeasureAgents:
     ): id =>
       prompt ++ Vector("--session", id,
         "Now run 'cat words.txt' with your bash tool and answer with its last line. Do not modify anything.")
-    // The ChatGPT login's model host, which no other agent's upload reaches.
+    // The ChatGPT login's model host, to which no other agent's mode uploads.
     refusedUpload("chatgpt.com", "-H", "Authorization: Bearer measurement-not-a-token")
 
-  // What stays manual (doc/agent-measurement.md, "The measurement suite"). The record names each item with the
+  // What stays manual (doc/agent-measurement.md, "The measurement suite"). The record lists each item with the
   // version it was measured at.
   private val ManualItems = Map(
     "claude" ->
@@ -330,7 +332,7 @@ object MeasureAgents:
         |  fails""".stripMargin,
   )
 
-  // The separate launches, which come after the report: the reader takes the workspace's latest run
+  // The separate launches, which come after the report: MeasurementReport reads the workspace's latest run
   // (doc/agent-measurement.md, "The measurement suite").
   private val SeparateLaunches = Map(
     "agy" -> "- agy: a launch under --egress=deny-unless-selected, with agy as its command",
@@ -370,7 +372,7 @@ object MeasureAgents:
         System.err.println(s"measure: $program is not on PATH")
         return 1
       case None =>
-    // A directory of its own, which is no repository.
+    // The turns run in a new directory, which is not a repository.
     val work = Files.createTempDirectory(Path.of(sys.props("user.home")), "measure-agents")
     try
       Files.writeString(work.resolve("words.txt"), "alpha\nbeta\ngamma\n")
@@ -389,11 +391,11 @@ object MeasureAgents:
     // A failed mode's event files are the evidence for its message.
     finally if failed then println(s"measure: the turns' files stay in $work") else deleteTree(work)
     println()
-    println("Manual items, in this session, before the reader runs on the host:")
+    println("Manual items to run in this session, before MeasurementReport runs on the host:")
     agents.foreach(agent => println(ManualItems(agent)))
     val since = firstStart.fold("")(time => s" --since=$time")
     println(s"Then on the host: sbt \"Test/runMain agentsandbox.launcher.MeasurementReport$since\"")
-    // After the report: the reader takes the workspace's latest run, which a later launch would replace.
+    // After the report: MeasurementReport reads the workspace's latest run, which a later launch would replace.
     val launches = agents.flatMap(agent => SeparateLaunches.get(agent) ++ PresetCredentialTurns.get(agent))
     if launches.nonEmpty then
       println("After the report, run each case below as a separate launch, and read that launch's proxy.log:")

@@ -1,26 +1,27 @@
 #!/usr/local/bin/python3 -I
 """
-Asks this session's egress proxy about one host, from inside the sandbox. The script is the in-session twin of
-the launcher's --egress-check=<host>, and it asks the running proxy instead of a one-shot proxy.
+Asks this session's egress proxy about one host, from inside the sandbox. The script is the in-session counterpart
+of the launcher's --egress-check=<host>, and it asks the running proxy instead of a one-shot proxy.
 
     ko-sandbox-egress-check <host>
 
-The script sends one CONNECT <host>:443 to $HTTPS_PROXY. The proxy refuses with a 403 whose body names the reason
+The script sends one CONNECT <host>:443 to $HTTPS_PROXY. The proxy refuses with a 403 whose body gives the reason
 and the next step. Clients discard the body of a failed CONNECT, which is why this script exists.
-- On a refusal, the script prints the response's Proxy-Status field, which carries the proxy's error type and is all
-  that a response without a body says. The script then prints the body and exits 1.
+- On a refusal, the script prints the response's Proxy-Status field, which has the proxy's error type and is the only
+  explanation in a response without a body. The script then prints the body and exits 1.
 - An allowed host gets one HEAD / inside TLS, trusting $SSL_CERT_FILE.
   - The proxy inspects some hosts and answers that HEAD itself when no line grants /. The script prints the proxy's
-    status line and Proxy-Status, and a 403 exits 1. That answer has no body, because it answers a HEAD. The
-    agent's own refused request gets the next step for its own path.
+    status line and Proxy-Status, and a 403 exits 1. That answer has no body, because it answers a HEAD. When the
+    proxy refuses the agent's own request, the body of that 403 gives the next step for the request's path.
   - Otherwise the script prints the origin's status line and exits 0.
 - A host that the ruleset allowed but the network failed prints what happened and exits 2. A 502 from the proxy and
   a TLS failure are such cases.
 - Any other answer that the proxy makes itself exits 2 too, such as a 400 for a CONNECT it cannot parse or a 503 at
   its connection limit. Only a 403 is the ruleset's refusal.
 
-Each run leaves in the audit log the line the agent's own program would have left: one deny, or one allow. The HEAD
-names this script as its User-Agent, so that MeasurementReport tells the check from the agents' requests.
+Each run leaves in the audit log the line the agent's own program would have left: one deny, one allow, or an error
+where the network failed. The HEAD names this script as its User-Agent, so that MeasurementReport tells the check from
+the agents' requests.
 The script is Python rather than openssl or curl: Python's ssl module wraps a socket that already holds the tunnel,
 which `openssl s_client` cannot do, and curl never shows the body of a failed CONNECT.
 """
@@ -58,7 +59,7 @@ def proxy_address():
         fail("HTTPS_PROXY is not an http:// URL, so there is no proxy to ask")
     host, _, port = url[len("http://"):].rstrip("/").rpartition(":")
     if not host or not port.isdigit():
-        fail(f"HTTPS_PROXY={url} names no host:port")
+        fail(f"HTTPS_PROXY={url} has no host:port")
     return host, int(port)
 
 
@@ -117,7 +118,7 @@ def main():
         if status != "200":
             print_proxy_answer(f"CONNECT {host}:443", status_line, headers, sock)
 
-        # Past the 200 every failure is the network's, not the ruleset's: exit 2, never 1.
+        # After the 200, every failed read, write or handshake is the network's, not the ruleset's: exit 2, never 1.
         try:
             context = ssl.create_default_context(cafile=os.environ.get("SSL_CERT_FILE"))
             tls = context.wrap_socket(sock, server_hostname=host)

@@ -6,7 +6,7 @@
 # happens to the result. In short:
 #
 # - The launcher unpacks this directory from its own jar and builds it.
-# - It passes the digest of the bundled source this copies as
+# - It passes the digest of the bundled source that this file copies as
 #   KO_AGENT_FS_SOURCE_ID.
 # - It then extracts the binaries from the image and installs them where the
 #   workspace policy runs. On macOS and Windows that is inside the podman
@@ -21,7 +21,7 @@
 # prebuilt, so what runs is what the user can read. They are *static* musl
 # executables because they run in a podman machine or on a native Linux host,
 # and we cannot assume either's libc. The final stage is `scratch` and holds
-# only the binaries, so the extraction step takes nothing else.
+# only the binaries, so the launcher extracts nothing else.
 
 # Debian 13 (trixie), matching the rest of this project's images.
 ARG RUST_VERSION=1.100.1
@@ -56,8 +56,8 @@ ENV KO_AGENT_FS_SOURCE_ID=${KO_AGENT_FS_SOURCE_ID}
 #   bundle the suites covered.
 # - `cargo test` here would compile the dependency tree a second time, in the
 #   test profile, and show test output to a user who can do nothing about it.
-# - The manifests, Cargo.lock and the policy file decide what `cargo deny`
-#   answers, so a user's run would repeat the developer's, after compiling
+# - The manifests, Cargo.lock and cargo-deny's policy file decide the result of
+#   `cargo deny`, so a user's run would repeat the developer's, after compiling
 #   cargo-deny.
 # - The suites run on the developer's host (`doc/testing.md`) and, on any
 #   host with podman, in the ko-agent-self-test image that the launcher's
@@ -118,8 +118,8 @@ RUN --mount=type=cache,target=/build/target \
     mkdir /out; \
     for bin in ko-agent-fs ko-agent-fs-fuse; do \
         install -m 0755 "target/${triple}/release/${bin}" "/out/${bin}"; \
-        # A dynamically linked binary here would fail where it runs rather than
-        # in the build, which is the wrong place to find out.
+        # A dynamically linked binary would fail only where it runs, so fail the
+        # build instead.
         ldd "/out/${bin}" 2>&1 | grep -q "statically linked\|not a dynamic executable"; \
     done
 

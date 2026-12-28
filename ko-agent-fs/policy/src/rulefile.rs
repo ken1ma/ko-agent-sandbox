@@ -62,10 +62,10 @@ impl RuleFile {
     /// The rule lines, then the guard's `additions` and `aliases`; and their text.
     /// - The additions come last, so they decide over every rule line.
     /// - A mount with `--file-rules` writes the text beside its input, and `--resolve` prints it.
-    /// - The text is stricter than the returned rules where a `writable` line lifts under an
-    ///   alias's name, because the Seatbelt profile built from it has no contexts. A read-only
-    ///   alias prints as `read-only-path`; any other alias prints as one `read-only-under` per
-    ///   `read-only` rest ([`RuleContext::read_only_rests`]).
+    /// - The text is stricter than the returned rules where a `writable` line lifts protection
+    ///   under an alias's name, because the Seatbelt profile built from it has no contexts. A
+    ///   read-only alias prints as `read-only-path`; any other alias prints as one
+    ///   `read-only-under` per `read-only` rest ([`RuleContext::read_only_rests`]).
     pub fn with_additions(
         &self,
         additions: &[(RuleWord, String)],

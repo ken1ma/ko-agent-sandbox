@@ -4,7 +4,7 @@
 # `.dockerignore`, not `.containerignore`, because both podman and docker look for it.
 target
 
-# None is a build input (build.sbt, the resourceGenerators task).
+# None of these is a build input (build.sbt, the resourceGenerators task).
 doc
 policy/doc
 fuse/doc

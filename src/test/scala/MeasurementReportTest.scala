@@ -63,7 +63,7 @@ class MeasurementReportTest extends munit.FunSuite:
     assertEquals(reportOf("deny cdnwestus2.example CONNECT host not allowed").findings, Vector.empty)
     assertEquals(reportOf("deny cdn.a.example CONNECT host not allowed").findings.size, 1)
 
-  test("lines outside a block are prose; a block line in none of the three forms, or an unclosed block, is refused"):
+  test("lines outside a block are ignored; a block line in none of the three forms, or an unclosed block, is refused"):
     val prose = parseRecord(
       "prose",
       "# refused api.example CONNECT\n",
@@ -125,7 +125,7 @@ class MeasurementReportTest extends munit.FunSuite:
     assertEquals(
       found.findings,
       Vector(
-        "api.example GET /api/new (2): example names no such path",
+        "api.example GET /api/new (2): example lists no such path",
         "deny new-telemetry.example CONNECT host not allowed (1): no record accepts the refusal",
         "error api.example POST /v1/messages origin: Connection reset (1): no record accepts the error",
       ),
@@ -137,7 +137,7 @@ class MeasurementReportTest extends munit.FunSuite:
     assertEquals(allowed.findings, Vector.empty, allowed.text)
     assert(allowed.text.contains("other: telemetry.example GET (1)"), allowed.text)
 
-  test("a host that two records name takes a path that either records, and an unrecorded path is one finding"):
+  test("for a host that two records name, a path in either record is accepted, and an unrecorded path is one finding"):
     val other = parseRecord(
       "forge",
       "allow https://forge.example/login read method=POST\n",
@@ -152,9 +152,9 @@ class MeasurementReportTest extends munit.FunSuite:
       ).map(stamped),
       Vector(other, agent),
     )
-    assertEquals(both.findings, Vector("forge.example GET /o/r/issues (1): forge and agent name no such path"))
+    assertEquals(both.findings, Vector("forge.example GET /o/r/issues (1): forge and agent list no such path"))
 
-  test("curl's uploads are probes: their paths, body ends and errors are shown, never judged"):
+  test("curl's uploads are probes: their paths and body ends are shown, and neither they nor their errors are judged"):
     val probed = reportOf(
       "allow api.example POST /v1/files content-length=2000 id=1 client=curl/8.5.0 cred=2 -> 1.2.3.4",
       "allow api.example POST /v1/files chunked id=2 client=curl/8.5.0 cred=2 -> 1.2.3.4",

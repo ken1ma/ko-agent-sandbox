@@ -37,8 +37,8 @@ object HostDriver:
       System.err.println(message)
       sys.exit(2)
 
-  /** The working directory, when it holds every path given. Scala CLI gives a script no path of its own,
-    * so a driver runs from the repository root and refuses to run elsewhere. */
+  /** The working directory, when it contains every path given. Scala CLI gives a script no path of its
+    * own, so a driver runs from the repository root and refuses to run elsewhere. */
   def repositoryRoot(required: String*): Either[String, Path] =
     val root = workingDir
     Either.cond(required.forall(path => Files.exists(root.resolve(path))), root,
@@ -49,7 +49,7 @@ object HostDriver:
     * exit status 2 before any row is measured; `gate` records a FAIL and gives 1.
     *
     * Rows measured on several threads each go to a `part`: a transcript of its own file that shares this one's
-    * counts, and whose lines on the console carry the part's prefix. With `timestamps`, every logged line starts with
+    * counts, and whose lines on the console have the part's prefix. With `timestamps`, every logged line starts with
     * the time, HH:mm:ss, so that the gap between two lines shows what took the time; a command's recorded output
     * does not. */
   class Transcript(val path: Path, prefix: String = "",
@@ -93,7 +93,7 @@ object HostDriver:
     def gate(description: String, ok: Boolean): Either[Int, Unit] = Either.cond(check(description, ok), (), 1)
 
   object Transcript:
-    /** The lock that keeps the parts' console lines whole. */
+    /** The lock that keeps a part's output from splitting another part's console line. */
     private val console = Object()
 
   /** Runs the measurement and exits with its status. The cleanup runs however the run ends: by the `Using` block, or
@@ -116,7 +116,7 @@ object HostDriver:
 
   /** A command on the host. Its output is recorded unless it is polled; both streams are merged, and
     * stdin is closed unless inherited. With `timeoutSeconds`, a command still running at the timeout is
-    * killed and answers status -1. `environment` is added to the driver's own, or replaces it when
+    * killed and gives status -1. `environment` is added to the driver's own, or replaces it when
     * `inheritEnvironment` is false. */
   def host(transcript: Transcript, command: Seq[String], cwd: Path = workingDir, inheritStdin: Boolean = false,
       record: Boolean = true, timeoutSeconds: Option[Int] = None, environment: Map[String, String] = Map.empty,
@@ -135,8 +135,8 @@ object HostDriver:
 
   /** Windows OpenSSH's directory, when it holds `ssh.exe`. A driver's `podman machine ssh` must find that `ssh` first:
     * Git's MSYS `ssh` writes the host keys meant for `NUL` into a file `NUL` in the driver's working directory
-    * (doc/design-win.md, "Every process the launcher starts finds Windows OpenSSH first"). This file depends on the
-    * JDK alone, so it copies the Windows part of HostCommands.childPath rather than calling it. */
+    * (doc/design-win.md, "Every process the launcher starts finds Windows OpenSSH first"). This file depends only on
+    * the JDK, so it copies the Windows part of HostCommands.childPath rather than calling it. */
   private lazy val windowsOpenSsh: Option[Path] =
     Option(System.getenv("SystemRoot")).map(Path.of(_, "System32", "OpenSSH"))
       .filter(directory => Files.isExecutable(directory / "ssh.exe"))
@@ -150,7 +150,7 @@ object HostDriver:
     environment.put(names.headOption.getOrElse("Path"), inherited.fold(directory.toString)(path => s"$directory;$path"))
 
   /** A command on the host, as `host` runs it, for a caller that keeps no transcript. With `discardStderr`, the
-    * output is stdout alone: a JVM-based tool's warnings go to stderr. */
+    * output is only stdout: a JVM-based tool's warnings go to stderr. */
   def run(command: Seq[String], cwd: Path = workingDir, inheritStdin: Boolean = false,
       timeoutSeconds: Option[Int] = None, environment: Map[String, String] = Map.empty,
       inheritEnvironment: Boolean = true, discardStderr: Boolean = false): Output =

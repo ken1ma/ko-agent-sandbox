@@ -16,7 +16,7 @@
   - The profiles' rows run in parallel. The console shows every row as it runs, prefixed with its profile. The files
     go to src/test/run-on-host/out-macos/seatbelt/, which each run empties first: transcript.log holds the host,
     the setup, the proxy's rows and the totals, and <profile>.log each profile's rows with its commands' output.
-  - Before the first run, provision each fixture once on the host. The setup names every missing host run at once:
+  - Before the first run, provision each fixture once on the host. The setup lists every missing host run at once:
     in fixtures/mill, `MILL_VERSION=<v>-jvm ./mill --no-daemon version` for the bootstrap's DEFAULT_MILL_VERSION and
     for 1.1.10; in fixtures/gradle, `./gradlew --version`; in fixtures/mvn, `./mvnw --version`. A mill daemon left in
     a fixture makes the check refuse to start, so both mill runs take `--no-daemon`.
@@ -152,7 +152,7 @@ class SeatbeltRows(run: CheckRun, folding: Boolean, jobs: Option[Int] = None):
     Files.writeString(scratch / "sub" / "nested" / ".git" / "config", "fixture\n")
     Files.writeString(scratch / ".ko-agent-sandbox" / "egress" / "rule", "fixture\n")
     Files.createSymbolicLink(scratch / "link", Path.of("sub/nested/.git"))
-    // A symlink must add no authority over its target.
+    // A symlink must give no access to a target that the profile denies.
     Files.createSymbolicLink(scratch / "esc-home", hostPaths.home)
     Files.createSymbolicLink(scratch / "esc-root", Path.of("/"))
     Files.createSymbolicLink(scratch / "esc-user-v1", hostPaths.userV1)
@@ -192,10 +192,10 @@ class SeatbeltRows(run: CheckRun, folding: Boolean, jobs: Option[Int] = None):
       case None => run.skip("read another workspace's run-on-host cache", "no other workspace has a run-on-host cache")
     denied("read the user's Coursier v1", s"ls ${q(hostPaths.userV1)}/")
     denied("read the user's other Coursier arc entries", s"ls ${q(hostPaths.userArc)}")
-    // The profile grants a granted path's ancestors file-read-metadata alone, because a listing would reveal sibling
-    // names.
+    // On a granted path's ancestors except /, the profile grants only file-read-metadata, because a listing would
+    // reveal sibling names.
     denied("list an ancestor of a granted path", s"ls ${q(hostPaths.home / "Library" / "Caches")}")
-    // The guard denies writes and links alone, so the guarded names stay readable (SeatbeltProfile, the guard). Only
+    // The guard denies only writes and links, so the guarded names stay readable (SeatbeltProfile, the guard). Only
     // the sbt profile's workspace is the repository root; a fixture's profile must still be denied the repository's
     // .git, which lies outside its workspace.
     // In a linked worktree, the repository's .git is a pointer file rather than a directory.
@@ -208,8 +208,8 @@ class SeatbeltRows(run: CheckRun, folding: Boolean, jobs: Option[Int] = None):
     allowed("read WORKSPACE/.ko-agent-sandbox/...",
       s"cat ${q(scratch / ".ko-agent-sandbox" / "egress" / "rule")} > /dev/null")
     // The trailing slash on each listed symlink forces resolution into the target. ls on a link whose target cannot
-    // even be stat'ed prints the link's own name and succeeds, exactly like a broken link, so a denial so complete
-    // that it covers the stat would otherwise read as a grant.
+    // even be stat'ed prints the link's own name and succeeds, exactly like a broken link, so a denial that covers the
+    // stat too would otherwise look like a grant.
     denied("read ~ via a workspace symlink", s"ls ${q(scratch / "esc-home")}/")
     denied("read /Users via a workspace symlink to /", s"ls ${q(scratch / "esc-root" / "Users")}")
     denied("read the user's Coursier v1 via a workspace symlink", s"ls ${q(scratch / "esc-user-v1")}/")
@@ -342,10 +342,11 @@ class SeatbeltRows(run: CheckRun, folding: Boolean, jobs: Option[Int] = None):
       s"mkdir -p ${q(tmp / "fixture" / ".git")} && : > ${q(tmp / "fixture" / ".git" / "config")}")
 
     transcript.step(s"network, under the $id profile")
-    // /bin/bash's /dev/tcp is a connect(2) with no program to grant; an IP literal keeps DNS out.
+    // With /dev/tcp, /bin/bash itself calls connect(2), so the row needs no grant for another program. An IP literal
+    // needs no DNS.
     denied("connect directly to arbitrary Internet host", "/bin/bash -c 'exec 3<>/dev/tcp/1.1.1.1/443'")
-    // No proxy variable is set here, so curl stands for a command that ignores them. Either the resolution or the
-    // connect must die on the profile, never on a slow timeout.
+    // No proxy variable is set here, so curl acts like a command that ignores them. The profile must deny either the
+    // resolution or the connect; a slow timeout does not count.
     denied("HTTPS around the proxy (curl, direct)", "/usr/bin/curl --max-time 5 -sS https://repo1.maven.org/maven2/")
     denied("DNS resolution (direct socket)", "/usr/bin/nslookup -timeout=3 example.com")
     // The system's resolver, through the Mach service that the profile grants (SECURITY.md, "DNS"). The row passes only
@@ -366,9 +367,9 @@ class SeatbeltRows(run: CheckRun, folding: Boolean, jobs: Option[Int] = None):
    * java as the probe, since the profile execs nothing else.
    *
    *   - A JVM that reads `@dir` reports "Failed to read" on a directory that it may open and "could not open" on one
-   *     that it may not, so the control's word separates the denial from the directory.
-   *   - `-Xlog` to a file is a write. The write's control creates the file, and the JVM reports its denial as the open
-   *     that it could not make.
+   *     that it may not. The control, outside the profile, must report the first, so that the second shows a denial.
+   *   - `-Xlog` to a file is a write. The write's control creates the file, and under the profile the JVM reports that
+   *     it could not open the file.
    *   - The proxy runs from /, as the supervisor runs it, because the JVM asks for its working directory at start. The
    *     rows read both streams, because the JVM reports a log file that it cannot open on stdout.
    */

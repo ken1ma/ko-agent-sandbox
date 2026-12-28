@@ -305,7 +305,7 @@ fn conformance_cases() -> Vec<Case> {
 }
 
 /// The git corpus, under no rules and under the lines of the conformance table's dependency
-/// case: the lines name nothing in a gitdir, so both classifiers decide by git state alone.
+/// case: the lines name nothing in a gitdir, so both classifiers decide only by git state.
 fn git_cases() -> Vec<Case> {
     let paths = [
         corpus::OPERATIONAL,
@@ -343,7 +343,7 @@ fn git_cases() -> Vec<Case> {
 }
 
 /// Two symlink ends the guard records as aliases, one below the other, so that an entry under
-/// both stands under three names at once (`FileRules::push_alias`; the program's `ALIAS_SLOTS`).
+/// both is judged under three names at once (`FileRules::push_alias`; the program's `ALIAS_SLOTS`).
 fn alias_case() -> Case {
     let mut rules = file_rules(&[
         ("read-only", ".claude/settings.json"),

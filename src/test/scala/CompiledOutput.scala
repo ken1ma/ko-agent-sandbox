@@ -1,6 +1,6 @@
 // The compiled output that the test JVM runs: the launcher's classes and the egress proxy's, which the egressProxy
-// subproject compiles apart (build.sbt). A check that reads one code source alone covers the launcher and silently
-// drops the proxy, so the checks that read compiled bytes take every code source from here.
+// subproject compiles separately (build.sbt). A check that reads only one code source covers the launcher and silently
+// omits the proxy, so the checks that read compiled bytes get every code source from this object.
 
 package agentsandbox.launcher
 

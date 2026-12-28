@@ -9,7 +9,7 @@ import SandboxStats.*
 
 class SandboxStatsTest extends munit.FunSuite:
 
-  test("a count line is the section over each table, and the whole section when there is nothing to tabulate"):
+  test("a count line heads each table, and is the whole section when there is nothing to tabulate"):
     assertEquals(counted(0, "live session"), "0 live sessions")
     assertEquals(counted(1, "live session"), "1 live session")
     assertEquals(counted(2, "workspace"), "2 workspaces")
@@ -61,7 +61,7 @@ class SandboxStatsTest extends munit.FunSuite:
     assertEquals(liveTable(Vector.empty, Map.empty), "0 live sessions\n")
 
   test("runners are the locked runner sessions, each named by its run file, one row per directory served"):
-    assume(!scala.util.Properties.isWin, "the runners are --run-on-host's, which runs on macOS alone")
+    assume(!scala.util.Properties.isWin, "the runners are --run-on-host's, which runs only on macOS")
     val root = Files.createTempDirectory("ko-agent")
     val workspaceRoot = Files.createTempDirectory("workspace")
     val nested = workspaceRoot.resolve("nested")
@@ -77,7 +77,8 @@ class SandboxStatsTest extends munit.FunSuite:
       RunOnHostSession.publishBuildFile(live.directory, hash, directory)
       records.foreach(record => Files.writeString(live.records.resolve(s"$record-$hash"), "1 x\n"))
     Files.writeString(live.records.resolve("daemon-gradle-4242"), "4242 x\n")
-    // A runner that has served nothing yet, and a runner whose launch predates the run file.
+    // A runner that has served nothing yet, and a runner without a run file, which it has not written yet or could not
+    // write.
     val fresh = RunOnHostSession.publish(root, workspaceRoot, RunOnHostSession.Kind.Runner).toOption.get
     named(fresh, "1a2b3c4d")
     RunOnHostSession.publish(root, workspaceRoot, RunOnHostSession.Kind.Runner).toOption.get
@@ -147,7 +148,7 @@ class SandboxStatsTest extends munit.FunSuite:
     assertEquals(decimalSize("1.2GiB"), None)
     assertEquals(decimalSize("12"), None)
 
-  test("the podman machine's df answers free and total bytes from its 1024-blocks"):
+  test("the podman machine's df gives free and total bytes from its 1024-blocks"):
     val df =
       """Filesystem     1024-blocks     Used Available Capacity Mounted on
         |/dev/vda4        100000000 20000000  75000000      22% /
@@ -210,7 +211,7 @@ class SandboxStatsTest extends munit.FunSuite:
     assert(edge.contains("  -  -           p-0"), edge)
     assertEquals(workspaceTable(Vector.empty, 5L << 30), "0 workspaces\n")
 
-  test("a tree's usage is its files' bytes and its newest write, a directory's entries changing included"):
+  test("a tree's usage is its files' bytes and its newest write, and a change to a directory's entries is a write"):
     val root = Files.createTempDirectory("tree")
     assertEquals(treeUsage(root.resolve("absent")), TreeUsage(0L, None))
     val old = Instant.parse("2026-01-01T00:00:00Z")
@@ -244,7 +245,7 @@ class SandboxStatsTest extends munit.FunSuite:
     LauncherState.recordWorkspaceRoot(root, "gone-0123456789ab", workspaceRoot.resolve("gone"))
     Files.createDirectories(root.resolve("odd-0123456789ab"))
     Files.writeString(root.resolve("blank-0123456789ab"), "\n")
-    // A stray file under the root is not a record, because its name is no id that --reset would take.
+    // A stray file under the root is not a record, because its name is no id that --reset would accept.
     Files.writeString(root.resolve(".DS_Store"), workspaceRoot.toString)
     assertEquals(workspaceDirectories(root), Map("app-0123456789ab" -> workspaceRoot.toString))
     if FileHelper.posixPermissions(root) then
@@ -265,8 +266,8 @@ class SandboxStatsTest extends munit.FunSuite:
       Vector("ko-agent-sandbox-persistent-c-0123456789ab", "ko-agent-sandbox-persistent-backup", "other"),
     )
     assertEquals(ids, Vector("a-0123456789ab", "b-0123456789ab", "c-0123456789ab"))
-    // The test holds the contract between what --stats prints and what --reset reads: --reset accepts every
-    // listed id.
+    // The test checks the contract between what --stats prints and what --reset reads: --reset accepts
+    // every listed id.
     assertEquals(LauncherState.workspaceIdOperands("--reset", ids.toList), Right(ids))
 
   test("podman's exists answers present on 0, absent on 1, and nothing on any other exit"):

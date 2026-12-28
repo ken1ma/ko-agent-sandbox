@@ -32,8 +32,8 @@ class MountPathTest extends munit.FunSuite:
   private def sessionFrom(from: Path, log: Path, mode: String): Session =
     launchWith(from, log, Vector(workspaceOption(mode), "--egress=deny-unless-allowed"))
 
-  /** Asserts where the session is, and that the protection holds there too: the launch line names the
-    * path, `pwd` answers it, and both protected writes are refused there. Appending nothing to
+  /** Asserts where the session is, and that the protection holds there too: the launch line shows the
+    * path, `pwd` prints it, and both protected writes are refused there. Appending nothing to
     * `.git/config` tests the refusal without changing the repository. */
   private def assertAtOwnPath(session: Session, expected: String, mode: String): Unit =
     assert(session.output.contains(expected), s"$mode: the launch line does not name $expected:\n${session.output}")

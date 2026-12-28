@@ -4,7 +4,7 @@
 // - the substitution of each value for its placeholder, in the one place that the value's binding names;
 // - the target as the audit line prints it.
 //
-// The rewrite is pure, so the tests exercise it on heads alone. AgentEgressProxy applies the rewrite before it
+// The rewrite is pure, so the tests exercise it with only heads. AgentEgressProxy applies the rewrite before it
 // authorizes a request.
 
 package agentsandbox.egress
@@ -144,7 +144,7 @@ object CredentialRewrite:
    * One decode pass, which keeps a malformed escape as it is. Whichever way the sandbox spelled a bound
    * parameter, the origin reads the parameter's name and value decoded.
    *
-   * - GitHelper keeps a decoder of its own on the deny side, and says why the two share none.
+   * - GitHelper has a decoder of its own, and says why the two do not share one.
    * - This decoder decides a substitution, and one pass is safe for that decision. An origin that decodes
    *   otherwise reads a name or a value that this pass did not match. The value is then not substituted, and the
    *   origin answers the placeholder with 401.

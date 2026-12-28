@@ -5,12 +5,13 @@ three ways, every tracked file by path and through directory fds, and `find` and
 the tree.
 
 Run it INSIDE a FUSE backend session, at the root of a workspace that is a git repository. It writes
-nothing; apart from the two commands, it only makes stat calls:
+nothing: it makes stat calls, opens and lists directories, and runs `git ls-files`, `find` and
+`git status` with and without untracked files:
 
     java -jar ko-agent-sandbox.jar --workspace=live,fuse python3 ko-agent-fs/bench/walk-cost.py
 
 Depth counts path components under the mount. Every figure is warm: each path is visited once
-before it is timed, and the two commands run once before their timed run.
+before it is timed, and each timed command runs once before its timed run.
 """
 
 import os
@@ -67,8 +68,8 @@ print("lstat each tracked by path: %.1fs, %.2fms/file" % (total, total*1000/len(
 groups = {}
 for p in tracked:
     d, n = os.path.split(p); groups.setdefault(d or ".", []).append(n)
-# Only the lstat calls are timed: opening a directory by its path pays that directory's depth,
-# which is the term this row exists to exclude.
+# Only the lstat calls are timed: the time to open a directory by its path grows with the
+# directory's depth, which is the cost this row exists to exclude.
 held = 0.0
 opening = 0.0
 for d, names in groups.items():

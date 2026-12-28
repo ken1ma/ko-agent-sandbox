@@ -1,4 +1,4 @@
-// Tests how Wsl reads WSL's version out of what `wsl --version` answers, in either encoding and any language.
+// Tests how Wsl reads WSL's version out of what `wsl --version` prints, in either encoding and any language.
 
 package agentsandbox.launcher
 
@@ -33,9 +33,9 @@ class WslTest extends munit.FunSuite:
     assertEquals(versionOf(Right(Run(1, Array.emptyByteArray, ""))), Left("`wsl --version` exited with 1"))
     assertEquals(
       versionOf(answer("Usage: wsl.exe [Argument]")),
-      Left("`wsl --version` named no version first: Usage: wsl.exe [Argument]"),
+      Left("`wsl --version` printed no version on its first line: Usage: wsl.exe [Argument]"),
     )
     assertEquals(
       versionOf(Right(Run(0, Array.emptyByteArray, ""))),
-      Left("`wsl --version` named no version first: no output"),
+      Left("`wsl --version` printed no version on its first line: no output"),
     )

@@ -20,7 +20,7 @@ RUN set -euxo pipefail; \
     # machine or Linux host. Running sandbox sessions hold part of that memory, so the default exceeds the free \
     # memory, and every session pays for the excess. \
     # The cap sits just above the measured heap peak of 1.39 GiB on aarch64. x64 compiles different code and \
-    # trips first if the peak grows. \
+    # exceeds the cap first if the peak grows. \
     #   - The context ships bundled in the launcher jar, so users compile only sources a developer already \
     #     built. Growth fails the developer's own build. \
     #   - A roomier cap would hide growth in GC time that nobody reads. \
@@ -49,7 +49,7 @@ RUN set -euxo pipefail; \
 #   the image, and the layout container is the first to mount a new volume. A root-owned /volume leaves the volume's
 #   root unwritable for uid 65532.
 # - COPY of a directory copies its contents and creates the destination as root. So each mount point is a copied
-#   entry, which keeps its owner: /build/mounts holds `volume` alone, since its destination is /, and /build/var-lib
+#   entry, which keeps its owner: /build/mounts holds only `volume`, since its destination is /, and /build/var-lib
 #   holds `store`.
 RUN set -euxo pipefail; \
     install -d -o nonroot -g nonroot -m 0755 /build/mounts/volume /build/var-lib/store
@@ -96,7 +96,7 @@ COPY --from=build /build/var-log /var/log/ko-agent-egress-proxy
 COPY --from=build /build/mounts /
 COPY --from=build /build/var-lib /var/lib/ko-agent-egress-proxy
 
-# EXPOSE only documents the port. The launch publishes no port, so a workstation process cannot borrow the
+# EXPOSE only documents the port. The launch publishes no port, so a workstation process cannot use the
 # sandbox's egress rules.
 EXPOSE 3128
 

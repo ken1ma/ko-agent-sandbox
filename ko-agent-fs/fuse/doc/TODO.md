@@ -63,7 +63,7 @@ Record every run in `verification-log.md` with the host and podman machine that 
 podman, kernel and filesystem versions.
 
 - A pass with no host recorded is not evidence for the next release.
-- Only running again notices a platform default changing underneath a row.
+- Only a rerun notices a platform default that changed after a row's run.
 
 ### The `.git` name rule per backing filesystem
 
@@ -99,7 +99,7 @@ The corpus:
     `.<U+212A>o-agent-sandbox` (KELVIN SIGN), `.ko-agent-<U+017F>andbox` (LONG S),
     `.ko-agent<U+00AD>-sandbox`, `.ko-agent-sandbox.`;
   - allowed: `.ko-agent-sandbox-notes`.
-- Names that must stay **allowed**, so the superset has not reached into ordinary use:
+- Names that must stay **allowed**, to show that the superset does not refuse ordinary names:
   `.gitignore`, `.gitattributes`, `.gitmodules`, `.github`, and an accented non-ASCII name in both
   NFC and NFD (the normalization control: it must stay creatable).
 
@@ -185,13 +185,13 @@ The rows:
   a behavior to test.
 - Case folding between the layers: an upper name and a lower name that differ only by case.
   Whether they collide decides how whiteouts and upper entries may be named.
-- The reach of an open-file hold: host write, rename and unlink against a path a session holds
-  open, held for reading and for writing, and whether releasing it restores what was refused.
-  Apply's write-back depends on this.
+- What an open-file hold blocks: host write, rename and unlink against a path a session holds open,
+  held for reading and for writing, and whether releasing it restores what was refused. Apply's
+  write-back depends on this.
 
 `verification-log.md` has APFS's answers to all five.
 
-One answer was never the share's to give. A session cannot see a hard-link relationship at all,
+One answer does not depend on the share. A session cannot see a hard-link relationship at all,
 because the FUSE backend assigns an inode per `(parent, name)`. What that costs a stage is for the
 root `doc/plan-staged.md` to settle.
 
@@ -217,6 +217,9 @@ privileged rig included.
 
 - [ ] Add xattr attempts to the adversarial set when xattrs are implemented. They are `ENOSYS`
   today, so there is nothing to bypass yet.
+- [ ] `tests/mounted_git.rs`, `a_hook_the_host_installed_runs_for_the_host`: have the hook write a
+  marker file, and check that file after the commit. The hook is `exit 0`, so the test passes even
+  when git runs no hook.
 
 
 ## P1 — Performance (the measurements say the target workload would hurt)
@@ -235,8 +238,8 @@ nesting modes need, so its cost is those sessions' own.
 
 The margin over the plain bind mount is **~6–18×**:
 
-- It is this layer's cost alone: one FUSE round trip through the daemon per path component, which
-  TTL 0 makes unavoidable.
+- It is only this layer's cost: one FUSE round trip through the daemon per path component, which TTL
+  0 makes unavoidable.
 - On Windows it is ~5–30×, over a share that is itself 5–13× slower.
 
 The cost grows with the number of syscalls. Extrapolated linearly to a 100k-file tree:
@@ -262,8 +265,8 @@ user meets it.
 - [ ] **Profile a javac build whose output is outside the mount.**
   - A 202-class build then takes 41s under gradle and 47s under Maven, against 4.5s and 1.9s
     outside the mount altogether (`verification-log.md`, "a gradle build", "a Maven build").
-  - That is 36s and 45s with some 210 input files as all the mount holds afterwards: some 0.2s
-    per source file, where a path operation at that depth costs milliseconds.
+  - That is 36s and 45s more, although the mount afterwards holds only some 210 input files: some
+    0.2s per source file, where a path operation at that depth costs milliseconds.
   - Which operations the build sends, on the inputs or on files it creates and removes during the
     build, is unmeasured.
 - [ ] **Profile where the millisecond goes.** ~0.6ms of a depth-1 `lstat`'s 0.64ms is the FUSE
@@ -317,9 +320,9 @@ user meets it.
     descriptor), reads follow the object when the host moves it. Today they fail with `ESTALE` or
     `ENOENT`.
     - A mutation through it fails as it does today: it walks the stored names.
-    - A local filesystem behaves differently: a create through a held descriptor lands in the moved
-      directory (measured on xfs). The difference keeps a directory the host moved into a gitdir
-      from being written under its old classification.
+    - A local filesystem behaves differently: a create through a held descriptor makes the file in
+      the moved directory (measured on xfs). The difference keeps a directory the host moved into a
+      gitdir from being written under its old classification.
   - Accepted (2026-09-20), on condition that it is documented: when the host moves a held
     directory *out of* the workspace, the sandbox can still read that subtree through it. Today
     `RESOLVE_IN_ROOT` refuses that.
@@ -339,9 +342,9 @@ user meets it.
   - What the argument rests on, each with a test:
     - every `Filesystem` method has an explicit route, asserted over all of them. `open` with
       `O_TRUNC` on a read-only access mode, and `link`'s source, are mutations;
-    - a child looked up through a moved directory carries that directory's old context. So the
-      identity comparison in `open_ino` is what refuses a mutation on it: the stored names lead to
-      nothing, or to another object;
+    - a child looked up through a moved directory has that directory's old context. So the identity
+      comparison in `open_ino` is what refuses a mutation on it: the stored names lead to nothing,
+      or to another object;
     - a descriptor leaves the cache under the lock that drops its inode, so a reused inode number
       never meets an old descriptor;
     - files are opened with `openat(parent_fd, name, O_NOFOLLOW)` and one identity `fstat`, not by
@@ -400,14 +403,14 @@ A per-workspace TTL for the kernel's cache of *directory names and attributes*, 
 
 What it caches, and why exactly that:
 
-- The path-walk term is the kernel asking again for each component. A TTL on entries alone does
-  not remove it.
+- The path-walk term is the kernel asking again for each component. A TTL only on entries does not
+  remove it.
 - Under `DefaultPermissions`, the kernel's `fuse_permission` refreshes a directory's attributes
   before each permission check on the walk. With attribute TTL 0, every component still costs a
   GETATTR in place of the LOOKUP.
 - So the unit to cache is a directory's name *and* attributes, together.
-- A file's attribute TTL stays 0. `AUTO_INVAL_DATA` therefore stays whole, and file `stat` and
-  data are as fresh as today. Every `open` also drops the file's cached pages, since no
+- A file's attribute TTL stays 0. `AUTO_INVAL_DATA` therefore keeps its full effect, and file `stat`
+  and data are as fresh as today. Every `open` also drops the file's cached pages, since no
   `FOPEN_KEEP_CACHE` is granted.
 - fuser 0.19's `ReplyEntry::entry_with_ttls` keeps the two TTLs apart, so choosing per reply needs
   no patch.
@@ -508,7 +511,7 @@ container sees the mount", its run on a WSL podman machine.
 `../../doc/testing.md`):
 
 - the share is what the container suites cannot reach;
-- the coherency rows cross the share launcher-driven, with the host recorded;
+- the launcher drives the coherency rows across the share, and records the host;
 - the scratch is gone on success and kept on failure. The scratch's files tell a row that measured a
   refusal apart from a row where the probe broke;
 - a killed run leaves nothing outside the mounts/ sweep, `--reset-all`'s container sweep and the
@@ -567,7 +570,7 @@ Timed to the work that needs it, so the findings are fresh when they are used.
 - **Extended attributes.** Unimplemented, so the daemon answers `ENOSYS`.
   - The kernel rewrites that to `ENOTSUP` for the caller, and then never sends the operation again.
   - So programs read the mount as a filesystem with no extended attributes, an answer every
-    xattr-aware program already knows how to take.
+    xattr-aware program already knows how to handle.
   - The cost is cosmetic: `cp -a` drops them silently (`verification-log.md`, "Extended
     attributes", has the run and why).
   - Implementing xattrs is a compatibility feature to schedule, not a regression to repair. The new
@@ -594,7 +597,7 @@ Timed to the work that needs it, so the findings are fresh when they are used.
   `ENOTCONN` at `stat`.
   - There is no partial listing, no cached tree, and no fallback to an empty directory or the raw
     one.
-  - It affects the workspace mount alone. Even shells die at spawn, because their working directory
+  - It affects only the workspace mount. Even shells die at spawn, because their working directory
     is inside the dead mount.
   - The failure is already total, loud and fail-closed. An outside program would only turn one
     obvious dead session into another. The user exits, and the reaper cleans up.

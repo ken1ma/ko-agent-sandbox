@@ -12,8 +12,8 @@ import scala.util.Using
   * subreaper, and the reaping of processes that the JVM did not start. The object uses no ko-review type, so that it
   * can move into a library of its own.
   *
-  * The calls are restricted FFM methods: without `--enable-native-access=ALL-UNNAMED` every call prints a warning,
-  * and a later JDK refuses it.
+  * The calls are restricted FFM methods: without `--enable-native-access=ALL-UNNAMED` the first call prints a warning,
+  * and a later JDK refuses every call.
   */
 object Posix:
 
@@ -59,14 +59,14 @@ object Posix:
     val (result, _) = call("getpgid", FunctionDescriptor.of(int, int), Int.box(pid.toInt))
     Option.when(result >= 0)(result.toLong)
 
-  /** Sends `signal` to every process of the group, and answers false when the group is gone. */
+  /** Sends `signal` to every process of the group, and returns false when the group is gone. */
   def killGroup(pgid: Long, signal: Int): Boolean = withArena:
     val (result, errno) = call("killpg", FunctionDescriptor.of(int, int, int), Int.box(pgid.toInt), Int.box(signal))
     if result == 0 then true
     else if errno == ESRCH then false
     else throw IOException(s"killpg($pgid, $signal) failed with errno $errno")
 
-  /** Sends `signal` to `pid`, and answers false when the process is gone. */
+  /** Sends `signal` to `pid`, and returns false when the process is gone. */
   def kill(pid: Long, signal: Int): Boolean = withArena:
     val (result, errno) = call("kill", FunctionDescriptor.of(int, int, int), Int.box(pid.toInt), Int.box(signal))
     if result == 0 then true
@@ -165,7 +165,7 @@ object Posix:
           else
             try
               val stat = Files.readAllBytes(entry.resolve("stat"))
-              // The parent is the second field after the parenthesized command, which holds any bytes, ")" included.
+              // The parent is the second field after the parenthesized command, which can hold any bytes, ")" included.
               val end = stat.lastIndexOf(')'.toByte)
               val afterCommand = String(stat, end + 1, stat.length - end - 1, ISO_8859_1)
               val fields = afterCommand.trim.split("\\s+")

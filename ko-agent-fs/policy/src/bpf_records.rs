@@ -53,7 +53,7 @@ pub const WORD_IMMOVABLE: u8 = 3;
 
 pub const ROOT_WORKSPACE: u32 = 1;
 pub const ROOT_GITDIR: u32 = 2;
-/// Written by the controller alone: the persistent volume's root.
+/// Written only by the controller: the persistent volume's root.
 pub const ROOT_VOLUME: u32 = 3;
 pub const ROOT_GUARDED_GIT: u32 = 4;
 pub const ROOT_GUARDED_SANDBOX: u32 = 5;
@@ -91,7 +91,7 @@ pub struct Records {
     pub guarded: Vec<GuardedPathRecord>,
 }
 
-/// The stamp a file and a header carry: FNV-1a over the layout's description.
+/// The stamp in a file and in a header: FNV-1a over the layout's description.
 pub fn layout() -> u32 {
     let description = format!(
         "header {HEADER_BYTES} magic@0:8 layout@8 rule_count@12 alias_count@16 root_count@20; \
@@ -145,7 +145,7 @@ pub fn compile(rules: &FileRules, guarded: &[GuardedPath]) -> Result<Records, St
                 .map(|(line, _)| spelled(&lines[*line as usize]))
                 .collect();
             return Err(format!(
-                "the file rules reach more than {ALIASES} symlinks into the workspace, and the BPF \
+                "the file rules cover more than {ALIASES} symlinks into the workspace, and the BPF \
                  backend holds at most {ALIASES}. They lead to {}. Replace some of these symlinks \
                  with the files or directories they name, on the host, then relaunch.",
                 ends.join(", "),
@@ -264,11 +264,11 @@ fn shorten(line: &RuleLine, in_rule_file: &str, shorter_path: &str) -> String {
 
 fn alias_record(context: &RuleContext, line_count: usize) -> Result<AliasContextRecord, String> {
     // The guard computes a symlink's context over the launcher's lines, before any alias exists.
-    // So no context that stands under another alias is produced here. The program nests alias
-    // contexts at the mutation instead, two at one position.
+    // So no context here is itself below another alias. The program nests alias contexts at the
+    // mutation instead, two at one position.
     if !context.also().is_empty() {
         return Err(
-            "an alias context standing under another alias has no record in the BPF backend; \
+            "an alias context under another alias has no record in the BPF backend; \
              this is a defect in the workspace policy's guard, report it."
                 .to_string(),
         );
@@ -666,7 +666,8 @@ mod tests {
             "{err}"
         );
         errors.push(err);
-        // Lines the guard added, which no edit of the rule file removes, add the FUSE backend.
+        // For lines the guard added, which no edit of the rule file removes, the refusal also names
+        // the FUSE backend.
         let guarded: Vec<RuleLine> = (0..=RULE_LINES)
             .map(|i| anchored(RuleWord::ReadOnly, &format!("h{i}")))
             .collect();

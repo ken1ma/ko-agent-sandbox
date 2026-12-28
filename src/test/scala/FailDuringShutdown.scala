@@ -21,7 +21,7 @@ object FailDuringShutdown:
         if mainThread.getState == Thread.State.BLOCKED then "hook: removed" else "hook: the refusal never blocked",
       ),
     ))
-    // `initiate` is a method rather than a lambda, because a lambda that returns Nothing links as no Runnable.
+    // `initiate` is a method rather than a lambda, because a lambda that returns Nothing does not link as a Runnable.
     def initiate(): Unit = sys.exit(130)
     Thread(() => initiate()).start()
     hookStarted.await()

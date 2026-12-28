@@ -3,7 +3,7 @@
 // - the build and install of the backend's binaries (ko-agent-fs/bpf/);
 // - the capability probe;
 // - the launch's steps 1 to 3: the attach cgroup, the controller, the read-back and the proof ("Lifecycle");
-// - the teardown, and the reconcile at every launcher start;
+// - the teardown, and the reconcile at every launch that the backend serves;
 // - the labels and the launch lock, by which the launcher refuses a launch beside a live session of the
 //   other backend or socket setting ("The hooks", `file_receive`).
 //
@@ -33,7 +33,7 @@ object KoAgentBpf:
   val PreloadedPinDir = s"$PinRoot/preloaded"
 
   /** A session's pin directory. bpffs refuses a name holding a `.` (`EPERM` at the lookup), and a
-    * container name carries the workspace directory's name. The dot therefore becomes `_` here and in
+    * container name contains the workspace directory's name. The dot therefore becomes `_` here and in
     * the controller's reconcile (`pin_name`); the session's record, cgroup and unit keep the name. */
   def pinDir(session: String): String = s"$PinRoot/${session.replace('.', '_')}"
 
@@ -46,10 +46,10 @@ object KoAgentBpf:
   def hooks(unixSocket: Boolean): Vector[String] = if unixSocket then Hooks :+ ReceiveHook else Hooks
 
   /** Why the backend cannot serve a session on this host or under this nesting mode, or None. The first version
-    * serves the podman machines under `--nesting=none` alone (doc/TODO.md, "The BPF backend's later versions"):
+    * serves the podman machines only under `--nesting=none` (doc/TODO.md, "The BPF backend's later versions"):
     * - native Linux has no machine;
-    * - the other nesting modes keep podman's default profile, under which a session mounts and creates user
-    *   namespaces, routes the hooks do not judge yet ("Mounts"). */
+    * - the other nesting modes keep podman's default profile, under which a session can mount and create user
+    *   namespaces, which the hooks do not check yet ("Mounts"). */
   def placementRefusal(settings: WorkspaceSettings, os: Os, nesting: String): Option[String] =
     val reason =
       if !settings.bpf then None
@@ -65,8 +65,9 @@ object KoAgentBpf:
         fuseRemedy(settings),
     )
 
-  /** Where the backend cannot serve a session: the same mode under the FUSE backend. The command line's parts replace
-    * the options file's, so the options file serves only a command line that states neither part. */
+  /** The advice where the backend cannot serve a session: launch in the same mode under the FUSE backend. The command
+    * line's parts replace the options file's, so the options file is suggested only for a command line that states
+    * neither part. */
   def fuseRemedy(settings: WorkspaceSettings): String = fuseAdvice(settings).capitalize
 
   private def fuseAdvice(settings: WorkspaceSettings): String =
@@ -94,7 +95,8 @@ object KoAgentBpf:
    */
   val NoBpfOption = "--no-bpf"
 
-  /** The share types the suites measured. Any other share type refuses the launch ("The launcher's side"). */
+  /** The share types the suites measured. On any other share type, a live launch is refused, and a read-only one runs
+    * without the policy ("The launcher's side"). */
   val MeasuredShareTypes: Set[String] = Set("virtiofs", "9p")
 
   // ---------------------------------------------------------------------------
@@ -174,8 +176,8 @@ object KoAgentBpf:
    *   machine could not inspect shows no rename, so its refusal gives stat's error instead.
    * - A container without the labels belongs to an earlier launcher, which ran the FUSE backend and no
    *   socket setting, and whose volume and mounts are unknown. A launch under any other backend or
-   *   setting is refused beside such a container. A FUSE backend launch equals the container's settings
-   *   and need not consider it.
+   *   setting is refused beside such a container. A FUSE backend launch has the same settings as the
+   *   container and need not consider it.
    * - `settingsFixed` says that the launch refuses --workspace, as one with --accept-any-login does.
    */
   def refusalBeside(
@@ -195,7 +197,7 @@ object KoAgentBpf:
         other.mounts.exists(theirs =>
           myMounts.exists(ours => beneath(theirs.path, ours.path) || beneath(ours.path, theirs.path)),
         )
-    // The BPF backend serves only --nesting=none (placementRefusal), so its alternative names that mode too.
+    // The BPF backend serves only --nesting=none (placementRefusal), so its alternative states that mode too.
     def sameAs(backend: String, unixSocket: Boolean): String =
       val nestingOption =
         if backend == "bpf" && nesting != CommandLine.DefaultNestingMode then " --nesting=none" else ""
@@ -244,7 +246,7 @@ object KoAgentBpf:
   val SourcePaths: Vector[String] = Vector("ko-agent-fs/bpf/policy.bpf.c", "ko-agent-fs/policy/include/records.h")
   val SourceDir = "ko-agent-fs/bpf"
 
-  /** The backend's source id out of an unpacked context, over exactly what the Containerfile copies. */
+  /** The backend's source id out of an unpacked context, over the Containerfile and what it copies. */
   def sourceId(context: Path): String =
     val dir = context.resolve(SourceDir)
     val own = Using.resource(Files.list(dir))(_.iterator().asScala.toVector)
@@ -393,9 +395,10 @@ object KoAgentBpf:
         case at => Some(line.take(at) -> line.drop(at + 1).trim)
     }.toMap)
 
-  /** The upgrade that brings the podman machine's kernel forward, per provider, which the machine's kernel release
-    * `kernel` tells on Windows: the WSL provider's kernel is WSL's and ends in `-microsoft-standard-WSL2`, which
-    * `wsl --update` replaces and the machine's `dnf upgrade` does not; the Hyper-V provider's is the machine OS's. */
+  /** The step that upgrades the podman machine's kernel. On Windows it depends on the machine's provider, which the
+    * kernel release `kernel` shows: the WSL provider's kernel is WSL's and ends in `-microsoft-standard-WSL2`, which
+    * `wsl --update` replaces and the machine's `dnf upgrade` does not; the Hyper-V provider's kernel is the machine
+    * OS's. */
   def upgradeRemedy(os: Os, kernel: String): String =
     if os == Os.Windows && kernel.contains("WSL") then WslUpgrade
     else if os == Os.Windows && kernel.isEmpty then
@@ -418,8 +421,8 @@ object KoAgentBpf:
     val managerRemedy =
       if Set("initializing", "starting").contains(manager) then "launch again once it has started"
       else "restart the podman machine with `podman machine stop`, then `podman machine start`"
-    // The BPF backend is installed from this build when both hold. Otherwise the install's line names --build, and the
-    // tags' kernel says nothing more.
+    // The BPF backend is installed from this build when both hold. Otherwise the install's line says to run --build,
+    // and the tags' kernel says nothing more.
     val installed = facts("binaries") == "1" && facts("installed_source") == bpfSourceId
     val tagsKernel = facts("tags_kernel")
     val checks: Vector[(Boolean, String)] = kernelChecks(facts, os) ++ Vector(
@@ -446,7 +449,7 @@ object KoAgentBpf:
     checks.collect { case (false, reason) => reason }
 
   /** The requirement on the installed ko-agent-fs, whose guard compiles the policy's records. A run that failed says
-    * nothing of the build, so it names its own failure. */
+    * nothing about the build, so its line reports that failure instead. */
   private def fsVersionCheck(facts: Facts, fsSourceId: String): (Boolean, String) =
     val reported = KoAgentFs.koAgentFsReportedSourceId(facts("fs_version"))
     if facts.values.contains("fs_version_status") then
@@ -574,30 +577,29 @@ object KoAgentBpf:
 
   /**
    * Steps 1 to 3 of "Lifecycle" for one session, and the readings the labels need.
-   * - The script is fixed text except for the names, which are podman-safe by construction. The
-   *   backing path, the fixture root, the rule text and the other sessions' paths travel
-   *   base64-encoded.
+   * - The script splices only names, which are podman-safe by construction, source ids, hooks, flags and the podman
+   *   machine user's uid, which the probe read. Every path of the host and the rule text are passed base64-encoded.
    * - Each step prints a `step=<name>` line before it runs, so a failure names the step reached.
    * - The fixture's tree is `fixture`, and its markers lie in the directory above it (fixtureRoot), where no rule
    *   entry that `fixture make` lays out can take their names.
-   *   - A directory holding a `.git` holds the earlier layout, which laid the tree out in the directory itself, its
-   *     `.git` included; the script empties it first, `.git` last, so an interrupted cleanup is taken up again. The
-   *     current layout keeps `.git` inside `tree`.
+   *   - A directory holding a `.git` has the earlier layout, which laid the tree out in the directory itself, its
+   *     `.git` included; the script empties it first, `.git` last, so a later launch finishes an interrupted cleanup.
+   *     The current layout keeps `.git` inside `tree`.
    *   - A missing tree, as an interrupted removal leaves, invalidates both markers, so the script lays the tree out
    *     and proves it again.
    * - A mismatch in the proof ends the script with status 4 after `rm` of the stamp FixtureStamp, so the next launch
    *   lays the fixture out again ("Lifecycle", 3).
    * - The proof's fixture part runs on the first launch after a boot, after `--build`, after a change of the rules or
    *   of the hooks' settings, and after a failed proof. Otherwise the marker ProofMarker holds the passed proof's
-   *   installed tags and install id, stamp, settings and boot id, and the script prints ProofSkippedLine. A boot id
-   *   or an install id that cannot be read proves every launch; each value is read on its own, since `sh` in the
+   *   installed tags and install id, stamp, settings and boot id, and the script prints ProofSkippedLine. While a boot
+   *   id or an install id cannot be read, every launch runs that part; each value is read on its own, since `sh` in the
    *   podman machine runs a command substitution under `set -e` and would end a joint read at its first failure.
    *   - The script removes the marker before the attach and writes it once the proof passed or was skipped, so a
    *     failure at any step between, the read-back's included, leaves no marker.
-   *   - The read-back runs at every launch. "Lifecycle", 3, has why and what a skipped proof leaves uncaught.
+   *   - The read-back runs at every launch. "Lifecycle", 3, gives the reason, and what a skipped proof leaves uncaught.
    * - The caller holds the launch lock across this script and its `podman create`. Otherwise the
-   *   reconcile of another launcher, under the same lock, would take the session's record without its
-   *   container for an orphan's ("Lifecycle", 7).
+   *   reconcile of another launcher, under the same lock, would treat the session's record, which has no
+   *   container yet, as an orphan's ("Lifecycle", 7).
    * - The file rules the guard resolved follow FileRules.ResolvedMarker.
    * - The identities of `backing`, the gitdir bind and the other sessions' recorded paths follow
    *   IdentMarker, each as `stat -c %d:%i` or `gone`.
@@ -627,7 +629,7 @@ object KoAgentBpf:
       .flatten.mkString(" ")
     val recordsOption = if noRoot then "" else "--records \"$sess/records.bin\""
     // A read-only session's proof expects every write refused, whatever the rules, so an empty rule
-    // file lays out the fixture's fixed entries alone.
+    // file lays out only the fixture's fixed entries.
     val proofRules = if noRoot then "\"$sess/proof-rules\"" else "\"$sess/records.bin\""
     val parent = cgroupParent(facts, session)
     val proofStep =
@@ -794,10 +796,10 @@ object KoAgentBpf:
    * Step 4's decision of "Lifecycle": the launcher's own `podman init` succeeded, and then the
    * watcher's report places the container below the attach cgroup. After a failed init, the method
    * does not await the report. Left is the launch's error, with the next step:
-   * - Only this backend checks the placement, so a failed check names the FUSE backend.
+   * - Only this backend checks the placement, so the error after a failed check suggests the FUSE backend.
    * - `podman init` also makes the mounts and everything else that a container has under either backend, and the
-   *   policy can refuse one of its writes. The launcher cannot tell those causes apart, so a failed init names the
-   *   FUSE backend only for an error that leaves the user nothing to fix.
+   *   policy can refuse one of its writes. The launcher cannot tell those causes apart, so the error after a failed
+   *   init suggests the FUSE backend only where podman's error leaves the user nothing to fix.
    */
   def confirmPlacement(
     settings: WorkspaceSettings,
@@ -857,14 +859,14 @@ object KoAgentBpf:
    * - The controller and the read-back print a refusal (`refused reason=`, backend.h, `refuse`) and the read-back
    *   prints a difference (`verify ok=0 reason=`, readback.c, `differ`) on stdout. The proof's lines that the script
    *   passes on hold `mismatch`.
-   * - The FUSE backend runs the same guard and needs the same ko-agent-fs build, so the error names that backend
+   * - The FUSE backend runs the same guard and needs the same ko-agent-fs build, so the error suggests that backend
    *   neither after a guard refusal nor after StaleKoAgentFs or a failed `ko-agent-fs --version`
-   *   (HostCommands.versionUnrun). Each ends with its own remedy, and counts only at the
-   *   step that prints it, and the refusal only as ko-agent-fs's first line, since another program's error, such as
-   *   the controller's, can print a path holding a line that starts the same.
-   * - The lines carry paths of the workspace, which the sandbox names. The C programs escape a report's control bytes
-   *   (backend.h, `vprint_escaped`), so a path cannot split its line; each line is shown decoded, with its control
-   *   characters spelled out again (HostCommands.shown).
+   *   (HostCommands.versionUnrun). Each of these ends with its own remedy. Each is recognized only at the step that
+   *   prints it, and the refusal only as ko-agent-fs's first line, since another program's error, such as the
+   *   controller's, can print a path holding a line that starts the same.
+   * - The lines contain workspace paths, whose names the sandbox chooses. The C programs escape a report's control
+   *   bytes (backend.h, `vprint_escaped`), so a path cannot split its line; each line is shown decoded, with its
+   *   control characters spelled out again (HostCommands.shown).
    */
   def launchFailure(settings: WorkspaceSettings, os: Os, output: String, err: String): String =
     val reports = output.linesIterator.toVector.filter: line =>
@@ -1008,7 +1010,7 @@ object KoAgentBpf:
    * - A container still there, or a podman that cannot answer, keeps all three. Unpinning would
    *   detach the policy from a live session, and stopping the slice would end the session. The
    *   reconcile at the next launch removes an orphan ("Lifecycle", 7).
-   * - Each step after the check runs on its own, so a step that fails costs none of the others.
+   * - Each step after the check runs on its own, so a step that fails stops none of the others.
    */
   def teardownScript(session: String, manager: String): String =
     val cgroup =
@@ -1031,15 +1033,15 @@ object KoAgentBpf:
     )
 
   /**
-   * Step 7 of "Lifecycle": the script sets the recorded sessions beside podman's containers, and the
-   * controller decides, under the launch lock the caller holds.
+   * Step 7 of "Lifecycle": the script matches the recorded sessions with podman's containers, and the
+   * controller decides what to remove, under the launch lock the caller holds.
    * - A session's record names its cgroup and the cgroup's identity. A container's label names the
    *   cgroup the container was created under.
    * - A listing or a label that cannot be read is reported to the controller, which then removes
    *   nothing.
-   * - Under systemd, a session without a container has its hold unit stopped first, so that the hold
-   *   does not count as populated. The slices the controller names are stopped after the controller
-   *   runs.
+   * - Under systemd, a session without a container has its hold unit stopped first, so that the unit's
+   *   process does not make the cgroup count as populated. The slices the controller names are stopped
+   *   after the controller runs.
    * - The preloaded set is kept while its tags are the installed object's, and unpinned otherwise.
    *   Where there is no preloaded set, the script prepares one in the background.
    * - A preparer's staging directory, `preloaded-<pid>`, is unpinned once that process is gone, as
@@ -1121,11 +1123,11 @@ object KoAgentBpf:
     def isEmpty: Boolean = sessionLines.isEmpty && failure.isEmpty
 
     /** These notes over `earlier`, which a launch saved unshown.
-      * - A session that these notes name takes this reconcile's line.
+      * - A session that these notes name keeps only this reconcile's line.
       * - An earlier removal stays, since no reconcile reports it again.
       * - An earlier refusal stays only when this reconcile did not finish. A reconcile that finished names every
       *   refusal that remains.
-      * - An earlier failure goes, since this reconcile finished or has its own failure. */
+      * - An earlier failure is dropped, since this reconcile finished or has its own failure. */
     def over(earlier: ReconcileNotes): ReconcileNotes =
       val named = sessionLines.flatMap(field("session", _)).toSet
       val kept = earlier.sessionLines.filter: line =>
@@ -1203,8 +1205,8 @@ object KoAgentBpf:
       val merged = notes.over(FileHelper.readIfPresent(file).fold(ReconcileNotes.empty)(ReconcileNotes.parse))
       if merged.isEmpty then Files.deleteIfExists(file) else FileHelper.writePrivate(file, merged.saved)
 
-  /** The identities of paths in the podman machine, for a FUSE backend session's labels (identScript's
-    * output parses as the launch script's IdentMarker lines). */
+  /** The identities of paths in the podman machine, where no launch script answered all of them, for the labels and for
+    * the comparison with the live sessions (identScript's output parses as the launch script's IdentMarker lines). */
   def identScript(paths: Vector[String]): String =
     withScriptPath(paths.map(identLine).mkString("set -u\n", "\n", ""))
 
@@ -1242,7 +1244,8 @@ object KoAgentBpf:
         case _ => None
     }.toMap
 
-  /** The lock every launch holds from its listing of the live sessions until its container exists. */
+  /** The lock every launch on a podman machine holds from its listing of the live sessions until its container
+    * exists. */
   def launchLockFile(stateRoot: Path): Path = stateRoot.resolve("bpf").resolve("launch.lock")
 
   /** The directory of a workspace's proof fixture, under the launcher's state root, which the podman machine

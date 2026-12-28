@@ -10,8 +10,8 @@
 # - The launcher's `--self-test` also builds the image (ImageBuilds.selfTestBuildCommands).
 #
 # The context is the unpacked bundle root rather than this directory, because the workspace to compile is beside
-# this directory. RUST_VERSION has no default here: it is the version that ko-agent-fs/Containerfile pins, passed in
-# by whoever builds, so this image cannot drift into exercising a second compiler.
+# this directory. RUST_VERSION has no default here: whoever builds the image passes the version that
+# ko-agent-fs/Containerfile pins, so this image cannot end up testing with a second compiler.
 
 ARG RUST_VERSION
 FROM docker.io/library/rust:${RUST_VERSION}-slim-trixie AS build
@@ -34,23 +34,23 @@ COPY ko-agent-self-test/deny.toml /deny/deny.toml
 COPY ko-agent-sandbox/programs /deny/programs
 
 # The identity that the installed binaries report. The suites run against the same source that the launcher bundles,
-# so the digest travels here too rather than stay unstamped.
+# so the build passes its digest here too rather than leave the binaries unstamped.
 ARG KO_AGENT_FS_SOURCE_ID=unstamped
 ENV KO_AGENT_FS_SOURCE_ID=${KO_AGENT_FS_SOURCE_ID}
 
 # The build uses the shipping triple, for the reason ko-agent-fs/Containerfile builds with it: a glibc build cannot
 # show the static-musl link constraint that fuse/src/fs.rs records at its rename.
 #
-# - The RUN installs the test executables in /suite/tests, and the binaries and examples in /suite, which
-#   KO_AGENT_FS_BIN_DIR below names to each tests/binary.rs.
-# - `--message-format=json` names each executable, and its `profile.test` field tells a test from a binary or an
+# - The RUN installs the test executables in /suite/tests, and the binaries and examples in /suite. KO_AGENT_FS_BIN_DIR
+#   below tells each tests/binary.rs where the runtime image has that directory.
+# - `--message-format=json` lists each executable, and its `profile.test` field tells a test from a binary or an
 #   example. Cargo writes test executables into its build directory, whose layout Cargo calls internal and subject to
 #   change (https://doc.rust-lang.org/cargo/reference/build-cache.html), so the RUN does not match their paths.
 #   Guessing at hash-suffixed filenames would silently miss a test target added later.
 # - Each test executable is installed as <package>:<kind>:<target>, the name ko-agent-fs-suite reports it by. Cargo's
 #   own names drop the package and the kind, so the two packages' tests/binary.rs, and a package's lib and bin unit
 #   tests, would look alike.
-# - A cache mount is not a layer, so the RUN lifts the artifacts out of the mount.
+# - A cache mount is not a layer, so the RUN copies the artifacts out of the mount.
 # - `cargo deny` comes first and reads each workspace's Cargo.lock: a tree that `deny.toml` refuses fails the build
 #   before anything compiles. It downloads the crates it reads into the registry mount.
 # - The mounts are the ones that ko-agent-fs/Containerfile's build step uses, and that file says what the locks and
@@ -85,7 +85,7 @@ RUN --mount=type=cache,target=/build/target \
     test -n "$(ls /suite/tests)"
 
 # The BPF classifier's host build, which policy/tests/bpf_equivalence.rs runs. It compiles here, where a C compiler
-# and the sources are. KO_AGENT_FS_POLICY_HOST below names it to the test, since the test's own build looks for the
+# and the sources are. KO_AGENT_FS_POLICY_HOST below gives the test its path, since the test's own build looks for the
 # sources beside the package, and the runtime image lacks them.
 RUN set -eux; \
     cc -std=gnu17 -O1 -Wall -Werror -I /build/bpf/test/host -I /build/policy/include -o /suite/policy-host \
@@ -93,7 +93,7 @@ RUN set -eux; \
     test -x /suite/policy-host
 
 # The policy suite's exerciser, which runs the BPF backend's corpus (ImageBuilds.selfTest, BpfSelfTest.scala). It is
-# static, as the suite builds it, so the container's libc plays no part in a syscall's answer.
+# static, as the suite builds it, so the container's libc cannot affect a syscall's result.
 RUN set -eux; \
     cc -std=gnu17 -O2 -Wall -Werror -static -I /build/bpf -I /build/policy/include -o /suite/exercise \
         /build/bpf/test/podman/policy/exercise.c; \
@@ -101,7 +101,7 @@ RUN set -eux; \
 
 
 # The base is the sandbox image for two reasons beyond convenience: it is already on the user's host, so verifying
-# pulls nothing, and it carries `git`, which fuse/tests/mounted_git.rs needs and a podman machine lacks. The sandbox
+# pulls nothing, and it has `git`, which fuse/tests/mounted_git.rs needs and a podman machine lacks. The sandbox
 # image's `nonroot` user is the third reason; see the fuse3 step below.
 FROM ko-agent-sandbox:latest
 

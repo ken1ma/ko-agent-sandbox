@@ -77,7 +77,7 @@ object FakeMicRecorder:
       val untilNext = start + next * PeriodNanos - System.nanoTime()
       if untilNext > 0 then Thread.sleep(untilNext / 1_000_000, (untilNext % 1_000_000).toInt)
 
-  /** Replaces `<host>/at` whole, so a reader never finds it empty. */
+  /** Replaces `<host>/at` in one step, so a reader never finds it empty. */
   private def recordAt(host: Path, index: Long): Unit =
     val partial = host.resolve("at.partial")
     Files.writeString(partial, s"$index\n")

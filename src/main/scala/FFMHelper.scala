@@ -17,8 +17,8 @@ object FFMHelper:
     // for the first flag wherever the second is used, and an inherited mode can lack the first.
     private val EscapeProcessing = 0x0001 | 0x0004
 
-    /** Whether the console behind `fd` (1 or 2) renders escape sequences, asking the console to if it
-      * does not yet.
+    /** Whether the console behind `fd` (1 or 2) renders escape sequences. The method asks the console to render
+      * them if it does not yet.
       * - A console interprets escape sequences only under ENABLE_VIRTUAL_TERMINAL_PROCESSING, and
       *   prints them as text otherwise.
       * - GetConsoleMode fails on a redirected stream, so this method is also Windows' `isatty`.
@@ -71,7 +71,7 @@ object FFMHelper:
         if cleared == 0 then throw IOException(s"SetEnvironmentVariableW could not remove $name")
 
     // CreateFileW arguments:
-    // - no access right, which opens a file for its attributes alone;
+    // - no access right, which opens a file only for its attributes;
     // - every share mode;
     // - OPEN_EXISTING;
     // - FILE_FLAG_BACKUP_SEMANTICS, which a directory handle needs, and FILE_FLAG_OPEN_REPARSE_POINT,
@@ -87,7 +87,7 @@ object FFMHelper:
 
     /**
      * How many names the file has (`nNumberOfLinks`), or None where the file cannot be opened or asked.
-     * Windows' `basic` and `dos` attribute views carry no link count, so `unix:nlink` has no counterpart
+     * Windows' `basic` and `dos` attribute views have no link count, so `unix:nlink` has no counterpart
      * in java.nio there. Every failure answers None, and the caller refuses what it cannot count.
      */
     def numberOfLinks(file: Path): Option[Int] =
@@ -145,9 +145,9 @@ object FFMHelper:
   object libc:
 
     /** `isatty`. The launcher asks it about the stream that a line goes to: stderr for the launcher's
-      * own lines, stdout for the `--stats` report. A reader redirects that stream to keep the lines, so
-      * `System.console()`, which answers for stdin, asks a different question. The method is
-      * restricted, as execvp below is.
+      * own lines, stdout for the `--stats` report. A reader redirects that stream to keep the lines, and
+      * `System.console()` does not say which stream is redirected: it is null when stdin or stdout is no
+      * terminal (measured on JDK 25). The method is restricted, as execvp below is.
       *
       * Every failure answers "not a terminal". The first caller is `fail`, and a platform without the
       * symbol, or one that denies the call, must lose the color rather than the refusal text.

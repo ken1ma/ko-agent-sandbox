@@ -27,7 +27,7 @@ class LoginSelectionTest extends munit.FunSuite:
     Vector(
       "broker", "email", "email:me@x.example", "Email=me@x.example", "account=me@x.example", "no-broker=x", "",
     ).foreach: setting =>
-      assertEquals(refused(s"codex:$setting"), s"'$setting' is no setting of a login; the form is $forms")
+      assertEquals(refused(s"codex:$setting"), s"'$setting' is not a setting of a login; the form is $forms")
     Vector("codex", "codex=no-broker", "codex=email=me@example.com").foreach: value =>
       assertEquals(refused(value), s"'$value' is not $forms")
     assertEquals(
@@ -56,19 +56,19 @@ class LoginSelectionTest extends munit.FunSuite:
     val address = AllowedAccount(AccountLabel.Email, "me@example.com")
     assert(address.matches(StoredAccount(user = Some("u"), email = Some("me@example.com"))))
     assert(!address.matches(StoredAccount(user = Some("u"), email = Some("Me@example.com"))))
-    // An address that the provider does not hold verified is not recorded, and matches no allowed account.
+    // An address that the provider does not report as verified is not recorded, and matches no allowed account.
     assert(!address.matches(StoredAccount(user = Some("me@example.com"))))
     val id = AllowedAccount(AccountLabel.User, "u")
     assert(id.matches(StoredAccount(user = Some("u"))))
     assert(!id.matches(StoredAccount(email = Some("u"))))
-    // The banner's option holds a word where the user's own account goes.
+    // The option that the banner shows has `<email>` where the user's own address goes.
     assertEquals(LoginSelection.allowingOption(Codex), Some("--egress-login codex:email=<email>"))
 
   test("a setting without an account, with another kind of name or by a label that the login lacks is refused"):
     def refused(text: String) = LoginSelection.parseValue(text, Catalog).swap.toOption.get
     assertEquals(refused("codex:email="), "the value of email= is empty")
-    assertEquals(refused("codex:email=user-1"), "'user-1' is no email address; a user ID goes after user=")
-    assertEquals(refused("opencode:email=user-1"), "'user-1' is no email address")
+    assertEquals(refused("codex:email=user-1"), "'user-1' is not an email address; a user ID goes after user=")
+    assertEquals(refused("opencode:email=user-1"), "'user-1' is not an email address")
     assert(refused("codex:email=me @x.example").startsWith("the value of email= "))
     assertEquals(
       refused("opencode:user=user-1"),
@@ -79,7 +79,7 @@ class LoginSelectionTest extends munit.FunSuite:
       Left("the login codex is named twice; give one setting per login"),
     )
 
-  test("a tunnel at a brokered login's host is refused with each option that would let it stand"):
+  test("a tunnel at a brokered login's host is refused, and the refusal gives each option that would allow it"):
     assertEquals(LoginSelection.tunnelProblem(Catalog, Set("example.com")), None)
     assertEquals(
       LoginSelection.tunnelProblem(Catalog, Set("api.anthropic.com")),

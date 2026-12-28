@@ -31,10 +31,10 @@ class RunOnHostGradleDaemonsTest extends munit.FunSuite:
     assertEquals(first, Vector("recorded the gradle daemon 100", "recorded the gradle daemon 200"))
     assertEquals(recordOf(records, 100), Some(Record(100, "A")))
     assertEquals(recordOf(records, 200), Some(Record(200, "B")))
-    // Nothing changed, so the registry writes and reports nothing.
+    // Nothing changed, so `record` writes and reports nothing.
     assertEquals(RunOnHostGradleDaemons.record(records, Vector(100L -> "A", 200L -> "B"), processes), Vector.empty)
-    // The second daemon stopped itself, as a cancel past its grace period does. The registry forgets its record and
-    // keeps the first daemon's record unchanged.
+    // The second daemon stopped itself, as a daemon does on a cancel past its grace period. `record` deletes that
+    // daemon's record and keeps the first daemon's record unchanged.
     processes.alive = Map(100L -> "A")
     assertEquals(
       RunOnHostGradleDaemons.record(records, Vector(100L -> "A"), processes),
@@ -42,8 +42,8 @@ class RunOnHostGradleDaemonsTest extends munit.FunSuite:
     )
     assertEquals(recordOf(records, 200), None)
     assertEquals(recordOf(records, 100), Some(Record(100, "A")))
-    // A fresh daemon of the launch recycles the second daemon's pid. The registry removes the stale record and records
-    // the fresh daemon with its own start time.
+    // A fresh daemon of the launch gets the second daemon's pid. `record` removes the stale record and records the
+    // fresh daemon with its own start time.
     processes.alive = Map(100L -> "A", 200L -> "C")
     Files.writeString(
       records.resolve(RunOnHostGradleDaemons.recordName(200)), RunOnHostSession.renderRecord(Record(200, "B")), UTF_8,
@@ -64,7 +64,7 @@ class RunOnHostGradleDaemonsTest extends munit.FunSuite:
     assertEquals(processes.ended.toSet, Set(100L, 300L))
     assert(collected.contains(RunOnHostSession.Collected.GroupSkipped(200, "pid recycled: start time differs")))
 
-  test("a daemon is the launch's by the tmpdir option in its initial environment, the whole token"):
+  test("a daemon is the launch's when the whole tmpdir option in its initial environment matches"):
     val tmp = Path.of("/private/tmp/ko agent-501/bAb12/tmp")
     val line = "java -Xmx512m org.gradle.launcher.daemon.bootstrap.GradleDaemon 9.7.1 HOME=/Users/me " +
       s"_JAVA_OPTIONS=-Djava.io.tmpdir=\"$tmp\" -Djava.util.prefs.userRoot=\"$tmp\" GRADLE_USER_HOME=/g"
@@ -72,6 +72,6 @@ class RunOnHostGradleDaemonsTest extends munit.FunSuite:
     // Another launch's tmp does not belong to this launch, and neither does a directory whose name extends this one.
     assert(!RunOnHostGradleDaemons.carriesTmp(line, Path.of("/private/tmp/ko agent-501/bAb13/tmp")))
     assert(!RunOnHostGradleDaemons.carriesTmp(line.replace(s"tmpdir=\"$tmp\" ", s"tmpdir=\"${tmp}2\" "), tmp))
-    // A daemon the user started carries no such option.
+    // A daemon the user started has no such option.
     val yours = "java org.gradle.launcher.daemon.bootstrap.GradleDaemon 9.7.1 HOME=/Users/me"
     assert(!RunOnHostGradleDaemons.carriesTmp(yours, tmp))

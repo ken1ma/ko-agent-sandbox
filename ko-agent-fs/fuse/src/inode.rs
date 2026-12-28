@@ -282,8 +282,8 @@ mod tests {
         hasher.finish()
     }
 
-    /// An ordinary lookup: nothing outside a `modules/` namespace is ever a gitdir root, so the
-    /// hint is `false` everywhere but the one test that exercises it.
+    /// An ordinary lookup: the gitdir-root hint is read only in a `modules/` namespace, so it is
+    /// `false` everywhere but the one test that exercises it.
     fn look(table: &mut InodeTable, parent: u64, name: &str) -> u64 {
         table.lookup(parent, os(name), os(name), false, 0, ident(name))
     }
@@ -385,7 +385,7 @@ mod tests {
         let ordinary = table.lookup(ROOT_INO, os("GIT~1"), os("GIT~1"), false, 7, 100);
         assert_eq!(table.get(ordinary).unwrap().git, GitContext::NotGit);
 
-        // The same object, since found to be what `.git` resolves to.
+        // The same object, after a lookup finds that `.git` resolves to it.
         let alias = table.lookup(ROOT_INO, os("GIT~1"), os(".git"), false, 7, 100);
         assert_ne!(alias, ordinary, "the ordinary context must not be reused");
         assert_eq!(table.get(alias).unwrap().git, gitdir_root());

@@ -36,7 +36,7 @@ class SandboxTextWidthTest extends munit.FunSuite:
   private def file(directory: Path, name: String, content: String): String =
     Files.writeString(directory.resolve(name), content).toString
 
-  /** The width of `line` alone in a file. */
+  /** The width of `line` as the only line of a file. */
   private def width(directory: Path, line: String): Int =
     val path = file(directory, "line.txt", line + "\n")
     val measured = textWidth(path)

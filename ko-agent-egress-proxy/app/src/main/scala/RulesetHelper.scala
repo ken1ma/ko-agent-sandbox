@@ -39,8 +39,8 @@ object RulesetHelper:
    * SECURITY.md defines the handshake checks and the audit events for both treatments.
    *
    * The selected profile decides which lines count (resolveRuleset): the defaults, modified by the workspace's
-   * file. The defaults are every preset's default rules plus the inspected catalog. The proxy prints the ruleset
-   * in force at startup and logs every denial, which is how you find out what an agent actually wanted.
+   * file. A launch's defaults are the inspected catalog plus the selected presets' rules. The proxy prints the ruleset
+   * in force at startup and logs every denial, which shows what an agent tried to reach.
    *
    * The launcher supplies the inspection material. AgentEgressProxy.loadInspection defines the standalone image's
    * requirements and refusals (SECURITY.md, "Who holds the CA key").
@@ -135,7 +135,7 @@ object RulesetHelper:
     * launcher's `--egress-preset` value as written, preset names separated by commas. An unset or empty value
     * selects none.
     *
-    * - This file alone defines the names, so the launcher keeps no list of presets.
+    * - Only this file defines the names, so the launcher keeps no list of presets.
     * - A name that the proxy does not define, an empty name beside a comma, or a name given twice is refused: a
     *   selection that half-parses would be a half-opened ruleset. */
   def selectedPresets(value: Option[String]): Vector[String] =
@@ -168,10 +168,9 @@ object RulesetHelper:
    * - `#` starts a comment only at the start of a line or after whitespace. Inside a token, `#` is refused: cut
    *   there, `https://host/a#b` would read as `https://host/a`, a line that allows more than it says.
    * - `deny defaults` is the first line or absent. The file reads in the order that the words imply, and a `deny`
-   *   above `deny defaults` would clear what the next line clears whole.
-   * - A repeated line is no refusal. After an intervening line of the other action, the repeated line is the last
-   *   word on its grants, and a repeat that changes nothing is warned about like any other line (contribute,
-   *   take).
+   *   above `deny defaults` would clear only grants that the next line clears anyway.
+   * - A repeated line is not refused. After an intervening line of the other action, the repeated line decides its
+   *   grants, and a repeat that changes nothing is warned about like any other line (contribute, take).
    */
   def parseRules(file: String, text: String): Vector[Line] =
     val lines = tokenized(file, text).map(tokens => Line(file, tokens.mkString(" "), parseRule(file, tokens)))
@@ -224,7 +223,7 @@ object RulesetHelper:
       case "deny" +: url +: words if url.startsWith("https://") =>
         val (authority, path) = splitUrl(refuse, url)
         if path != RulePath.Root then
-          refuse("denies a path; a deny names a host or a subtree whole, and its URL ends at /")
+          refuse("denies a path; a deny names a whole host or subtree, and its URL ends at /")
         val pattern =
           if authority.startsWith("**.") then HostPattern.Subtree(ruleHost(refuse, authority.drop(3)))
           else HostPattern.Exact(ruleHost(refuse, authority))
@@ -292,11 +291,11 @@ object RulesetHelper:
    * - `defaults/host` lists inspected hosts.
    * - `defaults/preset/<name>` supplies the rules for `allow preset <name>`. Preset rules cover
    *   model, authentication and control-plane endpoints, including GitHub's inspected login and token paths and
-   *   Google's inspected account reads. SECURITY.md, "What is inside TLS", explains why the model endpoints are
-   *   not inspected.
+   *   Google's inspected account reads. SECURITY.md, "What is inside TLS", says what the proxy sees at an
+   *   inspected model endpoint.
    *
-   * A defaults file holds `allow https://` lines and nothing else, and the catalog holds no tunnel. Either
-   * violation refuses the start rather than silently narrowing the ruleset. So the image's own --print-ruleset (the
+   * A defaults file holds `allow https://` lines and nothing else, and the catalog holds no tunnel. The proxy refuses
+   * to start on either violation rather than silently narrowing the ruleset. So the image's own --print-ruleset (the
    * launcher's dry run) reports a malformed defaults file.
    */
   private def readDefault(name: String): Vector[Line] =
@@ -325,7 +324,8 @@ object RulesetHelper:
         case Rule.Allow(host, _, grants) if grants(Grant.Tunnel) =>
           throw IllegalStateException(
             s"defaults/host makes $host a tunnel; this file accepts inspected rules only. " +
-              "Put model-endpoint tunnel rules in defaults/preset/<name>.",
+              "Remove that line from defaults/host and rebuild the proxy image. A workspace that needs the tunnel " +
+              "gives the rule in its own .ko-agent-sandbox/egress/rule.",
           )
         case _ => ()
     lines
@@ -348,7 +348,7 @@ object RulesetHelper:
   private def contributionOf(line: Line, source: Source): Contribution =
     line.rule match
       case Rule.Allow(host, path, grants) => Contribution(host, path, grants, source)
-      case other => throw IllegalStateException(s"${line.spelled} is no allow line: $other")
+      case other => throw IllegalStateException(s"${line.spelled} is not an allow line: $other")
 
   private def presetContributions(name: String, via: Option[Line]): Vector[Contribution] =
     PresetLines(name).map(line => contributionOf(line, Source(line, via)))
@@ -357,7 +357,7 @@ object RulesetHelper:
     CatalogLines.map(line => contributionOf(line, Source(line, None)))
       ++ Presets.flatMap(name => presetContributions(name, None))
 
-  /** The launcher-owned defaults resolved whole, every preset included. deny-unless-allowed enforces these with
+  /** The launcher-owned defaults resolved, every preset included. deny-unless-allowed enforces these with
     * every preset selected and no workspace rule file, and every file is validated over them. */
   val DefaultHosts: Map[String, Treatment] = hostsOf(start(DefaultContributions))
 
@@ -417,7 +417,7 @@ object RulesetHelper:
    * An allow line's step. A host has one treatment, checked at each line.
    *
    * - The step refuses an inspected grant added to a host that holds `tunnel`, and `tunnel` added to a host that
-   *   holds an inspected grant. The refusal names the deny that would clear the way.
+   *   holds an inspected grant. The refusal gives the deny line to write first.
    * - With `check`, the step warns about a workspace line that grants nothing its enclosing scope lacks: a
    *   redundant grant whose path still defines a boundary.
    *   - No warning comes when a defaults line at the same path already grants the same words. That restatement is
@@ -502,7 +502,7 @@ object RulesetHelper:
     *   included. Each scope holds the union of the active lines that contain it.
     * - A scope that holds nothing is dropped. Its enclosing scope is empty too, so every request under it is refused
     *   with or without the boundary.
-    * - A host with no active line is not in the map: the host is denied whole.
+    * - A host with no active line is not in the map: the whole host is denied.
     *
     * This table compiles the ordered lines, like PF's skip steps. The longest match that a request looks up selects
     * a state that the order already settled, never a precedence among lines. A change here must keep
@@ -519,7 +519,7 @@ object RulesetHelper:
         host -> Treatment.Inspected(scopes.toMap)
 
   /**
-   * The ruleset in force: the whole of what enforcement reads, and the whole of what the digest names.
+   * The ruleset in force: everything that enforcement reads, and everything that the digest covers.
    *
    * - Equality of this structure is what "one ruleset" means. Two files that resolve to it print one digest and the
    *   same lines.
@@ -552,14 +552,14 @@ object RulesetHelper:
   case class ScopeProvenance(boundary: Vector[String], grants: Map[String, Vector[String]])
 
   /**
-   * Kept beside the ruleset, never in it: what the structure's equality must not see.
+   * Kept beside the ruleset, never in it: what the structure's equality must not depend on.
    *
    * - `scopes` has one entry per inspected scope.
-   * - `patterns` has one entry per whole-host or `read` deny and per host that a deny emptied, under every profile.
-   *   So a refusal can say `host denied (<line>)` where a file line matched the host.
+   * - `patterns` has one entry per whole-host or `read` deny and per host that a deny emptied, under every profile but
+   *   deny-all, which applies no line. So a refusal can say `host denied (<line>)` where a file line matched the host.
    * - `widening` holds the workspace lines that grant beyond the defaults, for the summary line's count and
-   *   `--egress-effective`'s listing. Such a line names a host the defaults lack, a grant the defaults lack at the
-   *   line's path, or `deny defaults`.
+   *   `--egress-effective`'s listing. Such a line is `deny defaults`, or names a host that the launch's defaults lack,
+   *   a grant that they lack at the line's path, or a preset that the launch did not select.
    */
   case class Provenance(
     scopes: Map[(String, String), ScopeProvenance],
@@ -593,7 +593,7 @@ object RulesetHelper:
    * So a file that is valid under one profile and selection is valid under every one.
    *
    * The internal-network denials of the security model are not rules here. The denials are IPAddrHelper's
-   * address vetting, applied to every resolved destination at connection time, so no rule file can spell them away.
+   * address vetting, applied to every resolved destination at connection time, so no rule file can turn them off.
    *
    * The resolution fails closed on every ambiguity:
    *
@@ -606,11 +606,11 @@ object RulesetHelper:
    *
    * - a `deny` that matches nothing at its position, since a misspelled deny must not fail silently;
    * - a redundant grant;
-   * - a line every grant of which a later line takes back;
+   * - a line whose every grant a later line takes back;
    * - a selected preset's host that the resolved ruleset does not allow.
    *
    * An empty ruleset is valid and reported as such. deny-all resolves empty by design, as does deny-unless-selected
-   * with no preset selected. deny-unless-allowed with no preset selected is the catalog alone.
+   * with no preset selected. deny-unless-allowed with no preset selected is only the catalog.
    */
   def resolveRuleset(
     profileValue: Option[String],
@@ -742,7 +742,7 @@ object RulesetHelper:
    *   the lines in KO_AGENT_SANDBOX_EGRESS_RULESET.
    * - The lines are a serialization, not a rule file: no `deny defaults` header, no promise to re-parse to the same
    *   lines, and nothing reads them as input.
-   * - The profile line comes first, since the grammar alone cannot say "only this preset's default rules". One
+   * - The profile line comes first, since the grammar cannot say "only this preset's default rules". One
    *   allow line per resolved scope follows, with its whole grant set, hosts and paths sorted.
    */
   def rulesetLines(resolved: ResolvedEgress): Vector[String] =
@@ -770,7 +770,7 @@ object RulesetHelper:
         s"${resolved.provenance.widening.size} widening lines"
     summary +: wideningLine(resolved).toVector
 
-  /** The workspace lines that reach past the defaults (Provenance.widening). The entries are lines, so `; `
+  /** The workspace lines that grant beyond the defaults (Provenance.widening). The entries are lines, so `; `
     * separates them. */
   def wideningLine(resolved: ResolvedEgress): Option[String] =
     val widening = resolved.provenance.widening
@@ -808,7 +808,7 @@ object RulesetHelper:
   // Enforcement
   // ---------------------------------------------------------------------------
 
-  /** Codex's Responses WebSocket. Codex 0.169.0 retries a refused handshake seven times over about seven seconds
+  /** Codex's Responses WebSocket. Codex 0.169.0 tries a refused handshake seven times over about seven seconds
     * before it falls back to HTTPS, and falls back at once on a 426 (codex-rs/core/src/client.rs,
     * `StatusCode::UPGRADE_REQUIRED`).
     *
@@ -828,7 +828,7 @@ object RulesetHelper:
    * classification once against the resolved scope of the path's longest literal match:
    *
    * - GET and HEAD fall under `read`, bodyless.
-   * - A WebSocket handshake falls under `upgrade=websocket` alone: a `GET` with one `Upgrade: websocket` and one
+   * - A WebSocket handshake falls only under `upgrade=websocket`: a `GET` with one `Upgrade: websocket` and one
    *   `Sec-WebSocket-Key`, its path in canonical form under every line. Any other `Upgrade` is refused.
    * - Fetch discovery and upload-pack fall under `git-fetch` (GitHelper.isUploadPack), so a clone that could not
    *   transfer fails at its first request.
@@ -841,8 +841,8 @@ object RulesetHelper:
    * - Where the longest match is a line other than the root, the request is first refused, on every method, for
    *   any spelling that RulePath.literalPathProblem names. Under such a line, the path decides grants that the root
    *   does not give.
-   * - Under the root, a read may carry `%`, since the read gains nothing by any decoding. The exception keeps
-   *   npm's `/@scope%2fname` reading.
+   * - Under the root, a read may carry `%`, since the read gains nothing by any decoding. Without this
+   *   exception, npm could not read `/@scope%2fname`.
    * - A path in no scope is refused.
    *
    * Receive-pack transfer, the LFS batch endpoint and GraphQL stay refused where no line grants their method

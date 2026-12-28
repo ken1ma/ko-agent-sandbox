@@ -1,14 +1,14 @@
 // The BPF cgroup-LSM backend of ko-agent-fs/bpf/doc/architecture.md: what the programs that call
-// libbpf share: the controller, the read-back and the policy suite's inspect.c. backend.h holds
-// what the fixture shares too, which links no libbpf. Include this after backend.h and libbpf's
-// headers.
+// libbpf share (the controller, the read-back and the policy suite's inspect.c). backend.h holds
+// what they also share with the fixture, which does not link libbpf. Include this after backend.h
+// and libbpf's headers.
 #ifndef LOADER_H
 #define LOADER_H
 
 #include <libgen.h>
 
-// The object's path, beside the binary (/proc/self/exe), never a given one ("Native Linux"). NAME is
-// its file name; a name with a `/` refuses.
+// The object's path, beside the binary (/proc/self/exe), never one that the caller gives ("Native
+// Linux"). NAME is its file name; a name with a `/` is refused.
 static inline void object_path(const char *name, char *out, size_t size)
 {
 	char exe[PATH_MAX];

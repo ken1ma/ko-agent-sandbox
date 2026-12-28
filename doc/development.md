@@ -47,9 +47,9 @@ The launcher's suites take the command from `JavaWithParsedStdout.command`, and 
 
 The root build's `test` and `testFull` run the proxy's suites before the launcher's;
 `sbt egressProxy/testOnly '*X509HelperTest'` selects among them. The suites fork and bind
-listeners, so under `ko-sandbox-run-on-host` they fail; run them in a session, as the launcher's
-own listening suites. The proxy's directory is also a build of its own, the one the container
-image runs:
+listeners, so under `ko-sandbox-run-on-host` they fail; run them in a session, as you run the
+launcher's own suites that bind listeners. The proxy's directory is also a build of its own, the one
+the container image runs:
 
     (cd ko-agent-egress-proxy/app; sbt testFull)
 
@@ -115,10 +115,10 @@ We develop on macOS, so tests run there without extra setup.
 
 1. Fedora Everything (the default file system is btrfs) with Minimal Install is used because
    Fedora Minimal uses ext4
-1. `tart run` needed `--net-bridged=en1` for network access when AWS VPN Client is connected
+1. `tart run` needs `--net-bridged=en1` for network access when AWS VPN Client is connected
     1. where `route -n get default | grep interface` prints `en1`
 1. When an automatically selected mirror is too slow and Software is stuck in Setting up...,
-   append GRUB boot parameter: ` inst.repo=https://fedora.osuosl.org/linux/releases/45/Everything/aarch64/os/`
+   append this GRUB boot parameter: ` inst.repo=https://fedora.osuosl.org/linux/releases/45/Everything/aarch64/os/`
     1. Press `e` instead of `Enter` on `Install Fedora 45`, then append to the line that starts with `linux`
 
 ### Fedora 45
@@ -329,8 +329,8 @@ Alternatively, on the host: copy the worktree
    podman machine start
    ```
 
-    1. Deleting images alone frees nothing on the host drive: the disk file grows with use and does
-       not shrink by itself
+    1. Deleting images does not by itself free space on the host drive: the disk file grows with use
+       and does not shrink by itself
        (https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/compact-vdisk).
     1. On 2026-12-19 this took the file from 47 GiB to 22 GiB, with 20 GiB used in the podman
        machine.

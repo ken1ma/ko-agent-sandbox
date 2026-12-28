@@ -108,8 +108,8 @@ one behavior that automation cannot detect.
 
 **Versions:** sbt 2.0.7.
 
-**Context:** a wrapper that confines builds (CI sandbox, `sandbox-exec` profile) cannot safely
-build a project whose portfile a developer's live server holds.
+**Context:** a wrapper that confines builds (CI sandbox, `sandbox-exec` profile) cannot safely build
+a project whose portfile belongs to a developer's live server.
 
 - The thin client attaches to whatever server `project/target/active.json` names. The build then
   runs with *that* server's environment, outside the wrapper's confinement.
@@ -125,7 +125,7 @@ duration, and writes no portfile. `mill --no-daemon` provides this property. Con
 could then coexist with a developer's live server instead of ending it.
 
 **Related:** #8030, where a one-shot-style `sbt "show scalaVersion"` leaves a hanging server and
-surprises users. A true one-shot mode would answer that issue too.
+surprises users. A true one-shot mode would resolve that issue too.
 
 ### sbtn prints JEP 472's restricted-method warning on every run
 
@@ -285,8 +285,8 @@ machine, four times out of four:
 - `podman kill` timed out waiting for the container's exit file;
 - `podman machine stop` fell back to a hard stop.
 
-The timing matches the guest writing back the FIFO's changed times, as the source below explains.
-The request itself was not traced.
+The request that blocked the share was not traced. The hypothesis of 2026-10-25 is below, under
+"Why mere use triggers it".
 
 **Why:**
 
@@ -301,14 +301,17 @@ The request itself was not traced.
 **Expected:** open with `O_NONBLOCK` there, as `grab_unlinked_fd` and the truncate path already
 do, or change the times by path (`utimensat` with `AT_SYMLINK_NOFOLLOW`) without opening.
 
-**Why mere use triggers it** (Linux 7.2 source, read 2026-10-25):
+**Why mere use triggers it**: a hypothesis from Linux 7.2's source, read 2026-10-25. The last item
+contradicts it, and `TODO.md`, "A FIFO in the workspace hangs the podman machine", has the research.
 
 - A write through a FIFO updates the FIFO's times, which marks the inode dirty (`fs/pipe.c`,
-  `pipe_write`, `file_update_time`).
+  `fifo_pipe_write`, `file_update_time`).
 - The guest's FUSE client flushes the changed times at writeback as a `SETATTR` with
   `FATTR_MTIME` (`fs/fuse/file.c`, `fuse_write_inode`; `fs/fuse/dir.c`, `fuse_flush_times`).
 - No process calls `utimensat`, so a FIFO that is merely written through reaches the passthrough's
   `setattr` seconds later.
+- Against it: FUSE sets `S_NOCMTIME` on every inode that is not a regular file (`fs/fuse/inode.c`,
+  `fuse_iget`), and `file_update_time` then changes no time (`fs/inode.c`; both read in 7.2.5).
 
 **This project's guard until the fix** (`TODO.md`, "A FIFO in the workspace hangs the podman
 machine", has the decision):
@@ -359,8 +362,8 @@ same entries as 1000.
   `github.com/crc-org/vfkit/pkg/config/virtio.go`), so neither a user nor podman can pick other
   semantics.
 
-**Expected:** let podman machine choose the share's permission semantics, so a host folder keeps
-one owner whoever asks:
+**Expected:** let podman machine choose the share's permission semantics, so a host folder keeps one
+owner, whichever process asks:
 
 - krunkit's `permissionSemantics=complete`, available from krunkit 1.3.0; or
 - libkrun's `LinuxSimplifiedFixedOwner` with the podman machine's user as the owner, once krunkit
@@ -462,7 +465,7 @@ JDK releases that throw. This project handles the issue as the openjdk/jdk entry
 when the daemon may not read the launcher's process information
 
 **Versions:** Mill 1.3.0, Temurin 25.0.4, macOS 26.6.2 on Apple silicon. The code is the same in
-2.0.0-M2 and `main` (read on 2026-10-19). The code came with #6955 and is absent from 1.1.10.
+2.0.0-M2 and `main` (read on 2026-10-19). #6955 added the code, and it is absent from 1.1.10.
 
 **Reproducer:** start the daemon inside a Seatbelt sandbox that refuses reading other processes'
 arguments, then run a launcher outside it. `info.sb` is the profile in
@@ -490,10 +493,10 @@ java.lang.RuntimeException: Operation not permitted
 - `processStartMillis` calls `info()` outside any `try`, and the JDK on macOS throws there
   (JDK-8397824).
 - `liveProcess` in `readActiveRecord` calls `info()` the same way for a record with a start time.
-  A launcher waiting for `out/mill-out-lock` reaches that call while it words its wait message
+  A launcher waiting for `out/mill-out-lock` reaches that call while it builds its wait message
   (`SharedOutLockManager.activeOtherProcessPrefix`).
 - The record format already allows no start time: `write` stores `null`, and `liveProcess` checks
-  such a record by pid alone.
+  such a record only by pid.
 
 **Expected:** treat an exception from `info()` as an unknown start time in both places, as a
 record without one already is.

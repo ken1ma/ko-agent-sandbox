@@ -142,7 +142,8 @@ fn branch_switching_and_merging_work() {
 #[ignore = "needs /dev/fuse and CAP_SYS_ADMIN; run in the privileged dev rig"]
 fn commands_whose_gitdir_files_last_one_command_work() {
     // Each writes a file in the gitdir that is gone, or renamed away, when it ends, which
-    // `observe-git.sh` cannot see (`ko-agent-fs/policy/tests/git_corpus.rs` lists them).
+    // `observe-git.sh` cannot see (`OPERATIONAL_UNOBSERVED` in
+    // `ko-agent-fs/policy/tests/corpus/mod.rs` lists them).
     let mount = TestMount::new(host_repository);
     let workspace = mount.at("");
     let git = |what: &str, args: &[&str]| succeeds(what, git_in(&workspace, args));
@@ -212,7 +213,7 @@ fn the_deliberately_blocked_commands_fail() {
         git_in(&workspace, &["switch", "-q", "main"]),
     );
 
-    // Writes rebase-merge/, whose todo can carry `exec` lines a later host resume would run.
+    // Writes rebase-merge/, whose todo can contain `exec` lines a later host resume would run.
     fails("git rebase", git_in(&workspace, &["rebase", "-q", "side"]));
     assert!(
         !mount.backing_at(".git/rebase-merge").exists(),
@@ -325,9 +326,9 @@ fn super_with_nested_submodule(backing: &Path) {
 #[ignore = "needs /dev/fuse and CAP_SYS_ADMIN; run in the privileged dev rig"]
 fn a_submodule_in_a_subdirectory_works_like_any_other() {
     // A submodule's name defaults to its path, so `libs/foo` puts the gitdir at
-    // `.git/modules/libs/foo`. Reading it never needed anything — the FUSE backend checks no read —
-    // so what this checks is the writing: the operational state of a nested-name submodule must be
-    // as writable as a top-level one's, or every ordinary command in it fails on `index`.
+    // `.git/modules/libs/foo`. The FUSE backend checks no read, so this checks the writing: the
+    // operational state of a nested-name submodule must be as writable as a top-level one's, or
+    // every ordinary command in it fails on `index`.
     let mount = TestMount::new(super_with_nested_submodule);
     let submodule = mount.at("libs/foo");
 

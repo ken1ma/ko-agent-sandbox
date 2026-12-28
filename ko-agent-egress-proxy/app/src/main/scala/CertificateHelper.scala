@@ -1,5 +1,6 @@
-// The certificates of TLS inspection as PEM text: parsing, writing, and the checks that decide whether a stored leaf
-// still serves. Both the proxy, which loads its leaf, and whoever issues that leaf use this file.
+// The certificates of TLS inspection as PEM text: parsing, writing, and the checks of a leaf against its key, its
+// issuer and the hosts that a ruleset inspects. Both the proxy, which loads its leaf, and whoever issues that leaf use
+// this file.
 //
 // X509Helper builds the certificates with the JDK's internal builder. This file stays outside that module boundary,
 // so the proxy's own code path, which reaches this file and never X509Helper, needs no `--add-exports`

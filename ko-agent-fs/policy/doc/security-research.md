@@ -130,7 +130,7 @@ short names", has the run). The check rests on these findings:
   - `lookup` does this. So do the operations that take a parent and a name: `allow_child` for
     unlink, rmdir and rename-from, and `allow_create` for an existing destination.
   - Everything below the alias inherits its context, as everything below the name itself does.
-- `create` cannot run the check, so its backing open carries `O_EXCL`.
+- `create` cannot run the check, so its backing open uses `O_EXCL`.
   - The kernel sends `CREATE` after a lookup that found nothing. The host can create a `.git`
     pointer file after that lookup: `git worktree add` writes one into a directory the session can
     watch. Without `O_EXCL`, that file would be reopened for writing under its short name,
@@ -191,7 +191,7 @@ What the check does not cover:
 - A held descendant of a directory that becomes a guarded entry after the descendant's lookup,
   while the stored path still resolves. The resolver checks the final component only
   (`../../fuse/doc/TODO.md`, "A guarded ancestor above a held descendant").
-- **Open:** `rename`, `unlink` and `rmdir` exist by name only.
+- **Open:** `rename`, `unlink` and `rmdir` take only names, never a descriptor of the entry.
   - So `allow_child` and `allow_create` decide about a name, and the backing syscall then resolves
     that name again.
   - A host change between the two makes the syscall act on the guarded entry. The change can be the
@@ -218,9 +218,9 @@ rests on these findings:
   `RESOLVE_IN_ROOT` currently disables magic-link (procfs) resolution, and that this may change. We
   set `RESOLVE_NO_MAGICLINKS` explicitly, so the guarantee does not depend on that.
 - **`openat2` can return `EAGAIN` under a concurrent rename, and the caller is *expected to
-  retry*.** It returns `EAGAIN` when it cannot prove that `..` stayed within the root. The resolver
-  therefore retries, a bounded number of times. Without the retry, an attacker renaming a parent
-  could turn a legitimate operation into a spurious failure.
+  retry*.** It returns `EAGAIN` when it cannot prove that `..` stayed within the root. The
+  resolver's path has no `..` (`fs.rs`, `relpath`), so it does not reach this case. Its bounded
+  retry is a precaution.
 - **Metadata TTL 0 does not make the data cache coherent.** The FUSE I/O model shows that cached or
   mmap'd *pages* can lag a host write even at attribute TTL 0. This is why the FUSE backend
   negotiates `AUTO_INVAL_DATA` at `init`.

@@ -25,12 +25,12 @@ object SandboxLifecycle:
    * after a wait here.
    *
    * Four cases stay resident instead: Windows, which has no execve; a native image whose GraalVM refuses the FFM
-   * execvp; a failed reaper spawn; and --accept-any-login, which asks a question once the sandbox ended (stayResident).
+   * execvp; a failed reaper spawn; and --accept-any-login, which asks a question after the sandbox ends (stayResident).
    * A resident launcher waits, forwards the exit code, and lets the run's own hook remove what the run made once podman
    * has exited (armRunCleanup).
    *
    * Accepted failure cases:
-   * - Podman never exiting blocks the hook, as it would block podman alone.
+   * - Podman never exiting blocks the hook, as it would block a user who started podman directly.
    * - A Windows console close allows about 5 seconds, which the wait plus rm can exceed. The run's proxy and networks
    *   then linger for a reset.
    * - Execvp failing after the reaper spawned cleans up twice, and the second rm fails harmlessly.
@@ -64,7 +64,7 @@ object SandboxLifecycle:
       try hostProcess(command).inheritIO().start()
       catch
         case ex: IOException =>
-          // No child exists after all, so this process removes what this run made again.
+          // No child exists after all, so the removal of what this run made is this process's task again.
           cleanup.startFailed()
           throw ex
     cleanup.watching(process)
@@ -93,16 +93,16 @@ object SandboxLifecycle:
    * removing, and never replaces the cleanup.
    *
    * The cleanup is a shutdown hook rather than a `try`/`catch`, because `fail` ends the JVM instead of throwing.
-   * - A `catch` would catch none of the refusals that a launch can make: a proxy that will not create, will not
-   *   start, or whose address cannot be read, and the sandbox container itself.
+   * - A `catch` would catch none of the refusals that a launch can make: for a proxy that cannot be created, does not
+   *   start, or whose address cannot be read, and for the sandbox container itself.
    * - The hook also covers a Ctrl-C, which no error handling would cover.
    *
-   * The cleanup saves more than tidiness. A podman network holds a subnet out of a finite pool, whose rootless default
-   * is 256. A launch that refuses halfway leaks two networks, so enough failed launches make every later launch fail
-   * for want of a subnet, until a reset.
+   * The cleanup is not only for tidiness. A podman network uses a subnet from a finite pool, whose rootless default is
+   * 256. Without the cleanup, a launch refused halfway would leak two networks, and after enough failed launches every
+   * later launch would fail because no subnet is free, until a reset.
    *
    * A single hook avoids a window in which swapping hooks could let a JVM shutdown remove a sandbox whose podman had
-   * already started. The hook's behavior follows the run's own state instead, and these answers are the whole design:
+   * already started. The hook's behavior follows the run's own state instead:
    *
    *   - Before the handover, nothing outside this process knows what the run made, so the hook removes it.
    *   - During the handover, podman is being started, and there is no process to wait on yet, so the hook removes
@@ -122,13 +122,13 @@ object SandboxLifecycle:
     private var claimed = false
 
     /**
-     * Claim the run for the handover. The answer is `false` once the cleanup has taken what this run made, which
-     * signals the caller not to start podman at all.
+     * Claim the run for the handover. The answer is `false` once the cleanup has claimed the run, and the caller must
+     * then not start podman at all.
      *
-     * The method synchronizes against [[perform]], and that synchronization is the whole point rather than
-     * housekeeping. A snapshot taken and then released would allow this sequence: a hook reads "nothing has started
-     * yet", the main thread hands over and starts podman, and the hook removes the proxy underneath podman. Reading the
-     * state and acting on it form one critical section on both sides, so whichever side arrives first settles the run.
+     * The method must synchronize against [[perform]]. A snapshot taken and then released would allow this sequence: a
+     * hook reads "nothing has started yet", the main thread hands over and starts podman, and the hook removes the
+     * proxy of the sandbox that podman runs. Reading the state and acting on it form one critical section on both
+     * sides, so whichever side arrives first decides what happens to the run.
      */
     def handingOver(): Boolean = synchronized {
       if claimed then false
@@ -137,7 +137,7 @@ object SandboxLifecycle:
         true
     }
 
-    /** The start threw, so no process exists, and the caller owns what this run made again. */
+    /** The start threw, so no process exists, and the removal of what this run made is this process's task again. */
     def startFailed(): Unit = synchronized { handedOver = false }
 
     def watching(process: Process): Unit = synchronized { child = Some(process) }
@@ -162,8 +162,8 @@ object SandboxLifecycle:
    * The run's resources that background steps are creating, such as its networks (AgentSandboxLauncher.launch).
    * - The run's cleanup calls `settle` before it removes anything. Shutdown hooks run concurrently, so a removal that
    *   did not wait could run before a create ends, and leave the resource behind.
-   * - A step that `settle` overtook does not start. Its join, which only a main thread in the JVM's shutdown can then
-   *   reach, blocks until the JVM ends, as inBackground's does.
+   * - A step whose `start` comes after `settle` does not run. Only a main thread during the JVM's shutdown can then
+   *   join it, and that join blocks until the JVM ends, as inBackground's does.
    * - A step's body neither prints nor calls `fail`, as inBackground's does not. The joining thread does both with the
    *   result.
    */
@@ -194,12 +194,12 @@ object SandboxLifecycle:
   /**
    * Shell functions that signal a process and its descendants.
    * - The functions list processes through the ps that `$ps_command` names. The launcher proved that this ps answers
-   *   exactly these arguments (ClipboardRelay.probedPs). A ps that answered nothing would leave every job childless
-   *   here, and the cleanup would end the job alone, silently.
+   *   exactly these arguments (ClipboardRelay.probedPs). With a ps that answered nothing, every job would seem to have
+   *   no children here, and the cleanup would silently end only the job itself.
    * - The functions send STOP and KILL, the two signals that no disposition can refuse, because the tree inherits the
    *   reaper's ignores.
-   * - A stopped process cannot reap, so no pid under the tree changes hands between stop_tree and end_tree. KILL
-   *   needs no CONT.
+   * - A stopped process cannot reap, so no pid in the tree is reused between stop_tree and end_tree. KILL needs no
+   *   CONT.
    */
   val TreeFunctions: String =
     """children_of() {
@@ -227,15 +227,15 @@ object SandboxLifecycle:
    *
    * The clipboard relay is a job of this script rather than a process of its own, because the relay's lifetime is
    * exactly the wait below: from the sandbox running to the sandbox stopped.
-   * - The relay is a background job, so removal waits on `podman wait` alone, and a relay blocked in a host clipboard
+   * - The relay is a background job, so removal waits only on `podman wait`, and a relay blocked in a host clipboard
    *   command delays nothing.
    * - The script kills the relay after the wait, so the relay never outlives the container it serves.
    * - ClipboardRelay has the relay's protocol and the Windows counterpart. The image's ko-sandbox-clipboard shim is
    *   the sandbox side.
    *
    * The microphone relay is also a job. The script starts the microphone relay before the wait for the sandbox to
-   * run, since the relay's launch probe precedes the sandbox's start (MicRelay). The relay's directory holds the
-   * microphone's audio on its way, and this script makes the directory and removes it after the KILL.
+   * run, since the relay's launch probe precedes the sandbox's start (MicRelay). The microphone's audio passes through
+   * the relay's directory, and this script makes the directory and removes it after the KILL.
    */
   val ReaperScript: String =
     withScriptPath(
@@ -317,7 +317,7 @@ object SandboxLifecycle:
       |# This run's networks follow its proxy. The sandbox container is --rm
       |# and can still be mid-removal when wait returns, which makes podman
       |# refuse the network rm; retry briefly rather than leave one behind.
-      |# One that outlives the retries is a reset's to sweep.
+      |# A reset removes one that outlives the retries.
       |for net in "$4" "$5"; do
       |  i=0
       |  while "$3" network exists "$net" 2>/dev/null; do
@@ -347,8 +347,8 @@ object SandboxLifecycle:
   )
 
   /**
-   * The argument after the script is $0, which names the reaper for ps. The other arguments travel as $1 onward
-   * rather than interpolated into the script, so the script stays a constant and the arguments stay data.
+   * The argument after the script is $0, the name that ps shows for the reaper. The other arguments are passed as $1
+   * onward rather than interpolated into the script, so the script stays a constant and the arguments stay data.
    */
   def reaperCommand(
     podman: String,
@@ -374,7 +374,7 @@ object SandboxLifecycle:
    * Starts the reaper detached, with stdio to /dev/null, because the tty belongs to podman, and the reaper must never
    * touch the tty.
    * - Children survive execvp, so the reaper outlives the handover and is reparented to init when podman exits.
-   * - The answer is false when the spawn failed. The caller then stays resident, so the cleanup still has an owner.
+   * - The answer is false when the spawn failed. The caller then stays resident and does the cleanup itself.
    */
   def spawnReaper(
     podman: String,
@@ -405,14 +405,14 @@ object SandboxLifecycle:
   /**
    * The resident path's twin of the reaper's final lines, with the same retry (the reaper has the reason). The user
    * waits for this path, so its steps overlap where the reaper's run in sequence:
-   * - the two containers go beside each other;
-   * - each network goes once both containers are gone, since podman refuses to remove a network in use;
+   * - the two containers are removed at the same time;
+   * - each network is removed once both containers are gone, since podman refuses to remove a network in use;
    * - `teardown`, the backend's last-session script, runs once the sandbox is gone, since the script keeps the state
    *   of a session whose container exists.
-   * A step that throws costs only itself.
+   * When a step throws, the other steps still run.
    *
-   * - The sandbox's own removal serves a launch that ends between the container's create and its start, through a
-   *   refusal or a Ctrl-C. There --rm never fires, and the container would hold its network.
+   * - The sandbox's own removal is for a launch that ends between the container's create and its start, through a
+   *   refusal or a Ctrl-C. There --rm never fires, and the container would keep its network in use.
    * - After a run, the sandbox container is already gone, and the rm is a no-op.
    * - After a `podman restart`, the rm ends the session, for the reason the reaper gives.
    * - `--volumes` removes the sandbox's anonymous volumes, its home and each sbt build's `project/target`, which a

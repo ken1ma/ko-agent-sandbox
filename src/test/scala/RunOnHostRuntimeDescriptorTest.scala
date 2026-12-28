@@ -11,7 +11,7 @@ class RunOnHostRuntimeDescriptorTest extends munit.FunSuite:
   private val proxy = Record(7, "Mon Sep 14 09:59:00 2026")
   private val group = Record(9, "Mon Sep 14 09:59:30 2026")
 
-  test("a descriptor renders and parses back, with and without a daemon; another format is none"):
+  test("a descriptor renders and parses back, with and without a daemon; another format does not parse"):
     val server = RunOnHostRuntimeDescriptor("ab" * 32, 7001, proxy, group, None, None)
     val mill = RunOnHostRuntimeDescriptor("cd" * 32, 7002, proxy, group, Some(daemon), Some("ef" * 32))
     assertEquals(RunOnHostRuntimeDescriptor.parse(RunOnHostRuntimeDescriptor.render(server)), Some(server))
@@ -27,7 +27,7 @@ class RunOnHostRuntimeDescriptorTest extends munit.FunSuite:
     assertEquals(RunOnHostRuntimeDescriptor.read(file), Some(mill))
     assert(!Files.exists(file.resolveSibling(s"${file.getFileName}.pending")))
 
-  test("the fingerprint follows every start input, the rules and the forwards, and no ordering"):
+  test("the fingerprint changes with every start input, the rules and the forwards, but not with the forwards' order"):
     def assembled(jdk: String, program: Program = Program.Sbt) =
       RunOnHostSandbox.Assembled(
         RunOnHostPrereqs.CommandPrereqs(Path.of("/p"), Path.of(jdk), Path.of("/v1"), program, Path.of("/exe")),

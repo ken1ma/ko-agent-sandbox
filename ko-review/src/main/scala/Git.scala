@@ -226,8 +226,8 @@ object Git:
   final class UndecodablePath(val bytes: Array[Byte])
       extends Exception(s"a file name that is not UTF-8: ${String(bytes, UTF_8)}")
 
-  /** The offsets of the lines that start with `diff --git `. No other line of a patch starts with `d`: hunk lines
-    * start with a space, `+`, `-` or a backslash. */
+  /** The offsets of the lines that start with `diff --git `. Each one starts a file's section: hunk lines start with a
+    * space, `+`, `-` or a backslash, and no other header line starts with `diff --git `. */
   private def sectionStarts(patch: Array[Byte]): Seq[Int] =
     val marker = "diff --git ".getBytes(UTF_8)
     def startsAt(offset: Int) =

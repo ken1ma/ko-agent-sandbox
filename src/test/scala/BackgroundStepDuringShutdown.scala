@@ -18,7 +18,7 @@ object BackgroundStepDuringShutdown:
       val deadline = System.nanoTime() + 10_000_000_000L
       while mainThread.getState == Thread.State.RUNNABLE && System.nanoTime() < deadline do Thread.sleep(10),
     ))
-    // `initiate` is a method rather than a lambda, because a lambda that returns Nothing links as no Runnable.
+    // `initiate` is a method rather than a lambda, because a lambda that returns Nothing does not link as a Runnable.
     def initiate(): Unit = sys.exit(3)
     val register: Thread => Unit = args.headOption match
       // The shutdown began before the step was asked for, so the hook is refused.

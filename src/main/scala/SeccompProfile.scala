@@ -1,7 +1,7 @@
 // The seccomp profile that a `--nesting=none` session runs under: podman's installed default profile,
 // with these syscalls refused:
 // - creating a user namespace, joining a namespace, and every mount syscall;
-// - the syscalls that change a file's extended attributes, ACLs or flags. The BPF backend holds no hook
+// - the syscalls that change a file's extended attributes, ACLs or flags. The BPF backend has no hook
 //   for them, and the FUSE backend refuses them by not implementing them (ko-agent-fs/bpf/doc/architecture.md,
 //   "Attributes, flags and ioctls");
 // - the io_uring syscalls, on which the attribute rule and the `file_receive` hook rely (IoUringSyscalls).
@@ -35,7 +35,7 @@ object SeccompProfile:
   /** The syscalls that create, attach, alter or remove a mount (Linux v7.1, `scripts/syscall.tbl`).
     * `umount` exists on the 32-bit sub-architectures that the default's archMap covers.
     *
-    * The list holds the whole family, not `mount` and `fsopen` alone. A mount that `fsmount`, or
+    * The list holds the whole family, not only `mount` and `fsopen`. A mount that `fsmount`, or
     * `open_tree` with `OPEN_TREE_CLONE`, returns is usable through its descriptor before `move_mount`
     * attaches it. Measured 2026-10-17: a file created through such a detached clone lands in the cloned
     * directory. */
@@ -68,7 +68,7 @@ object SeccompProfile:
     "file_setattr",
   )
 
-  /** The io_uring syscalls. Two protections rest on a session having no ring:
+  /** The io_uring syscalls. Two protections depend on a session having no ring:
     * - `IORING_OP_SETXATTR` and `IORING_OP_FSETXATTR` would set an attribute past the AttributeSyscalls
     *   rule, which sees syscalls only;
     * - a descriptor moved into another ring's fixed-file table by `IORING_OP_MSG_RING` was reported to skip
@@ -105,7 +105,7 @@ object SeccompProfile:
     * - `setns` joins a namespace only with `CAP_SYS_ADMIN` over the namespace's owner, which the session
     *   holds in no namespace but one it created. `setns` is refused anyway, so that a mistake in the two
     *   rules above reopens nothing.
-    * - The attribute syscalls are refused whole.
+    * - The attribute syscalls are refused whatever their arguments.
     * - The io_uring syscalls are refused with `ENOSYS`, the answer of a kernel built without io_uring, which
     *   podman's default action gives too.
     * - The filesystem ioctls that change a file have no rule. The ioctls are `FS_IOC_SETFLAGS` and
@@ -114,7 +114,7 @@ object SeccompProfile:
     *   "Inventory".
     *   - libseccomp refuses some commands of a syscall, and allows the rest, only when the allowed
     *     commands are spelled as masked prefixes. An unconditional rule for a syscall clears its argument
-    *     rules (`src/db.c`, `_db_rule_add`), and a rule holds one comparison per argument
+    *     rules (`src/db.c`, `db_rule_add`), and a rule holds one comparison per argument
     *     (`db_col_rule_add`). The 19 commands would need 255 allow rules.
     *   - The podman machines' shares answer those commands with `ENOTTY` themselves
     *     (ko-agent-fs/bpf/doc/evidence.md, "Every hook on macOS" and "Every hook on WSL podman", `share`).
@@ -163,7 +163,7 @@ object SeccompProfile:
    *   explains why), and so is a default without the field, since a `containers.conf` can name any profile.
    * - The names are taken out rather than overruled by a later rule. libseccomp keeps a syscall's
    *   first unconditional rule and silently drops every later rule for that syscall, with arguments or
-   *   without (`src/db.c`, `_db_rule_add`, "existing filter is at least as large as the new entry").
+   *   without (`src/db.c`, `db_rule_add`, "existing filter is at least as large as the new entry").
    *   The default lists each refused name in its unconditional allow rule.
    * - Measured in a default session 2026-10-26: libseccomp drops the default's own later `setns`
    *   refusal that way, and `setns(-1, 0)` answers with the kernel's `EBADF`.
@@ -214,7 +214,7 @@ object SeccompProfile:
   /** Where the derived profile lives under the launcher's state root. A launch names the profile to the
     * server by this path, which podman's Windows client spells as the podman machine sees it, as the client
     * does a volume's source (`specgenutil`, `ConvertWinMountPath`). The profile is not per workspace,
-    * because it depends on the podman host alone. */
+    * because it depends only on the podman host. */
   def profileFile(stateRoot: Path): Path = stateRoot.resolve("seccomp").resolve("nesting-none.json")
 
   /** What `podman info` reports as the default profile's path: `containers.conf`'s `seccomp_profile`
@@ -276,7 +276,7 @@ object SeccompProfile:
   def install(podman: String, os: Os, image: String): Unit =
     val reported = run(podman, "info", "--format", ReportedPathFormat)
     if !reported.ok then
-      fail(stepFailure("podman info did not answer the default seccomp profile's path", reported.err))
+      fail(stepFailure("podman info did not report the default seccomp profile's path", reported.err))
     val candidates = candidatePaths(reported.text)
     val command = readDefaultCommand(podman, image, candidates)
     announceScript("reading podman's default seccomp profile")
@@ -308,7 +308,7 @@ object SeccompProfile:
     * - The build actions derive the profile, and a launch without the profile would run under podman's
     *   default, the weaker boundary.
     * - A profile that an earlier build derived lacks the rules this build adds (AddedRules), on which
-    *   the BPF backend's protections rest, so such a profile is refused too. */
+    *   the BPF backend's protections depend, so such a profile is refused too. */
   def missingReason(stateRoot: Path): Option[String] =
     val file = profileFile(stateRoot)
     // Files.isRegularFile answers false for an entry it cannot inspect too, which --build does not repair.

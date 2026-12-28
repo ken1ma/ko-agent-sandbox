@@ -6,10 +6,10 @@
 // - the actions that report on the rules and the log (--egress-log, --egress-effective, --egress-check).
 //
 // This file does not start a session's proxy *container*. AgentSandboxLauncher.prepareRunFiles starts the
-// container with a dozen flags, and moving that code here would drag the launch with it.
+// container with a dozen flags, and moving that code here would move much of the launch with it.
 //
 // The proxy owns the defaults, the profile equations and the rule resolution (ko-agent-egress-proxy/).
-// Nothing here re-implements any of them, so there is no second opinion about what is allowed.
+// Nothing here re-implements any of them, so this file cannot disagree with the proxy about what is allowed.
 
 package agentsandbox.launcher
 
@@ -55,7 +55,7 @@ object EgressRules:
    * the ruleset's `widening lines (<n>): ...` line, which puts `; ` between rule lines.
    *
    * - The launch prints the lines under an `<file>: <n> widening lines` heading. A file that only removes
-   *   or narrows grants prints no such report, so the report is a signal rather than a habit.
+   *   or narrows grants prints no such report, so a user who sees the report has a reason to read it.
    * - The proxy classifies against the defaults it ships (resolveRuleset has the classes), so a custom
    *   image reports against its own defaults.
    * - An image that prints no such line reports nothing, never a classification against defaults the
@@ -96,9 +96,9 @@ object EgressRules:
       LoginCatalog.ExchangingLineHead,
     )
 
-  /** Refuses a dry run whose image names another credential catalog than this launcher's, when `entries` select a
+  /** Refuses a dry run whose image has another credential catalog than this launcher's, when `entries` select a
     * preset credential. The launch checks and shows the hosts of its own catalog, while the image substitutes at the
-    * hosts of the image's. An image from before the catalog prints no digest, and is refused alike. */
+    * hosts of the image's. An image from before the catalog prints no digest, and is refused too. */
   def checkCredentialCatalog(
     dryRunOutput: String,
     entries: Seq[PresetCredential],
@@ -114,9 +114,9 @@ object EgressRules:
         )
 
   /**
-   * Refuses a dry run whose image names another login catalog than this launcher's. The launch checks the tunnels
+   * Refuses a dry run whose image has another login catalog than this launcher's. The launch checks the tunnels
    * and shows the logins of its own catalog, while the image brokers at the hosts of the image's. An image from before
-   * the catalog prints no digest, and is refused alike.
+   * the catalog prints no digest, and is refused too.
    *
    * Unlike the credential catalog's check, this one applies whatever the launch selects: the image brokers by
    * default every login of its own catalog, so `no-broker` for each login that the launcher knows still leaves the
@@ -130,7 +130,7 @@ object EgressRules:
           s"this launch does not check\n${otherBuildImageStep(CommandLine.ProxyImageOption, proxyImageOverridden)}",
       )
 
-  /** The image's logins that the dry run's line with `head` names (LoginCatalog.reachabilityLines), or a refusal of
+  /** The image's logins that the dry run's line with `head` lists (LoginCatalog.reachabilityLines), or a refusal of
     * an image that prints no such line. */
   def dryRunLoginsOf(dryRunOutput: String, head: String, proxyImageOverridden: Boolean): Either[String, Vector[Login]] =
     LoginCatalog.loginsOf(dryRunOutput, head).toRight(
@@ -147,12 +147,12 @@ object EgressRules:
    * it, then the counts of the summary line, which say how wide the ruleset is. Neither source alone is
    * enough.
    *
-   * - The banner leaves out the full lines. The lines are one `--egress-effective` away, and the proxy
-   *   writes them into this session's own log.
+   * - The banner leaves out the full lines. `--egress-effective` prints them, and the proxy writes them
+   *   into this session's own log.
    * - A thousand characters of hostnames in the banner make a line that people learn to skip. A ruleset
    *   that nobody expected then goes unnoticed.
    * - The method refuses a dry run that lacks the profile line, the summary's counts, or the preset
-   *   field that every profile but deny-all carries (RulesetHelper.rulesetLines). No launch therefore
+   *   field that every profile but deny-all has (RulesetHelper.rulesetLines). No launch therefore
    *   starts without this line stating its egress.
    *
    * @param profileSource what the line adds after the profile when the options file supplied `--egress`
@@ -161,7 +161,7 @@ object EgressRules:
    * @param color tints the profile in the shade of `profileFrom` (HostCommands.stated), and the preset selection as
    *   chosen, in the file's shade for each preset in `presetsFromFile` (HostCommands.chosen). The command's own
    *   preset counts as the command line's, since the user typed the command. `no preset` is a default: no source
-   *   named one.
+   *   selected one.
    */
   def egressBanner(
     resolved: String,
@@ -253,8 +253,8 @@ object EgressRules:
       "copilot" -> "github",
     )
 
-  /** The agents that run against any model provider, so no classification can stand in for a choice. A launch
-    * of such an agent names its presets or is refused. */
+  /** The agents that run against any model provider, so the command does not determine a preset. A launch of such an
+    * agent gives its presets with `--egress-preset`, or is refused. */
   val AgentsWithoutPreset: Set[String] = Set("opencode")
 
   private[launcher] def commandName(command: Option[String]): Option[String] = command.map(_.split("[/\\\\]").last)
@@ -307,9 +307,9 @@ object EgressRules:
 
   /** The launch's failure when the dry run fails. The proxy refuses with AgentEgressProxy.RefusedExit and a message
     * that starts with the variable or the file it refused: `EGRESS_PRESET`, or `rule`, which also starts a conflict
-    * of a preset line that the rule file includes. The launcher names the option or file that the variable carries.
-    * Any other failure, such as a container that podman could not start or another image's usage error, which exits
-    * 2 too, blames neither. */
+    * of a preset line that the rule file includes. The launcher then names the option or the file that the refused
+    * value came from. Any other failure, such as a container that podman could not start or another image's usage
+    * error, which exits 2 too, blames neither. */
   def rulesetRefusal(failed: Run): String =
     val refused = failed.exit == AgentEgressProxy.RefusedExit
     val ruleStarts = Vector(s"${RulesetHelper.RuleFile}:", s"${RulesetHelper.RuleFile} ")
@@ -350,12 +350,12 @@ object EgressRules:
     )
 
   /**
-   * The upstream proxy that HTTPS_PROXY names, handed to the proxy container as the variable itself,
-   * with no value.
+   * The upstream proxy that HTTPS_PROXY names, passed to the proxy container as the variable's name
+   * without its value.
    *
    * - podman fills a value-less `--env` from this process's environment. The URL, userinfo included,
    *   therefore appears in no argument and no process listing.
-   * - The proxy is the URL's one parser (TransportHelper.UpstreamEndpoint).
+   * - Only the proxy parses the URL (TransportHelper.UpstreamEndpoint).
    * - The method selects the variable as the proxy selects it, and returns no argument for a direct
    *   run.
    */
@@ -503,7 +503,7 @@ object EgressRules:
       val command = List(podman, "logs") ++ extra ++ proxies
       sys.exit(if stepOk(command*) then 0 else 1)
 
-  /** The front half that the egress preflights share: this workspace's vetted rule files, the preset
+  /** The steps that the egress preflights share and run first: this workspace's vetted rule files, the preset
     * that the given command selects, and the Id of the proxy image to consult. The proxy image is under
     * the same version lock as a launch (proxyImageLock). The method prints the command-selection notes
     * that a launch would print. `operands` is the action's optional `[--] [command [arguments...]]`,

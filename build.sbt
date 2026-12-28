@@ -13,13 +13,13 @@ scalacOptions ++= Seq(
 // The egress proxy is a subproject, compiled on its own before the launcher, so that a proxy source referencing the
 // launcher fails to compile here, as it does in the proxy's own build: the proxy must stay deployable without the
 // launcher. The launcher depends on the subproject because --serve-proxy-on-host and the run-on-host proxies run the
-// proxy's code in this jar, which therefore carries its classes and the /defaults resources that their class
+// proxy's code in this jar, which therefore contains its classes and the /defaults resources that their class
 // initialization loads eagerly.
 // - The subproject's directory is also a build of its own, which the container image builds a native image from
 //   (ko-agent-egress-proxy/Containerfile). Its build.sbt applies to the subproject here too.
 // - The root does not aggregate the subproject: `run`, `assembly` and `dist` would then also run the proxy's. The
 //   root's `test` and `testFull` run the proxy's suites first instead; `egressProxy/testOnly` selects among them.
-// - sbt 2 scopes a bare setting to the whole build, so the settings that are the launcher's sit in `root`.
+// - sbt 2 scopes a bare setting to the whole build, so the launcher's own settings are in `root`.
 lazy val egressProxy = project.in(file("ko-agent-egress-proxy/app"))
 
 // ko-review, the review plugin, is a subproject of its own with no dependency on the launcher, as a repository of its
@@ -51,7 +51,7 @@ lazy val root = project.in(file(".")).dependsOn(egressProxy).settings(
 
   // execvp is a restricted FFM method. Without --enable-native-access, every launch prints a warning, and a future JDK
   // refuses the call. The exports open the JDK's internal certificate builder to X509Helper.scala, which records why.
-  // Besides `sbt run` here, these places carry both:
+  // Besides `sbt run` here, these places also set both:
   // - the assembly manifest, for `java -jar`;
   // - the launcher's re-invocation of itself as `java -cp`, for the runner, supervisor and proxy that the launcher
   //   starts (RunOnHostSandbox.CertificateBuilderExports);
@@ -88,9 +88,9 @@ lazy val root = project.in(file(".")).dependsOn(egressProxy).settings(
   }.taskValue,
 
   // The BPF backend's launcher suite (ko-agent-fs/bpf/test/podman/launcher/Launcher.scala) refuses a jar whose code
-  // differs from the worktree's. A compiled source leaves only classes in the jar, so the jar carries a copy of each
-  // one that the suite's sources.txt lists. The copies sit outside sandbox-build/, so they leave the bundle's source id
-  // as it is.
+  // differs from the worktree's. A compiled source leaves only classes in the jar, so the jar also contains a copy of
+  // each compiled source that the suite's sources.txt lists. The copies are outside sandbox-build/, so they do not
+  // change the bundle's source id.
   Compile / resourceGenerators += Def.task {
     val launcherSources = Seq("src/main/scala/KoAgentBpf.scala")
     launcherSources.map: path =>
@@ -110,7 +110,7 @@ lazy val root = project.in(file(".")).dependsOn(egressProxy).settings(
 
     // Each entry is (context root, the directories under it to bundle). Entries are stored relative to their context
     // root, so a jar entry stays a bare <image>/... whichever tree the source is in, and so does the podman build path
-    // that --build uses. container/ holds the contexts that are the launcher's own. A component with a build and tests
+    // that --build uses. container/ holds the launcher's own contexts. A component with a build and tests
     // of its own sits at the repository root, where a repository of its own would have the same layout.
     val contexts = Seq(
       baseDirectory.value / "container" ->
@@ -149,14 +149,14 @@ lazy val root = project.in(file(".")).dependsOn(egressProxy).settings(
     //   probes are their only users.
     // - bpf/test, the suites that measure the BPF backend; the self-test image's id digests the whole bpf/ directory.
     //   bpf/test/host and the policy suite's exerciser stay, because the self-test image compiles them.
-    // - The egress proxy's tests: the proxy's Containerfile runs `sbt dist`, which packages the main sources alone,
+    // - The egress proxy's tests: the proxy's Containerfile runs `sbt dist`, which packages only the main sources,
     //   and no image runs the suites. They run from a worktree (doc/development.md, "egress-proxy").
     // - The egress proxy's doc/, the measurement evidence behind its defaults, which MeasurementReport reads from a
     //   worktree.
     //
-    // IO.relativize answers in the platform's separator, and everything downstream reads `/`: the exclusion tests here,
-    // the jar's own entry names, and the INDEX that the launcher resolves them by. Without the normalization, a Windows
-    // build bundles the excluded directories and writes an INDEX that no jar lookup can serve.
+    // IO.relativize returns a path with the platform's separator, and everything downstream expects `/`: the exclusion
+    // tests here, the jar's own entry names, and the INDEX by which the launcher finds them. Without the normalization,
+    // a Windows build bundles the excluded directories and writes an INDEX whose paths no jar lookup finds.
     def bundlePath(root: File, file: File): Option[String] =
       IO.relativize(root, file).map(_.replace('\\', '/'))
 
@@ -235,7 +235,7 @@ lazy val root = project.in(file(".")).dependsOn(egressProxy).settings(
   //   sbt-assembly 2.5.0 saves its cache key before it writes the jar: once such a write fails, every later assembly
   //   reports the old jar as up to date
   //   (doc/upstream-issues.md, "A failed jar write leaves the old jar marked up to date"). assembly's own output is
-  //   never run, so its cache stays true, and a failed copy is retried by the next dist.
+  //   never run, so its cache entry stays correct, and the next dist retries a failed copy.
   // - The copy replaces the jar by a rename, so a re-invocation of a running launcher (RunOnHostSandbox.selfPresent)
   //   finds either the old jar or the new one. An unchanged jar is left in place, so that dist succeeds while a
   //   launcher runs it.
@@ -275,8 +275,8 @@ lazy val root = project.in(file(".")).dependsOn(egressProxy).settings(
   cleanFiles += baseDirectory.value / "dist",
 )
 
-// The container-launching suites run only under this command. `test` and `testFull` alone skip them, so no ordinary
-// build starts a session.
+// The container-launching suites run only under this command. `test` and `testFull` by themselves skip them, so no
+// ordinary build starts a session.
 // - The command sets a system property for one run of testFull, or of testOnly with the given patterns, and clears the
 //   property however the run ends. The suites' condition reads the property (WithPodman.underTestWithPodman).
 // - The switch is a system property, not an environment variable. The tests run in the sbt server's JVM, which keeps
@@ -287,7 +287,7 @@ lazy val root = project.in(file(".")).dependsOn(egressProxy).settings(
 //   survive.
 // - The command refuses in a run-on-host server, whose confinement starts no container. A terminal's thin client
 //   attaches to that server while a launch's server holds the portfile, and the suites would otherwise fail at their
-//   first podman call, naming podman's absence.
+//   first podman call, with an error that only reports podman as missing.
 val TestWithPodmanProperty = "ko-agent-sandbox.testWithPodman"
 commands += Command.args("testWithPodman", "<testOnly patterns>") { (state, patterns) =>
   KoAgentSandboxHelper.outsideHostCommand(state, "testWithPodman", "cannot start containers") {
@@ -303,8 +303,8 @@ commands += Command.args("testWithPodman", "<testOnly patterns>") { (state, patt
 // munit prints `==> s <test> skipped` without the clue that its `assume` gave (doc/upstream-issues.md,
 // "scalameta/munit"). The clue tells one passing run from another:
 //
-// - A clue names a missing program, a command to use (`sbt testWithPodman`, for the
-//   container-launching suites), or the reason the test cannot run in this environment.
+// - A clue names a missing program, gives a command to use (`sbt testWithPodman`, for the
+//   container-launching suites), or gives the reason the test cannot run in this environment.
 // - A whole suite can skip: a host without wcwidth runs none of SandboxTextWidthTest.
 // - A thin client attaches to whichever sbt server is running, so `sbt testFull` typed in a host
 //   shell can run under the run-on-host profile. The skips differ there, and the clues show which

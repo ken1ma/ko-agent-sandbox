@@ -20,7 +20,7 @@ import FileHelper.realPath
 object RunOnHostSbtServer:
 
   /**
-   * The live server that a build directory's portfile names, if any. This method serves the one-server rule that
+   * The live server that a build directory's portfile names, if any. This method supports the one-server rule that
    * SECURITY.md, "Run on host", records.
    *
    *   - A thin client attaches to whatever server the portfile names, and then runs with that server's environment
@@ -28,8 +28,8 @@ object RunOnHostSbtServer:
    *   - Before the runner starts its own server, a live server found here is ended (RunnerRuntimes.noForeignServer).
    *     While the runner's server runs, a live socket inside the runner's `tmp/` is that server.
    *   - Live means connectable. A stale portfile is left for sbt, which replaces it.
-   *   - The socket is wherever the portfile points, uncontained on purpose: the user's own server runs outside any
-   *     sandbox. The probe only connects and closes, and writes nothing to what it reaches.
+   *   - The socket is wherever the portfile points. This method deliberately accepts any location, because the user's
+   *     own server runs outside any sandbox. The probe only connects and closes, and writes nothing to what it reaches.
    */
   def livePortfileServer(buildDirectory: Path): Option[Path] =
     FileHelper.readIfReadable(RunOnHostSession.sbtPortfile(buildDirectory)).flatMap(RunOnHostSession.portfileSocket)
@@ -100,7 +100,7 @@ object RunOnHostSbtServer:
    * The question is not where the path ends, but whether resolving the path ever *enters* a place a command writes.
    *
    *   - From the first component inside such a place, the command chooses what every later component means. A link
-   *     there can send the rest anywhere, even straight back out. The fully resolved endpoint therefore answers
+   *     there can send the rest anywhere, even straight back out. The fully resolved endpoint therefore proves
    *     nothing.
    *   - The walk therefore follows one hop at a time. The walk checks where each link *is located* before reading where
    *     the link points.
@@ -167,10 +167,10 @@ object RunOnHostSbtServer:
    *   - This method derives the socket from the build directory the way sbt derives it, and never reads the socket
    *     from the portfile. The portfile's socket is only compared against the derived one. Workspace content must
    *     not choose where an unconfined write-and-parse goes.
-   *   - The derivation is an authorization, so this method checks it as well as computing it. This method refuses a
+   *   - The derived socket decides where the shutdown goes, so this method also checks it. This method refuses a
    *     derived socket that the workspace could have planted: the workspace chooses its own content, so it would
    *     then choose the target.
-   *   - Every doubt falls back to the refusal, which names what stopped the shutdown.
+   *   - In every doubtful case, the result is the refusal, which says what stopped the shutdown.
    */
   def shutdownForeignServer(
     workspaceRoot: Path,
@@ -241,7 +241,7 @@ object RunOnHostSbtServer:
    * v1.13.0 and v2.0.9).
    *
    *   - The request's launcher flags come before `--detach-stdio --server`, as the client classifies them: the `-D`
-   *     properties, the value flags with their values, the empty-build flags wherever they stand, and any other flag
+   *     properties, the value flags with their values, the empty-build flags wherever they appear, and any other flag
    *     the client does not keep for itself.
    *   - Like the client, this method drops three kinds of argument:
    *     - `-J`, which the runner applies to the JVM it starts, the client's JVM;
@@ -279,7 +279,7 @@ object RunOnHostSbtServer:
   /** The socket sbt derives for a build directory's server under this session's `tmp/`.
     *
     *   - The server runs with `SBT_GLOBAL_SERVER_DIR` set to `tmp/`, so its portfile names
-    *     `<tmp>/<SHA-1 of the portfile URI>/sock` (sbtServerSockets).
+    *     `<tmp>/<half SHA-1 hex of the portfile URI>/sock` (sbtServerSockets).
     *   - The reuse and startup checks compare the portfile against this exact path, not merely against "a socket
     *     under tmp/". A portfile copied from another build directory therefore never authorizes reuse or "up". */
   def expectedServerSocket(sessionTmp: Path, buildDirectory: Path): Path =
@@ -287,8 +287,8 @@ object RunOnHostSbtServer:
 
   /** Where a server's stdout and stderr go.
     *
-    *   - The file lies in the session directory, which the profile grants no process. Under `tmp/`, the server could
-    *     replace the file with a link or a FIFO before the runner opens it for the next server.
+    *   - The file lies in the session directory outside `tmp/`, where no profile grants a write. Under `tmp/`, the
+    *     server could replace the file with a link or a FIFO before the runner opens it for the next server.
     *   - RunOnHostSandbox.appendSessionLogs keeps the file there with the session's other logs.
     *   - The servers of one build directory append to the same file. */
   def serverLog(session: Session, hash: String): Path = session.directory.resolve(s"${serverRecordName(hash)}.log")
@@ -362,7 +362,7 @@ object RunOnHostSbtServer:
             start.record, profileFile,
             serverCommand(assembled.prereqs.executable, assembled.sbtGlobal, start.arguments),
             start.buildDirectory,
-            // The server alone gets the marker, after the runtime's fingerprint was taken: the salt is new at each
+            // Only the server gets the marker, after the runtime's fingerprint was taken: the salt is new at each
             // start.
             start.inputs.environment ++ serverMarkerEnvironment(start.buildDirectory, randomSalt()),
             output,

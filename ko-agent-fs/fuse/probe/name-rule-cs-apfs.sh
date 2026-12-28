@@ -3,7 +3,7 @@
 # end:
 #
 # - The backing is a sparse image mounted case-sensitive under $HOME. That needs no repartitioning,
-#   and the podman machine's /Users share reaches it.
+#   and the podman machine's /Users share includes it.
 # - A FUSE backend session runs apfs-name-rule-probe.py against it.
 # - The host-side checks, which test the property itself, run here afterwards.
 #
@@ -52,8 +52,9 @@ cp "$here/apfs-name-rule-probe.py" "$workspace/"
 
 # The probe runs inside the FUSE backend session; its own canary aborts the run if the FUSE backend
 # is off.
-# If a launch cannot serve the scratch tree, the podman machine's share usually did not reach into the
-# mounted volume. `podman machine ssh ls "$workspace"` shows what the podman machine sees.
+# If a launch cannot serve the scratch tree, the usual cause is that the podman machine's share does
+# not include the mounted volume. `podman machine ssh ls "$workspace"` shows what the podman machine
+# sees.
 (
     cd "$workspace"
     java -jar "$jar" --no-options-file --workspace=live,fuse --session-start=immediate python3 apfs-name-rule-probe.py

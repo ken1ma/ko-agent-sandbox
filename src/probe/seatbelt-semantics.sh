@@ -5,11 +5,11 @@
 # Run the script on each new macOS release, and read the rows this way:
 # - If E3, E4, E5, E9 or E12 stops answering DENIED, the guard has silently weakened, and the profile stops
 #   enforcing what SECURITY.md claims. Such a change is a release blocker, not a test to update.
-# - The same holds for the first answer of E13 and of E14, on which the file rules' immovable directories rest.
+# - The same holds for the first answer of E13 and of E14, and for both answers of E17's row "the narrowed rule". The
+#   deny on the file rules' immovable directories depends on them (run-on-host-internals.md, "The host command's
+#   filesystem rules").
 # - A row of E13-E16 that reads DENIED / ALLOWED / ALLOWED / ALLOWED / ALLOWED is a rule that would let a
 #   --run-on-host session keep node_modules writable.
-# - If E17's narrowed rule reads DENIED / DENIED, the profile's deny on a directory that a line passes through can
-#   narrow to the operations that E13 and E14 measure (run-on-host-internals.md, "The host command's filesystem rules").
 #
 # Each experiment isolates one variable: the profile is `(allow default)` plus the single deny under test, so the
 # shell always runs and only that rule decides the outcome. The real profile denies by default, and matching
@@ -234,7 +234,7 @@ profile <<'SB'
 (allow default)
 (deny file-write-unlink (require-all (subpath "@WORKSPACE@/nm") (vnode-type DIRECTORY)))
 SB
-if compiles; then region_ops "E15 file-write-unlink denied on directories alone in the region"
+if compiles; then region_ops "E15 file-write-unlink denied only on directories in the region"
 else report "E15 vnode-type on file-write-unlink" "does the profile compile?" "REJECTED" \
     "vnode-type cannot narrow the unlink deny to directories."; fi
 
@@ -250,10 +250,10 @@ rm -rf "$workspace/nm" "$workspace/out"
 
 # ---------------------------------------------------------------------------
 # E17 asks which operations SBPL checks a renamex_np(RENAME_SWAP) exchange as. The profile's deny on a directory
-# that a line passes through, `immovable`, covers every write to the entry. Narrowed to file-write-unlink and
-# file-write-create, the deny would still refuse renaming the entry either way (E13, E14). The question is whether
-# the narrowed deny refuses exchanging the entry. No shell command exchanges, so python3's ctypes calls libSystem's
-# renamex_np, as ko-agent-fs/fuse/probe/lower-probe-host.py does.
+# that a line passes through, `immovable`, covers file-write-unlink, file-write-create and file-link. The first two
+# refuse renaming the entry either way (E13, E14). The question is whether those two also refuse exchanging the entry.
+# No shell command exchanges, so python3's ctypes calls libSystem's renamex_np, as
+# ko-agent-fs/fuse/probe/lower-probe-host.py does.
 cat > "$root/swap.py" <<'PY'
 import ctypes, sys
 RENAME_SWAP = 0x2
@@ -288,7 +288,7 @@ else
     printf '(version 1)\n(allow default)\n(deny file-write-unlink file-write-create (literal "%s/immovable"))\n' \
         "$workspace" > "$root/p.sb"
     swap_ops "E17 the narrowed rule: file-write-unlink and file-write-create denied on immovable" \
-        "DENIED / DENIED: the immovable deny can narrow to these two. An ALLOWED: it cannot."
+        "DENIED / DENIED: the immovable deny refuses the exchange. An ALLOWED: it does not."
     rm -rf "$workspace/immovable" "$workspace/other"
 fi
 

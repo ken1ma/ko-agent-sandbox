@@ -14,7 +14,7 @@ import X509Helper.*
 import X509HelperTest.*
 
 object X509HelperTest:
-  /** A CA of the kind the launcher creates for a workspace. */
+  /** A CA of the kind that the launcher creates for a run and for a run-on-host proxy. */
   def testCa(now: Instant, days: Long): (X509Certificate, PrivateKey) =
     val ca = createCa("ko-agent-sandbox egress CA (test)", now, days)
     (ca.certificate, ca.privateKey)
@@ -26,7 +26,7 @@ object X509HelperTest:
     val keyFile = Files.writeString(directory.resolve(s"$name.key"), issued.privateKeyPem)
     (certificateFile, keyFile)
 
-  /** A client's trust in `ca` alone. */
+  /** The trust of a client that trusts only `ca`. */
   def trusting(ca: X509Certificate): TrustManagerFactory =
     val store = KeyStore.getInstance("PKCS12")
     store.load(null, null)
@@ -51,7 +51,7 @@ class X509HelperTest extends munit.FunSuite:
       .generateCertificate(java.io.ByteArrayInputStream(certificate.getEncoded))
       .asInstanceOf[X509Certificate]
 
-  test("an issued leaf names its host alone, is a serverAuth non-CA, chains to the CA and matches its key"):
+  test("an issued leaf names only its host, is a serverAuth non-CA, chains to the CA and matches its key"):
     val now = Instant.now()
     val (ca, caKey) = testCa(now, days = 825)
     val issued = issueLeaf(Vector("docs.example"), ca, caKey, now)
@@ -109,7 +109,7 @@ class X509HelperTest extends munit.FunSuite:
     assert(leafAki.toVector.containsSlice(caSki.takeRight(20).toVector), "leaf AKI names the CA's key id")
 
   test("a leaf never outlives its CA, and two leaves for one host are two certificates"):
-    // To the second: X.509 validity carries no finer time.
+    // To the second: X.509 validity has no finer time.
     val now = Instant.now().truncatedTo(ChronoUnit.SECONDS)
     val (ca, caKey) = testCa(now, days = 40)
     val leaf = issueLeaf(Vector("docs.example"), ca, caKey, now).certificate

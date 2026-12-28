@@ -12,8 +12,8 @@
 #   ko-sandbox-jdk-use-proxy                  # $JAVA_HOME
 #   ko-sandbox-jdk-use-proxy /path/to/jdk     # some other JDK
 #
-# The script does not serve a GraalVM native image (cs, scala). A native image has no conf/ to edit, and it takes
-# the same facts as -D options, through KO_AGENT_SANDBOX_JAVA_OPTS in the agent instructions.
+# The script does not serve a GraalVM native image (cs, scala). A native image has no conf/ to edit, and it needs
+# the same settings as -D options, through KO_AGENT_SANDBOX_JAVA_OPTS in the agent instructions.
 #
 # The script is idempotent and safe to point at the image's JDK: it reports what is already true rather than fail
 # on the read-only files. The certificate is public, and the private key that signs with it never enters this
@@ -21,7 +21,7 @@
 set -eu
 
 # The launcher sets HTTPS_PROXY for every session and for its own run of this script. The script reads the proxy's
-# address from that variable rather than spelling it here, so the launcher stays the address's only home.
+# address from that variable rather than repeating it here.
 case "${HTTPS_PROXY:-}" in
     http://*) ;;
     *)
@@ -34,7 +34,7 @@ proxy_address=${proxy_address%/}
 PROXY_HOST=${proxy_address%:*}
 PROXY_PORT=${proxy_address##*:}
 if [ -z "$PROXY_HOST" ] || [ "$PROXY_HOST" = "$PROXY_PORT" ]; then
-    echo "${0##*/}: HTTPS_PROXY=$HTTPS_PROXY names no host:port" >&2
+    echo "${0##*/}: HTTPS_PROXY=$HTTPS_PROXY has no host:port" >&2
     exit 2
 fi
 
@@ -79,11 +79,11 @@ esac
 # - JAVA_TOOL_OPTIONS would also work, but it adds a banner to every JVM start, which corrupts output that other
 #   programs parse. This function sets no system property at all.
 # - The function appends its block, because a properties file takes the last assignment of a key.
-# - http.nonProxyHosts stays as shipped, since it already spells the loopback exemptions that NO_PROXY lists.
+# - http.nonProxyHosts stays as shipped, since it already has the loopback exemptions that NO_PROXY lists.
 set_proxy() {
     net=$JAVA_HOME/conf/net.properties
     # A missing file is a failure, not a report: every Java 9+ runtime ships this file, and without the proxy the
-    # JDK reaches no host at all. A success here would certify a half-prepared JDK.
+    # JDK reaches no host at all. A success here would report a half-prepared JDK as ready.
     if [ ! -f "$net" ]; then
         echo "${0##*/}: no $net, so this JDK cannot be pointed at the proxy; it is not a runtime" >&2
         echo "  layout this program can prepare. Install a full JDK (cs java --jvm temurin:25)." >&2
@@ -97,8 +97,8 @@ set_proxy() {
     # - The probe answers with its exit status, not its stdout: a HotSpot JVM on Linux can print a warning there
     #   about another JVM's hsperfdata lock. Read as a mismatch, the warning would make the function write to the
     #   image's JDK, whose net.properties the launcher mounts read-only.
-    # - A JDK whose java cannot run the probe fails it, which reads as unprepared. The function then appends the block
-    #   again, and the appended block is the last word either way.
+    # - A JDK whose java cannot run the probe fails it, which counts as unprepared. The function then appends the block
+    #   again, and the appended block takes effect either way.
     probe_dir=$(mktemp -d)
     cat > "$probe_dir/EffectiveProperties.java" <<'EOF'
 import java.io.FileInputStream;

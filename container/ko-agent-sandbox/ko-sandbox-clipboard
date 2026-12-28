@@ -2,7 +2,7 @@
 #
 # The host clipboard, through the launcher's relay (SECURITY.md, "Clipboard", describes the channel and its limits).
 # The image installs this script under the names that Claude Code, agy, Copilot CLI and OpenCode shell out to on Linux:
-# xclip, xsel, wl-paste and wl-copy. The script answers only the argument patterns those agents use and wl-clipboard's
+# xclip, xsel, wl-paste and wl-copy. The script accepts only the argument patterns those agents use and wl-clipboard's
 # short options for them, and anything else is a usage error.
 #
 # Each call is one transaction: take the lock, write a request line (plus a body for a copy) to the request FIFO,
@@ -26,13 +26,13 @@ fail() { echo "$0: $1" >&2; exit 1; }
 # Claude Code 2.1.332 puts -o before -t in each xclip form; agy 1.5.18 and OpenCode 1.19.6 put -t first. Claude Code
 # and agy list with `wl-paste --list-types`, and OpenCode first reads with `wl-paste -t image/png`.
 # doc/plan-clipboard.md records no caller of `wl-paste -l`, `wl-copy -p`, `wl-copy -t` or `wl-copy --type text/html`:
-# the shim answers them so that an agent switching between wl-clipboard's spellings of a served form keeps working.
+# the shim accepts them so that an agent switching between wl-clipboard's spellings of an accepted form keeps working.
 #
 # A copy to the primary selection, which a middle click pastes on Linux, is a request of its own: as a `set`, it would
 # replace the host's clipboard each time the user selects text in Copilot.
 #
 # Each pattern begins with the argument count, so a form with more words is refused, not read as a shorter one:
-# `xclip -selection clipboard -t image/png -i <file>`, Claude Code's copy of a screenshot, is no image read.
+# `xclip -selection clipboard -t image/png -i <file>`, Claude Code's copy of a screenshot, does not count as a read.
 file=
 case "$# $(basename "$0")${*:+ $*}" in
   "5 xclip -selection clipboard -t TARGETS -o"|"5 xclip -selection clipboard -o -t TARGETS")
@@ -51,7 +51,7 @@ case "$# $(basename "$0")${*:+ $*}" in
                                                     request=set ;;
   "6 xclip -selection clipboard -t image/png -i "*) request="set image/png"; file=$6 ;;
   *)
-    # The forms each name answers, as the patterns above spell them.
+    # The forms that the script accepts under each name, as the patterns above spell them.
     case "$(basename "$0")" in
       xclip)
         accepted="'xclip -selection clipboard -t TARGETS -o', 'xclip -selection clipboard -t image/<type> -o',"
@@ -66,11 +66,11 @@ case "$# $(basename "$0")${*:+ $*}" in
         accepted="'wl-copy', 'wl-copy --primary' or '-p', 'wl-copy --primary --type text/plain',"
         accepted="$accepted and 'wl-copy --type' or '-t' with 'text/plain' or 'text/html'" ;;
     esac
-    echo "$0: unsupported arguments: '$*'; this clipboard shim answers $accepted" >&2
+    echo "$0: unsupported arguments: '$*'; this clipboard shim accepts $accepted" >&2
     exit 64 ;;
 esac
 
-# The script makes "$dir" for the lock as the relay's reader makes it.
+# The script makes "$dir" for the lock, with the same command as the relay's reader.
 [ -z "${KO_AGENT_SANDBOX_CLIPBOARD:-}" ] || mkdir -p -m 700 "$dir"
 exec 9> "$dir/lock"
 flock -w 5 9 || fail "another clipboard call is still running after 5 seconds; try again"
@@ -86,8 +86,8 @@ unsent="could not send the request to the host's clipboard relay; try again, or 
 unanswered="could not pass on an answer from the host's clipboard relay; try again, or launch a new session"
 
 case "$request" in set*|primary)
-  # The copy waits in a file under /tmp, which is RAM, never in the home volume, which is disk. A copy from a file
-  # is taken whole before the count is written, so a file that changes meanwhile cannot desynchronize the request.
+  # The copy waits in a file under /tmp, which is RAM, never in the home volume, which is disk. The script reads all of
+  # a copied file before it writes the count, so a file that changes meanwhile cannot desynchronize the request.
   #
   # The relays drop a request longer than ClipboardRelay.MaxRequestBytes, its line included, without an answer. So a
   # body that reaches the limit is already too long, and no more of it is read.
@@ -102,7 +102,7 @@ case "$request" in set*|primary)
   { printf '%s\n' "$line"; cat "$body"; } | timeout 5 sh -c "cat > $dir/req" || fail "$unsent"
   answer=$(timeout 10 cat "$dir/rsp") || fail "$unanswered"
   # `ok` means the relay did the copy, or dropped it by design (ClipboardRelay.SandboxDir). Any other answer fails
-  # the copy here rather than pass a write that never reached the host as done.
+  # the copy here, so that the script never reports success for a write that did not reach the host.
   case "$answer" in
     ok) exit 0 ;;
     failed) fail "the host's clipboard program failed; try again, or save the copy to a file in the workspace" ;;

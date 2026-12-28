@@ -19,8 +19,8 @@
 
       src/probe/MillJvmId.scala [JVM-ID]     # a Coursier JVM id; temurin:21 when omitted
 
-  - An id that resolves to the JDK that JAVA_HOME names measures no second grant, so pass an id that resolves to
-    another JDK.
+  - With an id that resolves to the JDK that JAVA_HOME names, the probe measures no second grant, so pass an id that
+    resolves to another JDK.
   - The provisioning run runs as you: Mill's launcher runs unconfined in your environment. The run downloads the
     id's JDK into your Coursier cache, where the JDK stays.
   - Every row runs `mill --no-daemon --version`, which prints the `java.home` of the JVM that Mill started and
@@ -97,8 +97,8 @@ object MillJvmId:
       "\"[0-9][^\"]*\"".r.findFirstIn(Files.readString(fixture / "mill")).getOrElse("?").replace("\"", "")
     println(s"  mill $millVersion, JVM id $jvmId")
 
-    // The emit creates a temporary directory for this run alone (EmitRunOnHostProfile.newSessionTmp). The cleanup
-    // removes it, and the fixture, which the next launch's provisioning would meet as a build directory.
+    // The emit creates a temporary directory only for this run (EmitRunOnHostProfile.newSessionTmp). The cleanup
+    // removes it, and the fixture, which the next launch's provisioning would find as a build directory.
     var sessionTmp: Option[Path] = None
     Runtime.getRuntime.addShutdownHook(Thread: () =>
       sessionTmp.filter(_.toString.matches("/private/tmp/ko-agent-[^/]*-accept/[^/]+/tmp"))

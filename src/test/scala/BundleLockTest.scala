@@ -1,9 +1,9 @@
 // Tests the bundle version lock end to end, through the real launcher. LauncherImages.bundleMismatch decides
 // both cases:
 //
-// - An image under the default name whose label does not hold this jar's digest refuses the launch with the
-//   rebuild hint.
-// - An explicitly overridden image only warns.
+// - For an image under the default name whose label does not hold this jar's digest, the launcher refuses
+//   the launch with the rebuild hint.
+// - For an explicitly overridden image, the launcher only warns.
 // - The lock covers the proxy image for the egress actions as well as for a launch, because those actions
 //   run the proxy image too.
 //
@@ -42,8 +42,8 @@ class BundleLockTest extends munit.FunSuite:
 
   private val LockRefusal = "was not built from the sources this launcher bundles"
 
-  /** Whether a `warning:` line says `text`. A launch prints other warnings, such as an old podman's, so the label and
-    * the text must share the line. */
+  /** Whether a `warning:` line contains `text`. A launch prints other warnings, such as an old podman's, so the label
+    * and the text must share the line. */
   private def warnedOf(output: String, text: String): Boolean =
     output.linesIterator.exists(line => line.startsWith("warning:") && line.contains(text))
 

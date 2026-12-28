@@ -69,7 +69,7 @@ class MountLifecycleTest extends munit.FunSuite:
         .linesIterator.filter(_.nonEmpty).toVector
 
     def mounted(): Int =
-      // The mount is in podman's mount namespace alone.
+      // The mount is only in podman's mount namespace.
       runInPodmanNamespaces(
         podman, currentOs, s"mount 2>/dev/null | grep -c -F -- 'mounts/$id/workspace' || true",
       ).text.trim.toIntOption.getOrElse(0)
@@ -133,7 +133,7 @@ class MountLifecycleTest extends munit.FunSuite:
 
       // The test plants exactly the state that a launch in flight presents to a reap, rather than
       // racing for it: a marker whose container exists and is not running. A reap that pruned on
-      // anything short of the container's absence would take the marker, find no marker left, and
+      // anything short of the container's absence would remove the marker, find no marker left, and
       // unmount under a launch still on its way to starting.
       planted = s"ko-agent-sandbox-run-$id-0000dead"
       assert(

@@ -2,15 +2,15 @@
 // copy a reply.
 //
 // An agent update can spell a command differently, and the shim refuses a spelling it does not know. Claude Code
-// then reports "no image in clipboard", or a copy that never reaches the host, with nothing that names the shim. The
-// suite presses Ctrl+V and runs /copy in the installed Claude Code, with logging wrappers around the installed shim,
-// so such an update fails here first.
+// then reports "no image in clipboard", or a copy that never reaches the host, with nothing that mentions the shim.
+// The suite presses Ctrl+V and runs /copy in the installed Claude Code, with logging wrappers around the installed
+// shim, so such an update fails here first.
 //
 // Claude Code 2.1.346 ships its code as bytecode, from which no command can be read, so the suite runs it instead. The
 // suite does not run the screenshot copy, which no key sent through a pseudo-terminal started: doc/plan-clipboard.md
 // ("Agents") records its form, and ClipboardRelayTest runs it through the shim.
 //
-// The suite reads no other agent. Copilot, the other agent whose commands could change unseen, runs only text copies
+// The suite covers no other agent. Copilot, the other agent whose commands could change unseen, runs only text copies
 // through the shim, from functions of its native module that the suite would have to load through node.
 //
 // The session test runs only under testWithPodman, like the other container-launching suites (WithPodman has the
@@ -190,7 +190,7 @@ class AgentClipboardCommandsTest extends munit.FunSuite:
           assert(Set("types", "get image/png").subsetOf(requests), s"$variables: $requests\n${pasted.text}")
 
         // Claude Code copies with wl-copy when WAYLAND_DISPLAY is set, which a launch with --clipboard=bidirectional
-        // sets. Under a WSL kernel, as on a Windows host, Claude Code copies through OSC 52 alone.
+        // sets. Under a WSL kernel, as on a Windows host, Claude Code copies only through OSC 52.
         val copied = execSh(session, Act, dir, scratch, "copy", "WAYLAND_DISPLAY=wayland-0")
         assert(copied.ok, copied.err)
         val calls = copied.text.linesIterator.toVector

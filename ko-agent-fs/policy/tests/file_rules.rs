@@ -1,6 +1,6 @@
 //! The file rules' conformance table (`tests/data/file-rules.conformance`), checked against the
 //! policy the FUSE layer enforces. The launcher's `SeatbeltProfileTest` checks the same table
-//! against the Seatbelt profile, so the two enforcement points hold one contract. No mount: the
+//! against the Seatbelt profile, so the two enforcement points keep one contract. No mount: the
 //! decision is the policy's, and `rule_context_of_path` walks it as lookups would.
 
 mod corpus;

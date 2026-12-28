@@ -3,9 +3,8 @@ package agentsandbox.launcher
 import java.nio.file.{Files, Path}
 import java.util.concurrent.TimeUnit
 
-/** project/KoAgentSandboxHelper.scala in a build of its own, under an sbt 2 server that the variable marks as a
-  * launch's run-on-host server, as a terminal's `sbt` meets one. No launch is needed: the variable alone selects the
-  * refusal. */
+/** project/KoAgentSandboxHelper.scala in a build of its own, under an sbt server that the variable marks as a launch's
+  * run-on-host server, as a terminal's `sbt` meets one. No launch is needed: the variable alone selects the refusal. */
 class KoAgentSandboxHelperTest extends munit.FunSuite:
 
   override val munitTimeout = scala.concurrent.duration.Duration(5, "min")
@@ -66,8 +65,8 @@ class KoAgentSandboxHelperTest extends munit.FunSuite:
         val (started, startOutput) = runSbt(build, marked, "--client", "show name")
         assertEquals(started, 0, startOutput)
         val (refused, output) = runSbt(build, Map.empty, "--client", "all dist slow")
-        // Any failure, not exit 1 alone: the server ends while `slow` runs, and sbtn 2.1.0 leaves SIGPIPE at its
-        // default action, so a client write that reaches the closed connection ends the client with 141 (128 + 13).
+        // Any failure, not only exit 1: the server ends while `slow` runs, and sbtn 2.1.0 leaves SIGPIPE at its default
+        // action, so a client write that reaches the closed connection ends the client with 141 (128 + 13).
         assert(refused != 0, s"exit $refused\n$output")
         val refusal = "dist: your sbt command reached an sbt server that ko-agent-sandbox's run-on-host started"
         assert(output.contains(refusal), output)

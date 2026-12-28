@@ -149,7 +149,7 @@ Windows UNC path, which the host opens outside the egress proxy.
 From the four groups, this state must be immutable to the sandbox:
 
 1. **Any new entry named `.git`**: a directory *or* a file, at any depth (name rule below). The BPF
-   backend allows the directory alone, and keeps it from gaining a `HEAD`
+   backend allows only the directory, and keeps it from gaining a `HEAD`
    (`../../../doc/bpf-lsm-cgroup.md`, "Directories").
 2. **Any existing `.git` pointer file**: the `gitdir:` indirection, immutable so it cannot be
    pointed elsewhere.
@@ -376,12 +376,12 @@ name rule classifies that path as ordinary workspace data.
 - The mounted suite's `relocated_hooks_are_served_read_only` checks that the served directory
   refuses writes at its own name.
 - A chain through a gitdir's writable state (`.git/objects/...`) refuses the mount. Git rewrites
-  that state, so no read-only root can hold it.
+  that state, so it cannot be a read-only root.
 - A hook directory that is the workspace root itself (`core.hooksPath = .`) refuses the mount too.
-  Its hooks are top-level files, and only making the whole tree read-only could hold them.
+  Its hooks are top-level files, and only making the whole tree read-only could protect them.
 
-The rules for single operations hold something narrower, worth stating exactly: the sandbox cannot
-*point hook resolution elsewhere*.
+The rules for single operations guarantee something narrower, worth stating exactly: the sandbox
+cannot *point hook resolution elsewhere*.
 
 - `.git/config` is frozen, so the sandbox cannot add or change `core.hooksPath`.
 - The `.git/hooks` symlink node is protected, so the sandbox cannot delete or replace it.
@@ -400,9 +400,9 @@ The rules for single operations hold something narrower, worth stating exactly: 
 - The host can invalidate the snapshot the root rests on mid-session, just as it could a refusal's
   check. The window is recorded below.
 
-**The binding rule.** Relocated hooks are one case of a class the guard closes whole: Git
-configuration, hooks and redirection files must not be reachable through a workspace path the
-policy classifies as writable.
+**The binding rule.** Relocated hooks are one case of a class that the guard closes entirely: Git
+configuration, hooks and redirection files must not be reachable through a workspace path the policy
+classifies as writable.
 
 - The guard resolves every source, component by component:
   - the gitdir a `.git` pointer names;
@@ -419,7 +419,7 @@ policy classifies as writable.
   - It refuses a path it cannot place there, such as `C:hooks` or one rooted without a drive.
   - A symlink's target needs no such reading. The WSL share reports an NTFS symlink's or a
     junction's absolute target as `/mnt/c/...`, and a relative one with `/` (measured on
-    2026-12-19; the share's mount options carry `symlinkroot=/mnt/`).
+    2026-12-19; the share's mount options include `symlinkroot=/mnt/`).
 - A chain is inside the workspace from the first directory with the root's identity, however the
   value spells it. A case-insensitive host filesystem (APFS, NTFS) resolves another case of the
   root's path to the root itself. A `..` out of that directory leads to the parent of the spelling
@@ -453,7 +453,7 @@ policy classifies as writable.
     U+FE0F resolves `.gi<U+FE0F>t` to `.git`.
 - A component spelled like an NTFS 8.3 short name refuses, as a symlink target spelled so does
   (`fs.rs`, `allow_symlink_target`). The drive mount resolves the name to whichever entry holds it
-  when the host reads the path, so no entry the guard finds can vouch for it.
+  when the host reads the path, so no entry the guard finds shows where the host's read leads.
 - A component that may be git state more than 64 components deep refuses (`guard.rs`,
   `MAX_GIT_STATE_DEPTH`). The BPF backend's walk denies a write there too.
 - Whether an entry exists cannot weaken the answer: a missing operational name is one the sandbox
@@ -492,9 +492,9 @@ from a `hooksPath` under a section git never consults for hooks.
 
 - It therefore judges **every** `hooksPath` the file states, and serves each one that resolves
   inside the workspace read-only.
-- Keeping only the last one would fail open. A stray `[tool] hooksPath = /opt/hooks` after a real
-  `[core] hooksPath = ./githooks` would answer for both. The worktree hooks git actually runs would
-  then be served as ordinary writable data.
+- Keeping only the last one would fail open. With a stray `[tool] hooksPath = /opt/hooks` after a
+  real `[core] hooksPath = ./githooks`, the guard would judge only the stray one. The worktree hooks
+  git actually runs would then be served as ordinary writable data.
 - The price is a read-only directory for a `hooksPath` git ignores, never a lost guarantee.
 
 The scanner reads the forms git's `git_parse_source` (config.c) reads, so that the value it judges
@@ -642,7 +642,7 @@ The two conclusions this policy rests on are below.
 
 ## Test list (each vector → a test through the real FUSE mount)
 
-Policy unit tests cover the classifier alone; these tests run against a mounted filesystem.
+Policy unit tests cover only the classifier; these tests run against a mounted filesystem.
 
 **Name rule / creation (group 3a):**
 
@@ -736,7 +736,7 @@ blind spots worth knowing:
   `rebase-merge/` in one command, so it never appears in a run;
 - it does not see any file git removes or renames away within the same command either: every
   `.lock`, and `git stash`'s `index.stash.<pid>`, `git gc`'s `gc.pid` and `packed-refs.new`.
-  `strace -f` around single commands sees them, and `tests/git_corpus.rs` records what it saw;
+  `strace -f` around single commands sees them, and `tests/corpus/mod.rs` lists what it saw;
 - a path being written does not make it safe to allow.
 
 Only real git against a real mount exercises the locks. So `../../fuse/tests/mounted_git.rs`
@@ -765,7 +765,7 @@ command leaves.
     list, since a list freezes whichever name it forgot.
   - A new operational file that is *not* listed is frozen by default. That shows as a broken git
     command in the live-mount tests, not as a hole. It signals that the file belongs in the
-    allowlist and in `git_corpus.rs`.
+    allowlist and in `tests/corpus/mod.rs`.
   - The `rebase-merge`/`rebase-apply`/`sequencer` exception belongs to group 1. Do not add them on
     the grounds that git writes them.
 - **P3: the protected entries are written only when a repository is created.**

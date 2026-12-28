@@ -28,10 +28,10 @@ ko-agent-fs/bpf/test/SourceDigestCheck.scala
 On Windows, where no shebang runs, the check is
 `scala shebang ko-agent-fs\bpf\test\SourceDigestCheck.scala`.
 
-- The check fails while a section names a digest that its suite's sources no longer have. A
-  section therefore stands only for the code in the tree.
-- No marker lets a section stand for superseded code, by the user's decision of 2026-10-26: every
-  later change of the program, the Rust port among them, would reuse such a marker.
+- The check fails while a section names a digest that its suite's sources no longer have. A section
+  is therefore evidence only for the code in the tree.
+- No marker keeps a section as evidence for superseded code, by the user's decision of 2026-10-26:
+  every later change of the program, the Rust port among them, would reuse such a marker.
 
 This document, `../../../doc/bpf-lsm-cgroup.md` and `architecture.md` use distinct section names.
 A quoted section name without a document therefore names the one of the three that holds it.
@@ -48,11 +48,13 @@ The one-hook and every-hook suites are retired. Their drivers are in the tree of
 for that reason ("One hook on WSL podman").
 
 - The one-hook suite asked whether a cgroup-attached LSM program loads and denies on each podman
-  machine's kernel. The launcher's capability probe asks this at every launch
-  (`KoAgentBpf.checksScript`), and the policy suite shows it.
+  machine's kernel. At every launch, the launcher checks the prerequisites
+  (`KoAgentBpf.checksScript`), the attach and the read-back show that the programs load, and the
+  proof, where it runs, shows a denial (`KoAgentBpf.launchScript`; "Lifecycle", 3). The policy suite
+  shows both.
 - The every-hook suite inventoried what each hook sees and what each share answers. The policy
   suite's corpus exercises this, and the every-hook sections record it. The every-hook suite's
-  measured columns fill the design document's "Inventory".
+  measured columns fill `architecture.md`'s "Inventory".
 
 - **One hook**, retired: one denial.
   - The program: a `lsm_cgroup/file_open` program denies the open for writing of one marker name.
@@ -69,7 +71,7 @@ for that reason ("One hook on WSL podman").
     - the identity that the controller's `statx` records equals the one an attached program reads
       from the object's inode ("The policy");
     - `findmnt` records the share's backend and options first, since 9p without metadata caching
-      makes a new inode per lookup and takes `i_ino` from the QID alone (`fs/9p/vfs_inode.c`,
+      makes a new inode per lookup and takes `i_ino` only from the QID (`fs/9p/vfs_inode.c`,
       `v9fs_get_new_inode_from_fid`).
   - The verifier's time to load the eight programs, nine with `unix-socket`, with the `rename_lock`
     read and its fetch-add barrier ("What is gained and what is lost") in the walk.
@@ -95,7 +97,7 @@ for that reason ("One hook on WSL podman").
     commands each share accepts, and the cost of the bounded ancestry walk at the real tree's
     depths on both kernels.
   - A representative program, loaded on both kernels and run at the real tree's depth and at the
-    walk's bound, holds together:
+    walk's bound, combines:
     - the bounded walk, twice, as `inode_rename` walks its source and its destination;
     - the folding;
     - the ordered rule match over a rule map filled to its `max_entries`;
@@ -136,7 +138,7 @@ for that reason ("One hook on WSL podman").
   - Gate:
     - the inventory's macOS and WSL columns are complete;
     - every route of the first version's sessions, row 20's `user.overlay.*` names included, is
-      held by its slot, or by the seccomp rules that "Attributes, flags and ioctls" and "Mounts"
+      refused by its hook, or by the seccomp rules that "Attributes, flags and ioctls" and "Mounts"
       name, or is covered by a decision taken for it, such as "Directories";
     - the walk's cost is recorded beside the plain bind's;
     - the representative program loads on both kernels.
@@ -204,9 +206,9 @@ for that reason ("One hook on WSL podman").
         first. The word is set while a container that is already up sleeps, so that no call of
         the runtime's is in flight.
     - sockets by default: a `bind` beneath the persistent volume's root is refused, and one under
-      a directory on the volume's superblock that stands for `~` is allowed. From there the socket
-      can be neither renamed nor linked beneath the volume, nor moved into the workspace, which
-      recreates it by `mknod`;
+      a directory on the volume's superblock that stands in for `~` is allowed. From there the
+      socket can be neither renamed nor linked beneath the volume, nor moved into the workspace,
+      which recreates it by `mknod`;
     - a second host share bound into a disposable container, on which a write is denied;
     - the walk's cost at the clone's deepest file:
       - `file_open`'s own timer;
@@ -232,7 +234,7 @@ for that reason ("One hook on WSL podman").
         container, arrive;
       - the later session is sent one message of three descriptors: a read-only one of an ordinary
         file, a writable one of a file that its rule file refuses and the sender's allows, and a
-        read-only one again. It gets the first alone, and `MSG_CTRUNC`. It is also sent a writable
+        read-only one again. It gets only the first, and `MSG_CTRUNC`. It is also sent a writable
         descriptor of a file both allow, which it writes, beside a read-only one of the refused
         file, which it cannot reopen for writing;
       - no receiver gets a directory descriptor of the sender's container root, of its `/tmp` or
@@ -284,7 +286,7 @@ for that reason ("One hook on WSL podman").
   - the proof's catches. Each of these controllers must end the launch:
     - one that attaches a subset of the hooks;
     - one that attaches another build's program;
-    - one whose build differs in data alone;
+    - one whose build differs only in data;
     - one that loads wrong records;
     - one that leaves the record maps unfrozen;
   - a write from user space to each record map of a live session, which is refused;
@@ -296,8 +298,8 @@ for that reason ("One hook on WSL podman").
       the cgroup. Its pins stay until the container is removed;
     - a stopped session's and a live session's pins stay;
     - a listing that fails removes nothing;
-  - the restart invariant of "Lifecycle", 5: the created container's restart policy reads `no`, and
-    after a podman machine restart with a stopped container present, nothing starts it;
+  - the restart rule of "Lifecycle", 5: the created container's restart policy reads `no`, and after
+    a podman machine restart with a stopped container present, nothing starts it;
   - the socket rule's dependence on the mounts ("The policy"): a directory under `~` that holds a
     bound socket fails with `EXDEV` when it is moved into the volume or the workspace;
   - the controller's refusals: two in the podman machine, one given an object path and one asked for
@@ -367,8 +369,8 @@ for that reason ("One hook on WSL podman").
       machine's kernel ("The mechanism").
   - `entry-cost.py` runs in interleaved rounds, three by default. The `sbt` build of "an sbt
     build, by where its output goes" runs once on the bind and once under the policy, on a clone
-    of this repository made inside the tree, with its output there; the FUSE backend's 604s
-    stands from that log. `walk-cost.py` runs once per stack.
+    of this repository made inside the tree, with its output there; the FUSE backend's 604s comes
+    from that log. `walk-cost.py` runs once per stack.
   - A sampler in the podman machine reads `/proc/stat`, `/proc/meminfo` and the pressure files each
     second during each run. The program's counters are read after each run under the policy, so
     that each figure comes with the calls each hook judged.
@@ -431,8 +433,8 @@ for that reason ("One hook on WSL podman").
       `memory.current` is read after the loader exits. Under systemd that cgroup is a hold unit's
       service in a slice; under cgroupfs it is a directory of the delegated subtree, which stays
       until removed;
-    - the podman machine's root offers no reading, since `memory.current` is a file of non-root
-      cgroups alone (`Documentation/admin-guide/cgroup-v2.rst`);
+    - the podman machine's root offers no reading, since only non-root cgroups have `memory.current`
+      (`Documentation/admin-guide/cgroup-v2.rst`);
     - `bpftool`'s `memlock` is each map's own estimate (`kernel/bpf/syscall.c`,
       `bpf_map_memory_usage`), not the charge;
   - on WSL, the proof run by the launcher itself. Under systemd it runs in a scope under the attach
@@ -442,8 +444,9 @@ for that reason ("One hook on WSL podman").
   - the FIFO rules ("The policy"):
     - refused by type: `mknod` of a FIFO in `inode_mknod`, its open in `file_open`, a time change
       on one in `inode_setattr` and, under `unix-socket`, its descriptor in `file_receive`;
-    - each is a corpus case over a FIFO the host made, opened with `O_NONBLOCK` so that the test
-      itself never waits;
+    - the open and time rules are corpus cases over a FIFO the host made, opened with `O_NONBLOCK`
+      so that the test itself never waits; the creation rule is a corpus case at an ordinary name,
+      and the receipt rule a row of the policy suite;
     - the proof's `mkfifo` at an ordinary name;
     - the FIFO cases are in the policy suite's corpus, and the `mkfifo` in the lifecycle suite's
       fixture.
@@ -741,7 +744,7 @@ lines.
 | corpus                   | 51 cases under 128 rule lines and three roots: 0 mismatches; the two  |
 |                          | FIFO cases are the share's `EACCES`; a folded `.GiT` beside an        |
 |                          | existing `.git` would be the case-insensitive host's `EEXIST` before  |
-|                          | any hook, so the case stands where no `.git` is                      |
+|                          | any hook, so the case is placed where there is no `.git`              |
 | git                      | status, add, commit, a branch, log and gc in a clone of this          |
 |                          | repository under the policy; `git config` and `git init` refused      |
 | walk cost, syscall       | 2,000 opens for writing: depth 11, 0.81ms under the policy against    |
@@ -1000,8 +1003,8 @@ Measured on 2026-12-15 with `../test/podman/policy/Policy.scala` on the Windows 
 |                          | +966, median +69; the bare write open 11.19 to 11.99ms. The three     |
 |                          | pairs that ran the policy first gave +437 to +590µs for the write     |
 |                          | open, the two that ran it second −227 and +74, so the pairs differ by |
-|                          | more than the 45.5µs that the program's timer gives, and the timer    |
-|                          | alone gives the walk's cost                                           |
+|                          | more than the 45.5µs that the program's timer gives, and only the     |
+|                          | timer gives the walk's cost                                           |
 | container start          | with `file_receive` attached, the runtime passes 16 descriptors, all  |
 |                          | allowed as outside the policy before any walk, and the first process  |
 |                          | holds no descriptor beyond the standard three. In the runs of         |
@@ -1010,9 +1013,9 @@ Measured on 2026-12-15 with `../test/podman/policy/Policy.scala` on the Windows 
 |                          | inode number is 0xEFFFFFF7, the receiver `crun` still at the host's   |
 |                          | root                                                                  |
 | container start, refused | the runs of 2026-10-24 before that number was known: the clone's      |
-|                          | namespace was neither the controller's nor pid 1's, which are one on  |
-|                          | this podman machine, and carried neither anonymity field the program  |
-|                          | looked for                                                            |
+|                          | namespace was neither the controller's nor pid 1's, which are the     |
+|                          | same on this podman machine, and carried neither anonymity field the  |
+|                          | program looked for                                                    |
 | second share             | no `D:` drive on the podman machine; not measured                     |
 | descriptors              | every row as on macOS but the host FIFO's, skipped as 9p made no      |
 |                          | FIFO; B's `file_receive` over the rows: 135 calls, 128 allowed as     |
@@ -1041,7 +1044,7 @@ Measured on 2026-11-09 with `../test/podman/lifecycle/Lifecycle.scala` on the po
 - Every one of the 76 rows passes in one run, the four rows that restart the podman machine among
   them.
 - The containers run as in the every-hook suite. Fourteen launches ran through the launcher's steps
-  1 to 4, and the reconcile's rows ran the controller's attach alone eleven times.
+  1 to 4, and the reconcile's rows ran only the controller's attach, eleven times.
 - Two facts of earlier runs are kept and named with their dates:
   - one of the runs of 2026-10-25, under the program before the FIFO rules, as a reason for those
     rules;
@@ -1067,7 +1070,7 @@ Measured on 2026-11-09 with `../test/podman/lifecycle/Lifecycle.scala` on the po
 |                          | the policy and the string literals' read-only map, its bytes the      |
 |                          | installed object's), five roots, 56 rules, the four record maps       |
 |                          | frozen; the proof's 68 operations (69 under `unix-socket`, 67 under   |
-|                          | the launcher's defaults alone) 35 to 46ms, 0 mismatches, in a scope   |
+|                          | only the launcher's defaults) 35 to 46ms, 0 mismatches, in a scope    |
 |                          | under the slice                                                       |
 | the record maps          | root's write of each map's first entry back unchanged, through the    |
 |                          | pinned program's map ids: `EPERM` from `roots`, `rules`, `aliases`    |
@@ -1086,7 +1089,7 @@ Measured on 2026-11-09 with `../test/podman/lifecycle/Lifecycle.scala` on the po
 |                          | root's unpin of the links: 0 programs attached and the protected      |
 |                          | write succeeds                                                        |
 | defective controllers    | seven hooks: `hook-set attached=7 expected=8`; the other build: `tag` |
-|                          | on `file_open`; the build differing in data alone: `rodata`, its 758  |
+|                          | on `file_open`; the build differing only in data: `rodata`, its 758   |
 |                          | bytes differing from the installed object's under equal tags; another |
 |                          | rule file's records: `map-contents rules index=55`; one leaving the   |
 |                          | record maps unfrozen: `map-frozen` on `roots`; no container exists    |
@@ -1101,7 +1104,7 @@ Measured on 2026-11-09 with `../test/podman/lifecycle/Lifecycle.scala` on the po
 | change                   | programs load with new ids                                            |
 | pins across a new build  | with the other object installed and its tags recorded, the check      |
 |                          | finds `tag`; fresh programs of the new build load and verify; the pin |
-|                          | directory holds this launch's eight links and eight programs alone    |
+|                          | directory holds only this launch's eight links and eight programs     |
 | the controller's         | an object given as a path, a cgroup outside the user's slice, a tmpfs |
 | refusals                 | mounted at `tree/vendor` under the bind source, a proof fixture on    |
 |                          | tmpfs: each `refused reason=...`, status 3, nothing pinned            |
@@ -1164,13 +1167,12 @@ clang 19.1.7.
 | step 2 at launch         | over the twenty-four attaches that loaded, the load 0.92 to 1.27s,    |
 |                          | filling and freezing 0.1 to 0.5ms, the attaches 15.1 to 22.1ms in     |
 |                          | the first twelve and 0.3 to 1.8ms in the other twelve; the first      |
-|                          | launch's query lists its own eight links alone                        |
+|                          | launch's query lists only its own eight links                         |
 | step 2 at a recreate     | the pins checked in 42ms and attached in 16ms                         |
 | step 3                   | the read-back 40 to 55ms; the proof's 68 operations (69 under         |
-|                          | `unix-socket`, 67 under the launcher's defaults alone) 389 to 464ms   |
-|                          | on 9p, 0 mismatches, in a scope under the slice; its `mkfifo` and     |
-|                          | `bind` answer `EPERM`, the policy's, since 9p answers both after the  |
-|                          | hooks                                                                 |
+|                          | `unix-socket`, 67 under only the launcher's defaults) 389 to 464ms on |
+|                          | 9p, 0 mismatches, in a scope under the slice; its `mkfifo` and `bind` |
+|                          | answer `EPERM`, the policy's, since 9p answers both after the hooks   |
 | the proof's cgroup       | on 2026-11-09, under cgroupfs, a process of the ssh session could not |
 |                          | join the leaf below the attach cgroup: on 2026-10-25 writing its      |
 |                          | `cgroup.procs` answered `EACCES`, since the move needs write access   |
@@ -1248,7 +1250,7 @@ Measured on 2026-11-09 with `../test/podman/benchmark/Benchmark.scala` on the po
 |                          | gives all of the round's `inode_create` calls; in the first two       |
 |                          | rounds it exceeds the 137 and 138ms of all three hooks. `rm -rf`'s    |
 |                          | excess, 65, 36 and 42ms, exceeds the 46ms of the round's              |
-|                          | `inode_unlink` calls in the first round alone                         |
+|                          | `inode_unlink` calls only in the first round                          |
 | the build                | `sbt 'testOnly *SandboxTextWidthTest'`, output in the workspace: bind |
 |                          | 85s wall, sbt's own 55s; policy 81s, 52s; 10 of 10 tests under        |
 |                          | both. The policy judged 1,865 opens, 1,481 creates, 214 renames (428  |
@@ -1281,7 +1283,7 @@ Measured on 2026-11-09 with `../test/podman/benchmark/Benchmark.scala` on the po
 |                          | 23 % max over 67 to 73s a round                                       |
 | the probe's own label    | `entry-cost.py` reports `plain bind mount`, `BPF backend` and         |
 |                          | `FUSE backend`: it tells the policy from the bind by a hook file in   |
-|                          | `.git/hooks`, which the policy refuses by name and allows the         |
+|                          | `.git/hooks`, which the policy refuses by name, while it allows the   |
 |                          | directory ("Directories")                                             |
 | the attach cgroup        | under the systemd manager the slice                                   |
 |                          | `ko-agent-bpftest-benchmark-policy.slice` lies below                  |

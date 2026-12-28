@@ -17,8 +17,8 @@
 //   program, such as a fixture's and its copy on an older release.
 // - The workspace defaults to the working directory. The mill rows name src/test/run-on-host/fixtures/mill.
 // - RunOnHostSandbox.readSystemPaths defines the grammar of the system-paths file.
-// - The proxy form renders the run-on-host proxy's own profile for the java and the class path that SeatbeltCheck runs
-//   its proxy rows with.
+// - The proxy form renders the run-on-host proxy's own profile for the given JDK and class path, for
+//   src/probe/RunOnHostProfileIterate.scala.
 // - The proxy-image form renders the run-on-host proxy's profile for a native image. RunOnHostProxy.proxyInputs builds
 //   the inputs for a native image only when the proxy runs as one.
 
@@ -129,7 +129,7 @@ object EmitRunOnHostProfile:
             id -> BuildDirectory(program, Paths.get(dir).toAbsolutePath.toRealPath())
           case _ => fail(s"$spec is not <id>,<program>,<workspace>")
       // The launch's own findings, so that the wording is the refusals' wording. sbt's executable is the user's, which
-      // the workspace does not provision, so a launch takes no finding for sbt; `emit` refuses sbt's prerequisites.
+      // the workspace does not provision, so a launch has no finding for sbt; `emit` refuses sbt's prerequisites.
       val findings = builds.collect:
         case (_, build) if build.program != Program.Sbt => RunOnHostProvisioning.finding(build, env)
       .flatten
@@ -174,8 +174,8 @@ object EmitRunOnHostProfile:
    *
    *   - The walk reads the class loaders, not java.class.path. runMain runs the driver inside the build JVM, whose own
    *     java.class.path is sbt's.
-   *   - The jars are copied into `into`. The walk answers jars under `target/bg-jobs/`, and sbt removes them with its
-   *     server. Measured: a java -cp of the walk's answer found none of those jars after the server ended.
+   *   - The jars are copied into `into`. The walk finds jars under `target/bg-jobs/`, and sbt removes them with its
+   *     server. Measured: a java -cp of the walk's result found none of those jars after the server ended.
    */
   private def relaunchClasspath(into: Path): String =
     Files.createDirectories(into)

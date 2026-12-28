@@ -18,8 +18,8 @@ evidence file holds its agents' measurements ("The agents, in order").
    - `TODO.md` has the check for a newer client: CI's repeat of the measurement ("Before the first
      release — continuous integration").
 2. The defaults grant an inspected model or login host `read` and every `method=` word at the
-   root, except at the two login hosts below. The treatment still fails requests that a tunnel
-   carries, and a client that meets such a failure stays a tunnel. "Measurement" says how each
+   root, except at the two login hosts below. Inspection still refuses some requests that a tunnel
+   forwards, and a client that meets such a failure stays a tunnel. "Measurement" says how each
    failure shows.
    - At `platform.claude.com` and `auth.openai.com`, the presets grant `read` at the root, and
      the `method=` words only under the paths of the login requests, such as `/v1/oauth/`, and
@@ -31,7 +31,7 @@ evidence file holds its agents' measurements ("The agents, in order").
      measurement shows that a feature, or the client's turn, fails without the WebSocket.
      `design.md` has the reason ("WebSocket only at a path that a line names").
 3. A host whose client sends its credential in the query stays a tunnel: the audit line prints the
-   request target whole (`design.md`, "Model hosts inspected by default").
+   whole request target (`design.md`, "Model hosts inspected by default").
 
 ## The measurement suite
 
@@ -57,7 +57,8 @@ For a release:
    - Codex: `codex exec` and `codex exec resume`, each with a shell command, and a turn whose
      subagent answers.
    - agy: `agy -p` with a shell call and a subagent that makes its own, and `agy --conversation -p`
-     with a shell call. The subagent's calls are read from its transcript, which the stream names.
+     with a shell call. The subagent's calls are read from its transcript, whose path the stream
+     gives.
    - Kiro: `kiro-cli chat --v3 --no-interactive` with a shell call and a subagent that makes its
      own, and `--resume-id` with a shell call.
    - Copilot: `copilot -p` with a shell call and a subagent that makes its own, a resumed turn
@@ -65,15 +66,15 @@ For a release:
    - OpenCode: `opencode run` on the ChatGPT login with a shell call and a subagent that makes
      its own, and `--session` with a shell call. The subagent's calls are read from its session,
      which `opencode export` prints.
-   - For agy, Kiro and Copilot: a `curl` upload under a made-up key to the model host, whole, and
-     chunked and cut short.
+   - For agy, Kiro and Copilot: two `curl` uploads under a made-up key to the model host, one
+     complete, and one chunked and cut short.
    - For Claude Code, Codex and OpenCode, whose logins the proxy brokers: one such upload, which the
      proxy must refuse, since the launch credential-locks the model host. OpenCode's goes to
-     `chatgpt.com`, which Codex's upload to `api.openai.com` misses.
+     `chatgpt.com`, which Codex's upload to `api.openai.com` does not test.
    - A mode completes only when each of its calls succeeded, `curl` held the cut upload open until
      the cut, and the proxy refused the upload to a credential-locked host. `AgentEvents.scala`
-     reads the calls, and `AgentEventsTest` holds it to recorded events. After a failed mode, the
-     driver keeps the turns' event files and prints their directory.
+     reads the calls, and `AgentEventsTest` checks it against recorded events. After a failed mode,
+     the driver keeps the turns' event files and prints their directory.
 1. In the same session, do the manual items that the driver lists: interactive turns, a
    compaction, `/voice`, a logout and login, and a token refresh.
 1. On the host, run the report command that the driver prints:
@@ -102,12 +103,12 @@ For a release:
      proxy returns it unrewritten. The report matches a recorded path without its method, so read
      the log's writes at those hosts for a method that the records do not name;
    - each `token-echo` line, which names a response that repeated a real token outside its field.
-     The catalog then declares that field for the path;
+     Declare that field for the path in the catalog;
    - each `allow` line with `login=<name>:other-client` at the agent's own login or refresh: the
      proxy forwarded the request as another client's. Read the request's client ID from the
      release's source or binary, and whether the agent stored real tokens. A client ID that the
      release changed joins the login's in `defaults/login`;
-   - for Claude Code, whose binary holds no source, the release's strings beside
+   - for Claude Code, whose binary holds no source, the release's strings, compared with
      `anthropic-evidence.md`'s reading of 2.1.330: the fields of Remote Control's answers and its
      work item's `secret`, the session configuration that a dispatch applies, and the hosts where
      the HTTP client attaches the OAuth token.
@@ -150,7 +151,7 @@ calls, a subagent where the agent has one, and a compaction or a long turn.
   allow https://<host>/ read method=POST,PUT,PATCH,DELETE
   ```
 
-  An agent whose entry names an `upgrade=websocket` line adds that line too.
+  For an agent whose entry lists an `upgrade=websocket` line, add that line too.
 
 - Every launch writes the proxy's log. `--egress-log` prints it after the session.
 
@@ -159,7 +160,7 @@ Read from the log:
 - every host the client called, login and refresh included, and every path on an inspected host.
   - The hosts and paths show that the inspected hosts are the complete set, and that nothing moved
     to a host the defaults do not name.
-  - A tunnel shows its host alone.
+  - A tunnel's line shows only its host.
 - no `deny` line on a model host, except refusals that the agent's record accepts. A `deny`
   line names the rule that the request broke (SECURITY.md, "The audit line grammar").
 - no `error` line on a model host. Each of these is a way the client could fail:
@@ -168,7 +169,7 @@ Read from the log:
     case to look for;
   - a server-sent-event stream that the origin's side cuts shows as a `relay:` line without
     `client:`. The stream must survive a whole long turn;
-  - a client that does not trust the launch CA, or that offers HTTP/2 alone, shows as a handshake
+  - a client that does not trust the launch CA, or that offers only HTTP/2, shows as a handshake
     error, and an origin failure as an `origin:` line.
 - whether the client sends a `Content-Length` or a chunked body. The framing decides whether a
   request's size is on its `allow` line or on a `chunked-end` line.
@@ -230,8 +231,8 @@ documentation and reported issues say, and the agents' measurement records:
   and for its Copilot login
   [`github-evidence.md`](../ko-agent-egress-proxy/doc/preset/github-evidence.md)
 
-A report establishes a transport that differed in the named release on the named platform. A
-report does not establish the installed client's behavior.
+A reported issue shows that a transport differed in the named release on the named platform. It does
+not show the installed client's behavior.
 
 A login or token host is inspected once the measurement covers the agent's login and a token
 refresh.

@@ -46,7 +46,7 @@ The service's socket is one more way into the same relay, and the table stays as
   only the argument patterns in its `case`, and exits 64 on any other.
 - The launcher sets `WAYLAND_DISPLAY=ko-sandbox-clipboard` only under `bidirectional`
   (`AgentSandboxLauncher.scala`, `clipboardArgs`).
-  - No socket stands behind that name.
+  - No socket exists under that name.
   - Some agents copy with `wl-copy` only when they see a display, and through OSC 52 otherwise.
     The variable makes those agents use `wl-copy` under `bidirectional`.
 - OSC 52 is an escape sequence that the agent writes to its terminal, asking the terminal to set
@@ -56,7 +56,7 @@ The service's socket is one more way into the same relay, and the table stays as
 
 ### Agents
 
-The copy paths below hold for a launch that forwards no SSH or tmux variable with `--env`. Claude
+The copy paths below apply to a launch that forwards no SSH or tmux variable with `--env`. Claude
 Code, Codex and Copilot choose other paths when such a variable is set. Copilot also chooses other
 paths on `CODESPACES` and `REMOTE_CONTAINERS`.
 
@@ -66,7 +66,7 @@ Claude Code 2.1.332:
   then with `wl-paste --list-types`; `wl-paste` goes first when `WAYLAND_DISPLAY` is set.
   - Image paste reads the first of `image/png`, `jpeg`, `jpg`, `webp`, `gif` and `bmp` that the
     list holds, with `xclip -selection clipboard -o -t <type>` or `wl-paste --type <type>`.
-  - The shim serves those forms and the relay lists `image/png` alone, so image paste works under
+  - The shim serves those forms and the relay lists only `image/png`, so image paste works under
     `paste` and `bidirectional`.
   - A list command that the shim refuses reads as "no image in clipboard".
   - Claude Code 2.1.346 runs the same image paste commands (measured 2026-12-14).
@@ -76,7 +76,7 @@ Claude Code 2.1.332:
 - Copy writes OSC 52 and also runs a native copy. The native copy is `wl-copy` when
   `WAYLAND_DISPLAY` is set, `xclip` or `xsel` on both selections when `DISPLAY` is set, and
   otherwise the `clipboard-napi` addon when either variable is set.
-  - Under `off` and `paste`: OSC 52 alone.
+  - Under `off` and `paste`: only OSC 52.
   - Under `bidirectional`: OSC 52 and `wl-copy`, which reaches the host through the shim.
     - In a VTE-based terminal, Claude Code writes no OSC 52 once it has started a native copy.
   - Under a WSL kernel, as on a Windows host's podman machine, Claude Code 2.1.346 writes OSC 52
@@ -104,7 +104,7 @@ Codex 0.157.1 (`codex-rs/tui/src/clipboard_paste.rs`, `clipboard_copy.rs`):
 - Image paste (Ctrl+V) asks arboard for a file list, then for an image. Image paste fails in every
   mode.
 - `/copy` and Ctrl+O write text and HTML through arboard, and write OSC 52 only when arboard fails.
-  In the sandbox arboard always fails, so every mode copies through OSC 52 alone.
+  In the sandbox arboard always fails, so every mode copies only through OSC 52.
 - Codex 0.172.0's binary holds arboard 3.6.1 and wl-clipboard-rs 0.9.3, and names none of
   `wl-copy`, `wl-paste` and `xclip` (2026-11-29).
 
@@ -135,7 +135,7 @@ kiro-cli 2.24.1:
   without the Wayland feature, and it runs no clipboard command and writes no OSC 52. So both
   commands fail in every mode, before and after this plan.
 - `kiro-cli` links arboard with the Wayland feature and has a "Copy to clipboard" action. What that
-  action copies is under "Tests".
+  action copies is still to be recorded ("Tests").
 - kiro-cli 3.7.0 is one binary, without `kiro-cli-chat`. The binary holds arboard 3.6.1 and x11rb
   0.13.2 and no wl-clipboard-rs, and names none of `wl-copy`, `wl-paste` and `xclip` (2026-11-29).
 
@@ -245,7 +245,7 @@ On that reading:
 - A client's `set_selection` names a source. The service reads the source's `text/plain` and sends
   one `set`. Under `paste`, the relay drops that `set` as it drops a shim's.
 - The service reads a source to its end, for `set_selection` and `set_primary_selection` alike. The
-  service sends the text only whole, as the relay copies a body.
+  service sends only the complete text, as the relay copies only a complete body.
   - These events abort the read, and then nothing is sent: passing `MaxRequestBytes`, a deadline,
     the source's cancellation, the client's disconnect, and the session's end.
 - A native copy reports success without waiting for the service or the host to accept it.
@@ -322,8 +322,8 @@ The shim and both relays do the following. The service adds one caller: it sends
     be selected in the terminal, since the image's `codex/config.toml` turns off Codex's fullscreen
     transcript.
 - README's Reference block, which `--help` prints: the `--clipboard=paste` text "lets the agent
-  read a copied image" names the agents the claim holds for. Those are Claude Code, Codex, agy,
-  Copilot and OpenCode, but not kiro-cli.
+  read a copied image" lists the agents for which the claim is true. Those are Claude Code, Codex,
+  agy, Copilot and OpenCode, but not kiro-cli.
 - SECURITY.md, "Clipboard": the service's socket beside the FIFOs.
 
 ## Tests

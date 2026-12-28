@@ -3,7 +3,7 @@
 // - The sandbox side is the image's ko-sandbox-run-on-host shim.
 // - The runner is a detached process of the launcher's own executable, the jar or the native binary. The launcher
 //   spawns one runner per session under --run-on-host.
-// - SECURITY.md, "Run on host", has what the channel grants and withholds.
+// - SECURITY.md, "Run on host", says what the channel grants and withholds.
 
 package agentsandbox.launcher
 
@@ -29,17 +29,18 @@ object RunOnHostChannel:
    *   - The runner's first exec makes `req`. A session without the channel thus has no `req`, and the shim fails at
    *     once.
    *   - The shim takes the lock and creates its own `ctl.<pid>`, `out.<pid>`, `err.<pid>` and `exit.<pid>`.
-   *   - The shim writes its pid to `req` as one line. A single write frames itself.
+   *   - The shim writes its pid to `req` as one line in one write, which no other writer can split.
    *   - The shim then sends the request over `ctl.<pid>`: `<program> <argc>\n`, then argc+1 NUL-terminated fields.
    *     The fields are the working directory in its container spelling, then the arguments.
    *   - The shim holds `ctl.<pid>` open for the life of the transaction. The shim reads `out` and `err` to EOF, and
    *     its exit code from `exit`.
    *
-   * The request travels on the liveness descriptor, so no request is ever runnable without its liveness.
+   * The shim sends the request over `ctl.<pid>`, whose EOF also tells the runner that the shim is gone. The runner
+   * therefore never runs a request without a way to see that its requester ended.
    *
-   *   - The runner acts on `ctl`'s EOF alone. An interrupted shim, a killed shim and a dead container all close the
+   *   - The runner acts only on `ctl`'s EOF. An interrupted shim, a killed shim and a dead container all close the
    *     descriptor.
-   *   - The runner then ends the running command with SIGTERM, the supervisor's own measured teardown
+   *   - The runner then ends the running command with SIGTERM, on which the supervisor runs its measured teardown
    *     (RunOnHostSession).
    *   - A handshake whose `ctl` never opens, or whose request never completes, expires on a deadline with no command
    *     started.
@@ -47,14 +48,15 @@ object RunOnHostChannel:
    *     The shim exits 70 on either timeout.
    *   - Waiting for the lock and draining command output have no deadline.
    *   - The data FIFOs belong to the transaction. A later shim therefore cannot attach to a predecessor's streams,
-   *     even though the lock frees when its holder dies. A reused pid takes fresh inodes, never leftovers.
+   *     even though the kernel releases the lock when its holder dies. A shim with a reused pid removes leftover FIFOs
+   *     and makes its own.
    *
    * The runner reads `req` through one exec at a time, and each exec serves every handshake it delivers, in order.
-   * The runner answers through short execs. The sandbox thus opens nothing outward, and the host runs nothing it
-   * did not start.
+   * The runner answers through short execs. The sandbox thus opens no connection to the host, and starts no
+   * process there itself.
    *
-   * A second writer scribbling on `req` or on a transaction's FIFOs is the agent breaking its own channel. The
-   * runner drops what it cannot frame, and the authority it enforces is unaffected.
+   * A second process that writes to `req` or to a transaction's FIFOs is the agent breaking its own channel. The
+   * runner drops what it cannot frame, and still enforces the same limits.
    */
   val SandboxDir = s"${SandboxWorkspace.SessionStateDir}/run-on-host"
 
@@ -62,7 +64,7 @@ object RunOnHostChannel:
    * Set in the sandbox to the programs that `--run-on-host` names.
    *
    *   - The variable tells the shim to wait for a `req` that the runner may not have made yet.
-   *   - The variable is the one place that tells the agent the channel exists.
+   *   - The variable also tells the agent which programs the channel runs (LaunchMessages).
    */
   val RunOnHostVariable = "KO_AGENT_SANDBOX_RUN_ON_HOST"
 
@@ -78,9 +80,9 @@ object RunOnHostChannel:
     *     and the runner refuses it before committing memory to it.
     *   - The runner parses these bytes on the host, so every read is bounded: the handshake, the header, and the
     *     fields as a whole.
-    *   - The runner still drains an over-bound frame, without storing it, up to DrainBytes, which lies comfortably
-    *     past any ARG_MAX. The requester opens its response readers only after writing the whole request, and a
-    *     refusal it never gets to read is a hang, not an answer. */
+    *   - The runner still drains a frame over the argument or the byte bound, without storing it, up to DrainBytes,
+    *     which lies comfortably past any ARG_MAX. The requester opens its response readers only after writing the whole
+    *     request, so without the drain it would hang instead of reading the refusal. */
   val MaxArguments = 4096
   val MaxRequestBytes = 8 << 20
   val MaxLineBytes = 4096
@@ -88,8 +90,8 @@ object RunOnHostChannel:
 
   final case class Request(program: String, workingDirectory: String, arguments: Vector[String])
 
-  /** One request off the stream. Right(None) is EOF at a request boundary. Left means that the stream can no longer be
-    * trusted to frame anything, and tells the caller to drop the stream whole. */
+  /** Reads one request from the stream. Right(None) is EOF at a request boundary. Left means that the stream can no
+    * longer be trusted to frame anything, and tells the caller to drop the whole stream. */
   def readRequest(in: InputStream): Either[String, Option[Request]] =
     readLine(in).flatMap:
       case None => Right(None)
@@ -98,10 +100,10 @@ object RunOnHostChannel:
           case Array(program, count) if agentsandbox.egress.HTTPHelper.isDecimal(count) =>
             count.toIntOption match
               case None =>
-                Left(s"request names $count arguments, over the $MaxArguments bound")
+                Left(s"the request has $count arguments, over the bound of $MaxArguments")
               case Some(argc) if argc > MaxArguments =>
                 drainFields(in, argc.toLong + 1)
-                Left(s"request names $argc arguments, over the $MaxArguments bound")
+                Left(s"the request has $argc arguments, over the bound of $MaxArguments")
               case Some(argc) =>
                 val fields = Vector.newBuilder[String]
                 var failed: Option[String] = None
@@ -141,13 +143,13 @@ object RunOnHostChannel:
           else buffer.write(byte)
     result.get
 
-  /** Consumes the rest of an over-bound frame without storing it, so that the requester finishes its write and
-    * reaches the readers on which the refusal answers.
+  /** Consumes the rest of an over-bound frame without storing it, so that the requester finishes its write and opens
+    * the streams on which it reads the refusal.
     *
-    *   - EOF or DrainBytes ends the attempt. Past DrainBytes, nothing legitimate is writing, and the caller's refusal
-    *     is bounded anyway.
-    *   - Every consumed byte is charged, the NUL delimiters included. A NUL-dense frame must exhaust the byte budget,
-    *     and never obtain a field-counted pass through the parser. */
+    *   - EOF or DrainBytes ends the attempt. No legitimate requester writes more than DrainBytes, and the caller's
+    *     refusal is bounded anyway.
+    *   - Every consumed byte counts against the budget, the NUL delimiters included, so a frame of many empty fields
+    *     ends at the byte bound and not only at its field count. */
   private def drainFields(in: InputStream, fields: Long): Unit =
     var remaining = fields
     var budget = DrainBytes
@@ -160,7 +162,7 @@ object RunOnHostChannel:
         case 0  => remaining -= 1
         case _  => ()
 
-  /** The field and the bytes it consumed, its NUL included, as drainFields charges them. The bound is tested before
+  /** The field and the bytes it consumed, its NUL included, as drainFields counts them. The bound is tested before
     * each read. A field refused after its NUL was read would leave the caller's drain waiting for one NUL more than
     * the requester writes. */
   private def readField(in: InputStream, budget: Int): Either[String, (String, Int)] =
@@ -181,7 +183,7 @@ object RunOnHostChannel:
   // ---------------------------------------------------------------------------
 
   /**
-   * How the runner reaches the sandbox. The transport is data, so that ChannelCheck and the tests can
+   * How the runner runs a script in the sandbox. The transport is data, so that ChannelCheck and the tests can
    * substitute a local shell for `podman exec` (Podman.ExecWithInput). The tests stub the transport, never the
    * protocol.
    */
@@ -223,8 +225,8 @@ object RunOnHostChannel:
     mount: String,
     /** How long the runner waits for a complete request before the handshake expires. */
     requestDeadlineMillis: Long = 30_000,
-    /** The brokered credentials that a program's supervisor reads after the word, given the program and the runtime
-      * options that its word carries.
+    /** The brokered credentials that a program's supervisor reads after the word (RunOnHostSession.runWord), given the
+      * program and the runtime options in that word.
       *
       *   - The supervisor needs the credentials for the proxy it starts itself when the runner holds no runtime for the
       *     program (RunOnHostSandbox.CredentialsOption).
@@ -236,9 +238,10 @@ object RunOnHostChannel:
    * The runner's life: waits for the sandbox to run, then serves handshakes cycle by cycle while the sandbox still
    * runs.
    *
-   *   - The loop is ClipboardRelay.serve's loop, with commands where the clipboard was.
+   *   - The loop is ClipboardRelay.serve's loop, with commands in place of the clipboard.
    *   - Each cycle is one reader exec and every transaction that the exec's stream delivers.
-   *   - Both waits are bounded pacing, not correctness. An idle cycle blocks in the handshake reader's own open.
+   *   - Both sleeps only pace the loops: correctness does not depend on them. An idle cycle blocks in the handshake
+   *     reader's own open.
    */
   def serve(transport: Transport, service: Service, log: String => Unit): Unit =
     var waited = 0
@@ -258,7 +261,7 @@ object RunOnHostChannel:
     hostProcess(transport.execPrefix ++ Seq("sh", "-c", script))
 
   /**
-   * Kills a transport exec whole, descendants first.
+   * Kills a transport exec with its descendants, the descendants first.
    *
    *   - The shell behind the exec may have forked the command it ran. A stubbed exec left its `cat` alive under
    *     pid 1 after destroyForcibly took only the shell (measured).
@@ -276,8 +279,8 @@ object RunOnHostChannel:
    *   - The reader lives while a transaction runs. A shim whose predecessor just died can therefore hand its id to
    *     the *same* cat. The id is queued in the stream, and this method consumes it in order rather than discarding
    *     it with the exec.
-   *   - False means that the cycle served nothing, and tells the caller to pace.
-   *   - Garbage still dies with its reader.
+   *   - False means that the cycle served nothing, and tells the caller to sleep before the next cycle.
+   *   - A line that is no transaction id ends the cycle, and what follows it in the stream is lost with the reader.
    */
   private def cycle(transport: Transport, service: Service, log: String => Unit): Boolean =
     val reader = sandboxShell(transport, handshakeReader(transport.sandboxDir))
@@ -313,12 +316,13 @@ object RunOnHostChannel:
 
   def endCurrentCommand(): Unit = currentCommand.foreach(end => end())
 
-  /** Where a dispatched child is, for an end asked of it, when the requester is gone or by endCurrentCommand.
+  /** How far a dispatched child has come, which decides how the runner ends it when its requester is gone or when
+    * endCurrentCommand is called.
     *
     *   - A child waiting for the build lock is destroyed at once.
-    *   - A child preparing the runtime holds the lock that the preparation runs under. The end is therefore applied
-    *     once the word is out: the word is the refusal, on which the child exits by itself.
-    *   - A child running the supervisor is destroyed, and the supervisor's teardown answers. */
+    *   - A child waiting for the runner to prepare the runtime holds the lock that the preparation runs under. The
+    *     runner therefore ends it with the word: the word is then the refusal, on which the child exits by itself.
+    *   - A child running the supervisor is destroyed, and the supervisor's teardown ends the command. */
   private enum ChildPhase:
     case Waiting, Preparing, Running, Ending
 
@@ -328,8 +332,8 @@ object RunOnHostChannel:
     id: String,
     log: String => Unit,
   ): Unit =
-    // The transaction's liveness and its request are one stream. The exec ends when the shim ends or when the
-    // container dies, and either way the signal is the same.
+    // One stream brings the request and shows whether the shim still runs. The exec ends when the shim ends or when
+    // the container dies, and the runner handles both the same way.
     val ctl = sandboxShell(transport, s"cat ${transport.sandboxDir}/ctl.$id")
       .redirectError(ProcessBuilder.Redirect.DISCARD)
       .start()
@@ -349,9 +353,9 @@ object RunOnHostChannel:
     try
       readRequest(ctl.getInputStream) match
         case Left(reason) =>
-          // Answered, never silently dropped. The requester is real and waits at its FIFOs; a request over the
-          // argument bound is the reachable case. A drop would leave the requester waiting for streams that nothing
-          // will open.
+          // The runner answers this request rather than drop it. The requester is real and waits at its FIFOs, and a
+          // legitimate requester can send a request over the argument bound. A drop would leave the requester waiting
+          // for streams that nothing will open.
           refuse(transport, id, s"CHANNEL_UNAVAILABLE: the request could not be read: $reason", log)
         case Right(None) =>
           log(s"expired transaction $id: the requester never sent a request")
@@ -431,9 +435,9 @@ object RunOnHostChannel:
     val command = service.supervisorCommand(request.program, workingDirectory, lockFile, request.arguments)
     log(s"${request.program} in $workingDirectory: ${request.arguments.mkString(" ")}")
     try
-      // The supervisor's stdin is this runner's pipe. The runner writes the word below once, and then holds the pipe.
-      // The pipe's EOF means that the runner is gone, killed or ended. The supervisor ends the command at that EOF
-      // (RunOnHostSandbox.runCommandMain), as this runner ends the command at ctl's EOF.
+      // The supervisor's stdin is this runner's pipe. The runner writes the word below once, and then keeps the pipe
+      // open. The pipe's EOF means that the runner is gone, killed or ended. The supervisor ends the command at that
+      // EOF (RunOnHostSandbox.runCommandMain), as this runner ends the command at ctl's EOF.
       val child = hostProcess(command).start()
       val ended = AtomicBoolean(false)
       val requesterGone = AtomicBoolean(false)
@@ -444,8 +448,9 @@ object RunOnHostChannel:
         if phase.get == ChildPhase.Running || phase.compareAndSet(ChildPhase.Waiting, ChildPhase.Ending) then
           child.destroy()
       currentCommand = Some(() => { endChild(); child.waitFor(); () })
-      // The writers die only with their requester. A slow reader is the requester's own pace, never a reason to
-      // truncate its output. A requester that is gone unblocks everything this transaction still holds.
+      // The runner ends the writers early only when their requester is gone. A requester that reads slowly is no
+      // reason to truncate its output. Ending the writers of a requester that is gone unblocks everything that this
+      // transaction still waits on.
       ctl.onExit.thenRun: () =>
         if !ended.get then
           requesterGone.set(true)
@@ -493,7 +498,7 @@ object RunOnHostChannel:
       pumps.foreach(_.join())
       try service.ended(request.program)
       catch case NonFatal(ex) => log(s"after the command: ${ex.getClass.getSimpleName}: ${ex.getMessage}")
-      // Nothing is retired here on a cancel. The runner follows each program, and sbt and Mill differ:
+      // Nothing is retired here on a cancel. The runner leaves that to each program, and sbt and Mill differ:
       //
       // - Stock sbt's server survives a client's disconnect. The disconnect cancels the exec
       //   (CommandExchange.removeChannel, force=false), and the warm server serves the next command.
@@ -501,8 +506,9 @@ object RunOnHostChannel:
       //   command therefore starts a new daemon (RunnerRuntimes.prepare).
       if requesterGone.get then log(s"ended with $exit for a requester already gone")
       else
-        // Only after both writers have drained. The shim reads the exit code last. An exit writer given up on while
-        // the shim was still draining output would leave the shim blocked on a FIFO that no writer will ever open.
+        // The exit code goes out only after both writers have drained, because the shim reads it last. writeExit gives
+        // up at its bound: if it did so while the shim was still draining output, the shim would then wait on a FIFO
+        // that no writer will ever open.
         outWriter.waitFor()
         errWriter.waitFor()
         // Set before the exit code goes out. The shim exits as soon as it has read the code, and on the host its ctl
@@ -540,11 +546,11 @@ object RunOnHostChannel:
     thread.start()
     thread
 
-  /** The channel's boundary work.
+  /** What the runner checks of a request before it uses the request.
     *
     *   - The program must be among those that `--run-on-host` named.
-    *   - The working directory is the one value that arrives from inside the sandbox. This method translates it and
-    *     checks that it resolves inside the workspace, before anything is derived from it. */
+    *   - The working directory is the one part of a request that becomes a host path in the launcher. This method
+    *     translates it and checks that it resolves inside the workspace, before anything is derived from it. */
   def validated(service: Service, request: Request): Either[String, Path] =
     if !service.programs(request.program) then
       Left(
@@ -568,9 +574,10 @@ object RunOnHostChannel:
   /**
    * Spawns the runner, detached like the reaper.
    *
-   *   - The runner's stdio goes to /dev/null, and the runner must outlive the launcher's exec.
+   *   - The runner's stdio goes to /dev/null, except that its stdin is a pipe when there are credentials to send. The
+   *     runner must outlive the launcher's exec.
    *   - The terminal's INT and HUP are ignored before the exec. sh's ignore is inherited, and a JVM leaves an
-   *     inherited SIG_IGN in place. A Ctrl-C at the session's terminal therefore cannot take the runner before its
+   *     inherited SIG_IGN in place. A Ctrl-C at the session's terminal therefore cannot end the runner before its
    *     sandbox.
    *   - TERM stays live. A deliberate kill ends the runner, and the runner's shutdown hook ends the running command
    *     and the runner's session with it.
@@ -665,9 +672,9 @@ object RunOnHostChannel:
               sys.exit(1)
         val uid = com.sun.security.auth.module.UnixSystem().getUid.toInt
         val root = RunOnHostSession.root(uid)
-        // The runner's session is published for the launch's lifetime, after the scavenge that every start runs. The
-        // session ends at the serve loop's end or from the TERM hook. The session's tmp/ is the sbt server's socket
-        // directory, so the socket path budget applies to that directory.
+        // The runner's session is published for the launch's lifetime, after a scavenge. The session ends at the serve
+        // loop's end or from the TERM hook. The session's tmp/ is the sbt server's socket directory, so the socket path
+        // budget applies to that directory.
         val session =
           RunOnHostSession.ensureRoot(root, uid).flatMap { _ =>
             RunOnHostSession

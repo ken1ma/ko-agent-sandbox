@@ -169,10 +169,10 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
     1. Remote Control runs with placeholders too. Where you or your organization turned on "Require
        trusted devices", launch with `--egress-login claude:no-broker` to run it, which keeps real
        tokens in the volume: the proxy refuses the enrollment of a device.
-    1. Run `claude setup-token` outside the sandbox: the proxy refuses its exchange.
-    1. At `api.anthropic.com` the proxy refuses every login and key but your allowed account's and
-       those that you select, so that no process in the session can send your files to another
-       account ([SECURITY.md](SECURITY.md#not-defended)). For a key of your own, launch with
+    1. Run `claude setup-token` outside the sandbox: the proxy refuses its token request.
+    1. At `api.anthropic.com` the proxy refuses every login and key except your allowed account's
+       login and the keys that you select, so that no process in the session can send your files to
+       another account ([SECURITY.md](SECURITY.md#not-defended)). For a key of your own, launch with
        `--egress-preset-cred=ANTHROPIC_API_KEY@anthropic`.
 1. Ctrl-V pastes a copied image only under `--clipboard=paste` or `--clipboard=bidirectional`.
 1. `/voice` needs the `--audio=mic` launcher option.
@@ -189,10 +189,10 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
    Choose Codex or a separate Claude Code session as the reviewer. Claude fixes or disputes each
    finding on the same reviewer thread until the reviewer approves every change in the scope or
    asks for a decision only you can make.
-   - A Codex reviewer needs `--egress-preset` to name `openai` (the launch example above).
+   - A Codex reviewer needs `--egress-preset` to include `openai` (the launch example above).
    - Claude adopts or disputes the reviewer's suggestions, which are opinions on the design that
-     do not block approval. Claude brings you the suggestions that are yours to decide, and names
-     the adopted ones that changed the design.
+     do not block approval. Claude asks you about the suggestions that only you can decide, and
+     lists the adopted ones that changed the design.
    - The review covers the uncommitted changes by default.
    - Codex reviews under this workspace's Codex login.
    - Each turn's files, with a patch that rebuilds the files the reviewer read, stay 30 days in the
@@ -233,7 +233,7 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
    paste the resulting code back.
 1. `/voice` needs `--audio=mic` and the line `allow https://aicode.googleapis.com/ tunnel` in
    `.ko-agent-sandbox/egress/rule`: agy streams the recording over gRPC (HTTP/2), which the proxy
-   carries only through a tunnel.
+   forwards only through a tunnel.
 1. A `GEMINI_API_KEY` session or a Business login with a Gemini Enterprise license needs its
    hosts as `tunnel` lines in `.ko-agent-sandbox/egress/rule`. The proxy image's
    `defaults/preset/google` lists them with Google's pages; no measurement covers those
@@ -271,27 +271,27 @@ credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#
 
 #### `opencode`
 
-1. Launch with `--egress-preset=<names>` naming the presets of the providers you will connect.
+1. Launch with `--egress-preset=<names>`, listing the presets of the providers you will connect.
 1. Run `/connect`, then `/models` to pick a model from the connected provider.
     1. For a Claude plan, log in with [`claude`](#claude) on the same persistent volume first, then
        choose "Claude Agent": OpenCode runs the image's Claude Code under that login, so
        `--egress-login claude:…` allows the account for OpenCode too.
-    1. Anthropic's API takes an API key. The proxy refuses a key typed into `/connect` at
+    1. Anthropic's API needs an API key. The proxy refuses a key typed into `/connect` at
        `api.anthropic.com`: launch with `--egress-preset-cred=ANTHROPIC_API_KEY@anthropic` instead,
        and choose an `anthropic/` model.
        OpenCode prefers a key that `/connect` saved, so remove one with
        `opencode auth logout anthropic`.
     1. To stay on your Claude plan, launch without `ANTHROPIC_API_KEY`: where it is set, "Claude
        Agent" uses that key without asking, and the API bills it.
-    1. Google takes an API key, and needs the line
+    1. Google's API needs an API key, and the line
        `allow https://generativelanguage.googleapis.com/ tunnel` in
        `.ko-agent-sandbox/egress/rule`: the defaults have no line for the Gemini API.
     1. For a ChatGPT plan, choose "Sign in with ChatGPT", and paste back the `127.0.0.1` address
-       where the browser ends. The egress proxy brokers this login, as it does
+       that the browser shows at the end. The egress proxy brokers this login, as it does
        [Claude Code's](#claude): log in the first time with
        `--accept-any-login --egress-preset=openai opencode auth login openai` ([Login](#login)). The
-       `opencode` login is this method alone, not OpenCode's other providers. A second account logs
-       the first one out.
+       `opencode` login covers only this method, not OpenCode's other providers. A second account
+       logs the first one out.
     1. To use a Claude plan and a ChatGPT plan in one session, launch with
        `--egress-preset=anthropic,openai`, and allow an account for both the `claude` and the
        `opencode` login.
@@ -362,7 +362,7 @@ credentials another cloud's login produced, and what forwarding costs.
     1. The launcher refuses a new launch while a session that shares the workspace or the
        agent-state volume runs under the other backend or the other `unix-socket` setting.
        A session that an older launcher started counts as a FUSE backend session.
-    1. An older launcher refuses nothing, so do not start an older launcher beside a `bpf` or
+    1. An older launcher does not check this, so do not start an older launcher beside a `bpf` or
        `unix-socket` session.
 
 1. From a Git linked worktree:
@@ -370,13 +370,14 @@ credentials another cloud's login produced, and what forwarding costs.
     1. The launch asks whether to share the main worktree's agent state.
     1. The session also mounts the main worktree's gitdir, read-only, so that `git` works
        there ([SECURITY.md](SECURITY.md#defended), "The host's git executing what the sandbox
-       wrote"). When the worktree's pointer names `C:/...`, as `git worktree add` writes it on
-       Windows, the launcher overrides `.git` within the container with a file that names the same
-       gitdir at its `/mnt/<drive>/...` path.
-1. A session creates no user namespace and mounts nothing: `unshare -Ur`, bubblewrap and an
+       wrote"). When the worktree's `.git` file points to `C:/...`, as `git worktree add` writes it
+       on Windows, the launcher overrides `.git` within the container with a file that points to the
+       same gitdir at its `/mnt/<drive>/...` path.
+1. A session cannot create a user namespace or mount anything: `unshare -Ur`, bubblewrap and an
    agent's or a browser's own sandbox fail with `Operation not permitted`.
    `--nesting=user-namespace` allows both for the whole session
-   ([SECURITY.md](SECURITY.md#no-containers-inside-the-sandbox-by-default)).
+   ([SECURITY.md](SECURITY.md#no-containers-inside-the-sandbox-by-default)), but a sandbox that
+   mounts a fresh `/proc`, as `bwrap --proc` does, still fails.
 1. `--nesting=same-uid` lets the session run containers of its own.
 
     1. Follow [AGENTS-SANDBOX.md](container/ko-agent-sandbox/AGENTS-SANDBOX.md) for the container
@@ -393,7 +394,7 @@ documentation sites, package registries, and Git hosting services, all TLS-inspe
 
 On the host, write one rule per line in `.ko-agent-sandbox/egress/rule`, then relaunch:
 
-    deny https://github.com/                         # the forge, whole
+    deny https://github.com/                         # the whole forge
     allow https://github.com/my-org/ read git-fetch  # then one owner, readable and clonable
     allow https://api.example/ tunnel                # permits traffic without inspection
 
@@ -430,9 +431,10 @@ restore permission prompts and set the Claude Code status line.
 
     Session options, selected on every launch and never persisted, on the command line or in the
     options file below. A value follows an = or a space. An empty value, as in --memory=, returns an
-    option to its default; a closed choice such as --clipboard names its default instead. In a
-    script, write --memory="$SIZE", which works in bash and PowerShell when $SIZE is empty: after a
-    space, Windows PowerShell 5.1 drops the empty argument, and the next word becomes the value.
+    option to its default; an option with fixed values, such as --clipboard, refuses an empty one,
+    so write its default instead. In a script, write --memory="$SIZE", which works in bash and
+    PowerShell when $SIZE is empty: after a space, Windows PowerShell 5.1 drops the empty argument,
+    and the next word becomes the value.
       --workspace=read-only|live
                          read-only makes the workspace read-only to the
                          sandbox's processes; live (default) lets the agent
@@ -440,9 +442,9 @@ restore permission prompts and set the Claude Code status line.
                          workspace policy lists (refs, objects, the index, HEAD
                          and the like); every other Git entry, such as config
                          and hooks, .ko-agent-sandbox and what the file rules
-                         protect are frozen at any depth (SECURITY.md)
+                         protect are read-only at any depth (SECURITY.md)
       --workspace=bpf|fuse
-                         the backend holding those protections: bpf (default),
+                         the backend enforcing those protections: bpf (default),
                          which mounts the workspace directory itself and has
                          the podman machine's kernel enforce the protections
                          on the container (SECURITY.md, "The BPF backend"),
@@ -450,21 +452,21 @@ restore permission prompts and set the Claude Code status line.
                          Linux and the nesting modes other than none need
       --workspace=unix-socket|no-unix-socket
                          unix-socket allows Unix sockets in the workspace and
-                         under the agent-state volume, with bpf only; on
-                         Windows under the volume alone, since the share
-                         refuses a socket bind itself; no-unix-socket (default)
+                         under the agent-state volume, only with bpf; on
+                         Windows only under the volume, since the share
+                         itself refuses a socket bind; no-unix-socket (default)
                          allows none.
                          Give one value from each pair, in any order, joined
                          with commas or as separate --workspace options, as in
                          --workspace=read-only,fuse
       --egress=deny-all|deny-unless-selected|deny-unless-allowed
-                         which hosts the session reaches; the default,
+                         which hosts the session can reach; the default,
                          deny-unless-allowed, allows the launcher-owned
                          defaults modified by .ko-agent-sandbox/egress/rule.
                          Each profile: doc/egress-proxy.md
       --egress-preset=<names>
                          the presets, named sets of default egress rules, that the
-                         session admits beside the agent's own: anthropic, openai,
+                         session uses besides the agent's own: anthropic, openai,
                          google, aws or github, separated by commas. Repeatable,
                          each name once. Required for opencode, which has no fixed
                          model provider; refused under --egress=deny-all
@@ -493,11 +495,11 @@ restore permission prompts and set the Claude Code status line.
                          SELinux labeling and adds SYS_CHROOT for the whole session
                          (SECURITY.md)
       --session-start=pause|immediate
-                         pause (default) holds a launch's startup lines on screen, because the
-                         agent TUIs clear it: Enter or y starts, n or EOF at the prompt exits
-                         without starting; from a Git linked worktree, it first asks whether to
-                         share the main worktree's agent state. immediate starts the agent at
-                         once
+                         pause (default) keeps a launch's startup lines on screen, because the
+                         agent TUIs clear the screen: Enter or y starts, n or EOF at the prompt
+                         exits without starting; from a Git linked worktree, it first asks whether
+                         to share the main worktree's agent state. immediate starts the agent
+                         at once
       --memory=<size>    container memory limit, e.g. 8g. Default: the memory of the podman
                          machine, or of a Linux host, minus 1 GiB, and on Linux no more than was
                          available at launch; at least 1 GiB, or all memory if less than 1 GiB.
@@ -550,8 +552,8 @@ restore permission prompts and set the Claude Code status line.
       --egress-cred=<name>@<host>[/<prefix>/][:<header>|?<param>]
                          give environment variable <name> to the egress proxy, which
                          puts its value in Authorization, or in header <header> or
-                         query parameter <param>, of requests to <host> under
-                         /<prefix>/ alone. The sandbox and --run-on-host commands
+                         query parameter <param>, only of requests to <host> under
+                         /<prefix>/. The sandbox and --run-on-host commands
                          see <name> set to a placeholder, which the proxy replaces.
                          <host> must be inspected by the session's rules or a
                          --run-on-host program's. Repeatable, each name once.
@@ -560,8 +562,8 @@ restore permission prompts and set the Claude Code status line.
       --egress-preset-cred=<name>@<preset>
                          give environment variable <name> to the egress proxy, which
                          puts its value where the proxy image's catalog says that
-                         <preset>'s services take it, on each host the catalog names.
-                         At the hosts that the banner names as credential-locked, where the
+                         <preset>'s services expect it, on each host the catalog lists.
+                         At the hosts that the banner lists as credential-locked, where the
                          session's rules grant writes beyond the catalog's login requests,
                          the proxy refuses any other credential. The sandbox and
                          --run-on-host commands see <name> set to a placeholder, which the
@@ -570,7 +572,7 @@ restore permission prompts and set the Claude Code status line.
                          Repeatable, each name once; an unknown entry's refusal lists the
                          catalog's entries. See doc/egress-proxy.md "Preset credentials"
       --egress-login <login>:email=<email>|user=<id>|no-broker
-                         how the egress proxy treats an agent's own login in this launch. For
+                         how the egress proxy handles an agent's own login in this launch. For
                          each login of the proxy image's catalog, the persistent volume's store
                          keeps the real tokens and the agent keeps placeholders. At the login's
                          API hosts where the session's rules grant writes, the proxy refuses
@@ -593,16 +595,16 @@ restore permission prompts and set the Claude Code status line.
                          writes there go to a private layer that podman discards with the
                          container, so the host cache never changes. Without the option, each
                          session downloads what it needs again, which a narrow egress profile
-                         can block. The kind coursier reads COURSIER_CACHE, else Coursier's v1
-                         directory: ~/.cache/coursier/v1, or %LOCALAPPDATA%\Coursier\Cache\v1 on
-                         Windows (not a WSL distribution's). <directory> names the v1 directory
-                         instead. The session can read every file there and send it wherever
-                         egress allows (SECURITY.md "Cache overlay"). Refused on macOS, where
-                         the session could not add to the cache (doc/design.md, "A cold
-                         Coursier cache, and the host's as an opt-in overlay"); for a missing
-                         directory, a home or a directory holding one; and for an overlap with
-                         the workspace, the launcher's state or podman's storage. Repeatable,
-                         each kind once.
+                         can block. The kind coursier shares the directory in COURSIER_CACHE, else
+                         Coursier's v1 directory: ~/.cache/coursier/v1, or
+                         %LOCALAPPDATA%\Coursier\Cache\v1 on Windows (not a WSL distribution's).
+                         Give <directory> to share another v1 directory. The session can read
+                         every file there and send it wherever egress allows (SECURITY.md
+                         "Cache overlay"). Refused on macOS, where the session could not add to
+                         the cache (doc/design.md, "A cold Coursier cache, and the host's as an
+                         opt-in overlay"); for a missing directory, a home or a directory
+                         containing one; and for an overlap with the workspace, the launcher's
+                         state or podman's storage. Repeatable, each kind once.
 
     Claude Code options, selected on every launch like the session options and configuring
     the session's claude rather than the sandbox:
@@ -610,7 +612,7 @@ restore permission prompts and set the Claude Code status line.
                          load a host plugin directory into the session's claude as a managed
                          plugin, the only kind whose hooks and mod the image lets run. Mounted
                          read-only as <dir's name>@host. Repeatable, in the order the mods run;
-                         refused when it holds or is inside the workspace or a directory that
+                         refused when it contains or is inside the workspace or a directory that
                          --run-on-host commands write; an organization's remote policy can keep
                          it from loading. See doc/agent-settings.md "Claude Code plugins and
                          mods"
@@ -632,8 +634,8 @@ restore permission prompts and set the Claude Code status line.
                          --image and --proxy-image. See README.md "Login"
       --no-options-file  before the command: skip the options file for this launch or action
 
-    Management actions, each recognized before the command; whatever follows
-    belongs to the action:
+    Management actions, each recognized before the command; everything after an
+    action is that action's argument:
 
       --build [--no-bpf] build the container images, install the BPF backend on
                          macOS and Windows and the FUSE backend, and derive the
@@ -642,8 +644,8 @@ restore permission prompts and set the Claude Code status line.
                          cannot be built, the build fails. --no-bpf builds without
                          it, keeping a backend that an earlier --build of this
                          launcher installed. Without that backend, a live session
-                         needs --workspace=fuse, and a read-only one runs under only
-                         podman's read-only bind
+                         needs --workspace=fuse, and only podman's read-only bind
+                         protects a read-only one
       --update           update the agents: rebuild only the sandbox container
                          image, without cache, on the base images --build built, and
                          derive the seccomp profile again
@@ -674,8 +676,8 @@ restore permission prompts and set the Claude Code status line.
 
       --egress-effective [--] [<command> [args...]]
                          print the ruleset the accompanying --egress=<profile>
-                         resolves to for this workspace, with per-line
-                         provenance; the command and --egress-preset select
+                         resolves to for this workspace, with the source of
+                         each line; the command and --egress-preset select
                          the presets without launching anything
       --egress-check=<host> [--] [<command> [args...]]
                          print the host's rule decision and DNS result using the proxy's
@@ -695,7 +697,7 @@ restore permission prompts and set the Claude Code status line.
       --help             this text
 
     Environment variables:
-      HTTPS_PROXY / https_proxy  an upstream proxy the session's egress leaves through,
+      HTTPS_PROXY / https_proxy  an upstream proxy for the session's egress,
                                  http[s]://[user:password@]host:port; the lowercase name is read
                                  when the uppercase is unset or empty. NO_PROXY is ignored
                                  (doc/egress-proxy.md)
@@ -705,8 +707,9 @@ restore permission prompts and set the Claude Code status line.
     (doc/egress-proxy.md).
 
     .ko-agent-sandbox/file/rule modifies which workspace files a session cannot change because a
-    host program takes a command or a server from them: read-only and writable lines naming files or
-    directories at any depth, applied in order over the launcher-owned defaults (doc/file-rules.md).
+    host program reads a command or a server's address from them: read-only and writable lines
+    naming files or directories at any depth, applied in order over the launcher-owned defaults
+    (doc/file-rules.md).
 
 
 ### `--build`
@@ -756,13 +759,14 @@ command line:
        `fuse`.
     1. `--env`, `--egress-cred` and `--egress-preset-cred` replace the file's entry of the same
        name, `--egress-login` the file's entry for the same login, and `--cache-overlay` the file's
-       entry of the same kind; `--claude-plugin-dir` loads a directory both spell alike once, and
-       `--egress-preset` adds its names to the file's.
-    1. An empty value returns an option to its default: `--memory=`, `--run-on-host=`. A closed
-       choice names its default instead: `--clipboard=off`, `--nesting=none`.
+       entry of the same kind; `--claude-plugin-dir` loads a directory only once when both
+       spell it alike, and `--egress-preset` adds its names to the file's.
+    1. An empty value returns an option to its default: `--memory=`, `--run-on-host=`. An option
+       with fixed values refuses an empty one, so write its default: `--clipboard=off`,
+       `--nesting=none`.
     1. The empty value of `--env`, `--egress-cred`, `--egress-preset-cred`, `--egress-login`,
        `--cache-overlay`, `--claude-plugin-dir` or `--egress-preset` drops the file's entries of
-       that option; those after it on the command line still add.
+       that option; later ones on the command line still add entries.
 
 1. `--no-options-file`, before the command, skips the file for one launch or action.
 1. `--accept-any-login` adds an `--egress-login` line to the file when you confirm a login
@@ -786,14 +790,14 @@ The file's format:
 
 - `#` outside double quotes starts a comment, even inside a word. The parser removes the whitespace
   around the line, the name and the value.
-- A value in double quotes keeps its whitespace and `#`, and takes the escapes `\"`, `\\` and `\$`.
-  Outside quotes every backslash is literal, so a Windows path needs no quotes.
+- A value in double quotes keeps its whitespace and `#`, and supports the escapes `\"`, `\\` and
+  `\$`. Outside quotes every backslash is literal, so a Windows path needs no quotes.
 - `${NAME}` in a value, quoted or not, expands to the launcher's environment variable `NAME`. An
   unset variable fails the launch, and so does a `$` that starts no `${`.
 - The launch fails, naming the file and the line, on invalid UTF-8 or syntax, a command, `--`, a
   management action, `--no-options-file` or an unknown option.
-- The launch also fails on a file inside the workspace: a repository must not choose its own
-  launch's grants.
+- The launch also fails on a file inside the workspace: a repository must not choose what
+  its own launch allows.
 
 
 ## Development

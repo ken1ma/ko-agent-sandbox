@@ -3,8 +3,8 @@
 #
 #     ...\bench\plain-bind.ps1 python3 entry-cost.py
 #
-# The target is the path where a session has the workspace root (SandboxWorkspace.mountPathOf):
-# the path at which the podman machine serves the drive.
+# The target is the path at which a session mounts the workspace root
+# (SandboxWorkspace.mountPathOf): the path at which the podman machine serves the drive.
 if ($args.Count -eq 0) { Write-Error "usage: plain-bind.ps1 <command> [args...]"; exit 2 }
 
 $workspace = (Get-Location).Path

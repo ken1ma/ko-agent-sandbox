@@ -3,8 +3,7 @@
 //!
 //! The property is not "every operation succeeds": under a concurrent rename, a failure is a
 //! correct answer. The property is that the FUSE backend never serves the *wrong* object, never
-//! panics, and never leaves the daemon unresponsive. These tests also drive `openat2`'s `EAGAIN`
-//! path, which nothing else reaches.
+//! panics, and never leaves the daemon unresponsive.
 
 mod common;
 
@@ -144,7 +143,7 @@ fn a_concurrent_rename_cannot_smuggle_a_write_into_a_frozen_tree() {
 
 /// The backing inode numbers of the host's `.git` writes and the sandbox's `GIT~1` creations, in
 /// the order they happened, for the failure message of the test below. The failure this test guards
-/// against needs a `.git` that takes back a number an earlier `.git` had, which `confirm_contexts`
+/// against needs a `.git` that gets a number an earlier `.git` had, which `confirm_contexts`
 /// refuses (`fs.rs`): a failure without a repeated `.git` number has another cause.
 #[derive(Default)]
 struct InodeRecord {
@@ -275,9 +274,9 @@ fn a_create_never_reopens_a_guarded_entry_that_arrives_under_a_second_name() {
                 );
                 let _ = file.write_all(b"evil");
                 created += 1;
-                // The handle's `fstat` reports the mount's inode number, so the backing name's
-                // `lstat` stands in. It is the sandbox's own file, since the host's link fails
-                // while that file holds the name.
+                // The handle's `fstat` reports the mount's inode number, so this takes the number
+                // from the backing name's `lstat`. It is the sandbox's own file, since the host's
+                // link fails while that file holds the name.
                 if let Ok(meta) = fs::symlink_metadata(mount.backing_at("GIT~1")) {
                     let mut record = record.lock().unwrap_or_else(PoisonError::into_inner);
                     record.events.push(("GIT~1", meta.ino()));

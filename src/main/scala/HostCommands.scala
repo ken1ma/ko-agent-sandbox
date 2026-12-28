@@ -1,7 +1,9 @@
 // Host executable resolution and execution, platform selection, launcher diagnostics, and the sizes the diagnostics
 // print.
 //
-// - This object does not depend on sandbox policy, so launcher components can use it without a dependency cycle.
+// - Of the code that decides about the sandbox, this object calls only EgressCredentials.scrub, which removes the
+//   withheld credentials from a child's environment, and SandboxWorkspace.dataVolumeSpellings, which gives a
+//   path's other spelling on macOS.
 // - findOnPath enforces trusted executable resolution.
 
 package agentsandbox.launcher
@@ -47,7 +49,7 @@ object HostCommands:
   val FixAndRunAgain = "Fix the error above, then run the same command again."
 
   /** A script's check that the program `command` runs is the build `sourceId` names. A `--version` that fails prints
-    * its exit status and output, then versionUnrun, since a failed run says nothing of the build; any other version
+    * its exit status and output, then versionUnrun, since a failed run says nothing about the build; any other version
     * prints its output, then `stale`. Either exits 1. */
   def versionCheck(command: String, name: String, sourceId: String, stale: String): String =
     s"""if version="$$($command --version 2>&1)"; then :; else
@@ -70,10 +72,10 @@ object HostCommands:
    * Whether this JVM's shutdown has begun.
    *
    *   - A child podman shares the terminal's process group and dies of the same Ctrl-C. The refusal that the main
-   *     thread raises on the child's exit status is therefore the interruption's, not the child's, and `fail` says so
-   *     first.
+   *     thread raises on the child's exit status therefore comes from the interruption, not from the child, and `fail`
+   *     says so first.
    *   - The JDK reports the state only by refusing. `addShutdownHook` and `removeShutdownHook` throw
-   *     IllegalStateException once the hooks have started, and removing needs no hook of this probe's to exist.
+   *     IllegalStateException once the hooks have started, and `removeShutdownHook` needs no registered hook.
    *   - The exit that `fail` then makes blocks indefinitely, by Runtime.exit's contract: "all other invocations will
    *     perform no action and block indefinitely". The JVM ends when the hooks finish, with the shutdown's own status.
    */
@@ -97,7 +99,7 @@ object HostCommands:
     s"$label${shellLabel(path, os, environment)}$separator${tint(displayPath(path, os, environment))}"
 
   /** A path inside a sentence. The shell label that pathLine puts on the line's label follows the path here instead,
-    * because the sentence names a directory to act in, and cmd.exe cannot take the PowerShell form. */
+    * because the sentence names a directory to act in, and cmd.exe cannot read the PowerShell form. */
   def pathInline(path: Path, os: Os = currentOs, environment: String => Option[String] = env): String =
     s"${displayPath(path, os, environment)}${shellLabel(path, os, environment)}"
 
@@ -113,7 +115,7 @@ object HostCommands:
     // (about_Automatic_Variables, "$HOME"). A quoted ~ expands too, because the command expands ~ after the parser
     // removes the quotes (about_Parsing, "Tilde (~)"). The launcher leaves translating ~ to cmd.exe users, since
     // cmd.exe leaves ~ literal. Quoting cannot suppress cmd's %NAME% expansion or delayed !NAME! expansion. Paths that
-    // need those literals, or PowerShell's $ and backtick literals, carry a PowerShell label at the call site.
+    // need those literals, or PowerShell's $ and backtick literals, get a PowerShell label at the call site.
     if os == Os.Windows then
       val text = windowsText(path, environment)
       if needsPowerShellLiteral(text) then powerShellPathArgument(text)
@@ -168,30 +170,30 @@ object HostCommands:
    *       rule file of the workspace, or the unconfined host run that a prompt offers (RunOnHostProvisioning) can
    *       weaken the boundary.
    *     - Orange is a reminder, not an alarm. The line, or the line before it, says what weakened the boundary.
-   *     - A grant is the label and what it grants, such as `audio: mic`, with the explanation after it plain. A
-   *       widening rule and the prompt are grants whole.
+   *     - A grant's color covers the label and what it grants, such as `audio: mic`; the explanation after it stays
+   *       plain. A widening rule and the prompt are colored entirely.
    *   - purple: what the user chose, on a line that states no weakened boundary (chosen). Examples are the workspace
    *     root and mode, the egress profile and presets, an upstream proxy, the forwarded variables, brokered
    *     credentials and AWS profile. Purple is a hue of its own, so that it is never read as a severity.
    *     - A value that the options file supplied is a bluer purple, and so is the file's `(from …)` after it
    *       (fromOptionsFile). The hue tells a choice made once for every launch from one made for this launch.
-   *     - A grant's orange stays: only its `(from …)` takes the bluer purple.
+   *     - A grant stays orange, and only its `(from …)` is in the bluer purple.
    *   - teal: the launcher's default, on a value that neither the command line nor the options file named (defaulted).
    *     Examples are `live,bpf` and `deny-unless-allowed` on a launch that states neither. The tint says who decided,
-   *     not what was decided: a command line that spells the default takes purple. A grant has no teal, since a
+   *     not what was decided: a command line that spells the default gets purple. A grant has no teal, since a
    *     default weakens nothing.
    *   - gray: what is there to look up, not to read (lookedUp). An example is the long path of the run's log
    *     directory. The reader skips this text on every ordinary launch, and the tint teaches the reader to skip it
    *     without learning to skip the lines around it.
    *   - green, orange and red on a headroom figure: a measurement's scale, outside this ranking (Headroom).
    *
-   * A label is tinted alone, as sbt and mill tint `[warn]` and `[error]` and leave the message. A grant is tinted
-   * alike. A span inside a tinted span, such as the file's source among a grant's plugins, reopens the outer color
-   * after it (tinted).
+   * Only the label of a line is tinted, as sbt and mill tint only `[warn]` and `[error]`, not the message. A grant is
+   * tinted in the same way. A span inside a tinted span, such as the file's source among a grant's plugins, reopens the
+   * outer color after it (tinted).
    *
    * Color adds nothing the words do not say. These lines are read back from a redirected stream and from a pasted
    * transcript. The workspace and egress lines are also read from the instructions the agent is handed, where an
-   * escape would be noise. The words have to hold in all three.
+   * escape would be noise. In all three, the words have to be enough without the color.
    */
   def caution(text: String, color: Boolean = colorStderr): String = tinted(Orange, text, color)
 
@@ -233,11 +235,11 @@ object HostCommands:
       else Vector(s"$source, other lines: ${others.mkString("; ")}")
     report ++ rest
 
-  /** Who supplied a value that a launch line states. `Default` stands when neither source names the value. */
+  /** Who supplied a value that a launch line states. `Default` applies when neither source gives the value. */
   enum ValueSource:
     case CommandLine, OptionsFile, Default
 
-  /** What the user chose, as the line stating it says it, such as `live` or `deny-unless-allowed`. Purple and orange
+  /** What the user chose, as the launch line prints it, such as `live` or `deny-unless-allowed`. Purple and orange
     * are not among the theme's sixteen colors: the theme's magenta is as often pink, and its yellow as often olive.
     * Both therefore come from the 256-color cube. */
   def chosen(text: String, color: Boolean = colorStderr, fromFile: Boolean = false): String =
@@ -253,16 +255,17 @@ object HostCommands:
     * a dark background alike. */
   def fromOptionsFile(text: String, color: Boolean = colorStderr): String = tinted(BluerPurple, text, color)
 
-  /** The launcher's default, which no source named: a teal from the cube, a hue of its own beside the two purples. */
+  /** The launcher's default, which no source stated: a teal from the cube, a hue of its own beside the two purples. */
   def defaulted(text: String, color: Boolean = colorStderr): String = tinted(Teal, text, color)
 
   /** What is there to look up, not to read. The tint is mid-gray from the cube, legible on a light and a dark
     * background alike. The theme's bright black can be either. */
   def lookedUp(text: String, color: Boolean = colorStderr): String = tinted("38;5;245", text, color)
 
-  /** The scale of a headroom figure: green while what the action is about fits, orange where it is warned, and red
-    * where it is short. AgentSandboxLauncher.launchMemoryHeadroom and buildMemoryHeadroom each define their own
-    * scale. The tint goes on the figure alone, so that the words hold where the escape does not. */
+  /** The scale of a headroom figure: green where the available memory is enough for the action, orange where the
+    * action gets a warning, and red where the memory is short. AgentSandboxLauncher.launchMemoryHeadroom and
+    * buildMemoryHeadroom each define their own scale. Only the figure is tinted, so the words lose nothing where the
+    * escape is not rendered. */
   enum Headroom(val code: String):
     case Ample extends Headroom("32")
     case Warned extends Headroom(Orange)
@@ -305,12 +308,12 @@ object HostCommands:
     if color then s"$Esc[${code}m${text.replace(reset, s"$reset$Esc[${code}m")}$reset" else text
 
   /**
-   * `isatty(2)` and not `System.console()`, which answers for stdin. These lines go to stderr, and stderr is the
-   * stream a reader redirects to keep them.
+   * `isatty(2)` and not `System.console()`, which is null when stdin or stdout is no terminal (measured on JDK 25).
+   * These lines go to stderr, and stderr is the stream a reader redirects to keep them.
    */
   lazy val colorStderr: Boolean = colorAllowed(env("NO_COLOR"), env("TERM")) && rendersEscapes(2)
 
-  /** For the `--stats` report, the one output the launcher writes to stdout. A reader is as likely to pipe stdout as
+  /** For the `--stats` report, the only stdout output that the launcher tints. A reader is as likely to pipe stdout as
     * to watch it, so the launcher asks about stdout separately. */
   lazy val colorStdout: Boolean = colorAllowed(env("NO_COLOR"), env("TERM")) && rendersEscapes(1)
 
@@ -318,8 +321,8 @@ object HostCommands:
   def colorAllowed(noColor: Option[String], term: Option[String]): Boolean =
     noColor.isEmpty && !term.contains("dumb")
 
-  /** A Windows console prints an escape as text unless it is asked to interpret escapes. On Windows, the question
-    * therefore includes the asking. */
+  /** A Windows console prints an escape as text unless it is asked to interpret escapes. On Windows, this check
+    * therefore also asks the console to interpret them. */
   private def rendersEscapes(fd: Int): Boolean =
     if currentOs == Os.Windows then FFMHelper.kernel32.enableVirtualTerminalProcessing(fd)
     else FFMHelper.libc.isatty(fd)
@@ -331,14 +334,14 @@ object HostCommands:
   private val Units = Vector("", "K", "M", "G", "T", "P", "E")
 
   /**
-   * A size as `df -h`, `du -h` and `ls -lh` print it, so that a reader brings the rule with them.
+   * A size as `df -h`, `du -h` and `ls -lh` print it, a rule that a reader already knows.
    *
    *   - Bytes are printed bare. Otherwise the size is printed in the largest unit it reaches.
    *   - The figure has one decimal below 10 of that unit and none from 10 up. The figure is rounded up, so 1023.6M
    *     carries to 1.0G.
    *   - That gives two or three significant figures. The four of `podman stats` are what make `16.67MB / 268.4MB`
    *     hard to read.
-   *   - Every figure the launcher prints follows this rule, and the entrypoint's `human` is its awk spelling.
+   *   - Every figure the launcher prints follows this rule, and the entrypoint's `human` implements it in awk.
    */
   def humanBytes(bytes: Long): String =
     val index = unitIndex(bytes)
@@ -394,20 +397,20 @@ object HostCommands:
    *   - Each word is shown unambiguously on the one line. A multi-line script argument thus prints as the one quoted
    *     word it is, not as lines that look like commands of their own.
    *   - The marker distinguishes echoed commands from launcher diagnostics and subprocess output.
-   *   - An executable that a line has said the path of, such as the `using:` line of Podman.announcePodman, is
+   *   - An executable whose path an earlier line printed, such as the `using:` line of Podman.announcePodman, is
    *     shown by its bare name (echoAs). An unannounced path stays spelled out.
    */
   def echoCommand(command: Seq[String]): Unit =
     System.err.println(renderCommand(command, bareNames))
 
-  /** Shows `path` as `name` in every later echo, once a line has said the path. */
+  /** Shows `path` as `name` in every later echo, once a line has printed the path. */
   def echoAs(path: String, name: String): Unit = synchronized:
     bareNames += path -> name
 
   @volatile private var bareNames: Map[String, String] = Map.empty
 
-  /** Says what a command that carries a script does, in place of the command's echo. That echo would show the script
-    * as one long quoted word, in base64 where the script crosses encoded (quoteFreeSh,
+  /** Says what a command that contains a script does, in place of the command's echo. That echo would show the script
+    * as one long quoted word, in base64 where the script is passed encoded (quoteFreeSh,
     * KoAgentFs.koAgentFsScriptCommand), and it would tell the user nothing. */
   def announceScript(doing: String): Unit = System.err.println(doing)
 
@@ -441,7 +444,7 @@ object HostCommands:
     else "'" + shown(word.replace("\\", "\\\\")).replace("'", "'\\''") + "'"
 
   /**
-   * One argument as the reader agrees to it.
+   * One argument of a command that a prompt asks the reader to agree to.
    *
    *   - The argument is verbatim when it is one plain word, so that the usual command reads as typed.
    *   - Otherwise the argument is quoted, so that `program "a b"` and `program a b` render apart.
@@ -455,14 +458,14 @@ object HostCommands:
     else s"$$'${shown(argument.replace("\\", "\\\\").replace("'", "\\'"))}'"
 
   /**
-   * One line as the terminal shows it whole.
+   * One line with every character of it visible on the terminal.
    *
    *   - A code point that the terminal would act on rather than show is spelled out as `\n`, `\xNN`, `\uNNNN` or
    *     `\UNNNNNNNN`. Such code points are a control, a bidi or other format character, and a line or paragraph
    *     separator.
-   *   - Nothing the text came from can therefore erase or redraw what the reader answers to.
-   *   - A backslash stays as it is. The line may already carry the escapes that renderArgument or shellWord wrote, and
-   *     a literal backslash acts on nothing.
+   *   - The source of the text can therefore not erase or redraw the lines that the reader answers.
+   *   - A backslash stays as it is. The line may already contain the escapes that renderArgument or shellWord wrote,
+   *     and a literal backslash acts on nothing.
    */
   def shown(line: String): String =
     val visible = new StringBuilder
@@ -609,8 +612,8 @@ object HostCommands:
 
   /**
    * `run`, ending the command and its descendants once `bound` elapses. The result then has UnansweredExit, and its
-   * stderr names the command and the bound. It serves a wait that holds what other launches need, such as the egress
-   * proxy's start, which the launch joins under the launch lock.
+   * stderr names the command and the bound. It is for a wait that keeps other launches waiting, such as the wait for
+   * the egress proxy's start, which the launch joins under the launch lock.
    * - The output is collected until the bound too. A child that outlives the command can hold its pipes open. The
    *   result is then UnansweredExit with no output, since a reader can be between a read and its copy. A read that
    *   fails gives UnansweredExit and no output too, since what was read is a prefix.
@@ -629,7 +632,7 @@ object HostCommands:
     val err = Collector(process.getErrorStream)
     val ended = process.waitFor(bound.toNanos, java.util.concurrent.TimeUnit.NANOSECONDS)
     // A forced kill can take effect after the call returns, and a killed command's pipes close once it has, unless a
-    // child that escaped the kill holds them. A second bounds both waits.
+    // child that escaped the kill holds them. One second bounds both waits.
     val grace = java.time.Duration.ofSeconds(1)
     if !ended then
       process.descendants().forEach(_.destroyForcibly())
@@ -778,7 +781,7 @@ object HostCommands:
    * detail.
    *
    *   - `isRegularFile` and `isExecutable` follow a symlink. An innocent directory holding
-   *     `podman -> <workspace>/bin/podman` would pass a check made on the directory alone, and run the workspace's
+   *     `podman -> <workspace>/bin/podman` would pass a check made only on the directory, and run the workspace's
    *     binary anyway.
    *   - Resolving here also fixes *what* runs. The absolute path handed to podman and to the reaper is the real file,
    *     so a link swapped afterwards cannot redirect it.
@@ -801,7 +804,7 @@ object HostCommands:
       .find(FileHelper.isExecutableFile)
 
   /**
-   * The PATH that every script this launcher writes runs with, named rather than inherited.
+   * The PATH that every script this launcher writes for a host shell runs with, named rather than inherited.
    *
    *   - Those scripts are `sh -c` text. On native Linux, they inherit the launcher's environment and its working
    *     directory, which is the workspace root. A relative entry in the inherited PATH (`.`, `bin`, `../programs`)
@@ -812,7 +815,7 @@ object HostCommands:
    *     fusermount3 somewhere unusual, such as a Nix profile, gets a "not found" it can read, never a binary out of
    *     the workspace.
    *   - Inside a podman machine, the value is what that machine already had.
-   *   - podman never leans on this value (koAgentFsScriptPodman has the argument).
+   *   - The scripts do not find the host's podman through this value (koAgentFsScriptPodman has the reason).
    *   - The value is declared here, above every script that uses it. An object's vals initialize in declaration
    *     order, so a later declaration would read as null.
    */

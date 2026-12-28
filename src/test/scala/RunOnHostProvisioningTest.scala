@@ -9,7 +9,7 @@ import RunOnHostPrereqs.Program
 
 class RunOnHostProvisioningTest extends UnixHostSuite:
 
-  def unixHostClue = "--run-on-host runs on macOS alone, and the fixtures are POSIX files"
+  def unixHostClue = "--run-on-host runs only on macOS, and the fixtures are POSIX files"
 
   private def executable(path: Path): Path =
     Files.createDirectories(path.getParent)
@@ -338,7 +338,7 @@ class RunOnHostProvisioningTest extends UnixHostSuite:
       expectedReports :+ "after the run, mill in /Users/u/project: mill executable: not provisioned",
     )
 
-  test("a build directory is judged when its turn comes, so one run that provisions two is asked once"):
+  test("a build directory is checked when its turn comes, so the user is asked once for a run that provisions two"):
     val root = Files.createTempDirectory("provisioning").toRealPath()
     val workspace = millBuild(Files.createDirectories(root.resolve("project")))
     millBuild(workspace.resolve("lib"))

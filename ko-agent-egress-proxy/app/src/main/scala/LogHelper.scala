@@ -15,12 +15,14 @@ import java.time.format.DateTimeFormatter
 
 object LogHelper:
   /**
-   * One connection event of the audit log: `action host method [target] tail`. SECURITY.md declares this grammar
-   * stable through field 3 ("The audit line grammar").
+   * One connection event of the audit log: `action host method [target] tail`. SECURITY.md declares every
+   * field stable except the `<why>` in the tail ("The audit line grammar").
    *
-   * - A `-` fills a field that the connection ended before revealing.
+   * - A `-` marks a value that the proxy did not read, because the connection ended first or the request was
+   *   malformed.
    * - The target appears exactly when a parsed inspected request exists.
-   * - The tail is human text with no field structure.
+   * - The tail of a `deny` or an `error` line is text for people, after an `id=` field where the line has one. The
+   *   tails of the other lines consist of fields.
    *
    * The target is the request's, and the tail may quote the origin. So every field writes these characters as a
    * Java/Scala string literal spells them:
@@ -31,7 +33,7 @@ object LogHelper:
    *   - U+2028 and U+2029 (`\u2028`). Tools that split lines on them would end the line early.
    *   - Format characters (`Character.FORMAT`: the bidi controls, zero-width characters, U+00AD, the tag
    *     characters; `\u202e`, `\u200b`, `\udb40\udc41`). Terminals and editors show them as nothing or reorder
-   *     the rest of the line by them, so the line would read other than what was sent. Any request target can
+   *     the rest of the line by them, so the line would look different from what was sent. Any request target can
    *     carry U+00AD.
    *   - `"`, `\` and unpaired surrogates (`\"`, `\\`, `\ud800`). A field then reads back exactly as the content
    *     of a string literal: a `\u001b` in the log is always an escape, and a lone surrogate does not become the
@@ -40,8 +42,8 @@ object LogHelper:
   def auditLine(action: String, host: String, method: String, target: String, tail: String): String =
     (Vector(action, host, method) ++ Vector(target, tail).filter(_.nonEmpty)).map(escapeForLogLine).mkString(" ")
 
-  /** An audit line read back past the stamp that stampLines puts first. `rest` is the target and the tail, or the
-    * tail alone, as auditLine wrote them. */
+  /** An audit line read back past the stamp that stampLines puts first. `rest` is the target and the tail, or
+    * only the tail, as auditLine wrote them. */
   final case class AuditFields(action: String, host: String, method: String, rest: String)
 
   /** None for a line without a stamp, action, host and method. */

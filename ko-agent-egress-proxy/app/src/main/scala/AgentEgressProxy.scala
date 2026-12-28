@@ -45,13 +45,13 @@ object AgentEgressProxy:
 
   val ListenPort = 3128
 
-  /** Printed after `bind` and before any ruleset line, so a reader that saw this line has a proxy accepting
+  /** Printed after `bind` and after every other startup line, so a reader that saw this line has a proxy accepting
     * connections.
     *
-    * - Every refusal made before this line ends the process instead. After this line, only an audit log that
-    *   stopped taking the startup lines ends the process (serve).
+    * - Every refusal of the startup, one for a failed write to the audit log included, ends the process before this
+    *   line (serve).
     * - The launcher starts the sandbox only after this spelling, which follows the stamp that every line here
-    *   starts with (AgentSandboxLauncher.isProxyReadyLine). ProxyContainerTest holds the two together.
+    *   starts with (AgentSandboxLauncher.isProxyReadyLine). ProxyContainerTest checks that the two match.
     * - The line prints the bound port, so a caller that set EGRESS_BIND with port 0 reads its ephemeral port from
     *   this line. */
   def readyLine(port: Int) = s"$ReadyText$port"
@@ -206,7 +206,7 @@ object AgentEgressProxy:
    * - The launcher also reads the leaf certificate's names from the ruleset lines.
    * - Warnings (RulesetHelper, `resolveRuleset`) go to stderr, so the data lines pipe cleanly.
    * - The dry run refuses a tunnel at a host of each login that EGRESS_LOGIN leaves brokered, which the launch's
-   *   proxy would refuse at its start. The dry run has no store, so it refuses by the selection alone, and a
+   *   proxy would refuse at its start. The dry run has no store, so only the selection decides the refusal, and a
    *   --print-ruleset without the variable refuses for every login of the catalog.
    *
    * The dry run receives no inspection material, so these counts describe the configured treatments. serve()
@@ -237,7 +237,7 @@ object AgentEgressProxy:
    * separate, because the ruleset's decision is fixed per run, while a connection resolves and validates the
    * destination again when it is made.
    * The launcher's --egress-check runs this through a one-shot container on a network built as the session's egress
-   * network is. So the resolver path is enforcement's, never the launcher host's.
+   * network is. So the check resolves the host as the session's proxy does, never as the launcher's host does.
    */
   def checkHost(rawHost: String): Unit =
     val resolved =
@@ -254,10 +254,9 @@ object AgentEgressProxy:
           System.err.println(s"'$rawHost' is not a hostname: ${ex.getMessage}")
           sys.exit(2)
 
-    // The decision is authorizeRequest's own, the very function that a CONNECT meets, so this diagnostic cannot
-    // disagree with enforcement. An IP-literal target, a denied host and a non-allowed host all answer here exactly
-    // as they would on the wire, in enforcement's words. Only an accepted host's treatment is looked up on top: its
-    // resolved lines, one per scope.
+    // The decision is authorizeRequest's, which decides a CONNECT too, so this diagnostic cannot disagree with
+    // enforcement. For an IPv4-literal target, a denied host and a non-allowed host, the check prints the reason that
+    // a CONNECT would get. Only for an accepted host does the check look up more: its resolved lines, one per scope.
     val decisions =
       try
         val authorized = authorizeRequest(ConnectRequest(host, 443), resolved)
@@ -357,9 +356,9 @@ object AgentEgressProxy:
     /*
      * The ruleset resolves before the port is bound. A malformed ruleset or bind address is then a container that
      * fails to start with the one-line reason; a stack trace would read as a proxy bug.
-     * Launches never get here, since the launcher dry-runs the same variables first. The branch is the standalone
-     * image's path, or the path of inspection material that cannot be read or names a set other than the one this
-     * ruleset inspects.
+     * Launches never get here, since the launcher dry-runs the same variables first. The branch runs for the
+     * standalone image, or when the inspection material cannot be read or names a set other than the one this ruleset
+     * inspects.
      */
     val (run, bind) =
       try
@@ -416,8 +415,8 @@ object AgentEgressProxy:
 
     val lines = rulesetLines(run.resolved)
     lines.foreach(System.err.println)
-    // The digest gives the audit log one stable, grep-able line that names the ruleset this run enforced. The line
-    // compares across runs without diffing the lines above.
+    // The digest gives the audit log one stable, grep-able line that names the ruleset this run enforced. Two runs'
+    // digests can be compared without diffing the lines above.
     System.err.println(s"ruleset digest: ${sha256Hex(lines.mkString("\n"))}")
     metadataLines(run.resolved).foreach(System.err.println)
     System.err.println(CredentialCatalog.DigestLine)
@@ -568,8 +567,8 @@ object AgentEgressProxy:
 
   /**
    * What loadInspection throws for material that cannot be read or parsed. A missing file and a denied one get
-   * their reason spelled out, since the JDK's message for both is the path alone.
-   * A denied file is the case whose path misleads: podman mounts a file that the container cannot read without
+   * their reason spelled out, since the JDK's message for both is only the path.
+   * For a denied file, that path misleads: podman mounts a file that the container cannot read without
    * complaint, so the path exists on the host and in the container.
    */
   def inspectionLoadFailure(ex: IOException | GeneralSecurityException): String =
@@ -657,9 +656,9 @@ object AgentEgressProxy:
           System.err.println(s"could not start connection handler: ${ex.getMessage}")
 
   def handle(client: Socket, run: Run): Unit =
-    // The audit context, filled in as parsing learns it: a `-` in the line marks a field that the connection ended
-    // before revealing. The host is the target as the sandbox requested it: what was asked for, not necessarily a
-    // hostname that the ruleset allows. auditLine has the grammar.
+    // The audit context, filled in as the proxy parses the request: a `-` in the line marks a value that the proxy did
+    // not read, because the connection ended first or the request was malformed. The host is the target as the sandbox
+    // requested it: what was asked for, not necessarily a hostname that the ruleset allows. auditLine has the grammar.
     var host = "-"
     var addresses = Vector.empty[InetAddress]
     try
@@ -692,11 +691,11 @@ object AgentEgressProxy:
 
       case ex: BadRequest =>
         // Parse failures keep `-` in the method field: the field never holds a token that the proxy did not allow, so
-        // a refused method is named in the text, not promoted to the vocabulary.
+        // a refused method appears only in the text.
         System.err.println(auditLine("deny", host, "-", "", ex.getMessage))
         // After a failed log write, every request is answered with that reason, this one included. The run-on-host
-        // supervisor asks with a request that is no CONNECT, so a proxy that is still logging records no refused host
-        // for the request (RunOnHostProxy.unwritableProxyLog).
+        // supervisor asks with a request that is not a CONNECT, so a proxy that is still logging records no refused
+        // host for the request (RunOnHostProxy.unwritableProxyLog).
         try
           run.requireAuditLog()
           respondQuietly(client, 400, "Bad Request", "http_request_error", Some(ex.getMessage), bodyless = true)
@@ -708,9 +707,9 @@ object AgentEgressProxy:
 
       case ex: Refusal =>
         System.err.println(auditLine("deny", host, "CONNECT", "", ex.getMessage))
-        // A failed CONNECT may carry a body (RFC 9110 §9.3.6 forbids one on a 2xx only). Clients discard the body.
-        // The image's ko-sandbox-egress-check reads the body, and is the way this refusal's reason reaches the
-        // sandbox.
+        // A failed CONNECT may carry a body (RFC 9110 §9.3.6 forbids one only on a 2xx). Clients discard the body.
+        // The image's ko-sandbox-egress-check reads the body, so this refusal's reason reaches the sandbox through that
+        // program.
         respondQuietly(client, 403, "Forbidden", ex.proxyError, Some(ex.getMessage), Some(ex.advice))
 
       case ex: IOException =>
@@ -728,7 +727,7 @@ object AgentEgressProxy:
         System.err.println(
           auditLine("error", host, "CONNECT", "", s"internal: ${ex.getClass.getSimpleName}: ${ex.getMessage}"),
         )
-        // The class alone: the message of an exception that nobody planned for may hold what the sandbox should not
+        // Only the class: the message of an exception that nobody planned for may hold what the sandbox should not
         // read, and the log has the message.
         respondQuietly(
           client, 500, "Internal Server Error", "proxy_internal_error",
@@ -856,11 +855,12 @@ object AgentEgressProxy:
 
     try
       try
-        // The credentials are substituted before authorization and framing, so the decision and the origin see the
-        // same head: a bound `service` parameter is read as what it becomes (GitHelper). Keep the substitution first:
-        // a check that read the head before the substitution would judge a request that the origin never receives.
-        // The credential lock is the exception: it judges the credentials that the sandbox sent, and the substitution
-        // changes only a placeholder, never the method, the path or an Upgrade that the lock also reads.
+        // The credentials are substituted before authorization and framing, so the decision and the origin see the same
+        // head: a `service` parameter whose value is substituted is read with its new value (GitHelper). Keep the
+        // substitution first: a check that read the head before the substitution would judge a request that the origin
+        // never receives. The credential lock is the exception: it judges the credentials that the sandbox sent, and
+        // the substitution changes only a placeholder, never the method, the path or an Upgrade that the lock also
+        // reads.
         // A read failure is rethrown as handle() rethrows an unreadable CONNECT: the failure is the client's, not an
         // origin's.
         val raw =
@@ -878,7 +878,7 @@ object AgentEgressProxy:
 
         authorizeInspectedRequest(host, head, hostScopes, allowed)
         // After the authorization, so that a WebSocket handshake that no line grants keeps its 426, which sends Codex
-        // to HTTP, whose refusal then names the accounts.
+        // to HTTP, whose refusal then shows the accounts.
         login.foreach(_.checkLogin(asSent))
         login.foreach(_.checkRoute(head, substituted.injected))
         // A token or revoke request is read whole and decided here, so that a refused one reaches no origin.
@@ -893,7 +893,7 @@ object AgentEgressProxy:
           val printedTarget = target
 
           /** Prints the request's `allow` line, with the `login=` field of a checked request's decision. The line
-            * comes after the origin leg connects, so a request that never reaches the origin takes no id. */
+            * comes after the origin leg connects, so a request that never reaches the origin gets no id. */
           def allow(mark: Option[String]): Long =
             val fields = audit.allowFields(asSent, head.bodyFraming)
             allowId = Some(fields.id)
@@ -955,14 +955,14 @@ object AgentEgressProxy:
           val (status, reason) = if ex.upgradeRequired then (426, "Upgrade Required") else (403, "Forbidden")
           respondInsideTls(clientTls, method, status, reason, ex.proxyError, ex.getMessage, Some(ex.advice))
 
-        // The provider has acted on the request, so the answer is no 403 (ResponseRefused).
+        // The provider has acted on the request, so the answer is not a 403 (ResponseRefused).
         case ex: ResponseRefused =>
           System.err.println(auditLine("deny", host, method, target, why(ex.getMessage)))
           respondInsideTls(
             clientTls, method, 502, "Bad Gateway", ex.proxyError, ex.getMessage, Some(ex.advice),
           )
 
-        // As handle() answers an internal failure: the class alone, since the message names the store's path.
+        // As handle() answers an internal failure: only the class, since the message names the store's path.
         case ex: StoreFailure =>
           System.err.println(auditLine("error", host, method, target, why(s"store: ${ex.getMessage}")))
           respondQuietly(
@@ -993,14 +993,14 @@ object AgentEgressProxy:
   // With `checked`, the proxy reads the request's answer whole (LoginBrokering.CheckedRequest): the decision
   // runs the exchange, and nothing of the final response reaches the client before the decision returns the body
   // to forward. A response that the decision refuses ends in ResponseRefused. `announce` prints the request's
-  // `allow` line as the exchange sends, with the mark of the decision that the request goes out under.
+  // `allow` line as the exchange sends the request, with the mark of the decision that the request goes out under.
   def relayInspected(
     clientTls: Socket,
     originTls: Socket,
     originTransport: Socket,
     head: HttpRequestHead,
-    // Called once for a request with a body: from the upload's thread when the body ends, or once a body that this
-    // hop read whole is written.
+    // Called once for a request with a body: from the upload's thread when the body ends, or from this method, once a
+    // body that this hop read whole is written, or when the write of the head or of that body fails.
     bodyRelayed: BodyRelayed => Unit = _ => (),
     checked: Option[CheckedRequest] = None,
     announce: Option[String] => Unit = _ => (),
@@ -1051,8 +1051,8 @@ object AgentEgressProxy:
         toClient.flush()
       catch case ex: IOException => throw ClientFailure(ex.getMessage)
 
-    /** The upload's failure, in the origin's place, when the upload failed first. The client's malformed chunking
-      * is the client's 400, not the origin's 502, and the client's broken connection is the client's error line. */
+    /** The upload's failure instead of the origin's, when the upload failed first. Malformed chunking from the client
+      * gives a 400, not the origin's 502, and the client's broken connection gives an error line of the client's. */
     def failed(ex: IOException): Exception =
       upload.flatMap(_.failureBeforeAnswer) match
         case Some(bad: BadRequest) => bad
@@ -1068,12 +1068,12 @@ object AgentEgressProxy:
           case ex: IOException         => throw failed(ex)
       HttpResponseHead.parse(bytes)
 
-    /** Every interim head reaches the client, the origin's 100 among them. None is this proxy's own, but the `100`
-      * for a body that this hop reads whole (wholeRequestBody).
+    /** Every interim head reaches the client, the origin's 100 among them. None is this proxy's own, except the
+      * `100` for a body that this hop reads whole (wholeRequestBody).
       *
-      * - The Expect went to the origin whole (toOriginBytes drops only this hop's headers). So a client that holds
-      *   its body back for a 100 that the origin never sends is where it would be against that origin directly: the
-      *   client sends on its own timer, which is 1s for curl.
+      * - The Expect went to the origin unchanged (toOriginBytes drops only this hop's headers). So a client that holds
+      *   its body back for a 100 that the origin never sends does what it would do when connected to that origin
+      *   directly: it sends the body on its own timer, which is 1s for curl.
       * - A 101 to a request without an Upgrade is refused before it is forwarded: what follows a 101 is no longer
       *   HTTP.
       * - A 101 to a granted handshake ends the HTTP exchange once its `Sec-WebSocket-Accept` matches the key. An
@@ -1174,8 +1174,8 @@ object AgentEgressProxy:
               case ex: ClientWriteFailure => throw TruncatedResponse(s"client: ${ex.getMessage}")
               case ex: IOException        => throw TruncatedResponse(ex.getMessage)
             // The client's input belongs to the upload until the upload ends. An upload still running means that
-            // the client uploads past the final head or holds a body back after it, and that client gets the close
-            // as it is.
+            // the client uploads past the final head or holds a body back after it, and the proxy closes that
+            // client's connection without draining it.
             if upload.forall(_.ended(DrainTimeoutMillis)) then drainClient(clientTls)
             false
     finally
@@ -1237,11 +1237,11 @@ object AgentEgressProxy:
    * The request body, sent to the origin as the client sends it, on its own thread, so that the origin's answer is
    * read meanwhile.
    *
-   * - An origin that refuses before or during the upload (RFC 9112 §9.5) reaches the client at once, and the
-   *   client then stops.
+   * - An origin's refusal before or during the upload (RFC 9112 §9.5) reaches the client at once, and the client
+   *   then stops.
    * - After the final head, nothing more goes to the origin. A write to an origin that answered and closed resets
-   *   the connection, and a reset destroys what of the answer is still unread. The client is still read on, so the
-   *   client's close does not meet unread bytes.
+   *   the connection, and a reset destroys the unread part of the answer. The proxy still reads the client's
+   *   bytes, so that none is unread when the client's connection closes.
    * - A write that the origin refuses is left for the origin's answer, or its absence, to report.
    * - A failure before the answer closes the origin's transport. So the head read reports the failure
    *   (failureBeforeAnswer) instead of waiting out the origin's own timeout for a body that stopped coming.
@@ -1323,7 +1323,7 @@ object AgentEgressProxy:
    * stack.
    *
    * - A request pipelined past `Connection: close` arrives here and is discarded unanswered.
-   * - A client still flooding at the cap gets the RST it asked for.
+   * - A client that still sends at the cap gets the RST.
    */
   def drainClient(clientTls: Socket): Unit =
     try

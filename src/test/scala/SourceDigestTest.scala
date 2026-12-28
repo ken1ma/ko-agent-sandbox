@@ -18,7 +18,7 @@ class SourceDigestTest extends munit.FunSuite:
     sameCode("a.c", "int x; // one\n// two\nint y;\n", "int x; // other words\n/* a\n * block\n */\nint y;\n")
     sameCode("a.c", "int x;\nint y;\n", "int x; /* trailing */\nint y;   // and here\n")
 
-  test("C code counts, a block comment between tokens standing as a space"):
+  test("C code counts, and a block comment between tokens counts as a space"):
     otherCode("a.c", "int x = 1;\n", "int x = 2;\n")
     otherCode("a.c", "a/**/b\n", "ab\n")
     sameCode("a.c", "a/* one */b\n", "a/* two */b\n")

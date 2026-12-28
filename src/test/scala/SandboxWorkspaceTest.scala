@@ -253,7 +253,7 @@ class SandboxWorkspaceTest extends munit.FunSuite:
     val home = Files.createTempDirectory("no-git-home").toRealPath()
     val homes = protectedHomes(Os.Linux, Map("HOME" -> home.toString))
     // A Linux case with an absolute step needs a temporary directory without a drive, whose ':' a mount
-    // refuses (mountPathOf), so it runs on Linux and macOS alone.
+    // refuses (mountPathOf), so it runs only on Linux and macOS.
     val driveless = !isWindows
     def noGit(dir: Path, os: Os = Os.Linux): Option[NoGit] = SandboxWorkspace.noGit(dir, homes, os)
     def launchOf(dir: Path): Option[Option[Path]] = noGit(dir).map:
@@ -283,8 +283,8 @@ class SandboxWorkspaceTest extends munit.FunSuite:
       Some(NoGit.Gitdir("../.git/modules/lib", moduleGitdir, Some(superproject))),
     )
     // A linked worktree names its gitdir absolutely, under the main worktree's .git. The container
-    // spells the workspace root as the host does, so the tree that holds both worktrees is a launch
-    // with git. On Windows, where the container spells drives under /mnt, an absolute pointer leads
+    // spells the workspace root as the host does, so a launch from the tree that holds both worktrees
+    // has git. On Windows, where the container spells drives under /mnt, an absolute pointer leads
     // nowhere, and there is no launch to offer.
     val main = Files.createDirectories(root.resolve("main"))
     val mainGitdir = gitdirAt(main.resolve(".git"))
@@ -311,7 +311,7 @@ class SandboxWorkspaceTest extends munit.FunSuite:
     Files.writeString(absolute.resolve(".git"), s"gitdir: $ownGitdir\n")
     if driveless then assertEquals(noGit(absolute), None)
     assertEquals(noGit(absolute, Os.Windows), Some(NoGit.Gitdir(ownGitdir.toString, ownGitdir, None)))
-    // A `.git` symlink is the same absence when it leads out of the workspace. A live session never
+    // A `.git` symlink that leads out of the workspace leaves the session without git too. A live session never
     // starts on that form (the workspace policy's guard refuses it, guard.rs), but a read-only session does.
     val symlinked = Files.createDirectories(root.resolve("symlinked"))
     Files.createSymbolicLink(symlinked.resolve(".git"), separate)
@@ -323,8 +323,8 @@ class SandboxWorkspaceTest extends munit.FunSuite:
     assertEquals(noGit(below), Some(NoGit.Above(superproject, Some(superproject))))
     assert(noGitWarning(noGit(below).get).contains(displayPath(superproject)))
     // Below a submodule, and below a linked worktree, host git discovers a repository whose
-    // gitdir is elsewhere, which the launch predicate would never call a repository. The
-    // launch offered is the nearest tree that holds the workspace and has git of its own.
+    // gitdir is elsewhere. The launch offered is the nearest tree from which the container can
+    // follow that repository's `.git` to its gitdir.
     assertEquals(
       noGit(Files.createDirectories(submodule.resolve("src"))),
       Some(NoGit.Above(submodule, Some(superproject))),
@@ -364,9 +364,9 @@ class SandboxWorkspaceTest extends munit.FunSuite:
     // launch to offer.
     for rejected <- Vector(dangling, stray, prefixed) do
       assertEquals(noGit(Files.createDirectories(rejected.resolve("src"))), None, rejected.toString)
-    // A nested repository whose pointer is absolute stays as absolute under its parent, so the
-    // parent's own good `.git` earns the nested repository no suggestion, from the nested root or from
-    // below it. The launch offered is the tree that holds both the workspace and what the pointer
+    // A nested repository's absolute pointer is still absolute in a launch from the parent, so the
+    // parent's own valid `.git` does not make the parent the launch offered, for the nested root or for a
+    // directory below it. The launch offered is the tree that holds both the workspace and what the pointer
     // names, where the container spells that tree as the host does; on Windows there is none.
     val nested = Files.createDirectories(superproject.resolve("nested"))
     Files.writeString(nested.resolve(".git"), s"gitdir: $separate\n")
@@ -381,10 +381,10 @@ class SandboxWorkspaceTest extends munit.FunSuite:
     val pointing = Files.createDirectories(siblings.resolve("a"))
     Files.writeString(pointing.resolve(".git"), "gitdir: ../b/real.git\n")
     assertEquals(noGit(pointing), Some(NoGit.Gitdir("../b/real.git", sibling, Some(siblings))))
-    // A launch that the launcher would refuse is no launch: the home directory and its ancestors,
-    // the filesystem root, and a dot-prefixed directory. A pointer that climbs to one of those and
-    // back is reachable from there and from nowhere nearer. From the first two, nothing is offered;
-    // past the third, the next directory up is offered.
+    // The warning never offers a launch that the launcher would refuse: from the home directory and its
+    // ancestors, the filesystem root, or a dot-prefixed directory. A pointer that climbs to one of those
+    // and back is reachable from there and from nowhere nearer. For the first two, nothing is offered;
+    // for the third, the next directory up is offered.
     val underHome = Files.createDirectories(home.resolve("proj"))
     gitdirAt(underHome.resolve("real.git"))
     Files.writeString(underHome.resolve(".git"), "gitdir: ../proj/real.git\n")
@@ -404,8 +404,8 @@ class SandboxWorkspaceTest extends munit.FunSuite:
     Files.writeString(oversized.resolve(".git"), "gitdir: " + "x" * (1 << 20))
     assertEquals(noGit(oversized), None)
     // A relative gitdir that climbs out and re-enters the workspace root by its host name resolves
-    // inside on the host and nowhere in the container, which has nothing above the workspace. One
-    // level up, the gitdir climbs nowhere, so the parent is the launch.
+    // inside on the host and nowhere in the container, which has nothing above the workspace. In a launch
+    // from the parent, the gitdir does not climb out, so the parent is the launch offered.
     val reentrant = Files.createDirectories(root.resolve("reentrant"))
     val reentered = gitdirAt(reentrant.resolve("real.git"))
     Files.writeString(reentrant.resolve(".git"), "gitdir: ../reentrant/real.git\n")
@@ -423,15 +423,15 @@ class SandboxWorkspaceTest extends munit.FunSuite:
     assertEquals(noGit(chained), Some(NoGit.Gitdir("../elsewhere.git", elsewhere, Some(root))))
     // The warning names the pointer as written, and the resolved gitdir and the launch as the host
     // shows a path, which on Windows starts with ~ under %USERPROFILE%. The agent's sentence names
-    // the path that git fails on inside.
+    // the path that git fails on in the container.
     val warning = noGitWarning(noGit(submodule).get)
     assert(warning.contains("../.git/modules/lib"), warning)
     assert(warning.contains(displayPath(moduleGitdir)), warning)
     assert(warning.contains(displayPath(superproject)), warning)
     assert(noGitInstruction(noGit(submodule).get, Mount).contains(s"`$Mount/.git`"))
     assert(noGitInstruction(noGit(below).get, Mount).contains("above the workspace, which"))
-    // Nothing is said where git works: a relative pointer into the workspace, a symlink to such a
-    // pointer, a .git directory, and a directory in no repository at all.
+    // Nothing is said where git works: a relative pointer into the workspace, a symlink to a gitdir in
+    // the workspace, a .git directory, and a directory in no repository at all.
     val inside = Files.createDirectories(root.resolve("inside"))
     gitdirAt(inside.resolve("real.git"))
     Files.writeString(inside.resolve(".git"), "gitdir: real.git\n")
@@ -512,8 +512,8 @@ class SandboxWorkspaceTest extends munit.FunSuite:
       linkedAt(name, mainGitdir.resolve("worktrees").resolve(name), commondir)
     val linked = underMain("feature")
     assertEquals(mainWorktreeOf(linked, homes, Os.Linux), Some(main))
-    // This holds on Windows too: the volume is named from host paths, which the container's spelling
-    // of the workspace root does not enter.
+    // This holds on Windows too: the volume is named from host paths, which do not depend on the
+    // container's spelling of the workspace root.
     assertEquals(mainWorktreeOf(linked, homes, Os.Windows), Some(main))
     // The main worktree itself has no main worktree; an absolute commondir names the same directory.
     assertEquals(mainWorktreeOf(main, homes, Os.Linux), None)
@@ -586,8 +586,8 @@ class SandboxWorkspaceTest extends munit.FunSuite:
     val withHugeWorktreeConfig = underMain("of-huge-wt")
     Files.write(mainGitdir.resolve("worktrees/of-huge-wt/config.worktree"), new Array[Byte]((1 << 20) + 1))
     assertEquals(mainWorktreeOf(withHugeWorktreeConfig, homes, Os.Linux), None)
-    // Git in a linked worktree does not read the main worktree's own `config.worktree`, so a
-    // `bare` there does not stop the main worktree from being named.
+    // Git 2.47.3 in a linked worktree does not read the main worktree's own `config.worktree`, and neither
+    // does mainWorktreeOf, so a `bare` there does not stop the main worktree from being named.
     val mainBareToItself = gitdirAt(root.resolve("main-wt/.git"))
     Files.writeString(mainBareToItself.resolve("config.worktree"), "[core]\n\tbare\n")
     assertEquals(
@@ -596,8 +596,8 @@ class SandboxWorkspaceTest extends munit.FunSuite:
       ),
       Some(root.resolve("main-wt")),
     )
-    // A main worktree that the launcher refuses as a workspace root, the home directory, owns no
-    // volume, whether the pointer spells it directly or through a symlink that hides it.
+    // A main worktree that the launcher refuses as a workspace root, here the home directory, has no
+    // volume to share, whether the pointer spells it directly or through a symlink that hides it.
     val homeGitdir = gitdirAt(home.resolve(".git"))
     assertEquals(
       mainWorktreeOf(linkedAt("of-home", homeGitdir.resolve("worktrees/of-home"), Some("../..\n")), homes, Os.Linux),
@@ -670,10 +670,9 @@ class SandboxWorkspaceTest extends munit.FunSuite:
       Files.createSymbolicLink(colonAlias, colonMain)
       val viaColonAlias = linkedAt("via-colon-alias", colonAlias.resolve(".git/worktrees/via-colon-alias").toString)
       assertEquals(linkedGitdirBind(viaColonAlias, colonMain, Os.Linux), None)
-    // The commondir is git's second step, used as written. Absolute in the target's spelling, the
-    // commondir lands on the bind. Absolute in the real spelling behind an alias, the commondir
-    // names a path that the container lacks. Relative, the commondir climbs within the bind or not
-    // at all.
+    // The commondir is git's second step, used as written. An absolute commondir in the target's
+    // spelling leads to the bind. An absolute one in the real spelling, behind an alias, names a path
+    // that the container lacks. A relative one may climb above the bind, as long as it ends at the bind.
     val absoluteCommon = linkedAt("absolute-common", worktreeAt("absolute-common", s"$mainGitdir\n").toString)
     assertEquals(linkedGitdirBind(absoluteCommon, main, Os.Linux), Some(bind))
     assertEquals(linkedGitdirBind(absoluteCommon, main, Os.Windows), None)
@@ -718,8 +717,8 @@ class SandboxWorkspaceTest extends munit.FunSuite:
     assert(setsRelativeWorktrees(mainGitdir))
     Files.delete(mainGitdir.resolve("config"))
     assert(setsRelativeWorktrees(mainGitdir))
-    // The warning names the directory as every host path is named. The agent's sentence names the
-    // path that git reads inside and what fails there.
+    // The warning shows the directory as the launcher shows every host path. The agent's sentence names
+    // the path that git reads in the container and what fails there.
     val warning = readOnlyGitWarning(bind, Os.Linux)
     assert(warning.contains(mainGitdir.toString) && warning.contains("stay on the host"), warning)
     val instruction = readOnlyGitInstruction(bind, Mount)
@@ -746,7 +745,7 @@ class SandboxWorkspaceTest extends munit.FunSuite:
     val absoluteCommon = linkedAt("absolute-common", "../main/.git/worktrees/absolute-common")
     assertEquals(linkedGitdirBind(absoluteCommon, main, Os.Windows), None)
     // The container's git reads a backslash as part of a name: a relative pointer with one gets a
-    // pointer of its own, and a commondir with one gets no bind. So does a `..` after a name.
+    // pointer of its own, and a commondir with one gets no bind. A `..` after a name has the same effects.
     worktreeAt("backslash")
     val backslash = linkedAt("backslash", "..\\main\\.git\\worktrees\\backslash")
     assertEquals(
@@ -778,7 +777,7 @@ class SandboxWorkspaceTest extends munit.FunSuite:
     assert(boundaryDirRefusal(linkedBoundary).isDefined)
     assert(FileHelper.directoryEntries(target).isEmpty, "wrote through the boundary link")
 
-  test("an absent boundary directory is empty configuration, never a directory to materialize"):
+  test("an absent boundary directory is empty configuration, never a directory to create"):
     val dir = Files.createTempDirectory("boundary-guard").resolve(".ko-agent-sandbox")
     assertEquals(boundaryDirRefusal(dir), None)
     assert(!Files.exists(dir))
@@ -802,7 +801,7 @@ class SandboxWorkspaceTest extends munit.FunSuite:
     assert(refused.exists(_.contains("egres")), refused.toString)
     Files.delete(dir.resolve("egres"))
 
-    // The other entry is allowed by name, and a symlink at that name is refused like egress.
+    // `run-on-host` is allowed by name too, and a symlink at that name is refused like one at `egress`.
     Files.createDirectory(dir.resolve("run-on-host"))
     assertEquals(boundaryDirRefusal(dir), None)
     Files.delete(dir.resolve("run-on-host"))

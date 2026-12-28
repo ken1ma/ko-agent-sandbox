@@ -31,7 +31,7 @@ class OptionsFileTest extends munit.FunSuite:
 
   private def inForce(text: String, args: String*): ParsedCommandLine = merged(text, args*).fold(fail(_), _._1)
 
-  test("a line holds one option: whitespace and comments around it go, a blank line or comment is nothing"):
+  test("a line holds one option, without the whitespace and comments around it; a blank or comment line holds none"):
     Vector("", "   ", "\t\r", "# a comment", "   # indented").foreach: line =>
       assertEquals(argument(line), Right(None), line)
     assertEquals(argument("  --memory = 8g  # the limit"), Right(Some("--memory=8g")))
@@ -60,13 +60,13 @@ class OptionsFileTest extends munit.FunSuite:
     )
     assert(argument("\"--memory\"=8g").swap.exists(_.contains("never an option's name")))
 
-  test("a quoted value keeps whitespace and #, takes three escapes, and nothing but a comment may follow it"):
+  test("a quoted value keeps whitespace and #, supports three escapes, and nothing but a comment may follow it"):
     assertEquals(argument("--env=\"NAME=a #b\"  # c"), Right(Some("--env=NAME=a #b")))
     assertEquals(argument("--env=\"A=x\\\"y\\\\z\\$w\""), Right(Some("--env=A=x\"y\\z$w")))
     assertEquals(argument("--env=\"\""), Right(Some("--env=")))
     assert(argument("--env=\"A=\\n\"").swap.exists(_.contains("escapes")), argument("--env=\"A=\\n\"").toString)
     assert(argument("--env=\"A=\\").swap.exists(_.contains("escapes")))
-    // Outside quotes every backslash is literal, so a Windows path needs none.
+    // Outside quotes every backslash is literal, so a Windows path needs no quotes.
     assertEquals(argument("--claude-plugin-dir=C:\\mods\\band"), Right(Some("--claude-plugin-dir=C:\\mods\\band")))
     assert(argument("--env=NAME=\"a b\"").swap.exists(_.contains("unquoted value")))
     // The KO_CLAUDE_STATUSLINE_FORMAT line as doc/agent-settings.md spells it. To the file, a
@@ -91,7 +91,7 @@ class OptionsFileTest extends munit.FunSuite:
     assertEquals(argument("--env=A=${名前}", env), Right(Some("--env=A=v")))
     assertEquals(argument("--env=\"A=\\${MEM}\"", env), Right(Some("--env=A=${MEM}")))
     assertEquals(argument("--env=P=C:\\${DIR}", env), Right(Some("--env=P=C:\\x")))
-    // The parser takes a value as it is: no second expansion, comment, quote or escape inside it.
+    // The parser inserts a variable's value as it is: no second expansion, comment, quote or escape inside it.
     assertEquals(argument("--env=A=${V}", env), Right(Some("--env=A=${MEM}#\"\\")))
     assertEquals(argument("--env=\"A=${V}\"", env), Right(Some("--env=A=${MEM}#\"\\")))
     assertEquals(argument("--memory=${MISSING}", env), Left("${MISSING} is not set in the launcher's environment"))
@@ -150,12 +150,12 @@ class OptionsFileTest extends munit.FunSuite:
       fileOptions("--env=X\n--egress-cred=X@a.example").flatMap(merge(_, NoOptions)),
       Left("error: --env X and --egress-cred=X@a.example:Authorization; pass X to one of them"),
     )
-    // A variable that the file expands where the name goes reaches no refusal.
+    // No refusal shows the value of a variable that the file expands in the name's place.
     val secret = "ghp_" + "s3cret" * 6
     for option <- Vector("--egress-preset-cred=", "--egress-preset-cred "); value <- Vector(secret, s"--$secret") do
       val expanded = fileOptions(s"$option$${GH_TOKEN}@github", Map("GH_TOKEN" -> value))
       assert(expanded.isLeft && expanded.swap.forall(!_.contains("s3cret")), expanded)
-    // A preset credential's name meets the other options' across the file and the command line.
+    // A preset credential's name conflicts with the same name in another option, across the file and the command line.
     assertEquals(
       fileOptions("--egress-preset-cred=GH_TOKEN@github").flatMap(merge(_, commandLine("--env=GH_TOKEN"))),
       Left("error: --env GH_TOKEN and --egress-preset-cred=GH_TOKEN@github; pass GH_TOKEN to one of them"),
@@ -168,7 +168,7 @@ class OptionsFileTest extends munit.FunSuite:
           "GH_TOKEN to one of them",
       ),
     )
-    // An absent last newline and CRLF line ends are lines like any other.
+    // A last line without a newline, and lines that end in CRLF, are read like any other.
     assertEquals(file("--memory=8g\r\n--nesting=same-uid").nesting, Some("same-uid"))
 
   test("--no-options-file skips the file for a launch or an action; after the command it is the command's"):
@@ -302,12 +302,12 @@ class OptionsFileTest extends munit.FunSuite:
       (Vector.empty, Vector.empty, Vector.empty, Vector.empty, Vector.empty),
     )
     assertEquals((reset.presetCredentials, reset.loginSettings), (Vector.empty, Vector.empty))
-    // --env-aws-cred alone keeps reading AWS_PROFILE.
+    // --env-aws-cred without a value still reads AWS_PROFILE.
     assertEquals(inForce("--env-aws-cred=team", "--env-aws-cred").awsCredential, Some(AwsCredential.Request(None)))
     // A repeatable option's empty value drops the file's entries; the entries after the empty value
     // still add.
     assertEquals(inForce("--env=A\n--env=B", "--env=", "--env=FOO").env, Vector(EnvForward("FOO", None)))
-    // A closed choice still refuses an empty value, which an unset variable in a script produces.
+    // An option with fixed values still refuses an empty value, which an unset variable in a script produces.
     Vector("--workspace", "--egress", "--clipboard", "--audio", "--nesting", "--session-start").foreach: option =>
       assert(parseArguments(List(s"$option=")).isLeft, option)
       assert(fileOptions(s"$option=").swap.exists(_.startsWith(s"error: $Shown:1: ")), option)
@@ -348,7 +348,7 @@ class OptionsFileTest extends munit.FunSuite:
     )
     assert(merged("--env=X\n--egress-cred=X@a.example", "--env=").isRight)
     assert(merged("--env-aws-cred", "--env=AWS_SESSION_TOKEN").swap.exists(_.contains("forwards AWS_SESSION_TOKEN")))
-    // The action, the command and --no-options-file are the command line's alone.
+    // The action, the command and --no-options-file come only from the command line.
     assertEquals(inForce("--memory=8g", "--reset", "x").action, Some(("--reset", List("x"))))
 
   test("--egress-login takes one setting per login; the command line's replaces the file's, its empty value drops it"):
@@ -368,7 +368,7 @@ class OptionsFileTest extends munit.FunSuite:
     )
     assertEquals(
       refused("--egress-login=claude:me@example.com"),
-      "error: --egress-login claude:me@example.com; 'me@example.com' is no setting of a login; " +
+      "error: --egress-login claude:me@example.com; 'me@example.com' is not a setting of a login; " +
         "the form is <login>:email=<email>|user=<id>|no-broker",
     )
     assertEquals(
@@ -390,7 +390,7 @@ class OptionsFileTest extends munit.FunSuite:
     )
     assertEquals(commandLine("--reset-login=claude").action, Some(("--reset-login", List("claude"))))
 
-  test("--accept-any-login comes from the command line alone, and brings a session without the host's grants"):
+  test("--accept-any-login comes only from the command line, and starts a session without the host's grants"):
     assert(fileOptions("--accept-any-login").swap.exists(_.contains("--accept-any-login belongs on the command line")))
     assert(parseArguments(List("--accept-any-login=claude")).swap.exists(_.contains("takes no value")))
     assert(parseArguments(List("--accept-any-login", "--accept-any-login")).swap.exists(_.contains("given twice")))
@@ -439,7 +439,7 @@ class OptionsFileTest extends munit.FunSuite:
     assert(added.isInstanceOf[OptionsFile.Added.Allowed], added.toString)
     assertEquals(text, Some(before))
 
-  test("a file that names the login, or that a launch would refuse, stays as it is, and the line is the user's"):
+  test("a file that names the login, or that a launch would refuse, stays as it is, and the user gets the line to add"):
     assume(!scala.util.Properties.isWin)
     val line = "--egress-login \"claude:email=a@example.com\""
     Vector(
@@ -470,7 +470,7 @@ class OptionsFileTest extends munit.FunSuite:
       java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(path)), "rw-r--r--",
     )
 
-  test("what the launcher says of a file that it left as it is holds also where the file allows the account by its ID"):
+  test("what the launcher says of a file that it left as it is stays true when the file allows the account by its ID"):
     assume(!scala.util.Properties.isWin)
     val (added, text) = allowing(Some("--egress-login claude:user=user-1\n"), "claude:email=a@example.com")
     assertEquals(text, Some("--egress-login claude:user=user-1\n"))
@@ -483,7 +483,7 @@ class OptionsFileTest extends munit.FunSuite:
         assertEquals(lines(2), "  --egress-login \"claude:email=a@example.com\"")
         assert(!lines.exists(_.contains("refuse")), lines.toString)
 
-  test("launchers that add different logins at once keep every line, and one that waits in vain says why"):
+  test("launchers that add different logins at once keep every line, and one whose wait times out says why"):
     val (os, variable) = if scala.util.Properties.isWin then (Os.Windows, "APPDATA") else (Os.Linux, "XDG_CONFIG_HOME")
     val root = Files.createTempDirectory("allow").toRealPath()
     val path = root.resolve("config/ko-agent-sandbox/options")
@@ -515,7 +515,7 @@ class OptionsFileTest extends munit.FunSuite:
     assertEquals(Files.readString(path), before)
     assert(Files.exists(FileHelper.lockBeside(path)), "another launcher's lock is not this one's to remove")
 
-  test("--workspace merges by part: the command line's parts replace the file's, and a conflict refuses"):
+  test("--workspace merges by part: the command line's parts replace the file's, and a conflict is refused"):
     def settings(file: String, args: String*) = inForce(file, args*).workspaceSettings
     assertEquals(settings("--workspace=fuse", "--workspace=read-only"), WorkspaceSettings("read-only", "fuse", false))
     // Within one source, several --workspace options join, as their values joined with commas would.
@@ -563,7 +563,7 @@ class OptionsFileTest extends munit.FunSuite:
     assertEquals(settings("--workspace=unix-socket", replacing).spelled, "live,fuse")
     assertEquals(settings("--workspace=bpf,unix-socket", "--workspace=fuse,no-unix-socket").spelled, "live,fuse")
 
-  test("a workspace part and the egress profile name their source: the command line, the file or the default"):
+  test("a workspace part and the egress profile each have a source: the command line, the file or the default"):
     val path = Some(Path.of("/home/me/.config/ko-agent-sandbox/options"))
     val (parsed, supplied) = merged("--workspace=fuse\n--egress=deny-all", "--workspace=live").fold(fail(_), identity)
     val options = OptionsInForce(parsed, supplied, path)
@@ -581,7 +581,7 @@ class OptionsFileTest extends munit.FunSuite:
     assertEquals(OptionsInForce(defaults, none, None).workspacePartSource("live"), ValueSource.Default)
     assertEquals(OptionsInForce(defaults, none, None).egressProfileSource, ValueSource.Default)
 
-  test("the file's options are printed once, each naming the file, an --env by its name alone"):
+  test("the file's options are printed once, each with the file's path, and an --env only by its name"):
     PosixPaths.assume()
     val (parsed, supplied) =
       merged("--memory=8g\n--env=SECRET=hunter2\n--nesting=same-uid\n--image=i", "--image=j").fold(fail(_), identity)
@@ -599,7 +599,7 @@ class OptionsFileTest extends munit.FunSuite:
     assert(!options.fileLines(os = Os.Linux, color = false).exists(_.contains("hunter2")))
     assertEquals(options.from("--nesting", Os.Linux, color = false).replace("/home/me/.config", "~/.config"), FromFile)
     assertEquals(options.from("--image", Os.Linux, color = false), "")
-    // The egress line credits the file with the file's own preset names alone.
+    // The egress line credits the file only with the file's own preset names.
     val (withPresets, presetsSupplied) =
       merged("--egress-preset=anthropic,openai", "--egress-preset=google").fold(fail(_), identity)
     def presetsFrom(selected: String*): String =

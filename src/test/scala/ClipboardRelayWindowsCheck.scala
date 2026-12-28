@@ -1,5 +1,5 @@
-// Runs the Windows relay's PowerShell commands against the real clipboard of a Windows host, where no sandbox and no
-// test suite reaches. The run replaces the clipboard's content and clears it at the end. On the host, from the
+// Runs the Windows relay's PowerShell commands against the real clipboard of a Windows host, which no sandbox and no
+// test suite can use. The run replaces the clipboard's content and clears it at the end. On the host, from the
 // workspace root:
 //
 //     sbt "Test/runMain agentsandbox.launcher.ClipboardRelayWindowsCheck"
@@ -20,11 +20,11 @@
 //    with no bitmap beside it, and a bitmap whose PNG would pass that limit, each read as no image.
 // 3. When another program holds the clipboard open, refuses Png an open attempt, and releases it while Png is still
 //    retrying, `get image/png` still returns a PNG that the relay wrote.
-// 4. copyPng without a bitmap stores the registered "PNG" format alone, and Png reads the PNG back.
+// 4. copyPng without a bitmap stores only the registered "PNG" format, and Png reads the PNG back.
 // 5. Copy puts UTF-8 text on the clipboard.
 // 6. copyPng with a bitmap stores the "PNG" format first and CF_DIBV5 second. Png still reads the PNG's bytes, and a
 //    program that reads a bitmap format gets the bitmap's pixels. A copy whose stdin ends before the bitmap does
-//    stores the "PNG" format alone, and one whose stdin ends before the PNG does fails.
+//    stores only the "PNG" format, and a copy whose stdin ends before the PNG does fails.
 //
 // - serveOnce runs `types` and `get` alike under `paste` and `bidirectional`, so the run covers both modes.
 // - The driver runs no sandbox, so it builds check 6's bitmap itself. ClipboardBitmapTest compares the image's
@@ -100,8 +100,8 @@ object ClipboardRelayWindowsCheck:
       "if ([KoSandbox.Clip]::OpenClipboard([IntPtr]::Zero)) { [void][KoSandbox.Clip]::CloseClipboard(); 'opened' } " +
       "else { 'refused' }"
 
-  // The open attempt in Png that a hold refuses. When the line is no longer spelled so, the check fails rather than
-  // watch the attempts of a command that the relay does not run.
+  // The open attempt in Png that a hold refuses. When Png no longer spells the line this way, the check fails rather
+  // than watch the attempts of a command that the relay does not run.
   private val OpenAttempt = "$open = [KoSandbox.Clip]::OpenClipboard([IntPtr]::Zero)"
 
   /** Png, writing the file `marker` at its first refused open attempt, and exiting 0 only when an attempt was
@@ -164,7 +164,7 @@ object ClipboardRelayWindowsCheck:
       check("1 types answers image/png for the registered PNG format"):
         expectTypes("image/png\n")
       check("2, 4 get returns the bytes that copyPng stored as the registered PNG format")(sameBytes(get(), sourcePng))
-      check("4 copyPng without a bitmap stores the registered PNG format alone"):
+      check("4 copyPng without a bitmap stores only the registered PNG format"):
         Option(String(run(Formats)._1, UTF_8)).filter(_ != "PNG").map(found => s"the clipboard's formats are '$found'")
 
       copy(sourcePng, bitmap(source.getWidth, source.getHeight)((x, y) => 0xff000000 | source.getRGB(x, y)))
@@ -176,7 +176,7 @@ object ClipboardRelayWindowsCheck:
         val found = run(BitmapAsPng)._1
         if ClipboardRelay.startsAsPng(found) then samePixels(found, source)
         else Some(s"${found.length} bytes without the PNG signature")
-      check("6 a PNG copy whose stdin ends before the bitmap does stores the registered PNG format alone"):
+      check("6 a PNG copy whose stdin ends before the bitmap does stores only the registered PNG format"):
         val whole = bitmap(source.getWidth, source.getHeight)((x, y) => 0xff000000 | source.getRGB(x, y))
         val status = host(powershell, copyPng(sourcePng.length, whole.length), sourcePng, whole.dropRight(1))._2
         if status != 0 then Some(s"copyPng exited $status")
@@ -210,8 +210,8 @@ object ClipboardRelayWindowsCheck:
       //   clipboard past every attempt: the bitmap fallback cannot recover a PNG that copyPng stored without a bitmap.
       // - The releasing check runs a copy of Png that writes a file at its first refused attempt, and its hold ends
       //   when the file appears. A hold that ended at a fixed time let a Png that started late through unrefused.
-      // - Each failure carries what the holder reports, which tells a hold that ended early from one that did not
-      //   block Png.
+      // - Each failure includes what the holder reports, which tells a hold that ended early from one that did
+      //   not block Png.
       copy(sourcePng)
       def whileHeld[A](until: Future[A] => Unit)(action: () => A): (A, String) =
         val holding = hostProcess(powershellCommand(powershell, Holder))

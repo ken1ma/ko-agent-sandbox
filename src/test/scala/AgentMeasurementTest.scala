@@ -1,4 +1,4 @@
-// Runs src/test/measurement/MeasureAgents.scala in a session of this workspace and reads the session's proxy log
+// Runs src/test/measurement/MeasureAgents.scala in a session of this workspace and checks the session's proxy log
 // against the records in ko-agent-egress-proxy/doc/preset (doc/agent-measurement.md, "The measurement suite"):
 //
 //     sbt "testWithPodman *AgentMeasurementTest"
@@ -7,7 +7,7 @@
 //   A scratch workspace would have a fresh volume, and --persistent-volume refuses the generated volume names.
 // - A test skips when it cannot confirm its agent's login. Open a session in this workspace and log in first.
 // - The proxy accepts a brokered login only for an allowed account. The suites skip the options file, so this one
-//   passes the accounts that the file allows to its sessions. It does not take the accounts from the volume's store,
+//   passes to its sessions the accounts that the file allows. It does not take the accounts from the volume's store,
 //   which could contain an attacker's login.
 // - The turns run on the logged-in accounts.
 // - Each test writes the driver's output and the report to log/measurement-report-<agent>.log.
@@ -31,7 +31,7 @@ class AgentMeasurementTest extends munit.FunSuite:
   /** The driver's line for a mode's start: `measure: <mode> start <UTC time>`. */
   private val DriverStart = raw"measure: .* start (\S+)".r
 
-  /** The accounts that the options file allows. A `no-broker` setting stays out: the sessions broker every login, so
+  /** The accounts that the options file allows. A `no-broker` setting is left out: the sessions broker every login, so
     * that the proxy locks each host where it must refuse an upload. */
   private def allowedAccounts: Vector[(String, LoginSetting)] =
     OptionsFile.load(currentOs, workspace, name => Option(System.getenv(name)))
@@ -69,12 +69,13 @@ class AgentMeasurementTest extends munit.FunSuite:
       )
       val proxy = run(podman, "logs", session.proxy)
       val log = (proxy.text + "\n" + proxy.err).linesIterator.toVector
-      // From the first mode's start: Scala CLI's compile of the driver downloads its tools before it, and a dropped
-      // download there is no agent's.
+      // The log is read from the first mode's start. Before that, Scala CLI downloads its tools to compile the driver,
+      // and a dropped download there is not an agent's.
       val firstStart = driver.text.linesIterator.collectFirst { case DriverStart(stamp) => stamp }
       val reported =
         MeasurementReport.selected(log, firstStart).map(MeasurementReport.report(_, MeasurementReport.records()))
-      // Before the assertions, so that a failed run's report, or why it has none, stays without repeating the turns.
+      // Saved before the assertions, so that a failed run's report, or the reason that it has none, can be read without
+      // repeating the turns.
       MeasurementReport.saved(
         Paths.get(s"log/measurement-report-$agent.log"),
         s"the driver:\n${driver.text}\n${driver.err}\n\nthe proxy log of ${session.proxy}:\n" +
@@ -144,7 +145,7 @@ class AgentMeasurementTest extends munit.FunSuite:
   test("OpenCode's unattended modes leave only lines that its record accepts"):
     measured(
       "opencode",
-      // The driver measures the ChatGPT login alone, whose "(legacy)" method shares Codex's login.
+      // The driver measures only the ChatGPT login, whose "(legacy)" method shares Codex's login.
       session => execSh(session, "jq -e '.openai.type == \"oauth\"' ~/.local/share/opencode/auth.json").ok,
       "chatgpt.com",
       login = Some("codex"),

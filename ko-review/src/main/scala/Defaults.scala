@@ -122,7 +122,7 @@ object CodexDefaults:
   /** The main worktree of the linked worktree `root`, or None. Codex applies the main worktree's trust entry to the
     * worktree when the worktree has none of its own. The checks are Codex's own, in
     * `resolve_root_git_project_for_trust` (codex-rs/git-utils/src/trust.rs): Git follows symlinks and registrations
-    * that Codex refuses, and a trust that Git's view granted here would offer project settings that Codex skips. */
+    * that Codex refuses, so trust based on Git's view would offer project settings that Codex skips. */
   private def mainWorktree(root: Path): Option[Path] =
     for
       gitDir <- gitdirPointer(root.resolve(".git"))
@@ -149,7 +149,7 @@ object ClaudeDefaults:
   private val Efforts = Vector("low", "medium", "high", "xhigh", "max")
 
   // The aliases that Claude Code documents, in its wording, and the efforts that its table gives the models the
-  // aliases name on the Anthropic API (code.claude.com/docs/en/model-config). Haiku takes no effort.
+  // aliases name on the Anthropic API (code.claude.com/docs/en/model-config). Haiku has no effort setting.
   private val Models = Seq(
     ("fable", "the Fable model for your provider, for the hardest and longest-running tasks", Efforts),
     ("opus", "the latest Opus model, for complex reasoning tasks", Efforts),
@@ -191,7 +191,7 @@ object ClaudeDefaults:
       if System.getProperty("os.name").startsWith("Mac") then Path.of("/Library/Application Support/ClaudeCode")
       else Path.of("/etc/claude-code")
 
-  /** The managed settings files, the one that Claude Code merges last first: the `.json` files of
+  /** The managed settings files, starting with the one that Claude Code merges last: the `.json` files of
     * `managed-settings.d` in reverse alphabetical order, hidden files left out, then `managed-settings.json`. */
   def managedSettings(ctx: CommandContext): Seq[(Path, JsonObject)] =
     val directory = managedDirectory(ctx)

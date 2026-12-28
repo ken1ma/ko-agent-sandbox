@@ -13,7 +13,7 @@ class KoAgentBpfTest extends munit.FunSuite:
 
   private def settings(value: String): WorkspaceSettings = parseWorkspace(value).fold(fail(_), _.settings)
 
-  test("the hooks are the eight of every session, and the ninth under unix-socket"):
+  test("every session has the same eight hooks, and a unix-socket session a ninth"):
     assertEquals(hooks(unixSocket = false).size, 8)
     assertEquals(hooks(unixSocket = true), Hooks :+ "file_receive")
     assert(!Hooks.contains("file_receive"))
@@ -68,7 +68,7 @@ class KoAgentBpfTest extends munit.FunSuite:
 
   test("a build refuses a podman machine without the kernel prerequisites unless --no-bpf, and builds it otherwise"):
     val capable = parseFacts("sudo=1\nlsm=lockdown,capability,bpf\ncgroup2=cgroup2fs\nmounted=1\nbtf=1")
-    // The build does not require what a launch needs beyond the kernel, the install included.
+    // The build requires only the kernel's prerequisites, not what else a launch needs, such as the install.
     assertEquals(buildFailures(capable, Os.Mac), Vector.empty)
     val noLsm = parseFacts("sudo=1\nlsm=lockdown,capability\ncgroup2=cgroup2fs\nmounted=1\nbtf=1")
     val wsl = Facts(noLsm.values + ("kernel" -> "6.6.87.2-microsoft-standard-WSL2"))
@@ -84,7 +84,7 @@ class KoAgentBpfTest extends munit.FunSuite:
     assert(buildFailures(noBtf, Os.Mac).exists(_.contains("/sys/kernel/btf/vmlinux")), buildFailures(noBtf, Os.Mac))
     val refusal = buildRefusal(buildFailures(noBtf, Os.Mac))
     assert(refusal.startsWith("error: ") && refusal.contains("/sys/kernel/btf/vmlinux"), refusal)
-    assert(refusal.endsWith(s"run --build $NoBpfOption."), "the refusal names the consent")
+    assert(refusal.endsWith(s"run --build $NoBpfOption."), "the refusal ends with the option to build without bpf")
     assert(checksScript("/").contains("btf="), "the probe reports the kernel's BTF")
     // A kernel that passes these checks and still lacks a feature that the program uses fails the
     // backend's own build or install. The build then completes the rest and fails, naming the upgrade.
@@ -98,7 +98,7 @@ class KoAgentBpfTest extends munit.FunSuite:
       failed.contains("\nThe backend's build failed: podman build -f ko-agent-fs/bpf/Containerfile ko-agent-fs\n"),
       failed,
     )
-    // An install's multi-line error stands on lines of its own.
+    // An install's multi-line error is shown on lines of its own.
     val installFailed =
       buildFailedError("install failed:\nreadback: load policy.bpf.o: Invalid argument\n", Os.Mac, "7.2.5")
     assert(installFailed.contains("\nThe backend's install failed:\nreadback: load policy.bpf.o: Invalid argument\n"),
@@ -107,7 +107,7 @@ class KoAgentBpfTest extends munit.FunSuite:
     assert(failed.endsWith(s"run --build $NoBpfOption."), failed)
     assert(NoBpfNote.endsWith("a session with --workspace=fuse starts without it."), NoBpfNote)
 
-  test("the probe reads every requirement, and each failure names what to do"):
+  test("the probe reads every requirement, and each failure says what to do"):
     val answer =
       """home=/var/home/core
         |uid=501
@@ -145,7 +145,7 @@ class KoAgentBpfTest extends munit.FunSuite:
     assert(failing("binaries", "0").exists(_.contains("run --build")))
     assert(failing("tags_kernel", "7.1.8-300.fc44.aarch64").exists(_.contains("recorded under kernel 7.1.8")))
     assert(failing("fs_version", "ko-agent-fs 0.1.0 source other").exists(_.contains("is not this launcher's build")))
-    // Only a version that ran and names another build is another build.
+    // The failure says that the build is not this launcher's only when --version ran.
     def unrunWith(failure: String): Vector[String] =
       requirementFailures(parseFacts(answer.replaceAll("(?m)^fs_version=.*$", failure)), Os.Mac, "bpf-id", "fs-id")
     val unrun = unrunWith("fs_version_status=126\nfs_version_failed=sh: ko-agent-fs: Permission denied")
@@ -170,7 +170,7 @@ class KoAgentBpfTest extends munit.FunSuite:
       requirementFailures(parseFacts(changed), Os.Mac, "bpf-id", "fs-id")
     assertEquals(failingWith("sudo" -> "0", "mounted" -> "0", "lsm" -> "unknown").size, 1)
     assert(failingWith("sudo" -> "0", "mounted" -> "0", "lsm" -> "unknown").head.contains("sudo -n true"))
-    // A failed mount shows its error, and leaves an unread LSM list to that line.
+    // A failed mount shows its error, and the LSM list that it leaves unread gets no line of its own.
     val unmounted = failingWith("mounted" -> "0", "mount_error" -> "mount: unknown filesystem type 'bpf'", "lsm" ->
       "unknown")
     assertEquals(unmounted.size, 1, unmounted)
@@ -182,7 +182,7 @@ class KoAgentBpfTest extends munit.FunSuite:
     assert(failingWith("user_manager" -> "none").exists(_.contains("systemd manager does not answer")))
     assert(failingWith("user_manager" -> "starting").exists(_.contains("launch again once it has started")))
     assert(failingWith("user_manager" -> "maintenance").exists(_.contains("podman machine stop")))
-    // The probe reads the share's type for the backing path, which travels encoded.
+    // The probe reads the share's type for the backing path, which the script contains only encoded.
     val script = checksScript("/Users/me/My Project")
     assert(!script.contains("My Project") && script.contains("base64 -d"), script)
     assert(script.contains("findmnt -n -o FSTYPE -T"), script)
@@ -193,7 +193,7 @@ class KoAgentBpfTest extends munit.FunSuite:
 
   /**
    * The launch script under cgroupfs, run against stubs of the podman machine's programs. `run` takes the workspace
-   * setting, the rule text and the names of the stubs' failure switches, and answers the exit status and the output.
+   * setting, the rule text and the names of the stubs' failure switches, and returns the exit status and the output.
    * - The fixture stub appends a line to `proofRuns` for each proof it runs.
    * - `bootId` stands for the machine's BootIdFile, and `tags` for the installed tags.
    * - `run` returns once the PlacementWatcher that the script started has reported, so no process writes below
@@ -353,7 +353,7 @@ class KoAgentBpfTest extends munit.FunSuite:
       cgroupParent(cgroupfs, "s1"), "/user.slice/user-1000.slice/user@1000.service/app.slice/ko-agent-bpf-s1",
     )
 
-  test("the launch script runs the steps in order, with every user value encoded and root through sudo -n alone"):
+  test("the launch script runs the steps in order, with every user value encoded and root only through sudo -n"):
     val facts = parseFacts("manager=systemd\nuid=501")
     val script = launchScript(
       "s1", settings("live,bpf"), facts, "/Users/me/My Project",
@@ -373,7 +373,7 @@ class KoAgentBpfTest extends munit.FunSuite:
       script.contains("(nohup sh \"$sess/watch-placement\" \"$placement\" s1 >/dev/null 2>&1 &)"), script,
     )
     Vector("My Project", "read-only .vscode", "/Users/me/other").foreach: value =>
-      assert(!script.contains(value), s"'$value' travels in clear:\n$script")
+      assert(!script.contains(value), s"the script contains '$value' unencoded:\n$script")
     assert(script.linesIterator.filter(_.contains("sudo")).forall(_.contains("sudo -n")), script)
     assert(script.contains("--resolve --file-rules") && script.contains("--bpf-records"), "the guard writes them")
     assert(script.contains("systemd-run --user --unit=ko-agent-bpf-hold-s1 --slice=ko-agent-bpf-s1.slice"), script)
@@ -410,7 +410,7 @@ class KoAgentBpfTest extends munit.FunSuite:
     assertEquals(policyFlags(settings("live,bpf"), Os.Mac), "")
     assertEquals(policyFlags(settings("live,bpf"), Os.Windows), "--flags short-names")
     assertEquals(policyFlags(settings("live,bpf,unix-socket"), Os.Mac), "--flags unix-socket")
-    assert(script.contains(": > \"$sess/proof-rules\""), "an empty rule file lays out the fixed entries alone")
+    assert(script.contains(": > \"$sess/proof-rules\""), "an empty rule file lays out only the fixed entries")
     assert(script.contains(" file_receive"), "the ninth hook")
     assert(script.contains("mkdir -p \"$cg/proof\"") && script.contains("fixture\" join \"$cg/proof\""), "a leaf")
     assert(script.contains("cg=/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/ko-agent-bpf-s2"))
@@ -532,7 +532,7 @@ class KoAgentBpfTest extends munit.FunSuite:
     ))
     assert(reportMeaning("verify ok=0 reason=hook-set attached=7 expected=8", Os.Mac).exists(_.contains("Run --build")))
     assertEquals(reportMeaning("fixture op=open path=x expect=EPERM got=0 verdict=mismatch", Os.Mac), None)
-    // The proof's lines and the script's error stand on lines of their own.
+    // The proof's lines and the script's error are shown on lines of their own.
     val proof = "step=proof at_ms=3\nfixture op=open path=x expect=EPERM got=0 verdict=mismatch\n" +
       "fixture ops=68 mismatches=1 share_answered=0 ms=1.0\n"
     assertEquals(
@@ -547,15 +547,15 @@ class KoAgentBpfTest extends munit.FunSuite:
           "line states no backend or socket setting.",
       ).mkString("\n"),
     )
-    // The FUSE backend runs the same guard and needs the same ko-agent-fs, so neither failure names it.
+    // The FUSE backend runs the same guard and needs the same ko-agent-fs, so neither failure offers it.
     val refusedTree = launchFailure(
       live, Os.Mac, "step=records at_ms=2\n", "ko-agent-fs: refusing to serve \"/w\"\nthe reason\nthe remedy\n",
     )
     assert(refusedTree.endsWith("the reason\nthe remedy"), refusedTree)
     val stale = launchFailure(live, Os.Mac, "step=checks at_ms=1\n", StaleKoAgentFs)
     assert(stale.endsWith(s"step; nothing is bound writable\n$StaleKoAgentFs"), stale)
-    // A ko-agent-fs --version that failed says nothing of the build: its error stands, then the line naming --build,
-    // and no FUSE option, which needs the same ko-agent-fs.
+    // A ko-agent-fs --version that failed says nothing of the build: the failure shows its error, then the line with
+    // --build, and no FUSE option, which needs the same ko-agent-fs.
     val unrun = HostCommands.versionUnrun("ko-agent-fs")
     val notRun = launchFailure(live, Os.Mac, "step=checks at_ms=1\n", s"sh: ko-agent-fs: not found\n$unrun\n")
     assert(notRun.endsWith(s"sh: ko-agent-fs: not found\n$unrun"), notRun)
@@ -600,7 +600,7 @@ class KoAgentBpfTest extends munit.FunSuite:
     val fuseOption = "launch with --workspace=live,fuse,no-unix-socket in place of any --workspace"
     val unmade = confirmPlacement(live, failedInit, fail("the report is awaited after a failed init"), directory)
       .swap.getOrElse(fail("a failed init was accepted"))
-    // A mount that fails under either backend fails the init, so podman's error comes before the FUSE backend.
+    // A mount that fails under either backend fails the init, so podman's error comes before the FUSE option.
     assert(
       unmade.startsWith(
         "error: could not initialize the sandbox container: Error: no such container; the container has not started. " +
@@ -618,7 +618,7 @@ class KoAgentBpfTest extends munit.FunSuite:
       unplaced,
     )
 
-  test("the placement watcher reports the initialized container's process and its cgroup line, written whole"):
+  test("the placement watcher writes a complete report of the initialized container's process and its cgroup line"):
     assume(!scala.util.Properties.isWin, "the watcher is a /bin/sh script")
     val dir = Files.createTempDirectory("placement").toRealPath()
     try
@@ -646,7 +646,7 @@ class KoAgentBpfTest extends munit.FunSuite:
       assert(!Files.exists(removed), "the watcher makes no directory")
     finally FileHelper.deleteRecursively(dir)
 
-  test("the labels carry the settings, the volume, the raw mounts by identity and encoded path, and the cgroup"):
+  test("the labels hold the settings, the volume, the raw mounts by identity and encoded path, and the cgroup"):
     val mounts = Vector(RawMount("/Users/me/My Project", "36:1234"), RawMount("/Users/me/main/.git", "36:99"))
     val labels = labelArguments(settings("live,bpf,unix-socket"), "vol-a", mounts, Some("/sys/fs/cgroup/x"))
     assert(labels.contains(s"--label=$SettingsLabel=live,bpf,unix-socket"), labels)
@@ -678,7 +678,7 @@ class KoAgentBpfTest extends munit.FunSuite:
       Map("/Users/me/app" -> "36:1", "/Users/me/main/.git" -> "36:2", "/Users/me/main" -> "36:9").get
     def refusal(mine: String, volume: String, mounts: Vector[RawMount], live: LiveSession*) =
       refusalBeside(settings(mine), "none", volume, mounts, live.toVector, reread)
-    // With the same settings, the launch refuses nothing, whichever session launched first.
+    // With the same settings, the launch is not refused, whichever session launched first.
     assertEquals(refusal("live,bpf", "vol-app", Vector(tree), bpfLive), None)
     assertEquals(refusal("live,fuse", "vol-app", Vector(tree), fuseLive), None)
     // The launch is refused when the other backend shares the volume, the tree by identity, or the tree
@@ -688,7 +688,7 @@ class KoAgentBpfTest extends munit.FunSuite:
     assert(refusal("live,bpf", "vol-other", Vector(RawMount("/Users/me/app-renamed", "36:1")), fuseLive).isDefined)
     assert(refusal("live,bpf", "vol-other", Vector(RawMount("/Users/me/app/sub", "36:7")), fuseLive).isDefined)
     assert(refusal("live,bpf", "vol-other", Vector(RawMount("/Users/me", "36:8")), fuseLive).isDefined)
-    // The launch is refused too when the socket setting alone differs.
+    // The launch is refused too when only the socket setting differs.
     assert(refusal("live,bpf", "vol-app", Vector(tree), socketLive).isDefined)
     assert(refusal("read-only,bpf,unix-socket", "vol-app", Vector(tree), bpfLive).isDefined)
     // A linked worktree's main gitdir is a raw mount under the main worktree's root.
@@ -696,11 +696,11 @@ class KoAgentBpfTest extends munit.FunSuite:
     val mainLive =
       LiveSession("s-main", Some(settings("live,fuse")), "vol-main", Vector(RawMount("/Users/me/main", "36:9")), None)
     assert(refusal("live,bpf", "vol-wt", worktree, mainLive).exists(_.contains("s-main")))
-    // With nothing shared, another workspace under the other backend is no concern.
+    // With nothing shared, the launch is not refused beside another workspace's session under the other backend.
     assertEquals(refusal("live,bpf", "vol-other", Vector(RawMount("/Users/me/elsewhere", "36:3")), fuseLive), None)
     // A session that a launcher started before the labels existed ran the FUSE backend with no socket
     // setting, and what that session shares is unknown. A launch beside such a session is refused under
-    // any other backend or setting; a FUSE backend launch beside the session is no concern.
+    // any other backend or setting; a FUSE backend launch beside the session is not refused.
     assert(refusal("live,bpf", "vol-app", Vector(tree), unlabelled).exists(_.contains("earlier launcher")))
     // Each refusal names the option that launches beside the session.
     assert(
@@ -743,10 +743,12 @@ class KoAgentBpfTest extends munit.FunSuite:
     assertEquals(placementRefusal(settings("live,fuse"), Os.Linux, "none"), None)
     val nested = placementRefusal(settings("live,bpf"), Os.Mac, "user-namespace")
     assert(nested.exists(_.contains("--nesting=user-namespace")), nested)
-    // Every refusal names the same mode under the FUSE backend, the default backend's and read-only's included.
+    // Every refusal offers the same workspace mode under the FUSE backend, for a read-only session and for a
+    // --workspace that states no backend too.
     val readOnly = placementRefusal(settings("read-only,bpf,unix-socket"), Os.Windows, "same-uid")
     assert(readOnly.exists(_.contains("needs --nesting=none")), readOnly)
-    // A unix-socket would hold over a bare fuse and refuse again, so the remedy turns it off.
+    // The options file's unix-socket would still apply beside a bare `fuse`, and the launch would be refused again,
+    // so the remedy turns it off.
     assert(readOnly.exists(_.contains("--workspace=read-only,fuse,no-unix-socket in place of")), readOnly)
     val linux = placementRefusal(settings("live"), Os.Linux, "none")
     assert(
@@ -758,7 +760,7 @@ class KoAgentBpfTest extends munit.FunSuite:
     assertEquals(placementRefusal(settings("live"), Os.Linux, "same-uid"), linux)
 
   test("the teardown unpins, ends the cgroup under each manager and removes the session's record, step by step"):
-    // A dot in a workspace directory's name reaches the container name, and bpffs refuses a dot in a
+    // The container name keeps a dot of the workspace directory's name, and bpffs refuses a dot in a
     // pin path.
     val dotted = teardownScript("ko-agent-sandbox-my.app-0123456789ab-01234567", "systemd")
     assert(dotted.contains("unpin /sys/fs/bpf/ko-agent-bpf/ko-agent-sandbox-my_app-0123456789ab-01234567"), dotted)
@@ -772,7 +774,7 @@ class KoAgentBpfTest extends munit.FunSuite:
     val cgroupfs = teardownScript("s1", "cgroupfs")
     assert(cgroupfs.contains("rmdir \"$cg\"") && !cgroupfs.contains("systemctl"), cgroupfs)
     assert(!systemd.contains("set -e"), "a failed step must not cost the later ones")
-    // Only podman's own "no such container" answer, exit 1, lets the policy go. A container that is
+    // Only podman's own "no such container" answer, exit 1, lets the script remove the policy. A container that is
     // still there, or a podman that cannot answer, keeps the pins, the cgroup and the record.
     Vector(systemd, cgroupfs).foreach: script =>
       val check = script.indexOf("podman container exists s1")
@@ -780,7 +782,7 @@ class KoAgentBpfTest extends munit.FunSuite:
       assert(check >= 0 && check < unpin, script)
       assert(script.contains("[ \"$gone\" -ne 1 ]") && script.contains("exit 0"), script)
 
-  test("the reconcile drops the record of a session with no container, cgroup or pins, and passes on the rest"):
+  test("the reconcile drops the record of a session with no container, cgroup or pins, and hands on the rest"):
     assume(!System.getProperty("os.name").toLowerCase.contains("win"), "the stubs are /bin/sh scripts")
     val dir = Files.createTempDirectory("reconcile-script").toRealPath()
     try
@@ -820,7 +822,7 @@ class KoAgentBpfTest extends munit.FunSuite:
       assert(!arguments.contains(gone.getFileName.toString), arguments)
     finally FileHelper.deleteRecursively(dir)
 
-  test("the reconcile hands the controller the sessions beside the containers' labels and refreshes the preloaded set"):
+  test("the reconcile hands the controller the sessions and the containers' labels, and refreshes the preloaded set"):
     val script = reconcileScript("systemd")
     Vector(
       "podman ps -aq --filter name=ko-agent-sandbox-run-", s"""{{index .Config.Labels "$CgroupLabel"}}""",
@@ -895,7 +897,7 @@ class KoAgentBpfTest extends munit.FunSuite:
       ReconcileNotes(Vector(goneB, refusedC), listingFailed.failure),
     )
 
-  test("saved notes survive their text, an empty or multi-line error included"):
+  test("saved notes read back unchanged from their text, an empty or multi-line error included"):
     Vector(
       ReconcileNotes(Vector(removedA, refusedC), None),
       ReconcileNotes(Vector(goneB), Some("first\nsecond")),
@@ -905,7 +907,8 @@ class KoAgentBpfTest extends munit.FunSuite:
   test("a reconcile's notes over unshown ones keep what no later reconcile reports again"):
     val earlier = ReconcileNotes(Vector(removedA, refusedC, "reconcile session=run-e action=refused reason=name"),
       Some("earlier failure"))
-    // A reconcile that finished names every remaining refusal, and takes the line of a session both name.
+    // A reconcile that finished reports every remaining refusal, and its line replaces the earlier line for a session
+    // in both.
     val refusedE = "reconcile session=run-e action=refused reason=cgroup-identity cgroup=/x recorded=1 found=2"
     assertEquals(
       ReconcileNotes(Vector(goneB, refusedE), None).over(earlier),
@@ -941,7 +944,7 @@ class KoAgentBpfTest extends munit.FunSuite:
     saving.join()
     assertEquals(thrown, None)
 
-  test("the identities of paths travel encoded both ways"):
+  test("the identity script and its answer both contain the paths encoded"):
     val script = identScript(Vector("/Users/me/My Project", "/mnt/c/work"))
     assert(!script.contains("My Project"), script)
     assertEquals(

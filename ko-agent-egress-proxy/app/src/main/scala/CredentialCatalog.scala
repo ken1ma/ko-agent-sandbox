@@ -1,5 +1,5 @@
 // The catalog of preset credentials, defaults/credential (doc/design.md, "The preset credential catalog"). The
-// file's header comment holds its grammar. The launcher's jar carries the catalog, as it carries the presets, so the
+// file's header comment holds its grammar. The launcher's jar contains the catalog, as it contains the presets, so the
 // launch and every proxy read the same entries.
 
 package agentsandbox.egress
@@ -14,8 +14,8 @@ case class CatalogRoute(host: String, method: String, path: String):
  * - `targets` say where the value goes, each with an exact host and a place, as an `--egress-cred` binding does.
  *   One host appears in several targets when the service accepts the credential in several places.
  * - `placeholderPrefix` starts the entry's placeholder, or is empty.
- * - `writesWithoutCredential` are the writes that the entry's client sends without a credential, which a
- *   credential-locked host forwards (CredentialLock).
+ * - `writesWithoutCredential` are the writes that the entry's client sends without a credential, which the proxy
+ *   forwards at a credential-locked host (CredentialLock).
  */
 case class PresetCredential(
   name: String,
@@ -46,9 +46,9 @@ case class Catalog(entries: Vector[PresetCredential], forms: Vector[CredentialFo
    * `upgrade=websocket`, beyond the login requests (doc/design.md, "Refusing another credential at a
    * credential-locked host").
    *
-   * - A scope grants a login request alone only at the request's exact path, with no grant but the request's
-   *   methods among the writes. A tree's scope, such as `/login/`, grants more than the requests under it, even
-   *   when a login request's path is spelled as the tree.
+   * - A scope's writes are login requests only where its path is a login request's exact path and each write that it
+   *   grants is one of the request's methods. A tree's scope, such as `/login/`, grants more than the requests
+   *   under it, even when a login request's path is spelled as the tree.
    * - A host that no scope covers is not locked: the proxy forwards nothing there.
    */
   def credentialLocked(scopesOf: String => Map[String, Set[String]]): Vector[String] =
@@ -217,10 +217,10 @@ object CredentialCatalog:
 
   val DigestLineHead = "credential catalog: "
 
-  /** What --print-ruleset and the proxy's log name a catalog by: a digest of each entry with its targets, in order,
-    * its prefix and its writes without a credential, then each form and login request, so a comment changes
-    * nothing. The launcher compares the dry run's line with its own before it hands a preset credential to the image
-    * (EgressRules.checkCredentialCatalog). */
+  /** The line that identifies a catalog in --print-ruleset's output and in the proxy's log: a digest of each entry with
+    * its targets, in order, its prefix and its writes without a credential, then each form and login request, so a
+    * comment changes nothing. The launcher compares the dry run's line with its own before it hands a preset credential
+    * to the image (EgressRules.checkCredentialCatalog). */
   def digestLine(catalog: Catalog): String =
     val canonical = catalog.entries.map: entry =>
       (entry.spelled +: entry.targets.map(target => s"${target.host}${target.place.spelled}"))

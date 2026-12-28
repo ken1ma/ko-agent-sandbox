@@ -78,8 +78,8 @@ A build removes what it superseded and never what another set holds.
   from one set's previous build may be the other set's current image.
   - The journal may hold ids from an interrupted build of another set. The same protection covers
     them.
-- The stale self-test classification (`staleSelfTestImages`) reads the building set's self-test
-  tags alone.
+- The stale self-test classification (`staleSelfTestImages`) reads only the building set's self-test
+  tags.
 - `--remove-image-set=<name>` removes one set, under the image-build lock:
   - It untags the set's leaf, cache, base and self-test tags, then removes each image that no
     launcher tag holds afterwards. An image that a container still uses stays, with the existing
@@ -97,7 +97,7 @@ A build removes what it superseded and never what another set holds.
 it holds the jar's `AddedRules` in order (`SeccompProfile.staleReason`). So when two jars'
 `AddedRules` differ, a build of either makes the other's `--nesting=none` launches refuse.
 
-The profile has two inputs: podman's installed default profile, which podman's installation alone
+The profile has two inputs: podman's installed default profile, which only podman's installation
 decides, and `AddedRules`, which the jar decides. The plan stores the first where every jar shares
 it, and applies the second at each launch.
 
@@ -110,7 +110,7 @@ it, and applies the second at each launch.
   - The build deletes `<state root>/seccomp/nesting-none.json`, which no launch reads any more.
 - Each `--nesting=none` launch derives its profile from `podman-default.json` and its own
   `AddedRules`, in the launcher's process (`SeccompProfile.derived`). It writes the result to
-  `<state root>/ruleset/<workspace id>/nesting-none.json`, replacing it atomically, and names that
+  `<state root>/ruleset/<workspace id>/nesting-none.json`, replacing it atomically, and passes that
   path to `podman create`.
   - The workspace's directory is under the state root, which the podman machine shares, as the
     profile's current directory is (SECURITY.md, "The default's seccomp profile").
@@ -124,7 +124,7 @@ it, and applies the second at each launch.
 - A launch's profile always holds the launch's own `AddedRules`, so `staleReason` no longer guards
   the launch. The build's derivation keeps using it.
 
-Nothing accumulates: the shared file depends on podman alone, and each derived profile is deleted
+Nothing accumulates: the shared file depends only on podman, and each derived profile is deleted
 with its workspace's state.
 
 ## Backends
@@ -149,7 +149,7 @@ Linux host, in `~/.local/share/ko-agent-sandbox/` (in the podman machine on macO
 Each item names what it shows.
 
 - The tag table: every image name for `latest` equals today's constant, and every name for another
-  set carries the set's name. This keeps the default set's images where today's builds left them.
+  set contains the set's name. This keeps the default set's images where today's builds left them.
 - Name syntax: the parser accepts and refuses the edge cases (`-` inside, `.`, uppercase, 65
   characters, `latest`). A refused name never reaches a `-t` argument.
 - Operands: `--build`, `--update` and `--self-test` accept `--image-set` beside `--no-bpf`, and a
@@ -169,7 +169,7 @@ Each item names what it shows.
 - Seccomp, build: a build writes `podman-default.json`, fails on a default it cannot derive from,
   and deletes the state root's `nesting-none.json`.
 - Seccomp, launch: a launch writes the profile in its workspace's directory, derived with its own
-  `AddedRules`, and names that path to `podman create`. A launch without `podman-default.json`
+  `AddedRules`, and passes that path to `podman create`. A launch without `podman-default.json`
   refuses. Two jars whose `AddedRules` differ both launch after either one's build.
 - Removal: `--remove-image-set` untags only the set's tags, keeps an image that another tag holds,
   and refuses `latest`.
@@ -195,7 +195,7 @@ A branch that changes `ko-agent-fs/` needs its own backend. Each of these is unm
 
 - FUSE: an install directory per set looks sufficient, since each workspace runs its own daemon.
   Two sets on one workspace would share the workspace's mount directory
-  (`KoAgentFs.koAgentFsMountDir`), which keys on the workspace id alone.
+  (`KoAgentFs.koAgentFsMountDir`), whose name depends only on the workspace id.
 - BPF: the controller keeps one preloaded program set per podman machine, and a session takes it by
   renaming its pin directory (`ko-agent-fs/bpf/doc/architecture.md`, "Lifecycle"). Two
   controllers would need separate pin directories.

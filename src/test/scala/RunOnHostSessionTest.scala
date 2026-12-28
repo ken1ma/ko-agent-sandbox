@@ -21,7 +21,7 @@ object RunOnHostSessionTest:
    * A session root for a test that binds the sbt server's socket under a session's `tmp/`. The test deletes the root
    * it got.
    *
-   * The socket path runs up to 52 characters past the root, `/b<up to 20 digits>/tmp/<20 hex digits>/sock`, and macOS
+   * The socket path runs up to 52 characters past the root, `/r<up to 20 digits>/tmp/<20 hex digits>/sock`, and macOS
    * allows a socket path of 103 characters. A root under macOS's `java.io.tmpdir`, `/var/folders/<2>/<30>/T`, is
    * therefore too long. The supervisor's own root is `/private/tmp/ko-agent-<uid>` for the same reason
    * (RunOnHostPrereqs.SessionTmpMaxLength).
@@ -35,7 +35,7 @@ object RunOnHostSessionTest:
 
 class RunOnHostSessionTest extends UnixHostSuite:
 
-  def unixHostClue = "--run-on-host runs on macOS alone, and its sessions need POSIX permissions and /bin/sh"
+  def unixHostClue = "--run-on-host runs only on macOS, and its sessions need POSIX permissions and /bin/sh"
 
   // --------------------------------------------------------------------------
   // Records
@@ -58,7 +58,7 @@ class RunOnHostSessionTest extends UnixHostSuite:
     try Files.getAttribute(probe, "unix:uid").asInstanceOf[Integer].intValue
     finally Files.delete(probe)
 
-  test("ensureRoot creates an absent root owner-only, and takes one another launch just made"):
+  test("ensureRoot creates an absent root owner-only, and accepts one that another launch just made"):
     val parent = Files.createTempDirectory("command-session")
     val root = parent.resolve("ko-agent-0")
     assertEquals(ensureRoot(root, uid), Right(root))
@@ -66,7 +66,7 @@ class RunOnHostSessionTest extends UnixHostSuite:
       java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(root)),
       "rwx------",
     )
-    assertEquals(ensureRoot(root, uid), Right(root), "found by the launch whose creation lost")
+    assertEquals(ensureRoot(root, uid), Right(root), "found by a launch that did not create it")
 
   test("ensureRoot refuses a symlinked, shared, or foreign root"):
     val parent = Files.createTempDirectory("command-session")
@@ -280,7 +280,7 @@ class RunOnHostSessionTest extends UnixHostSuite:
     assertEquals(fakes.ended.toList.sorted, List(21L, 22L, 23L))
     assert(!Files.exists(dead))
 
-  test("a dead command session beside a live runner session is collected alone"):
+  test("beside a live runner session, only the dead command session is collected"):
     val root = freshRoot()
     val runner = publish(root, Path.of("/p"), Kind.Runner).toOption.get
     Files.writeString(runner.records.resolve("server-sbt-abc"), renderRecord(Record(31, "START-31")), UTF_8)
@@ -352,14 +352,14 @@ class RunOnHostSessionTest extends UnixHostSuite:
     val condemned = root.resolve(CondemnedDir).resolve(dead.getFileName)
     assert(Files.exists(condemned.resolve(RecordsDir).resolve("client")), "the record is kept")
 
-  test("a member listed behind a leader that is gone keeps the record, unsignalled, until none is"):
+  test("a member listed behind a leader that is gone keeps the record, unsignalled, until no member is listed"):
     val root = freshRoot()
     val session = publish(root, Path.of("/p")).toOption.get
     Files.writeString(session.records.resolve("client"), renderRecord(Record(7, "START-A")), UTF_8)
     val dead = die(session)
     val condemned = root.resolve(CondemnedDir).resolve(dead.getFileName)
 
-    // The KILL took the leader and left a member.
+    // The KILL ended the leader and left a member.
     // - No start time is left to check the pgid against, so scavenge signals nothing.
     // - The member may still be the record's, so scavenge deletes nothing.
     class Orphaned extends FakeProcesses(Map.empty):
@@ -395,8 +395,8 @@ class RunOnHostSessionTest extends UnixHostSuite:
     val root = freshRoot()
     val session = publish(root, Path.of("/p")).toOption.get
     Files.writeString(session.records.resolve("client"), renderRecord(Record(7, "START-A")), UTF_8)
-    // A file stands where the condemned directory would be. The rename fails, and the fallback ends the recorded groups
-    // in place.
+    // A file has the condemned directory's name, so the rename fails, and the fallback ends the recorded groups in
+    // place.
     Files.writeString(root.resolve(CondemnedDir), "", UTF_8)
 
     class Survivors(alive: Map[Long, String]) extends FakeProcesses(alive):
@@ -509,7 +509,7 @@ class RunOnHostSessionTest extends UnixHostSuite:
       if Files.exists(moved) then
         Files.setPosixFilePermissions(moved, PosixFilePermissions.fromString("rwx------"))
     scavenge(root, processes(), _ => ServerAnswer.ShutDown)
-    assert(!Files.exists(entry), "deletable again, the retry collects the entry whole")
+    assert(!Files.exists(entry), "deletable again, the retry removes the whole entry")
 
   test("a session being ended by its supervisor is left alone by a concurrent scavenger"):
     val root = freshRoot()
@@ -561,7 +561,7 @@ class RunOnHostSessionTest extends UnixHostSuite:
     val dead = die(session)
     val socket = socketUnder(dead)
     // The socket exists on disk like a real server's, because containment canonicalizes it. The test creates it only
-    // inside the session: a foreign spelling stays a spelling.
+    // inside the session.
     if socket.normalize.startsWith(dead) then
       Files.createDirectories(socket.getParent)
       Files.createFile(socket)
@@ -706,7 +706,7 @@ class RunOnHostSessionTest extends UnixHostSuite:
     assertEquals(retirementLockName(s"proxy-gradle-$hash"), Some(s"gradle-$hash"))
     assertEquals(retirementLockName(s"proxy-mvn-$hash"), Some(s"mvn-$hash"))
     assertEquals(retirementLockName(s"server-sbt-$hash.pending"), Some(s"sbt-$hash"), "a kill's leftover")
-    // The session ends the Gradle daemons and a command session's own records under its own lock alone, and no other
+    // The session ends the Gradle daemons and a command session's own records only under its own lock, and no other
     // process holds that lock while the session lives.
     assertEquals(retirementLockName(RunOnHostGradleDaemons.recordName(4242)), None)
     assertEquals(retirementLockName("client"), None)
@@ -745,7 +745,7 @@ class RunOnHostSessionTest extends UnixHostSuite:
     thread.start()
     task
 
-  /** The group outcomes alone, without the servers that a runner session's collection also reports. */
+  /** Only the group outcomes, without the servers that a runner session's collection also reports. */
   def groupsOf(actions: Vector[Collected]): Vector[Collected] =
     actions.filterNot(_.isInstanceOf[Collected.ServerSkipped])
 
@@ -775,7 +775,7 @@ class RunOnHostSessionTest extends UnixHostSuite:
 
   /** Another holder of the sbt retirement lock of Hash. The holder pauses between its start-time check and its signal
     * on `record` until the caller releases the returned latch. `record` is a `proxy-sbt-<Hash>` record, which shares
-    * the lock with the server's record. The pgid is the group that the holder ends. */
+    * the lock with the server's record. The holder ends the group whose pgid the record holds. */
   def holdingRetirementLock(
     root: Path, record: Path, groups: Groups,
   ): (java.util.concurrent.Future[Option[Collected]], java.util.concurrent.CountDownLatch) =
@@ -879,7 +879,7 @@ class RunOnHostSessionTest extends UnixHostSuite:
   test("interrupted between TERM and KILL, the successor retains a blocked group or deletes an ended one"):
     val root = freshRoot()
     val mine = publish(root, Path.of("/p"), Kind.Runner).toOption.get
-    // The TERM took the leader and left a member.
+    // The TERM ended the leader and left a member.
     // - The successor signals nothing, because no start time is left to check the number against.
     // - The successor keeps the record, and the record still blocks admission.
     // - Whether the member ends is up to the member, and the test requires no termination.
@@ -903,7 +903,7 @@ class RunOnHostSessionTest extends UnixHostSuite:
     // the record blocks nothing.
     val ended = die(publish(root, Path.of("/p"), Kind.Runner).toOption.get)
     Files.writeString(ended.resolve(RecordsDir).resolve(serverRecordName), renderRecord(Record(8, "START-B")), UTF_8)
-    assertEquals(runtimeOwner(root, mine.directory, serverRecordName, orphaned), Some(condemned), "the blocked owns")
+    assertEquals(runtimeOwner(root, mine.directory, serverRecordName, orphaned), Some(condemned), "still the owner")
     val skipped = scavenge(root, orphaned, _ => ServerAnswer.ShutDown)
     assertEquals(
       skipped.find(_(0) == root.resolve(CondemnedDir).resolve(ended.getFileName)).map(pair => groupsOf(pair(1))),
@@ -1018,7 +1018,7 @@ class RunOnHostSessionTest extends UnixHostSuite:
     assertEquals(groups.ended.toList.sorted, List(7L, 8L, 9L))
     assert(!Files.exists(condemned) && !Files.exists(ownerCondemned))
 
-  test("a Gradle daemon's record is ended under its session's lock alone; no retirement lock is made for it"):
+  test("a Gradle daemon's record is ended only under its session's lock; no retirement lock is made for it"):
     val root = freshRoot()
     val dead = die(publish(root, Path.of("/p"), Kind.Runner).toOption.get)
     val record = dead.resolve(RecordsDir).resolve(RunOnHostGradleDaemons.recordName(4242))
@@ -1051,7 +1051,7 @@ class RunOnHostSessionTest extends UnixHostSuite:
       assertEquals(HostProcesses.startOf(process.pid), Some(parsed.get.leaderStart))
     finally process.destroyForcibly().waitFor()
 
-  test("a record's start time is the C locale's, whatever locale the leader inherits"):
+  test("a record's start time is in the C locale's format, whatever locale the leader inherits"):
     notUnderRunOnHostProfile()
     def lstartIn(locale: String, pid: Long): String =
       val builder = java.lang.ProcessBuilder("/bin/ps", "-o", "lstart=", "-p", pid.toString)
@@ -1136,7 +1136,7 @@ class RunOnHostSessionTest extends UnixHostSuite:
       process.getOutputStream.close()
       process.waitFor()
     val (first, firstOut) = helper()
-    assertEquals(firstOut.readLine(), LockedLine, "the first retirer holds the lock")
+    assertEquals(firstOut.readLine(), LockedLine, "the first holder has the lock")
     val (second, secondOut) = helper()
     try
       val secondReached = java.util.concurrent.atomic.AtomicReference[String]()
@@ -1144,10 +1144,10 @@ class RunOnHostSessionTest extends UnixHostSuite:
       reader.setDaemon(true)
       reader.start()
       Thread.sleep(500)
-      assertEquals(secondReached.get, null, "the second retirer waits; the critical sections do not overlap")
+      assertEquals(secondReached.get, null, "the second holder waits; the critical sections do not overlap")
       release(first)
       reader.join(5_000)
-      assertEquals(secondReached.get, LockedLine, "the second retirer enters only once the first released")
+      assertEquals(secondReached.get, LockedLine, "the second holder enters only once the first released")
     finally release(second)
 
   test("a lock holder holds the build lock for its life, and the next taker runs once it is gone"):
@@ -1185,9 +1185,9 @@ class RunOnHostSessionTest extends UnixHostSuite:
       assertEquals(blocked.exitValue, 7)
     finally holder.destroyForcibly().waitFor()
 
-  test("bytes the runner writes after the word reach the exec'd command's stdin whole, and none reach its arguments"):
-    // The holder reads its word a byte at a time, so a buffered read cannot take the frame of the brokered credentials
-    // (RunOnHostSandbox.CredentialsOption) and lose it at the exec.
+  test("all bytes the runner writes after the word reach the exec'd command's stdin, and none reach its arguments"):
+    // The holder reads its word a byte at a time, so a buffered read cannot consume the frame of the brokered
+    // credentials (RunOnHostSandbox.CredentialsOption) and lose it at the exec.
     notUnderRunOnHostProfile()
     val lockFile = Files.createTempDirectory("lock").resolve("sbt-x")
     val command = Seq("/bin/sh", "-c", "printf '%s\\n' \"$@\"; echo ==; cat", "sh", "--")
@@ -1220,7 +1220,7 @@ class RunOnHostSessionTest extends UnixHostSuite:
     assertEquals(out.readLine(), "--")
     assertEquals(out.readLine(), "-x")
     assertEquals(run.waitFor(), 0)
-    // An argument that holds a newline, the escape byte or a NUL arrives whole, because the word is one line.
+    // An argument that holds a newline, the escape byte or a NUL arrives intact, because the word is one line.
     val (odd, oddOut) = holder("/bin/sh", "-c", "printf '%s|' \"$@\" | od -An -c | tr -s ' \\n' ' '", "sh")
     answer(odd, runWord(Seq("a\nb", "\u0001x", "c")))
     assertEquals(oddOut.readLine().trim, "a \\n b | 001 x | c |")
@@ -1234,7 +1234,7 @@ class RunOnHostSessionTest extends UnixHostSuite:
     )
     held.getOutputStream.close()
     assertEquals(held.waitFor(), 0)
-    // A refusal of several lines, such as one that quotes a server's output, reaches stderr whole.
+    // A refusal of several lines, such as one that quotes a server's output, reaches stderr in full.
     val (refused, _) = holder("/bin/sh", "-c", "exit 0")
     answer(refused, refusedWord("refused: no runtime; its output:\n[error] line one\n[error] line two\n"))
     assertEquals(
@@ -1247,7 +1247,7 @@ class RunOnHostSessionTest extends UnixHostSuite:
     assertEquals(orphan.waitFor(), 71)
 
   // --------------------------------------------------------------------------
-  // The shutdown speaker, against a real local socket
+  // The shutdown request, against a real local socket
   // --------------------------------------------------------------------------
 
   test("shutdown initializes, execs, and succeeds when the server closes"):
@@ -1297,7 +1297,7 @@ class RunOnHostSessionTest extends UnixHostSuite:
     val result = RunOnHostSbtServerShutdown.shutdown(socket, deadlineMillis = 500)
     assert(result.isInstanceOf[ServerAnswer.Unreachable], clue = result)
 
-  test("a connect failure that is no refusal stays retryable: a live server may hide behind it"):
+  test("a connect failure that is no refusal stays retryable: a server may still be live"):
     import java.nio.file.attribute.PosixFilePermissions
     val dir = Files.createTempDirectory("deny")
     val socket = dir.resolve("s")

@@ -63,14 +63,14 @@ object FileRules:
     readRuleFile(SandboxWorkspace.boundaryDirOf(workspaceRoot).resolve("file")).map: file =>
       Resolved(resolve(file.fold(Vector.empty[Line])(_(1))), Vector.empty, Vector.empty)
 
-  /** The names that the workspace policy's own rules govern, which a rule line cannot reach. The host command's
+  /** The names that the workspace policy's own rules govern: a rule line cannot contain them. The host command's
     * profile guards the same names (SeatbeltProfile), and the launcher's walks of the workspace enter
     * neither. */
   val GuardedComponents: Seq[String] = Seq(".git", ".ko-agent-sandbox")
 
   /**
    * The lines of `text`, with `origin` naming the text in a refusal. Comments and whitespace follow
-   * egress/rule (EgressRules.normalizeRuleText). Every ambiguity refuses:
+   * egress/rule (EgressRules.normalizeRuleText). The method refuses every ambiguity:
    * - a line that is not one word and one name;
    * - a `#` inside a token;
    * - an empty, `.` or `..` component;
@@ -103,7 +103,7 @@ object FileRules:
       )
     else
       components.find(GuardedComponents.contains).map: guarded =>
-        s"`$guarded` is the workspace policy's own to protect, and no file rule reaches it"
+        s"`$guarded` is protected by the workspace policy itself, and no file rule can change that"
 
   /** The launcher's defaults (`agentsandbox/file-rule-defaults`), before the workspace's lines. */
   lazy val Defaults: Vector[Line] =
@@ -151,7 +151,8 @@ object FileRules:
    * at the workspace root and compared as `fold` spells each component.
    * - The guard's lines come after every rule line, so a `writable` line lifts none of them (rulefile.rs,
    *   `with_additions`).
-   * - The resolved text leaves out a `writable` line that lifts part of a rest, which reads stricter than the policy.
+   * - The resolved text leaves out a `writable` line that lifts part of a rest, so this method can answer true where
+   *   the policy allows the write.
    */
   def readOnlyByGuard(relative: Vector[String], resolved: Resolved): Boolean =
     val folded = relative.map(fold)
@@ -199,7 +200,7 @@ object FileRules:
       case Os.Windows => Vector(mountPath.split("/").take(3).mkString("/"))
 
   /** Where the podman machine has the host's drives, for the guard to read the host's `C:/...` paths in its Git
-    * files (`guard.rs`, `host_path`): on Windows alone, the directory mountPathOf spells them under. */
+    * files (`guard.rs`, `host_path`): only on Windows, the directory under which mountPathOf spells them. */
   def hostDrives(os: Os): Option[String] = Option.when(os == Os.Windows)(SandboxWorkspace.MachineDrives)
 
   /** What the guard reads: the host-view line, the host-drives line if any, then the lines. */
@@ -208,10 +209,10 @@ object FileRules:
       ++ lines.map(_.text)).map(_ + "\n").mkString
 
   /**
-   * The resolved set out of the workspace policy's output: `--resolve`'s output, or the mount
-   * script's output after ResolvedMarker. A line of any other form comes from another ko-agent-fs
-   * version, and so does a rule name or rest that the grammar refuses, because the Seatbelt profile
-   * writes names and rests into its regexes.
+   * The resolved set parsed from the workspace policy's output: `--resolve`'s output, or the mount
+   * script's output after ResolvedMarker. The method refuses a line of any other form, which comes from
+   * another ko-agent-fs version. It also refuses a rule name or rest outside the grammar, which comes from
+   * another version too, because the Seatbelt profile writes names and rests into its regexes.
    */
   def parseResolved(text: String): Either[String, Resolved] =
     val lines = text.linesIterator.filter(_.nonEmpty).toVector
@@ -228,7 +229,7 @@ object FileRules:
     parsed.collectFirst { case Left(line) => line } match
       case Some(line) =>
         Left(
-          s"error: ko-agent-fs answered a file rule line this launcher cannot read: $line\n" +
+          s"error: ko-agent-fs printed a file rule line this launcher cannot read: $line\n" +
             "An installed ko-agent-fs of another version prints another format; rebuild with --build.",
         )
       case None =>
@@ -252,7 +253,7 @@ object FileRules:
   val ResolvedMarker = "file rules resolved:"
 
   /** The launch lines about the workspace's rule file (HostCommands.ruleFileReport). A workspace
-    * without the file gets no lines, because the defaults are every launch's. The file's `writable`
+    * without the file gets no lines, because every launch has the defaults. The file's `writable`
     * lines, the only kind that can widen, are reported as the widening. What the guard added is printed
     * once the workspace policy has answered (guardLines). */
   def launchLines(
@@ -273,8 +274,8 @@ object FileRules:
     val writable = lines.filter(_.word == Word.Writable)
     HostCommands.ruleFileReport(source, lines.map(_.text), writable.map(_.text), color, joinedWritable)
 
-  /** Joins two or more `writable` lines into one, `writable: <name>, <name>`, as egress joins its hosts
-    * (EgressRules.groupedByHost). A single line stays as written. A name holds no `,` (parse). */
+  /** Joins two or more `writable` lines into one, `writable: <name>, <name>`, as EgressRules.groupedByHost
+    * joins hosts. A single line stays as written. A name holds no `,` (parse). */
   private def joinedWritable(rules: Seq[String]): Seq[String] =
     val names = rules.map(_.stripPrefix(s"${Word.Writable.keyword} ")).distinct
     if names.size < 2 then rules.distinct else Vector(s"${Word.Writable.keyword}: ${names.mkString(", ")}")

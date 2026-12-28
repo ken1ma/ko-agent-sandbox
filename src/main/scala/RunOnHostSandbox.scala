@@ -1,13 +1,13 @@
-// The supervisor: it takes a workspace and a program to a confined command's exit code.
+// The supervisor: it runs one command of a program for a workspace, confined, and returns the command's exit code.
 //
 // - The supervisor's steps are: validate, scavenge, publish, runtime, profile, run, end what was started, remove.
 // - This file also holds how the launcher's own executable is re-invoked as the runner, the supervisor and the proxy
 //   (selfInvocation).
 // - RunnerRuntimes.scala holds the runtimes that the commands of one build directory share,
 //   RunOnHostSbtServer.scala the sbt server, and RunOnHostProxy.scala the proxy.
-// - The supervisor runs on macOS only, like everything it drives. The assembly and refusal logic are in
-//   RunOnHostPrereqs and are unit-tested there. This file is therefore the sequence of steps, plus the host
-//   observations that no Linux test can make.
+// - The supervisor runs on macOS only, like everything it drives. RunOnHostPrereqs holds the checks of each
+//   prerequisite. This file assembles their results into a command and its environment, runs the steps, and makes the
+//   host observations that no Linux test can make.
 
 package agentsandbox.launcher
 
@@ -49,8 +49,8 @@ object RunOnHostSandbox:
     ivyHome: Path,
     gradleUserHome: Path,
     m2Repository: Path,
-    /** Where mill's bootstrap keeps launchers, as derived from this environment. A mill command is granted this
-      * directory, and its build script is pointed at it (commandEnvironment). */
+    /** Where mill's bootstrap keeps launchers, as derived from this environment. The bootstrap is pointed at this
+      * directory (commandEnvironment), and the profile grants only the one launcher file in it. */
     millDownloads: Option[Path],
     /** The launcher version that the bootstrap is told to run, `<v>-jvm`, for a mill command
       * (RunOnHostPrereqs.millLauncherVersion). None for the other programs. */
@@ -68,8 +68,7 @@ object RunOnHostSandbox:
     /** A mill command whose build runs without the runner's daemon (RunOnHostPrereqs.millRunsWithoutDaemon). */
     def millWithoutDaemon: Boolean = millLauncherVersion.exists(millRunsWithoutDaemon)
 
-    /** The profile's inputs for a process of this command: what the assembly grants, and the rest as the caller has
-      * it. */
+    /** The profile's inputs for a process of this command: what the assembly grants, and what the caller passes. */
     def profileInputs(
       sessionTmp: Path,
       proxyPort: Int,
@@ -182,7 +181,7 @@ object RunOnHostSandbox:
    * reads the java-home file: none of its directories through a link, at most BuildFileMaxBytes, within the same time.
    *
    *   - The launch reads the workspace root's files before its prompt, and each sbt command reads its build's
-   *     `build.properties` for the terminal-client note. Neither read may hold the launch or the command.
+   *     `build.properties` for the terminal-client note. Neither read may block the launch or the command.
    *   - Absent is None. A file that is not a regular file, passes the bound, is not read in time or does not decode
    *     throws Unreadable.
    */
@@ -291,7 +290,7 @@ object RunOnHostSandbox:
       if !Files.isDirectory(path) then Seq.empty
       else directoryEntries(path).filter(Files.isDirectory(_))
 
-  /** The assembly: everything the profile derives authority from, decided before anything runs.
+  /** The assembly: everything from which the profile's grants are derived, decided before anything runs.
     *
     *   - `buildDirectory` is where the command runs: the workspace root or a directory beneath it.
     *   - mill's bootstrap, Mill version and `mill-jvm-version` are that directory's, as the bootstrap reads them from
@@ -517,9 +516,9 @@ object RunOnHostSandbox:
   /** The options that open the JDK's internal certificate builder to X509Helper, which explains why.
     *
     *   - The jar's manifest carries the same two options for `java -jar` (build.sbt).
-    *   - The JVM reads a manifest for `-jar` alone, and a re-invocation is `java -cp`.
+    *   - The JVM reads a manifest only for `-jar`, and a re-invocation is `java -cp`.
     *   - The runner and the supervisor it starts issue each proxy's certificates (RunOnHostInspection). Without these
-    *     options, the issuing dies of IllegalAccessError. */
+    *     options, issuing fails with IllegalAccessError. */
   val CertificateBuilderExports: Seq[String] = Seq(
     "--add-exports=java.base/sun.security.x509=ALL-UNNAMED",
     "--add-exports=java.base/sun.security.util=ALL-UNNAMED",
@@ -540,9 +539,9 @@ object RunOnHostSandbox:
 
   /** This JVM's class path, with every element made absolute against this JVM's working directory.
     *
-    *   - `java -jar dist/ko-agent-sandbox.jar` names the element relative, and an empty element is the working
-    *     directory itself.
-    *   - The proxy runs from `/` (RunOnHostProxy.startProxy), where a relative element names nothing. */
+    *   - `java -jar dist/ko-agent-sandbox.jar` gives a relative element, and an empty element is the working directory
+    *     itself.
+    *   - The proxy runs from `/` (RunOnHostProxy.startProxy), where a relative element finds nothing. */
   def selfClassPath(classPath: String = System.getProperty("java.class.path")): Seq[String] =
     classPath.split(java.io.File.pathSeparator, -1).toSeq.map(entry => Path.of(entry).toAbsolutePath.toString)
 
@@ -568,7 +567,7 @@ object RunOnHostSandbox:
     *   - The value is read once, when this object initializes. Every launcher process calls in here before it serves
     *     or spawns, so the read happens at the process's start, and the value is the file the process was loaded
     *     from.
-    *   - The JDK is left out: it is coursier's JDK under the cache root, which no clean in the workspace removes. */
+    *   - The JDK is left out, since no clean in the workspace removes it. */
   private[launcher] val launchFile: Option[Path] =
     if isNativeImage then
       val command = ProcessHandle.current().info().command()
@@ -603,12 +602,13 @@ object RunOnHostSandbox:
         )
 
   /** `--run-command-on-host <program> <workspace-root> <cwd> [--env=<name>...] [--channel-log=<file>]
+    * [--file-rules=<file>]
     * [--runtime-session=<dir> --proxy-port=<port> --proxy-log=<file> [--daemon-port=<port> --daemon-pid=<pid>]]
     * [--credentials-on-stdin] --
     * <args...>`.
     *
-    *   - Each channel request runs as a process of its own. The runner's cancel is therefore a SIGTERM, which this
-    *     supervisor's shutdown hook answers.
+    *   - Each channel request runs as a process of its own. The runner's cancel is therefore a SIGTERM, on which this
+    *     supervisor's shutdown hook runs the teardown.
     *   - The runtime options name the runner's runtime (Runtime). */
   def runCommandMain(args: Seq[String]): Unit =
     def start(
@@ -679,7 +679,7 @@ object RunOnHostSandbox:
         Console.err.println(s"--run-command-on-host: unexpected arguments: ${other.mkString(" ")}")
         sys.exit(2)
 
-  /** `--env=<name>` as the runner and the command receive it: the name alone. The receiving process reads the value
+  /** `--env=<name>` as the runner and the command receive it: only the name. The receiving process reads the value
     * from its own environment under `carrierName` (RunOnHostChannel.spawnRunner). Below the launcher, a forward is
     * thus never an argument with a secret in it. */
   val EnvOption = "--env="
@@ -724,11 +724,11 @@ object RunOnHostSandbox:
   val ChannelLogOption = "--channel-log="
 
   /** `--file-rules=<file>`: the resolved file rules that the launch wrote for its runner. The runner hands the option
-    * on to each command (RunOnHostChannel.spawnRunner). */
+    * on to each command (RunOnHostChannel.serveMain). */
   val FileRulesOption = "--file-rules="
 
   /** The file rules whose files a command's or runtime's profile denies writes to. The rules are the launch's
-    * resolved set when the runner handed one on, or else the workspace's lines alone (FileRules.ofWorkspace). */
+    * resolved set when the runner handed one on, or else only the workspace's lines (FileRules.ofWorkspace). */
   def fileRulesOf(options: Seq[String], workspaceRoot: Path): Either[String, FileRules.Resolved] =
     val resolved = options.find(_.startsWith(FileRulesOption)) match
       case Some(option) => FileRules.readResolved(Path.of(option.stripPrefix(FileRulesOption)))
@@ -768,8 +768,8 @@ object RunOnHostSandbox:
         yield Some(Runtime(Path.of(session), proxyPort, Path.of(log), daemonPort, daemonPid))
       case _ => Left(s"$RuntimeSessionOption, $ProxyPortOption and $ProxyLogOption come together")
 
-  /** How many of the last bytes of each command log are appended to the channel log. A stalled command's last lines
-    * are the finding, and a build's audit log can run long. */
+  /** How many of the last bytes of each command log are appended to the channel log. The last lines show where a
+    * command stalled, and a build's audit log can run long. */
   val SessionLogTailBytes = 64 << 10
 
   /** Retains a session's logs before the session's directory is removed.
@@ -811,7 +811,8 @@ object RunOnHostSandbox:
     *   - The read is positioned at the tail rather than sized by the file, because the command chooses a sparse file's
     *     size.
     *   - Absent is None.
-    *   - Anything but a regular file is named and not opened, since an open FIFO would hold this teardown. */
+    *   - Anything but a regular file is reported as skipped and not opened, since opening a FIFO would block this
+    *     teardown. */
   private[launcher] def sessionLogTail(file: Path, bytes: Int = SessionLogTailBytes): Option[String] =
     try
       val attributes = Files.readAttributes(file, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
@@ -837,7 +838,7 @@ object RunOnHostSandbox:
     *
     *   - The runner and the supervisor are unconfined JVMs of the launcher's own code. An explicit
     *     `--env=<name>=<value>` installed under its own name, such as a loader variable, would be read by them first.
-    *   - The requested name is restored inside the command's environment alone, where the supervisor's own settings
+    *   - The requested name is restored only inside the command's environment, where the supervisor's own settings
     *     still win over it. */
   def carrierName(name: String): String = s"KO_AGENT_RUN_ON_HOST_ENV_$name"
 
@@ -1081,7 +1082,8 @@ object RunOnHostSandbox:
           log,
         ),
       )
-      // The runner's log has served earlier commands, so the report reads only what this command adds.
+      // The log of the runner's proxy also holds earlier commands' lines, so the report reads only what this command
+      // adds.
       reportFrom = logLength(runtime.proxyLog)
       (tmp, socketDir) = temporaryDirectories(program, session.tmp, runtime.tmp)
       network <- program match
@@ -1112,8 +1114,8 @@ object RunOnHostSandbox:
         case _ => ()
       _ = assembled.millLauncherVersion.filter(_ => assembled.millWithoutDaemon).foreach: version =>
         log(
-          s"mill $version runs the build without a daemon (--no-daemon): the JDK fails its daemon's " +
-            "read of each launcher under the sandbox, so each command starts its own JVM",
+          s"mill $version runs the build without a daemon (--no-daemon): under the sandbox, its " +
+            "daemon cannot read each launcher's start time, so each command starts its own JVM",
         )
       _ <- if assembled.millWithoutDaemon then awaitMillOutLock(buildDirectory, log) else Right(())
       exit <- runCommand(
@@ -1135,7 +1137,7 @@ object RunOnHostSandbox:
     *
     *   - The runtime is created in the command's own session, and ends with the session.
     *   - For the programs whose runtime the runner holds, the runner's functions create it.
-    *   - For Maven, the runtime is the command's proxy alone. */
+    *   - For Maven, the runtime is only the command's proxy. */
   private def ownRuntime(
     session: Session,
     assembled: Assembled,
@@ -1207,13 +1209,13 @@ object RunOnHostSandbox:
    *     user's Mill builds, outside any profile.
    *   - The wait lasts up to the bound that a busy daemon of the user's gets
    *     (RunOnHostMillDaemons.ForeignIdleDeadlineMillis). This method then refuses.
-   *   - Mill words its own wait from the start time of the launcher that the newest record names
+   *   - Mill's own message about its wait needs the start time of the launcher that the newest record names
    *     (`SharedOutLockManager.activeOtherProcessPrefix`, `LauncherOutFilesRecordStore.mostRecentActive`, 1.3.0).
    *     That read throws under the profile (upstream-issues.md, openjdk/jdk).
    *   - A daemon's build writes such a record, and a build without a daemon writes none
    *     (`MillMain0.createLauncherResources`).
    *   - A build that takes the lock after the last probe fails the command that way, and no probe before the command
-   *     closes that window. reportMillOutLockTaken names the case afterwards.
+   *     can close that window. reportMillOutLockTaken reports the case afterwards.
    */
   def awaitMillOutLock(
     buildDirectory: Path,
@@ -1247,8 +1249,8 @@ object RunOnHostSandbox:
     if held(buildDirectory).contains(true) then
       log(
         s"a Mill process not this launch's holds ${buildDirectory.resolve(MillOutLockFile)}; if the command " +
-          "failed with \"Operation not permitted\" in ProcessHandle, it met that build as it started: retry when " +
-          "that build is done",
+          "failed with \"Operation not permitted\" in ProcessHandle, that build was running when the command " +
+          "started: retry when that build is done",
       )
 
   /** Checks the daemon's classpath file before a mill command that runs its build without a daemon.
@@ -1317,7 +1319,7 @@ object RunOnHostSandbox:
     )
 
     // The leader publishes the command's exit status and then stays alive, so that teardown can check its start time
-    // (RunOnHostSession). The answer is therefore the exit file, never the leader's own end.
+    // (RunOnHostSession). The status is therefore read from the exit file, never from the leader's own end.
     try RunOnHostSession.awaitExit(RunOnHostSession.exitRecord(record), builder.start())
     catch case ex: IOException => Left(s"starting the command: ${ex.getMessage}")
 
@@ -1329,12 +1331,12 @@ object RunOnHostSandbox:
    *     is granted and which ends with the launch. `gradle --stop` stops every daemon in the registry, whatever its
    *     JVM (`DaemonStopClient`). A registry under the per-workspace user home would therefore let one launch's
    *     `--stop` end another launch's builds in the same workspace.
-   *   - Attaching is already the launch's own. The client's `java.io.tmpdir`, the runner's `tmp/`, is among the
-   *     immutable properties that Gradle's daemon compatibility compares (`InitialPropertiesConverter`,
-   *     `DaemonCompatibilitySpec`).
+   *   - Even without that registry, a client attaches only to the launch's own daemons. The client's `java.io.tmpdir`,
+   *     the runner's `tmp/`, is among the immutable properties that Gradle's daemon compatibility compares
+   *     (`InitialPropertiesConverter`, `DaemonCompatibilitySpec`).
    *   - The daemons that the registry holds are recorded after each command and ended with the launch
    *     (RunOnHostGradleDaemons).
-   *   - The toolchain inventory is closed to the JDK the profile grants. A project asking for another toolchain
+   *   - The toolchain inventory holds only the JDK the profile grants. A project asking for another toolchain
    *     therefore fails with an error naming the toolchain, not with a denial.
    */
   def gradleCommand(prereqs: CommandPrereqs, tmp: Path): Seq[String] =
@@ -1359,9 +1361,9 @@ object RunOnHostSandbox:
    *     during the session, reach the agent through the command's note (terminalClientNote).
    *   - The files are read through buildFileText, bounded in size and time.
    *   - An sbt version that cannot be read is unknown, so its line is printed. A mill version that cannot be read
-   *     leaves mill out. A version file that the command cannot read either refuses every mill command, but a
-   *     build script past buildFileText's size bound is read by the command, so its build gets no line here and
-   *     only the command's note.
+   *     leaves mill out. When the command cannot read the version file either, every mill command is refused. The
+   *     command does read a build script past buildFileText's size bound, so that build gets the command's note, but no
+   *     line here.
    *   - The version is shown through HostCommands.shown, since the workspace wrote it (LaunchMessages).
    */
   def rootTerminalClients(runOnHost: Seq[String], workspaceRoot: Path): Vector[(Program, Option[String])] =
@@ -1385,7 +1387,7 @@ object RunOnHostSandbox:
   def millJavaOpts(forwarded: Option[String]): String =
     (forwarded.filter(_.trim.nonEmpty).toSeq :+ MillDaemonMarker).mkString(" ")
 
-  /** Whether a command's output carries terminalClientNote: every command but the shutdown that the note asks for. */
+  /** Whether a command's output includes terminalClientNote: every command but the shutdown that the note asks for. */
   def notesTerminalClient(commandArgs: Seq[String]): Boolean = commandArgs != Seq("shutdown")
 
   /**
@@ -1415,11 +1417,11 @@ object RunOnHostSandbox:
 
   /** Variables whose forwarded value the command never gets.
     *
-    *   - The version overrides: the supervisor resolved the version from the build directory alone and granted that
+    *   - The version overrides: the supervisor resolved the version only from the build directory and granted that
     *     launcher (RunOnHostPrereqs.millVersion, millLauncherVersion). Either override would make the bootstrap select
     *     another launcher. `MILL_VERSION` is the supervisor's own setting for a mill command, and names that launcher.
     *   - The output-directory overrides (`OutFiles.java`): the daemon's `out/mill-daemon`, its port candidate and the
-    *     foreign daemons are all looked for under `out/`. A Mill sent elsewhere would be checked nowhere. */
+    *     foreign daemons are all looked for under `out/`. No check would find a Mill sent elsewhere. */
   val MillOverrides = Set("MILL_VERSION", "DEFAULT_MILL_VERSION", "MILL_OUTPUT_DIR", "MILL_BSP_OUTPUT_DIR")
 
   // sbt's getPreloaded also splits JVM environment options without unquoting them. getPreloaded's first lookup is argv,
@@ -1491,8 +1493,8 @@ object RunOnHostSandbox:
       "-Daether.connector.http.useSystemProperties=true",
       "-Daether.transport.apache.useSystemProperties=true",
     ) ++ JdkTrust.proxyProperties("127.0.0.1", proxyPort).map((name, value) => s"-D$name=$value") ++ Vector(
-      // The proxy answers for every host it allows under a leaf of its own CA, so that CA is the whole store. The
-      // JDK's own roots would verify nothing the command can reach.
+      // The proxy presents a leaf certificate of its own CA for every host it allows, so the store holds only that CA.
+      // The JDK's own roots would verify nothing the command can reach.
       jvmProperty("javax.net.ssl.trustStore", RunOnHostInspection.trustStore(trust).toString),
       "-Djavax.net.ssl.trustStoreType=PKCS12",
       s"-Djavax.net.ssl.trustStorePassword=${RunOnHostInspection.TrustStorePassword}",
@@ -1513,9 +1515,9 @@ object RunOnHostSandbox:
       "XDG_RUNTIME_DIR" -> socketDir.toString,
       "SBT_GLOBAL_SERVER_DIR" -> socketDir.toString,
       "COURSIER_CACHE" -> prereqs.coursierV1.toString,
-      // The sbt script has the launcher export the JDK's runtime into the launcher's cache on every start. Launcher
-      // 1.7.1, in the sbt 2.1.0 runner, ignores sbt.global.base and uses ~/Library/Caches/sbt, which the profile
-      // denies (sbt/launcher Pre.localCacheBase).
+      // The sbt script has the launcher export the JDK's runtime into the launcher's cache when the cache lacks it.
+      // Launcher 1.7.1, in the sbt 2.1.0 runner, ignores sbt.global.base and uses ~/Library/Caches/sbt, which the
+      // profile denies (sbt/launcher Pre.localCacheBase).
       // - The launcher reads sbt.global.localcache before this variable, so a request's --sbt-cache, which the script
       //   turns into that property, still wins. The property in _JAVA_OPTIONS would override the flag.
       // - sbt itself reads <sbt.global.base>/cache before this variable (SysProp.globalLocalCache), so the server's
@@ -1526,7 +1528,7 @@ object RunOnHostSandbox:
       "LOGNAME" -> userName,
       HostCommandVariable -> "1",
     ) ++
-      // Set for every program, not mill alone: the other programs ignore it, and one unconditional setting is
+      // Set for every program, not only for mill: the other programs ignore it, and one unconditional setting is
       // simpler than a conditional one. Mill's bootstrap otherwise derives the folder from HOME and XDG_CACHE_HOME.
       // This variable sets it to the folder that holds the executable the command is granted.
       millDownloads.map(dir => "MILL_FINAL_DOWNLOAD_FOLDER" -> dir.toString) ++
@@ -1554,7 +1556,8 @@ object RunOnHostSandbox:
    * The proxy variables that the command's environment gets (AgentSandboxLauncher.proxyVariables), for the programs
    * that read the environment rather than the JVM properties.
    *
-   *   - The loopback exemption lets the command reach a test server on loopback directly.
+   *   - The loopback exemption lets a Gradle command connect directly to a test server on loopback. No other program's
+   *     profile allows that connect (SeatbeltProfile.Network).
    *   - The rest of the variable family, such as ALL_PROXY and FTP_PROXY, requires explicit forwarding.
    *   - The launcher's own HTTPS_PROXY is absent. That variable names an upstream proxy that the confinement refuses,
    *     with a credential the command has no business reading.
@@ -1563,7 +1566,8 @@ object RunOnHostSandbox:
     AgentSandboxLauncher.proxyVariables(s"http://127.0.0.1:$proxyPort").toMap
 
   /**
-   * The cost of switching where a build runs, paid before each sbt server starts (RunnerRuntimes.sweepTargetLinks).
+   * Removes the `target/` links of the user's own sbt, which would fail this launch's server, before each sbt server
+   * starts (RunnerRuntimes.sweepTargetLinks).
    *
    *   - sbt 2 leaves `target/` outputs as symlinks into its content-addressed store, which lies under the global base
    *     only when `sbt.global.base` is set (run-on-host-internals.md, "sbt"). A tree that the user's own sbt built
@@ -1582,10 +1586,10 @@ object RunOnHostSandbox:
    *     sbt, the removal costs nothing: the tree recompiles anyway without its analysis, and sbt 2.1.0-RC3
    *     (2026-11) deletes the class directory's links itself before such a compile
    *     (`Compiler.dropProductsWithoutAnalysis`). A version check would parse every build's `sbt.version`,
-   *     pre-releases included, to save that nothing. If a later sbt stops recompiling without the analysis, or starts
+   *     pre-releases included, and would save nothing. If a later sbt stops recompiling without the analysis, or starts
    *     relying on those links, weigh this removal again.
    *   - The roots are compared resolved, as the links are. A root reached through a symlink, such as macOS's `/var`,
-   *     would otherwise match nothing, and the sweep would take every link.
+   *     would otherwise match nothing, and the sweep would remove every link.
    */
   def cleanForeignTargetLinks(workspaceRoot: Path, granted: Seq[Path], stores: Seq[Path]): Vector[Path] =
     val roots = granted.flatMap(realPath)

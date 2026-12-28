@@ -14,7 +14,7 @@ import RunOnHostPrereqs.Program
 
 class RunOnHostSandboxTest extends UnixHostSuite:
 
-  def unixHostClue = "--run-on-host runs on macOS alone, and the tests run POSIX shells and read Unix ids"
+  def unixHostClue = "--run-on-host runs only on macOS, and the tests run POSIX shells and read Unix ids"
 
   /** An assembly for an environment test, with paths that nothing reads and no mill derivation. */
   private def assembledFor(prereqs: RunOnHostPrereqs.CommandPrereqs): Assembled =
@@ -32,7 +32,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
       Files.writeString(file, resolved.text)
       assertEquals(fileRulesOf(Seq(s"$FileRulesOption$file", "--other"), workspace), Right(resolved))
       assertEquals(fileRulesOf(Seq("--other"), workspace), FileRules.ofWorkspace(workspace))
-      // The callers put their own prefix before a refusal, so the refusal carries no `error: ` of its own.
+      // The callers put their own prefix before a refusal, so the refusal has no `error: ` of its own.
       val absent = workspace.resolve("absent")
       val refused = fileRulesOf(Seq(s"$FileRulesOption$absent"), workspace)
       assert(refused.swap.exists(_.startsWith(s"cannot read the file rules $absent")), refused.toString)
@@ -94,7 +94,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
     assert(!environment("_JAVA_OPTIONS").contains("sbt.global.localcache"))
     assert(environment("_JAVA_OPTIONS").contains("-Dsbt.ivy.home=\"/cache/ivy\""))
     assert(environment("_JAVA_OPTIONS").contains("-Dmaven.repo.local=\"/cache/m2\""))
-    // Maven 3.9's resolver and Maven 3.10's each take the JVM proxy properties only under their own key.
+    // Maven 3.9's resolver and Maven 3.10's each use the JVM proxy properties only when their own key is set.
     assert(environment("_JAVA_OPTIONS").contains("-Daether.connector.http.useSystemProperties=true"))
     assert(environment("_JAVA_OPTIONS").contains("-Daether.transport.apache.useSystemProperties=true"))
     // A forward reaches the command. A forward that names a variable the supervisor sets loses to the supervisor.
@@ -153,7 +153,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
         assert(!inherited.contains(name), s"$program: $name must require forwarding")
         assertEquals(explicit(name), value, clue = program)
 
-  test("a mill launcher with a daemon gets the daemon marker in JAVA_OPTS; one without passes a forwarded value alone"):
+  test("a mill launcher with a daemon gets the daemon marker in JAVA_OPTS; one without gets only a forwarded value"):
     val prereqs = RunOnHostPrereqs.CommandPrereqs(
       Path.of("/w"), Path.of("/jdk"), Path.of("/v1"), Program.Mill, Path.of("/mill"),
     )
@@ -182,7 +182,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
       assertEquals(environment(launcher, Map("XDG_CACHE_HOME" -> "/host")).get("XDG_CACHE_HOME"), Some("/host"))
       // With the host's unset, the grant is under HOME, so the forwarded value is dropped.
       assertEquals(environment(launcher, Map.empty).get("XDG_CACHE_HOME"), None, launcher)
-    // Other launchers take a forwarded value as any forwarded variable.
+    // Other launchers get a forwarded value like any forwarded variable.
     for launcher <- Seq("0.12.17-jvm", "1.1.10-jvm") do
       assertEquals(environment(launcher, Map("XDG_CACHE_HOME" -> "/host")).get("XDG_CACHE_HOME"), Some("/forwarded"))
 
@@ -234,7 +234,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
         if program == Program.Sbt then
           Seq("/bin/bash", "-c", sbtRunner, "sbt") ++ sbtCommand(prereqs.executable, root.resolve("sbt")).tail
         else Seq(jvm) ++ settings
-      // A build supplies its own argv to a forked JVM, so only the environment carries these settings.
+      // A build supplies its own argv to a forked JVM, so the JVM gets these settings only from the environment.
       for command <- Seq(launcher, Seq(jvm, "-cp", classpath, "agentsandbox.launcher.ForkJvmSettings")) do
         val builder = ProcessBuilder(command*)
         builder.environment().clear()
@@ -294,7 +294,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
     assert(Files.isDirectory(assembled.gradleUserHome), "created for the program that reads it")
 
     // The tree is relinked elsewhere, and the state root is placed under the granted directory's target. The granted
-    // directory would then resolve above the CA signing key, which its spelling never shows.
+    // directory would then resolve above the launcher's state, which its spelling never shows.
     val cacheRoot = root.resolve(".cache/ko-agent-sandbox")
     val tree = RunOnHostPrereqs.runOnHostCachesOf(cacheRoot)
     FileHelper.deleteRecursively(tree)
@@ -404,7 +404,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
     Files.createSymbolicLink(build.resolve("out"), root.resolve("other/out"))
     assert(RunOnHostMillDaemons.millDaemonDirIsOwn(build).swap.exists(_.contains("out is a symlink")))
 
-  test("the starter to end is the daemon's parent in the group, other than the leader; any other topology is none"):
+  test("the starter to end is the parent of the group's first daemon row, unless it is the leader or a daemon"):
     import RunOnHostMillDaemons.{Member, starterOf}
     import RunOnHostSession.Record
     val leader = Record(500, "Sat Sep 12 15:42:15 2026")
@@ -427,7 +427,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
     assertEquals(padded.map(member => member.start -> member.command), Vector(
       "Sat Sep  2 15:42:15 2026" -> "perl", "Sat Sep  2 15:42:16 2026" -> "java",
     ))
-    // A listing whose leader row does not carry the recorded start proves no width, so the result is empty.
+    // A listing whose leader row does not show the recorded start time proves no width, so the result is empty.
     assertEquals(RunOnHostMillDaemons.parseMembers(rows, Record(500, "Sat Sep 12 15:42:14 2026")), Vector.empty)
     assertEquals(RunOnHostMillDaemons.parseMembers(rows.drop(1), leader), Vector.empty)
     val perl = group(0)
@@ -437,7 +437,8 @@ class RunOnHostSandboxTest extends UnixHostSuite:
     assertEquals(starterOf(Vector(perl, Member(502, 500, "D", daemonMain)), leader.pgid), None)
     // The daemon's parent is outside the group, so the launcher attached to the daemon rather than spawning it.
     assertEquals(starterOf(Vector(perl, launcher, Member(502, 77, "D", daemonMain)), leader.pgid), None)
-    // A java that does not exec leaves a daemon whose parent names DaemonMain too, whichever row comes first.
+    // A java that does not exec leaves two rows that name DaemonMain, a parent and its child. The first of the two rows
+    // decides: the child's parent is no starter, and the parent's parent is the launcher.
     val shim = Member(502, 501, "D", daemonMain)
     val underShim = Member(503, 502, "D2", daemonMain)
     assertEquals(starterOf(Vector(perl, launcher, underShim, shim), leader.pgid), None)
@@ -445,7 +446,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
     // No daemon runs yet.
     assertEquals(starterOf(Vector(perl, launcher), leader.pgid), None)
 
-  test("the starter is TERMed behind the start time its group listing carries; one recycled meanwhile is not"):
+  test("the starter is TERMed only while its pid has the start time from the group listing, not once recycled"):
     import RunOnHostMillDaemons.Member
     val root = Files.createTempDirectory("starter")
     val record = root.resolve("daemon-mill-ab")
@@ -464,7 +465,8 @@ class RunOnHostSandboxTest extends UnixHostSuite:
     val logged = scala.collection.mutable.ListBuffer[String]()
     val listens = (_: Path, pid: Long) => Option.when(pid == 502)(61210)
     def stillAlive = Fake(Map(500L -> "L", 501L -> "A", 502L -> "D"))
-    // The daemon listens on the candidate port, and the launcher bears the listed start time, so one TERM goes out.
+    // The daemon listens on the candidate port, and the launcher has the listed start time, so endStarter sends one
+    // TERM.
     val processes = stillAlive
     assert(RunOnHostMillDaemons.endStarter(record, root, processes, logged += _, _ => group, listens))
     assertEquals(processes.signalled.toList, List(501L -> "TERM"))
@@ -600,8 +602,8 @@ class RunOnHostSandboxTest extends UnixHostSuite:
       val said = discarded()
       assert(said.exists(_.contains("/Users/me/Library/Caches/Coursier/v1/https/repo1.maven.org/b.jar, outside")), said)
       assert(!Files.exists(classpathFile), layout)
-      // A file that is a link is not the build's own file. millDaemonDirIsOwn refuses the command first, and
-      // discardForeignClasspath deletes nothing through the link.
+      // A file that is a link is not the build's own file, and discardForeignClasspath deletes nothing through the
+      // link. millDaemonDirIsOwn does not check these files.
       Files.createSymbolicLink(classpathFile, build.resolve("elsewhere"))
       assertEquals(discarded(), None, layout)
       assert(Files.isSymbolicLink(classpathFile), layout)
@@ -614,7 +616,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
     delete = file => Files.deleteIfExists(file),
   )
 
-  test("before each mill command without a daemon a foreign classpath file is discarded; with one, the start's"):
+  test("a foreign classpath file is discarded before each mill command without a daemon, else at the daemon's start"):
     val build = Files.createTempDirectory("build")
     val cache = Files.createTempDirectory("cache").toRealPath()
     val classpathFile = build.resolve("out/mill-daemon/cache/mill-daemon-classpath")
@@ -682,11 +684,11 @@ class RunOnHostSandboxTest extends UnixHostSuite:
     assert(answers.isEmpty)
     assertEquals(logged.size, 1, logged)
     assert(logged.head.contains("/w/app/out/mill-out-lock"), logged)
-    // A lock that cannot be probed does not hold the command up, and Mill meets the lock as it is.
+    // A lock that cannot be probed does not delay the command, and Mill itself then handles the lock.
     assertEquals(awaitMillOutLock(build, _ => fail("no wait"), _ => None), Right(()))
     val refused = awaitMillOutLock(build, _ => (), _ => Some(true), deadlineMillis = 20, pollMillis = 1)
     assert(refused.swap.exists(_.contains("retry when its build is done")), refused)
-    // The supervisor names a build that took the lock as the command started, after the command failed.
+    // After a command failed, the supervisor reports a lock that another build took as the command started.
     val after = scala.collection.mutable.ListBuffer[String]()
     reportMillOutLockTaken(build, after.append(_), _ => Some(false))
     reportMillOutLockTaken(build, after.append(_), _ => None)
@@ -873,9 +875,9 @@ class RunOnHostSandboxTest extends UnixHostSuite:
         Thread.sleep(50)
         waited += 1
       assert(condition, what)
-    // Leaders running a sleep stand where the proxy and the server would be, so the records, their exit files and the
-    // groups are real leaders'. The server stand-in also listens on a socket under the session's tmp and writes the
-    // portfile that names it, as a server does.
+    // Leaders that run a sleep replace the proxy and the server, so the records, their exit files and the groups are
+    // real leaders'. The server stand-in also listens on a socket under the session's tmp and writes the portfile that
+    // names it, as a server does.
     val leaders = scala.collection.mutable.ListBuffer[Process]()
     def standIn(record: Path): Unit =
       leaders += ProcessBuilder(RunOnHostSession.registeredSpawn(record, Seq("/bin/sleep", "30"))*).start()
@@ -914,8 +916,8 @@ class RunOnHostSandboxTest extends UnixHostSuite:
     )
     val logged = scala.collection.mutable.ListBuffer[String]()
     val systemPaths = SeatbeltProfile.SystemPaths(Seq.empty, Seq.empty)
-    // The daemon stand-in is a leader running a sleep. The sleep itself stands for the daemon, the process that a reuse
-    // checks by pid and start time, on a port of the stand-in's choosing.
+    // The daemon stand-in is a leader running a sleep. The sleep itself acts as the daemon, whose pid and start time
+    // prepare checks before a reuse, on a port that the stand-in chooses.
     val daemonStarts = scala.collection.mutable.ListBuffer[RuntimeStart]()
     var daemonFails = false
     var lastDaemonPid = 0L
@@ -1171,7 +1173,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
       session.close()
       FileHelper.deleteRecursively(root)
 
-  test("another live runner's server is taken over by its record alone; a build file without one reserves nothing"):
+  test("another live runner's server is taken over using only its record; a build file without one reserves nothing"):
     assume(!RunOnHostSessionTest.underRunOnHostProfile, "the leader never runs under the profile")
     val uid = com.sun.security.auth.module.UnixSystem().getUid.toInt
     val root = Files.createTempDirectory("owned").toRealPath()
@@ -1228,8 +1230,8 @@ class RunOnHostSandboxTest extends UnixHostSuite:
       daemon,
     )
     try
-      // The peer owns the sbt server for `dir` and describes it by nothing that this launch can attach to. prepare ends
-      // the group that the record names, by the recorded pgid, and this launch's server starts in its place.
+      // The peer owns the sbt server for `dir` and has no descriptor by which this launch could attach to it. prepare
+      // ends the group that the record names, by the recorded pgid, and this launch's server starts in its place.
       assertEquals(runtimes.prepare(Program.Sbt, dir, Seq("compile")).map(_.isDefined), Right(true))
       assertEquals(endedGroups.toList, List(peerLeader), "the recorded group, ended once")
       assert(started.contains(dir), "a server started for the taken-over directory")
@@ -1237,9 +1239,10 @@ class RunOnHostSandboxTest extends UnixHostSuite:
       assertEquals(runtimes.prepare(Program.Sbt, millDir, Seq("compile")).map(_.isDefined), Right(true))
       assert(started.contains(millDir), "sbt started in the Mill-only directory")
       assertEquals(endedGroups.toList, List(peerLeader))
-      // The daemon record carries the mill ownership. A mill command for that directory takes over the peer's
-      // `daemon-mill-<hash>`, while the peer's sbt-only `dir` admits a mill command with nothing to end. The record
-      // names a live group, with the peer's server's leader standing in, since a dead group's record owns nothing.
+      // The daemon record decides who owns mill in a directory. A mill command for the Mill-only directory takes over
+      // the peer's `daemon-mill-<hash>`, while a mill command for `dir`, where the peer runs only sbt, has nothing to
+      // end. The record names a live group, with the peer's server's leader standing in, since a dead group's record
+      // owns nothing.
       Files.copy(peerServerRecord, peer.records.resolve(s"daemon-mill-$millHash"))
       assertEquals(
         runtimes.prepare(Program.Mill, millDir, Seq("compile")).map(_.flatMap(_.daemonPort)), Right(Some(40_001)),
@@ -1484,7 +1487,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
     *   others do not.
     * - The proxy and the server or daemon are records with table pids. A stand-in's record names a fresh live leader.
     * - The server's socket is a listener under its session's `tmp/`, and the portfile names it.
-    * - Ending a group takes its leader from the table and closes the server socket that the group held. `leaves` are
+    * - Ending a group removes its leader from the table and closes the server socket that the group held. `leaves` are
     *   the groups whose KILL leaves a member listed, together with the socket.
     * - `onEnd` runs between a group's start-time check and its signal, and `onAssemble` runs at each assembly. A test
     *   runs there what another process does meanwhile. */
@@ -1677,7 +1680,6 @@ class RunOnHostSandboxTest extends UnixHostSuite:
       assertEquals(ended.size, 5)
       // A KILL leaves a member listed.
       // - prepare refuses the owner's command, naming the record, after signalling it once.
-      // - The taker's next command reuses the taker's server, whose group still lives.
       // - Once the taker's own replacement finds the leader gone with a member listed, prepare keeps the taker's record
       //   and refuses the start until the member is gone too.
       leaves += thirdServer
@@ -1793,7 +1795,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
       Files.delete(socketDir)
     finally close()
 
-  test("a mill launcher that runs without a daemon gets its proxy alone; a version change starts or ends the daemon"):
+  test("a mill launcher that runs without a daemon gets only its proxy; a version change starts or ends the daemon"):
     @volatile var alive = Map.empty[Long, String]
     val ended = scala.collection.mutable.ListBuffer[Long]()
     val processes = new RunOnHostSession.Processes:
@@ -2113,7 +2115,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
       Path.of("/home/nonroot/.sbt/1.0/server/0d17796bb631827a7591/sock"),
     )
 
-  test("sbtServerSockets takes each serverDir source as sbt 2 and sbt 1 take it, not as it reads better"):
+  test("sbtServerSockets reads each serverDir source as sbt 2 and sbt 1 read it, even where that looks wrong"):
     val workspace = Path.of("/Users/kenichi/ko-agent-sandbox")
     def serverDirs(env: (String, String)*) =
       sbtServerSockets(workspace, env.toMap.get, Path.of("/u")).map(_.getParent.getParent)
@@ -2260,7 +2262,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
     // anything.
     assert(reachableThroughCommandWritable(outside.resolve("sock"), workspace.resolve("gone"), Seq.empty))
 
-  test("reachableThroughCommandWritable covers the caches a command writes, not the workspace alone"):
+  test("reachableThroughCommandWritable covers the caches a command writes, not only the workspace"):
     val workspace = Files.createTempDirectory("p")
     val cache = Files.createTempDirectory("c")
     val outside = Files.createTempDirectory("o")
@@ -2337,7 +2339,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
     assert(again.contains("==> proxy.log\nshort\n"), again)
     assert(!again.contains("[last"), again)
     assert(!again.contains("sbt-server-err"), again)
-    // The runner's session lists one proxy log per runtime and nothing else of the directory.
+    // The runner's session lists its runtimes' proxy, server and daemon logs, and nothing else of the directory.
     val runner = Files.createDirectory(root.resolve("r1"))
     Files.createDirectory(runner.resolve(RunOnHostSession.TmpDir))
     Files.writeString(runner.resolve("proxy-sbt-0a.log"), "sbt audit\n", UTF_8)
@@ -2417,7 +2419,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
         val logged = Files.readString(channelLog, UTF_8)
         assert(logged.contains("==> proxy.log\n[skipped: not a regular file]\n"), logged)
 
-    // When the log directory takes no file, no proxy is started, and the refusal says what to do.
+    // When no file can be created in the log directory, no proxy is started, and the refusal says what to do.
     locally:
       val (channelLog, proxyLog, kept) = names(Files.createTempDirectory("audit-log"))
       val logDirectory = channelLog.getParent
@@ -2495,7 +2497,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
     assert(mill.contains("since mill 1.0.6 comes before 1.1.0"), mill)
     assert(mill.endsWith("run `ko-sandbox-run-on-host mill shutdown` here"), mill)
 
-  test("every command carries the terminal-client note but the shutdown that it asks for"):
+  test("every command gets the terminal-client note except the shutdown that the note asks for"):
     assert(!notesTerminalClient(Seq("shutdown")))
     for args <- Seq(Seq("about"), Seq("compile; shutdown"), Seq("shutdown", "now"), Seq()) do
       assert(notesTerminalClient(args), args)
@@ -2518,7 +2520,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
       Files.writeString(root.resolve(".mill-version"), "1.1.10\n")
       assertEquals(clients("mill"), Vector.empty)
       // An sbt version that cannot be read is unknown, so its line is printed: a malformed escape, a FIFO, a file
-      // past the bound. None of them holds the launch.
+      // past the bound. None of them blocks the launch.
       Files.writeString(root.resolve("project/build.properties"), "x=\\u00zz\nsbt.version=2.1.1\n")
       assertEquals(clients("sbt"), Vector(Program.Sbt -> None))
       Files.delete(root.resolve("project/build.properties"))

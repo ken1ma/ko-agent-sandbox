@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """
-Measure the display width of each line of UTF-8 text files, so an agent holding a project to a
+Measure the display width of each line of UTF-8 text files, so that an agent checking a project's
 column limit runs one command instead of counting characters itself.
 
     ko-sandbox-text-width --over 100 FILE...  # every line wider than 100 columns
     ko-sandbox-text-width FILE...             # per file, its widest line: the first of that width
 
-Both forms print `path:line:width`; an empty file prints `path:0:0`. The limit, which files it
-applies to, which lines may exceed it and the distance between tab stops are the caller's: this
-program only measures.
+Both forms print `path:line:width`. Without --over, an empty file prints `path:0:0`. The limit,
+which files it applies to, which lines may exceed it and the distance between tab stops are the
+caller's: this program only measures.
 
 Add --show-text to append `: ` and the original line, without its line ending, to each result.
-An empty file has no line to show, so its result stays `path:0:0`.
+An empty file has no line to show, so its result without --over stays `path:0:0`.
 
 A file containing a tab is an error unless `--tab-width COLUMNS` is given: the file's first tab
 is reported and the file is not measured.

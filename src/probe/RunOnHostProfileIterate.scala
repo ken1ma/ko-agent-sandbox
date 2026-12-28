@@ -14,8 +14,9 @@
   - `(trace)` is restricted on macOS 26 and writes nothing;
   - unified-log denials have their paths redacted unless private-data logging is enabled system-wide.
 
-  The searches below rely on none of these instruments. Whether the command works is always reliable, so the searches
-  start from a set that runs and remove grants cumulatively, keeping only grants whose absence breaks the command.
+  The searches below rely on none of these instruments. The one reliable observation is whether the command works, so
+  the searches start from a set that runs and remove grants cumulatively, keeping only grants whose absence breaks the
+  command.
 
   Run the probe on the macOS HOST, from the repository root, with no sandbox session of this workspace running with
   --run-on-host:
@@ -140,8 +141,8 @@ object RunOnHostProfileIterate:
      *     sbtn, and fail if it cannot connect to a server", and sets that same flag. sbt 2 is client/server by
      *     construction, so the server starts inside the sandbox, and the server's state goes to the command's
      *     temporary directory with everything else.
-     *   - The environment takes from the supervisor's closed set (RunOnHostSandbox): COURSIER_CACHE routes to the
-     *     run-on-host cache; _JAVA_OPTIONS reaches the server that the client forks, where -D flags do not; the two
+     *   - The environment sets variables of the supervisor's closed set (RunOnHostSandbox): COURSIER_CACHE points to
+     *     the run-on-host cache; _JAVA_OPTIONS reaches the server that the client forks, where -D flags do not; the two
      *     socket directories keep sbt inside the command's temporary directory.
      *   - `boundSeconds` ends the client, which waits without end for a server that a denied lookup ended.
      */
@@ -293,7 +294,7 @@ object RunOnHostProfileIterate:
       println(s"measuring: $probeCommand")
       // (subpath "/") passes while the union of every (subpath "/child") fails, so the missing grant is the root
       // component itself: resolving /bin/sh authorizes "/" before "/bin". The cost depends on which grant on "/"
-      // suffices: a literal names the directory entry alone and reveals nothing about the directory's contents.
+      // suffices: a literal covers only the directory entry and reveals nothing about the directory's contents.
       val rootGrant = Seq(
         """(allow file-read-metadata (literal "/"))""",
         """(allow file-read* (literal "/"))""",
@@ -305,13 +306,15 @@ object RunOnHostProfileIterate:
         case Some(candidate) => println(s"root component: $candidate is enough")
         case None =>
           base = "(deny default)"
-          System.err.println("no grant on \"/\" alone rescues the union — the gap is not a path.")
+          System.err.println(
+            "with every root entry granted, no grant on \"/\" makes the command run: the missing grant is not a path.",
+          )
           dumpProfile(pathsProfile)
           sys.exit(1)
       println("all root entries: PASS. Removing cumulatively:")
       removeCumulatively(report = true)
       println()
-      // A kept root entry is rarely the answer: /System is required, but a command has no business reading all of
+      // A kept root entry is rarely the answer: /System is required, but a command does not need to read all of
       // it. The pass tries to replace each entry with its children and keeps the descent only while the command still
       // works, so the result is as deep as the evidence allows.
       println()
@@ -344,7 +347,7 @@ object RunOnHostProfileIterate:
     // --- checks ------------------------------------------------------------------------------------------------
 
     /** A process that dies before writing anything says nothing about which grant is missing. This mode runs checks
-      * in order, from the smallest possible program to a real build, and stops at the first check that fails, so the
+      * in order, from a shell to the sbt script, builds nothing, and stops at the first check that fails, so the
       * missing grant is one that this check already needs. The output goes to the terminal: the reason usually goes
       * there, and capturing it would lose it. */
     def checks(): Unit =
@@ -358,7 +361,7 @@ object RunOnHostProfileIterate:
         else
           println(s"    FAILED (exit $status) — this check is the first to require the missing grant")
           sys.exit(1)
-      // The checks run only binaries that the profile grants: a check that fails because it reached for an ungranted
+      // The checks run only binaries that the profile grants: a check that fails because it ran an ungranted
       // binary says nothing about the program it claims to test.
       check("the loader, through a granted shell", "/bin/sh", "-c", "echo hello")
       check("the sbt script's interpreter: /usr/bin/env sh", "/usr/bin/env", "sh", "-c", "echo hello")
@@ -387,7 +390,7 @@ object RunOnHostProfileIterate:
       val keptFile = work / "kept.txt"
       Files.write(keptFile, kept.asJava)
       println()
-      println(s"the grants that earned their place: $keptFile")
+      println(s"the grants that the command needs: $keptFile")
       println(s"review it, then replace the body of ${root.relativize(systemPaths)} with it.")
 
     // --- mach-route --------------------------------------------------------------------------------------------
@@ -481,10 +484,10 @@ object RunOnHostProfileIterate:
      * The names that a launchd job definition registers: the MachServices keys of the launchd plists under
      * /System/Library, /Library and ~/Library, and the names in mach-extra.txt.
      *
-     *   - A key of a nested dictionary (ResetAtClose, HideUntilCheckIn) comes along as a name that no service has; the
-     *     search drops that name like any other.
+     *   - A key of a nested dictionary (ResetAtClose, HideUntilCheckIn) is also collected, as a name that no service
+     *     has; the search drops that name like any other.
      *   - Names that a process registers at run time are not in the plists. `machSearch` says so when the full list
-     *     does not run the command, and mach-extra.txt takes those names.
+     *     does not run the command. Add those names to mach-extra.txt.
      */
     def machCandidates(): Vector[String] =
       val userAgents = Path.of(sys.env.getOrElse("HOME", "")) / "Library" / "LaunchAgents"
@@ -526,8 +529,8 @@ object RunOnHostProfileIterate:
       kept
 
     /** Finds the names that the quick command needs first. The quick command is `java -version`, because a JVM start
-      * takes seconds, and `slow` is a build or a served fetch. The search then tries the slow command with those names
-      * alone, and halves the rest only if that attempt fails. */
+      * takes seconds, and `slow` is a build or a served fetch. The search then tries the slow command with only those
+      * names, and halves the rest only if that attempt fails. */
     def machSearch(quickLabel: String, quick: Seq[String] => Boolean, slow: Seq[String] => Boolean,
         baseline: () => Boolean, attemptLog: Path): Unit =
       def tail(): Unit =
@@ -560,7 +563,7 @@ object RunOnHostProfileIterate:
           println(s"$quickLabel, removing by halves:")
           val quickNeeds = machReduce(quick, all, all)
           if slow(quickNeeds) then
-            println("the measured command runs with those names alone.")
+            println("the measured command runs with only those names.")
             quickNeeds
           else
             println("the measured command needs more than those names. Removing the rest by halves:")
@@ -721,9 +724,8 @@ object RunOnHostProfileIterate:
      *
      * The first four profiles are `(allow default)` plus the rule under test, isolated as seatbelt-semantics.sh
      * isolates its rules. Then come the rendered command profile without the rule, with it, and with it and a mill
-     * client's one-name exception. No build runs here: the JDK starting under the rendered profile is the row itself,
-     * and whether every program starts under that profile is the run-on-host checks' question. Run this mode on each
-     * new macOS release.
+     * client's one-name exception. No build runs here: the row itself shows that the JDK starts under the rendered
+     * profile, and the run-on-host checks test whether every program does. Run this mode on each new macOS release.
      */
     def procargs(): Unit =
       val java = s"$javaHome/bin/java"
@@ -766,8 +768,8 @@ object RunOnHostProfileIterate:
         targets -= apart
 
       readUnder("no rule: what the kernel allows a same-user process", profileWith())
-      readUnder(s"the name alone: $byName", profileWith(byName))
-      readUnder(s"pidinfo alone: $byPidinfo", profileWith(byPidinfo))
+      readUnder(s"only the name rule: $byName", profileWith(byName))
+      readUnder(s"only the pidinfo rule: $byPidinfo", profileWith(byPidinfo))
       readUnder("both", profileWith(byName, byPidinfo))
 
       val emitted = emitOrExit()
@@ -781,8 +783,8 @@ object RunOnHostProfileIterate:
       Files.write(noRule, commandLines.filterNot(ruleLine).asJava)
       readUnder("the rendered command profile without the rule", noRule, Some(emitted.sessionTmp))
       readUnder("the rendered command profile", commandProfile, Some(emitted.sessionTmp))
-      // The exception that a mill client's profile takes for its daemon (SeatbeltProfile.Network.MillClient): the
-      // sysctl name of the held JDK's arguments alone, allowed after the rule. Expected: the held JDK is read, with
+      // The exception that a mill client's profile makes for its daemon (SeatbeltProfile.Network.MillClient): only the
+      // sysctl name of the held JDK's arguments, allowed after the rule. Expected: the held JDK is read, with
       // info read; every other target is denied, with info throwing.
       val oneName = s"""(allow sysctl-read (sysctl-name "kern.procargs2.${held.pid}"))"""
       val sameSandbox = "(allow process-info-pidinfo (target same-sandbox))"

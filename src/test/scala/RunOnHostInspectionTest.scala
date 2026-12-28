@@ -11,7 +11,7 @@ import agentsandbox.egress.CertificateHelper.{keyMatchesCertificate, parseCertif
 
 class RunOnHostInspectionTest extends munit.FunSuite:
 
-  test("create leaves a leaf naming the hosts, its key, and the CA alone in both trust formats"):
+  test("create leaves a leaf naming the hosts, its key, and only the CA in both trust formats"):
     val proxyLog = Files.createTempDirectory("session").resolve("proxy-sbt-0.log")
     val hosts = Seq("repo1.maven.org", "repo.example.com")
     assertEquals(RunOnHostInspection.create(proxyLog, hosts), Right(()))

@@ -22,7 +22,7 @@ object PersistentVolume:
   val LabelArgument = s"--label=${VolumeLayout.Label}=${VolumeLayout.Version}"
 
   /** The sandbox's mount of the volume's `home` at `~/persistent-volume`, so the paths inside the sandbox are those of
-    * the layout before. */
+    * the earlier layout. */
   def homeMount(volume: String, containerHome: String): String =
     s"type=volume,src=$volume,dst=$containerHome/persistent-volume,subpath=${VolumeLayout.Home}"
 
@@ -37,7 +37,7 @@ object PersistentVolume:
 
   /**
    * Why this podman cannot run the layout, from its `podman --version` answer, or None.
-   * - The launch checks the client alone. On macOS and Windows the server in the podman machine mounts what the client
+   * - The launch checks only the client. On macOS and Windows the server in the podman machine mounts what the client
    *   parses, and podman supports only a server of the client's version (podman-machine-init(1)).
    * - A version that the launch cannot read is refused too, since the launch cannot then tell whether the client
    *   parses `subpath=`.
@@ -129,8 +129,8 @@ object PersistentVolume:
   /**
    * How long the layout container may run before conmon kills it. The steps rename entries without copying them, so a
    * run takes about half a second. A wait without the bound has no end: a session of the volume can hold a record lock
-   * on a hard link to the layout's lock, which a session from before the layout made and the move took into `home`,
-   * and the launch would wait for the container under the workspace lock.
+   * on a hard link to the layout's lock that a session from before the layout made and that the layout's move put into
+   * `home`, and the launch would wait for the container under the workspace lock.
    */
   val LayoutTimeoutSeconds = 60
 
@@ -219,8 +219,8 @@ object PersistentVolume:
    * Settles the volume's layout before the serving proxy starts and the sandbox's container exists, since podman
    * refuses a `subpath` mount of a missing subdirectory. Gives the refusal, if any.
    *
-   * - The volume is created first, with `--ignore`, so concurrent first launches share one. `--ignore` covers podman's
-   *   first lookup alone: a create that loses the race still fails with "already exists" (podman 6.1.4,
+   * - The volume is created first, with `--ignore`, so concurrent first launches share one. `--ignore` covers only
+   *   podman's first lookup: a create that loses the race still fails with "already exists" (podman 6.1.4,
    *   `libpod/runtime_volume_common.go`, `newVolume`), and the launch goes on with the volume then.
    * - The containers on the volume are listed before the layout container and after it: one without the layout's
    *   label mounts the root, where the store lies. A container that starts after the second listing meets the

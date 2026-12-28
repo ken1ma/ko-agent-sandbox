@@ -1,7 +1,7 @@
 // Measures what a confined host command learns of another process of the same user through sysctl(KERN_PROCARGS2),
 // the call behind `ps -E`. The `procargs` mode of RunOnHostProfileIterate.scala runs this program under the command
 // profile, with and without a deny of that sysctl name.
-// - `ps` is not a granted binary, and a build can make the kernel call itself, so the measurement makes the call too.
+// - The program makes the kernel call itself, as a build can: `ps` is setuid, which no profile lets a command execute.
 // - The program prints counts and variable names only, never a value, because the targets are the user's own
 //   processes.
 //
@@ -9,7 +9,7 @@
 //   java ProcArgs.java <label>=<pid>...     read each target and report what came back
 //   java ProcArgs.java --child=<this file>  start a held child, read it as a target, and end it
 //
-// Each target's line ends with whether `ProcessHandle.of` finds the target, which the JDK answers through
+// Each target's line ends with whether `ProcessHandle.of` finds the target, which the JDK checks through
 // sysctl(KERN_PROC_PID), and whether `info()` reads the target's start time.
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;

@@ -13,12 +13,12 @@
       src/probe/SeatbeltLoopbackRule.scala
 
   The probe listens on an ephemeral port of 127.0.0.1. Each row connects to it under a profile of its own:
-  `(deny default)`, reads and executes everywhere, and the row's rule. Every connect is a native program, never a JVM:
-  bash's /dev/tcp, or python3 with a socket as the JDK makes it.
+  `(deny default)`, reads and executes everywhere, and the row's rule. A native program makes every connect, never a
+  JVM: bash's /dev/tcp, or python3 with a socket as the JDK makes it.
 
-  - PASS or FAIL: the rows something depends on. The profile's spelling, (remote ip "localhost:PORT"), must connect.
-    The no-rule and wrong-port controls must be denied with EPERM, from bash's AF_INET socket and from the v4-mapped
-    socket alike. The python3 AF_INET row must connect, or the python3 rows measure nothing.
+  - PASS or FAIL: the rows that something depends on. The profile's spelling, (remote ip "localhost:PORT"), must
+    connect. The no-rule and wrong-port controls must be denied with EPERM, from bash's AF_INET socket and from the
+    v4-mapped socket alike. The python3 AF_INET row must connect, or the python3 rows measure nothing.
   - INFO: the other spellings, and the v4-mapped connect under the profile's spelling, which macOS 26 denies and
     macOS 27.2.1 admits.
 

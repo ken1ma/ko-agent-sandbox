@@ -1,7 +1,7 @@
 // The image-producing actions, --build, --update and --self-test, with:
 // - their podman build commands;
 // - the bundled build context they run in;
-// - the lock and the cleanup journal that every image-producing action holds.
+// - the lock and the cleanup journal that every image-producing action uses.
 //
 // LauncherImages.scala has what the images are called, how they are identified and which are removed.
 
@@ -54,7 +54,7 @@ object ImageBuilds:
   /** `--build` (README.md has what it builds and removes). `noBpf` is KoAgentBpf.NoBpfOption, given. */
   def build(os: Os, noBpf: Boolean): Nothing =
     withImageBuildLock(os): journal =>
-      // The BPF backend builds on the podman machines alone: native Linux has only the FUSE backend (doc/TODO.md,
+      // The BPF backend builds only on the podman machines: native Linux has only the FUSE backend (doc/TODO.md,
       // "The BPF backend's later versions"), and the build reads the machine's kernel BTF. The checks run before
       // the context is unpacked, so a refusal leaves nothing behind.
       val buildBpfBackend = os != Os.Linux && !noBpf
@@ -127,7 +127,7 @@ object ImageBuilds:
         staleTags,
       )
       writeImageCleanupJournal(journal, remaining)
-      // The note comes before the backend's failure, which a newer kernel may remove.
+      // The note comes before the backend's failure, because the update may bring a kernel that removes that failure.
       if os == Os.Mac then machineOsUpdateNote(run(machineOsUpdateCommand(podman)*)).foreach(System.err.println)
       bpfFailure.foreach(reason => fail(KoAgentBpf.buildFailedError(reason, os, bpfKernel)))
     sys.exit(0)
@@ -243,8 +243,8 @@ object ImageBuilds:
       )
       runBuilds(context, remoteImagePullCommands(podman, remoteImages) ++ commands)
       verifyBuiltBundleLabels(Seq(SandboxImage -> sandboxBundleId))
-      // The profile is derived again here, so a podman upgrade between two --build runs reaches the
-      // sessions' profile.
+      // The profile is derived again here, so that the sessions' profile follows a podman upgrade
+      // between two --build runs.
       SeccompProfile.install(podman, os, SandboxImage)
       warmUpUidGidMappingCopies(podman, Seq(SandboxImage))
       val (candidates, staleTags) = includeStaleSelfTestCleanup(
@@ -266,13 +266,13 @@ object ImageBuilds:
     sys.exit(0)
 
   /**
-   * Every launcher build passes this flag and reads its `FROM` images from local storage alone.
+   * Every launcher build passes this flag and reads its `FROM` images only from local storage.
    * - The launcher-built bases have short names (`debian-coursier:<version>`). Without the flag,
    *   podman on Fedora, whose registries.conf lists several unqualified-search registries, asks the
    *   terminal which registry holds such a base although the image is local.
-   * - The registry-held images are in storage before any build starts: --build and --update pull each
-   *   one themselves (remoteImagePullCommands), and selfTest refuses to start without the ones --build
-   *   pulled.
+   * - The images from registries are in storage before any build starts: --build and --update pull
+   *   each one themselves (remoteImagePullCommands), and selfTest refuses to start without the ones
+   *   --build pulled.
    */
   val NoRegistryLookup = "--pull=never"
 
@@ -289,7 +289,7 @@ object ImageBuilds:
    * The sandbox image's download stages get their tags after the build instead, so that the build runs
    * them at once (sandboxStageTagCommands).
    *
-   * The bundle id travels twice, and the duplication is deliberate:
+   * The bundle id is passed twice, and the duplication is deliberate:
    * - as BUNDLE_ID for the Containerfile's LABEL, which a hand-run `podman build` from a worktree uses;
    * - as `--label` on the command line, which wins. podman's layer cache does not key ARG-derived
    *   config instructions on the arg's value (buildah #5501, #5095), so a cached LABEL step can commit
@@ -297,7 +297,7 @@ object ImageBuilds:
    *
    * --build still verifies the committed label (verifyBuiltBundleLabels).
    *
-   * debian-coursier's BaseBundleLabel travels as `--label` alone. Only the launcher reads it
+   * debian-coursier's BaseBundleLabel is passed only as `--label`. Only the launcher reads it
    * (requireBaseFromBundledSources), so a hand-run build has no use for the Containerfile LABEL.
    */
   def buildCommands(
@@ -364,7 +364,7 @@ object ImageBuilds:
    *   instruction, which would commit a new image instead of tagging the cached one.
    *
    * StageCacheTagTest checks the cache hits and the cleanup on a fixture. The commands treat every stage alike, so the
-   * fixture stands for the sandbox image's stages, and no test checks storage after real --update runs.
+   * fixture represents the sandbox image's stages, and no test checks storage after real --update runs.
    */
   def sandboxStageTagCommands(podman: String, version: String): Vector[Vector[String]] =
     SandboxDownloadStages.map: stage =>
@@ -395,8 +395,8 @@ object ImageBuilds:
    * top of the sandbox image.
    * - The image is built on demand rather than by --build, so a user who only wants to run agents
    *   never compiles a test suite.
-   * - A rebuild is a cache hit whenever the bundled sources and the Rust image --build pulled are
-   *   unchanged (`ko-agent-fs/doc/testing.md`).
+   * - A rebuild is a cache hit whenever the bundled sources, the Rust image --build pulled and the
+   *   sandbox image are unchanged.
    *
    * The build passes `-f` with `.` as the context, not the directory: the workspace this image compiles
    * lies beside the Containerfile in the unpacked bundle, not under it.
@@ -447,11 +447,11 @@ object ImageBuilds:
   /**
    * The exit code for a self-test that failed before its behavioral checks began, as against one of
    * those checks failing.
-   * - The FUSE backend's own `--self-test` decides which, being the only party that knows the stage it
-   *   reached, and ko-agent-fs-suite passes the verdict up.
+   * - The FUSE backend's own `--self-test` decides which, since only it knows the stage that it reached,
+   *   and ko-agent-fs-suite exits with the same code.
    * - The FUSE backend's message says what it can about the cause, and this launcher repeats the message
    *   without adding detail (ko-agent-fs/fuse/src/main.rs, SelfTestFailure).
-   * - main.rs spells the code SELF_TEST_SETUP_EXIT, and a test holds the two together.
+   * - main.rs names the code SELF_TEST_SETUP_EXIT, and a test checks that the two are equal.
    */
   val SelfTestSetupExit = 3
 
@@ -465,7 +465,7 @@ object ImageBuilds:
 
   /**
    * `--no-cache`, because new agent releases arrive through RUN steps whose inputs look unchanged to
-   * the cache. Base images and the proxy belong to --build. The stage tag builds take the cache that
+   * the cache. Base images and the proxy belong to --build. The stage tag builds use the cache that
    * this build writes (sandboxStageTagCommands).
    */
   def updateCommands(podman: String, version: String, sandboxBundleId: String): Vector[Vector[String]] =
@@ -564,8 +564,8 @@ object ImageBuilds:
    * `--self-test`: builds the self-test images, then runs the workspace's suites in a container with no
    * host bind mounts (`ko-agent-fs/doc/testing.md`). Unchanged inputs reuse the build cache.
    * - The action pulls nothing. The action's only remote source is the Rust image that --build pulls to compile
-   *   the ko-agent-fs binaries that ship, and verifying against that same image is the point. The test "self-test
-   *   builds refresh no remote source of their own" holds that.
+   *   the ko-agent-fs binaries that ship, and the suites must verify with that same image. The test "self-test
+   *   builds refresh no remote source of their own" checks that.
    * - After the suites, the action runs the BPF backend's corpus on macOS and Windows (BpfSelfTest), whatever
    *   the suites' result, since the corpus uses nothing of the FUSE backend. It then measures the host share
    *   through SelfTestShare, once the suites passed, since the share rows mount the FUSE backend. Each part owns
@@ -574,17 +574,18 @@ object ImageBuilds:
    *   host without one fails before the image builds rather than after the suites.
    * - The sandbox image is a precondition rather than an artifact to build here: verifying is not the
    *   command that decides which agent image a user runs.
-   * - Unlike the builds, the action echoes none of the containers it runs, since each part reports its rows. What
-   *   a killed run leaves is removed without the commands: each container has `--rm`, the share probe's name is in
-   *   --reset-all's sweep, and the BPF corpus's next run or the next launch's reconcile removes its policy.
+   * - Unlike the builds, the action does not echo the commands of the containers it runs, since each part reports
+   *   its rows. The user does not need those commands to remove what a killed run leaves: each container has `--rm`,
+   *   the share probe's name is in --reset-all's sweep, and the BPF corpus's next run or the next launch's reconcile
+   *   removes its policy.
    *
    * The image runs as its `nonroot` user, to whom podman gives the added capability, so the daemon's own
-   * `mount(2)` serves the suites (ko-agent-fs/fuse/doc/verification-log.md, "Mount privilege: what a container
-   * grants"). A session's route, podman's namespaces, is the share rows'.
-   * - A host where that user cannot mount is retried once as root, so the run reports which of the two served
-   *   rather than guessing.
+   * `mount(2)` works for the suites (ko-agent-fs/fuse/doc/verification-log.md, "Mount privilege: what a container
+   * grants"). The share rows test the way that a session mounts, through podman's namespaces.
+   * - On a host where that user cannot mount, the action retries the suites once as root, so the output shows which
+   *   of the two users could mount.
    * - The FUSE backend reports what failed in the setup, and this launcher passes the report on unchanged.
-   *   Only a setup failure reaches the retry, because a failed check exits with its own status.
+   *   Only a setup failure causes the retry, because a failed check exits with its own status.
    */
   def selfTest(os: Os, noBpf: Boolean): Nothing =
     val runsBpfCorpus = os != Os.Linux
@@ -641,7 +642,7 @@ object ImageBuilds:
       writeImageCleanupJournal(journal, remaining)
 
     System.err.println(s"host: ${os.toString.toLowerCase(java.util.Locale.ROOT)}, ${podmanVersion()}")
-    // After the container suites come the BPF backend's corpus and the share rows, which those suites cannot reach
+    // After the container suites come the BPF backend's corpus and the share rows, which test what those suites cannot
     // (BpfSelfTest, SelfTestShare).
     def finish(suiteExit: Int): Nothing =
       val corpusExit = if runsBpfCorpus then BpfSelfTest.corpusRows(podman, os, noBpf) else 0
@@ -655,7 +656,7 @@ object ImageBuilds:
     System.err.println(
       "note: the FUSE backend's self-test failed in its setup rather than at a check; retrying as\n" +
         "  root. Its own message above is the report of what failed, and this launcher does not\n" +
-        "  narrow it further. If root serves, the image's own user could not mount on this host,\n" +
+        "  narrow it further. If that run passes, the image's own user could not mount on this host,\n" +
         "  which is worth recording with the host\n" +
         s"  (${RepositoryDocument.at("ko-agent-fs/fuse/doc/verification-log.md")}).",
     )

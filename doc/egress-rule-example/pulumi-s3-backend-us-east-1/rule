@@ -11,7 +11,7 @@
 # Forward a read-only credential when only `pulumi preview` is run.
 
 # UNCOMMENT AND EDIT THESE LINES IF NEEDED
-# S3 and ECR hosts carry your bucket name and account id
+# The S3 and ECR hosts contain your bucket name and account id
 #allow https://my-bucket.s3.us-east-1.amazonaws.com/              read method=POST,PUT,DELETE        # S3 bucket
 #allow https://123456789012.dkr.ecr.us-east-1.amazonaws.com/      read method=POST,PUT,PATCH,DELETE  # Image push
 

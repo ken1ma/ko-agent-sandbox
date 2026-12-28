@@ -15,9 +15,9 @@ import Refusals.{proxyStatus, refusalBody}
  * proxy and an origin that read the same bytes differently. The ruleset refuses a duplicate Host
  * (authorizeInspectedRequest).
  *
- * - Clients speak HTTP/1.1, and the proxy refuses an HTTP/1.0 request by name. No such client exists here, and
- *   half-supporting one would be a silent gap instead of a log line: an HTTP/1.0 client could not parse a relayed
- *   chunked response.
+ * - Clients speak HTTP/1.1, and the proxy refuses an HTTP/1.0 request with a reason that names the version. No such
+ *   client exists here, and half-supporting one would be a silent gap instead of a log line: an HTTP/1.0 client could
+ *   not parse a relayed chunked response.
  * - The proxy accepts origin responses at any HTTP/1.x, which framing covers.
  */
 object HTTPHelper:
@@ -287,7 +287,7 @@ object HTTPHelper:
       case (header, value) if header.toLowerCase(Locale.ROOT) == wanted => value
 
   /** The headers less this hop's: the fixed hop-by-hop set and whatever the Connection header names, except
-    * `carried`, the headers that this hop read and forwards the message by (ConnectionProtectedHeaders). */
+    * `carried`, the headers that this hop read and uses to forward the message (ConnectionProtectedHeaders). */
   private def endToEnd(headers: Vector[(String, String)], carried: Set[String]): Vector[(String, String)] =
     val drops = dropsHeader(headers, carried)
     headers.filterNot((name, _) => drops(name))
@@ -325,7 +325,7 @@ object HTTPHelper:
     * - Counts that differ stay as sent. bodyFraming refuses them where they frame the body.
     * - On a response without a body (HEAD, 1xx, 204, 304), Content-Length frames nothing (RFC 9112 §6.3, rule 1), so
     *   this hop forwards differing counts there and declares an equal repeated count once.
-    *   - A client that misreads those counts meets no second message: this hop relays nothing after the head, then
+    *   - A client that misreads those counts receives no second message: this hop relays nothing after the head, then
     *     closes.
     *   - curl ignores Content-Length on 1xx, 204 and 304 responses, so a refusal there would fail curl only through
     *     this proxy. */
@@ -343,13 +343,13 @@ object HTTPHelper:
 
   /** The headers that this hop reads for itself: the framing pair, and the Host that must match the authorized
     * CONNECT host. A Connection header that lists such a header leaves it in the forwarded head (endToEnd) where
-    * this hop forwards the message by it: on a request, all three; on a response, the one that frames its body.
+    * this hop uses it to forward the message: on a request, all three; on a response, the one that frames its body.
     *
     * - This hop forwards the body in the framing that it read, to the Host that the ruleset checked. The header that
     *   it read therefore describes the next hop's message too, so the forwarded head carries the same header.
-    * - Removing it would forward the body without its framing, where the body could read to the origin as a second
-    *   request, or the request without the Host that the ruleset checked.
-    * - Elsewhere this hop removes the listed header, as RFC 9110 §7.6.1 has it: a response's Host, and a framing
+    * - Removing it would forward the body without its framing, which the origin could read as a second request, or
+    *   forward the request without the Host that the ruleset checked.
+    * - Elsewhere this hop removes the listed header, as RFC 9110 §7.6.1 requires: a response's Host, and a framing
     *   header on a response without a body (HttpResponseHead.bodyFraming).
     * - The Connection header itself goes no further: endToEnd drops it, and this hop sends its own. */
   val ConnectionProtectedHeaders: Set[String] = Set("content-length", "transfer-encoding", "host")
@@ -525,9 +525,9 @@ object HTTPHelper:
   /** ASCII digits and nothing else.
     *
     * - ASCII digits are all that the grammars of Content-Length, a port and a status code allow. ASCII digits are
-    *   also the one spelling that the credential pipe, the run-on-host channel and the clipboard relay take for
+    *   also the one spelling that the credential pipe, the run-on-host channel and the clipboard relay accept for
     *   their counts.
-    * - `toLongOption` alone also accepts a sign and any script's digits (`+1`, `١`). A forwarded
+    * - By itself, `toLongOption` also accepts a sign and any script's digits (`+1`, `١`). A forwarded
     *   `Content-Length: +1` leaves the origin free to read a length other than the one that this proxy framed the
     *   body by. */
   def parseDecimal(text: String): Option[Long] = Option.when(isDecimal(text))(text.toLongOption).flatten
@@ -582,7 +582,7 @@ object HTTPHelper:
     in: InputStream,
     out: OutputStream,
     framing: BodyFraming,
-    // Takes the payload, while `out` takes the chunk framing (Upload counts the payload).
+    // Gets the payload, while `out` gets the chunk framing (Upload counts the payload).
     payload: OutputStream,
   ): Unit =
     framing match
@@ -593,8 +593,8 @@ object HTTPHelper:
         // Request parsing never produces UntilClose (see the enum case), so reaching here is a proxy bug.
         throw IllegalStateException("request bodies cannot be close-delimited")
 
-  /** A failed write to the client. The JDK names a reset alike on either leg, so only this type tells a relay's
-    * failure at the client from one at the origin. */
+  /** A failed write to the client. The JDK gives a reset the same message on either leg, so only this type
+    * tells a relay's failure at the client from one at the origin. */
   final class ClientWriteFailure(cause: IOException) extends IOException(cause.getMessage, cause)
 
   /** The client's output, whose failures are ClientWriteFailures. */

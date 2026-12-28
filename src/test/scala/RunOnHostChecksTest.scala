@@ -8,7 +8,7 @@ import RunOnHostChecks.*
 
 class RunOnHostChecksTest extends UnixHostSuite:
 
-  def unixHostClue = "the run-on-host checks run on macOS alone, and read Unix ids"
+  def unixHostClue = "the run-on-host checks run only on macOS, and read Unix ids"
 
   private def checkRun(): CheckRun =
     val out = Files.createTempDirectory("checks")

@@ -28,7 +28,7 @@ Read what the repository records as decided on the change's subject, and report 
 recorded decision that the change contradicts and does not name as reversed.
 
 `findings` are material issues only: correctness, regressions, edge cases, concurrency and resource
-safety, security, compatibility of APIs and behavior, error handling, missing tests. They alone
+safety, security, compatibility of APIs and behavior, error handling, missing tests. Only they
 decide the disposition.
 
 `suggestions` are your opinions beside the findings, and they never block approval. Give

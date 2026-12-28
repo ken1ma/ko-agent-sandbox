@@ -3,14 +3,13 @@
 # real git through a series of ordinary operations and classifies every path it writes under .git
 # with the actual policy (through the classify_paths example).
 #
-# Run this after a git upgrade. Update the classifier, tests/git_corpus.rs and those premises if:
+# Run this after a git upgrade. Update the classifier, tests/corpus/mod.rs and those premises if:
 #
 # - the CONTROL set gains a path that is not config, hooks, description, commondir, gitdir,
 #   config.worktree or branches; or
 # - an operational file moves.
 #
-# Needs: git, and a built classify_paths example (cargo build -p ko-agent-fs --example
-# classify_paths).
+# Needs: git, and cargo, which builds the classify_paths example when it is missing.
 set -eu
 
 workspace=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)

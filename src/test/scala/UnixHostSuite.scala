@@ -20,7 +20,7 @@ trait UnixHostSuite extends munit.FunSuite:
     )
 
 /** Fixtures spelled as macOS or Linux paths, such as `/home/me`. A Windows JVM reads them as relative, prints them with
-  * `\` and refuses a `:` in one, so a test of macOS or Linux behavior over them runs on those hosts alone. */
+  * `\` and refuses a `:` in one, so a test of macOS or Linux behavior over them runs only on those hosts. */
 object PosixPaths:
   /** Whether this JVM reads the fixtures as written. */
   val readable: Boolean = !scala.util.Properties.isWin

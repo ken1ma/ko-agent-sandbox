@@ -109,7 +109,7 @@ object LoginSelection:
           case Some(label) =>
             allowedAccount(catalog.login(name).get, label, value.drop(1))
               .map(allowed => name -> LoginSetting.Account(allowed))
-          case None => Left(s"'$setting' is no setting of a login; the form is $Forms")
+          case None => Left(s"'$setting' is not a setting of a login; the form is $Forms")
       case _ => Left(s"'$spelled' is not $Forms")
 
   /** The account to allow for `login`, or what is wrong with it. The value is visible ASCII, so EGRESS_LOGIN's
@@ -125,7 +125,7 @@ object LoginSelection:
         case None if label == AccountLabel.Email && !value.contains('@') =>
           val id = AccountLabel.User
           val step = if login.accountLabels.contains(id) then s"; a user ID goes after ${id.spelled}=" else ""
-          Left(s"'$value' is no email address$step")
+          Left(s"'$value' is not an email address$step")
         case None => Right(AllowedAccount(label, value))
 
   /** The settings, or the login that they name twice. */
@@ -151,7 +151,7 @@ object LoginSelection:
   /**
    * Why the proxy cannot broker `brokered`'s logins under a ruleset with `tunnels`, or None. A login host that the
    * ruleset makes a tunnel would let a login's real tokens into the volume, and an API host would pass foreign
-   * credentials (doc/login-brokering-internals.md, "Brokered agent logins"). The ruleset alone chooses a host's
+   * credentials (doc/login-brokering-internals.md, "Brokered agent logins"). Only the ruleset chooses a host's
    * treatment, so the launch is refused rather than the tunnel.
    */
   def tunnelProblem(brokered: LoginCatalog, tunnels: Set[String]): Option[String] =

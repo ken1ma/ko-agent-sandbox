@@ -5,8 +5,9 @@
 #
 # Each invocation is one transaction, and the lock serializes the transactions:
 # - The script hands the runner this pid, then sends the request over `ctl.$$` and holds that FIFO open.
-# - The request travels on the liveness descriptor. The runner therefore ends the command the moment this process
-#   dies, Ctrl-C included, and no request is ever runnable without its liveness.
+# - The end of input on the FIFO that carried the request tells the runner that this process is gone. The runner
+#   therefore ends the command the moment this process dies, Ctrl-C included, and never has a request whose sender it
+#   cannot watch.
 # - The data FIFOs belong to this transaction, so no later invocation can attach to another invocation's streams.
 # RunOnHostChannel.scala is the other side and documents the framing.
 set -eu
@@ -22,7 +23,7 @@ case "$program" in sbt|mill|gradle|mvn) ;; *) usage ;; esac
 # (Podman.fifoRequestReader).
 # - The check and the kill run under the lock, so an invocation never kills a reader that an earlier invocation's
 #   recovery started and is now using.
-# - The script makes "$dir" for the lock as the runner's reader makes it.
+# - The script makes "$dir" for the lock, with the same command as the runner's reader.
 dir=/home/nonroot/.local/state/ko-agent-sandbox/run-on-host
 # Seconds for startup through opening both streams, and separately for the exit-status read.
 bound=30
@@ -103,7 +104,7 @@ exec 7>&-
 exec 8> "$dir/ctl.$pid"
 { printf '%s %s\n' "$program" "$#"; printf '%s\0' "$PWD" "$@"; } >&8
 
-# This shell, where the watchdog's signal lands, opens the streams and hands them to the readers below.
+# This shell, to which the watchdog sends its signal, opens the streams and hands them to the readers below.
 exec 3< "$dir/out.$pid" 4< "$dir/err.$pid"
 stop_watchdog
 # The watchdog can be ended between leaving its marker and sending its signal. A signal it did send runs finish()

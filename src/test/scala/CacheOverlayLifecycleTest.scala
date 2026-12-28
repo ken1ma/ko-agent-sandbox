@@ -29,7 +29,7 @@ class CacheOverlayLifecycleTest extends munit.FunSuite:
 
   private val Target = CacheOverlay.Kind.Coursier.destination
 
-  /** macOS refuses the option (CacheOverlay.MacRefusal), which CacheOverlayTest covers. */
+  /** On macOS, the launcher refuses the option (CacheOverlay.MacRefusal), which CacheOverlayTest covers. */
   private def supportedHost(): Unit = assume(currentOs != Os.Mac, "macOS refuses --cache-overlay")
 
   /** Every entry under `root` with its type, size, modification time, mode, owner, group, extended attributes, SELinux
@@ -84,7 +84,7 @@ class CacheOverlayLifecycleTest extends munit.FunSuite:
     Vector("--egress=deny-unless-allowed", s"${CacheOverlay.OptionName}=coursier:$cache")
 
   /** The volumes mounted into the session's container, such as its home and the workspace's persistent volume. The
-    * checks below read these names alone, so a container of another program does not change their outcome.
+    * checks below read only these names, so a container of another program does not change their outcome.
     * - The template quotes `volume` with Go's backticks: Java passes a double quote in an argument unescaped on
     *   Windows (LauncherImages, the label template). */
   private def sessionVolumes(session: Session): Vector[String] =
@@ -96,8 +96,8 @@ class CacheOverlayLifecycleTest extends munit.FunSuite:
   private def anonymous(volumes: Vector[String]): Vector[String] =
     volumes.filter(name => inspect(name, "{{.Anonymous}}") == "true")
 
-  /** Asserts that none of `volumes` exists any more. podman removes a container's anonymous volumes as the container
-    * goes, which can lag the launcher's exit. */
+  /** Asserts that none of `volumes` exists any more. podman removes a container's anonymous volumes with the container,
+    * which can happen after the launcher's exit. */
   private def gone(volumes: Vector[String], after: String): Unit =
     polling.withMaxRetries(30).eventually:
       volumes.foreach: name =>
@@ -141,7 +141,8 @@ class CacheOverlayLifecycleTest extends munit.FunSuite:
       assert(stopped.output.contains(s"cache overlay: coursier"), stopped.output)
       val read = execSh(stopped, """cat "$1/marker" "$1/https/repo1.maven.org/artifact.jar"""", Target)
       assertEquals(read.text.linesIterator.toVector, Vector("lower", "fixture"), read.err)
-      // The mount at v1 leaves its parent the session's, so Coursier can add the arc and jvm directories beside it.
+      // The mount at v1 leaves its parent owned by the session, so Coursier can add the arc and jvm directories beside
+      // it.
       val parent = s"${SandboxWorkspace.ContainerHome}/.cache/coursier"
       val siblings = execSh(stopped, """stat -c %u:%g "$1" && mkdir "$1/arc" "$1/jvm"""", parent)
       assert(siblings.ok, s"the session could not add arc and jvm beside the overlay: ${siblings.err}")
@@ -173,7 +174,7 @@ class CacheOverlayLifecycleTest extends munit.FunSuite:
       assertEquals(LauncherState.existsAnswer(remains.exit), Some(false), s"--reset left ${live.container}:\n$output")
       live.launcher.waitFor(Patience, java.util.concurrent.TimeUnit.SECONDS): Unit
       assertEquals(snapshot(cache), before, "--reset changed the host cache")
-      // Every volume a session mounted is gone, the persistent volume after --reset alone.
+      // Every volume that a session mounted is gone, the persistent volume only because of --reset.
       gone(stoppedVolumes ++ removedVolumes ++ liveVolumes, "--reset")
 
   test("concurrent sessions share the host cache and never see each other's writes"):

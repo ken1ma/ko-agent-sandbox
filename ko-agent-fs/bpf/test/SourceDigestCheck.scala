@@ -17,7 +17,7 @@
 //   the suite's name in lower case, with dashes for spaces. The drivers record the same digest in their
 //   build output.
 // - A section without the phrase passes, and is reported, when its suite has no directory: the retired
-//   one-hook and every-hook suites name only their object's hash.
+//   one-hook and every-hook suites name the commit that holds their drivers instead.
 // - Exit status 1 when a named digest differs, when a suite's sources.txt is missing, or when a section
 //   of a suite that has a directory names no digest. Exit status 2 when not run from the repository
 //   root.

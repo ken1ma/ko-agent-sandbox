@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """The platform-verification probe for what a stage's lower can represent (doc/TODO.md, "What the
 staged lower can do, per share"): hard-link identity, atomic rename flags, symlink creation, case
-folding between two names, and how far an open-file hold reaches. Each one decides a choice in how
-the stage represents files, and only the backing filesystem and the share can answer them.
+folding between two names, and what a file held open in a session keeps the host from doing. Each one
+decides a choice in how the stage represents files, and only a run on the backing filesystem and the
+share can settle them.
 
 Every row has two parties: the host acts and the session observes, or the reverse. So this half
 runs INSIDE a sandbox session and `lower-probe-host.py` runs on the HOST, in the same workspace
@@ -11,7 +12,7 @@ root. The two halves meet through files under lower-probe-work/.
 Run in a SCRATCH workspace; it creates and deletes files:
 
     cp .../lower-probe.py .../lower-probe-host.py <scratch-workspace>/
-    java -jar ko-agent-sandbox.jar python3 lower-probe.py
+    java -jar ko-agent-sandbox.jar --workspace=live,fuse python3 lower-probe.py
     .../bench/plain-bind.sh python3 lower-probe.py      # the control, a second run
 
     python3 lower-probe-host.py        # in a HOST terminal, same directory
@@ -56,7 +57,7 @@ def stack() -> str:
     """Which stack, by two properties a bind mount does not have: the FUSE backend refuses a `.git`
     directory at any depth, and the BPF backend, which allows the directory (doc/bpf-lsm-cgroup.md,
     "Directories"), refuses a hook file inside it. Probing inside a fresh subdirectory is what makes
-    that answer in a tree that already has a `.git`."""
+    that work in a tree that already has a `.git`."""
     probe = tempfile.mkdtemp(prefix=".lower-probe-stack-", dir=".")
     try:
         try:
@@ -164,7 +165,7 @@ def hardlink_identity() -> None:
 
 def rename_flags() -> None:
     """Through the mount, and on the host path apply would replace. The flags are Linux's; a host
-    that has no equivalent primitive answers so, which is itself the finding."""
+    that has no equivalent primitive says so, which is itself the finding."""
     seed("rn-x", b"x\n")
     seed("rn-y", b"y\n")
     exchange = renameat2(os.path.join(WORK, "rn-x"), os.path.join(WORK, "rn-y"), RENAME_EXCHANGE)
@@ -212,7 +213,7 @@ def symlinks() -> None:
 
 def case_folding() -> None:
     """Whether two names differing only by case are two entries or one. On a folding lower an upper
-    entry and a lower entry cannot differ by case alone, which constrains how whiteouts are named."""
+    entry and a lower entry cannot differ only by case, which constrains how whiteouts are named."""
     host = ask("case-create")
     if host["created"] != "ok":
         record("case folding", f"host could not create the probe name: {host['created']}")

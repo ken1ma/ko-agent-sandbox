@@ -29,7 +29,7 @@ class AwsCredentialTest extends munit.FunSuite:
       if args.contains("export-credentials") then Run(exit, out.getBytes("UTF-8"), err)
       else region.fold(Run(1, Array.emptyByteArray, ""))(value => Run(0, s"$value\n".getBytes("UTF-8"), ""))
 
-  test("option parsing: --env-aws-cred names a profile or takes AWS_PROFILE, once, and never beside its names"):
+  test("option parsing: --env-aws-cred gives or defaults the profile, once, and refuses another option for its names"):
     assertEquals(
       parseCommandLine(List("--env-aws-cred=team", "claude")).map(_.awsCredential),
       Right(Some(Request(Some("team")))),
@@ -38,7 +38,7 @@ class AwsCredentialTest extends munit.FunSuite:
     // The empty value means the default: the launcher forwards no credential, rather than AWS_PROFILE's.
     assertEquals(parseCommandLine(List("--env-aws-cred=", "claude")).map(_.awsCredential), Right(None))
     assert(parseCommandLine(List("--env-aws-cred", "--env-aws-cred=team")).swap.exists(_.contains("twice")))
-    // The option owns the names it forwards: a second route for one of those names is refused, not raced.
+    // The launcher refuses a second option for a name that this one forwards, rather than pick one of the two values.
     assertEquals(
       parseCommandLine(List("--env-aws-cred", "--env=AWS_SESSION_TOKEN")),
       Left(
@@ -50,14 +50,14 @@ class AwsCredentialTest extends munit.FunSuite:
       parseCommandLine(List("--egress-cred=AWS_ACCESS_KEY_ID@a.example", "--env-aws-cred=team")).swap
         .exists(_.contains("--egress-cred=AWS_ACCESS_KEY_ID@a.example:Authorization and --env-aws-cred")),
     )
-    // The user may name the region beside the option, and the option then leaves AWS_REGION alone (resolve).
+    // The user may set the region beside the option, and the option then leaves AWS_REGION alone (resolve).
     assert(parseCommandLine(List("--env-aws-cred", "--env=AWS_REGION=us-east-1", "claude")).isRight)
     // Without the option, the user may forward these names like any other.
     assert(parseCommandLine(List("--env=AWS_SESSION_TOKEN", "claude")).isRight)
     // After the command, `--env-aws-cred` is an argument of the command.
     assertEquals(parseCommandLine(List("claude", "--env-aws-cred")).map(_.awsCredential), Right(None))
 
-  test("the commands name the profile as an argument: one line per value, then the region"):
+  test("the commands pass the profile as an argument: one line per value, then the region"):
     assertEquals(
       command(aws, "team"),
       Vector(aws.toString, "configure", "export-credentials", "--profile", "team", "--format", "env-no-export"),
@@ -88,7 +88,7 @@ class AwsCredentialTest extends munit.FunSuite:
     // The banner tints the profile as a value the user chose (HostCommands.chosen).
     val tinted = resolved.map(bannerLine(_, now, color = true))
     assert(tinted.exists(_.contains(" from profile \u001b[38;5;207mteam\u001b[0m, ")), tinted)
-    // A profile named on the option wins over the host's.
+    // A profile given with the option wins over the host's.
     assertEquals(
       resolve(Request(Some("other")), Map("AWS_PROFILE" -> "team").get, _ => Some(aws), host(0, output), now)
         .map(_.profile),
@@ -108,7 +108,7 @@ class AwsCredentialTest extends munit.FunSuite:
     assertEquals(skipped.map(_.region), Right(None))
     assertEquals(ran, Vector(command(aws, "team")))
 
-  test("a refusal names what is missing and what to do: the profile, the CLI, the login, the expiry"):
+  test("a refusal says what is missing and what to do: the profile, the CLI, the login, the expiry"):
     def refusal(
       request: Request, hostEnv: Map[String, String], locate: String => Option[Path], run: Seq[String] => Run,
     ): String =
@@ -136,7 +136,7 @@ class AwsCredentialTest extends munit.FunSuite:
       Request(Some("team")), Map.empty, _ => Some(aws), host(0, output.replace("AWS_SESSION_TOKEN=token==\n", "")),
     )
     assert(partial.contains("printed no AWS_SESSION_TOKEN"), partial)
-    // No refusal holds a value.
+    // No refusal contains a credential's value.
     Vector(expired, static, past, partial).foreach: message =>
       assert(!message.contains("secret"), message)
       assert(!message.contains("token=="), message)
@@ -151,7 +151,7 @@ class AwsCredentialTest extends munit.FunSuite:
     val line = bannerLine(Resolved("team", Vector.empty, "2026-10-08T10:14:00Z", None), now)
     assert(line.contains(", expire in 14m;"), line)
 
-  test("a set that expires while the launch waits at the prompt is refused at the create"):
+  test("credentials that expire while the launch waits at the prompt are refused before the sandbox is created"):
     val resolved = parse(Request(Some("team")), "team", output, now).fold(fail(_), identity)
     assertEquals(expiredSince(resolved, now), None)
     val atExpiry = expiredSince(resolved, Instant.parse("2026-10-08T21:58:30Z"))

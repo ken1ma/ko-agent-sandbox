@@ -7,8 +7,8 @@ How the FUSE backend is built, and the alternatives weighed on the way. This doc
   target is absolute or climbs above the workspace root.
   - That rule tests syntax conservatively; it does not judge meaning.
   - It applies when a link is created, not to links already in the tree: `rename` and `link` do
-    not judge an existing link again (`fs.rs`, `target_has_portable_syntax`, which states both
-    limits and measures the cost on sbt 2).
+    not judge an existing link again (`fs.rs`, `target_has_portable_syntax` for both limits,
+    `symlink` for the cost on sbt 2).
 - The decisions here were taken for one workload: a sandbox that compiles large Scala projects
   over a workspace the host edits at the same time. Such a project has hundreds of thousands of
   files, and `sbt`, `bloop` and `metals` stat them in storms.
@@ -83,8 +83,9 @@ Inode { parent: u64, name: OsString, nlookup: u64, git: GitContext, rule: RuleCo
   backing root. No `backing_root.join(user_path)` string is ever passed to an ordinary syscall.
   - It is the primitive meant for this (`../../policy/doc/security-research.md`, "FUSE correctness
     & openat2 semantics").
-  - `fs.rs`, `open_ino`, states the remaining resolve flags where it sets them, with the bounded
-    `EAGAIN` retry that a concurrent rename forces.
+  - `fs.rs`, `open_ino`, states the remaining resolve flags where it sets them. It also retries on
+    `EAGAIN`, a bounded number of times, as a precaution: the kernel answers `EAGAIN` to a racing
+    rename only when the path has a `..`, and the resolver's path has none (`fs.rs`, `relpath`).
 - **Coherency.** The FUSE backend resolves against the live backing tree on every operation. So a
   name resolves as the host's tree has it at the moment of the call, which matches "correctness over
   caching".
@@ -366,8 +367,7 @@ The daemon needs no privileges of the podman machine or the host to mount:
 - In podman's user namespace it is uid 0, which is the invoking user outside, and it holds that
   namespace's capabilities. The kernel accepts a FUSE `mount(2)` from such a process, with
   `allow_other`. So the mount needs no `user_allow_other` in `/etc/fuse.conf`, which only
-  `fusermount3` reads, and which it asks of a uid other than 0 alone (libfuse,
-  `util/fusermount.c`).
+  `fusermount3` reads, and requires only of a uid other than 0 (libfuse, `util/fusermount.c`).
 - Those capabilities also reach past the mode bits of files that the user or a container's uid owns.
   So the daemon empties its effective, permitted and inheritable sets once it has mounted, before
   it serves the first request (`../src/main.rs`, `mount_without_capabilities`).

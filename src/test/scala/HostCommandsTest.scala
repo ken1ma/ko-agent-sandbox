@@ -167,7 +167,7 @@ class HostCommandsTest extends munit.FunSuite:
   test("a share line says the percentage first and the figure the thresholds act on beside it"):
     assertEquals(shareLine("storage", (9367L << 30) / 10, (16L << 40) / 10, "free"), "storage: 57% (937G) free")
     assertEquals(shareLine("memory", 6L << 30, 8L << 30, "available"), "memory: 75% (6.0G) available")
-    // The tint wraps the figure alone, so the words stay readable where the escape does not render.
+    // The tint wraps only the figure, so the words stay readable where the escape does not render.
     assertEquals(
       shareLine("memory", 6L << 30, 8L << 30, "available", "<" + _ + ">"),
       "memory: <75% (6.0G)> available",
@@ -283,7 +283,7 @@ class HostCommandsTest extends munit.FunSuite:
       assertEquals(displayPath(path, Os.Windows), expected)
       assertEquals(pathLine(label, path, Os.Windows), s"$label (PowerShell): $expected")
       assertEquals(pathLine("==>", path, Os.Windows, separator = " "), s"==> (PowerShell) $expected")
-      // Inside a sentence, the label follows the path. A tint covers the path alone.
+      // Inside a sentence, the label follows the path. A tint covers only the path.
       assertEquals(pathInline(path, Os.Windows), s"$expected (PowerShell)")
       assertEquals(pathLine(label, path, Os.Windows, tint = text => s"<$text>"), s"$label (PowerShell): <$expected>")
 
@@ -309,7 +309,7 @@ class HostCommandsTest extends munit.FunSuite:
       emphasized(warning, color = true),
       "\u001b[38;5;208mwarning:\u001b[0m podman runs on 3.0G of memory\n  raise it with `podman machine set`",
     )
-    // Each line of a block carries its own label, and a line without a label keeps its own spelling.
+    // Each line of a block has its own label, and a line without a label keeps its own spelling.
     assertEquals(
       emphasized("error: no\nplain\nwarning: yes", color = true),
       "\u001b[31merror:\u001b[0m no\nplain\n\u001b[38;5;208mwarning:\u001b[0m yes",
@@ -325,15 +325,15 @@ class HostCommandsTest extends munit.FunSuite:
     )
     assertEquals(weakened(s"a ${lookedUp("b", color = false)}", color = false), "a b")
 
-  test("a refusal raised while the JVM is shutting down names the interruption first, and waits"):
+  test("a refusal raised while the JVM is shutting down reports the interruption first, and waits"):
     assert(!shuttingDown, "a JVM with no shutdown under way reported one")
     // The true case needs a shutdown under way, so the case runs in a JVM of its own on this test's classes
     // (FailDuringShutdown).
     // - The exit status is the shutdown's, not the refusal's. The refusal's exit blocked indefinitely, and the JVM
     //   ended when the hook finished.
     // - ownJvm grants native access for the isatty or console-mode call behind colorStderr. The child JVM's stderr is a
-    //   pipe, so the plain labels below also show that call answering for a redirected stream. sbt's own JVM, run from
-    //   a console, cannot show that answer.
+    //   pipe, so the plain labels below also show what that call answers for a redirected stream. sbt's own JVM, run
+    //   from a console, cannot show that answer.
     // - The test sets the environment so that colorAllowed passes and the isatty or console-mode call decides.
     // - The lines before the first refusal line are the JVM's own output: it echoes _JAVA_OPTIONS back.
     val builder = ownJvm(FailDuringShutdown)
@@ -412,8 +412,8 @@ class HostCommandsTest extends munit.FunSuite:
     assertEquals(stepLines("window"), Vector.empty)
 
   test("every warning and refusal the launcher writes goes through the one label"):
-    // warn and fail spell and tint the label. A println of its own prints the label plain on a terminal, and its
-    // spelling drifts on the day the rule changes.
+    // warn and fail spell and tint the label. A separate println would print the label without color on a terminal, and
+    // would keep the old spelling when the rule changes.
     val printedLabel = """System\.err\.println\(\s*s?"(warning|error):""".r
     val offenders =
       for
@@ -495,7 +495,7 @@ class HostCommandsTest extends munit.FunSuite:
       Vector(raw"C:\Tool;Suite", raw"C:\Other", raw"C:\Quoted").map(Paths.get(_)),
     )
 
-  test("the quotes of a PATH entry are Windows's alone"):
+  test("only Windows gives the quotes of a PATH entry a meaning"):
     assume(!isWindows, "a path from the root is absolute only on POSIX")
     // Os.Windows here checks the split and the quotes, which read no filesystem.
     assertEquals(pathDirectories("\"/tool;suite\";/other;;\"/quoted\"", Os.Windows),
@@ -607,7 +607,7 @@ class HostCommandsTest extends munit.FunSuite:
     bare.toFile.setExecutable(true)
     assertEquals(findOnPath("otherprogram", dir.toString, Os.Windows), None)
 
-  test("every script the launcher writes names its own PATH before running anything"):
+  test("the FUSE backend's mount, resolve, reap and unmount scripts, and the reaper, set PATH before anything else"):
     val scripts = Vector(
       "mount" -> koAgentFsMountScript("/tmp/backing", "app-abc123def456", "d" * 64, "run-1", "host-view /\n"),
       "resolve" -> koAgentFsResolveScript("/tmp/backing", "app-abc123def456", "d" * 64, "host-view /\n"),

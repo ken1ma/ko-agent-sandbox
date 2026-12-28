@@ -11,7 +11,7 @@
 // everything leaves the branch that matters unexecuted, and the suite would keep passing.
 //
 // The randomized tests seed a plain `scala.util.Random` rather than pulling in a property library. The proxy's
-// dependency list is part of its attack surface, and a fixed seed buys reproducibility for the one line it costs.
+// dependency list is part of its attack surface, and one line with a fixed seed makes the tests reproducible.
 
 package agentsandbox.egress
 
@@ -95,8 +95,8 @@ class HostileInputTest extends munit.FunSuite:
     // not hold. The name is refused rather than reduced again, which is the fail-closed direction.
     "github.com..:443",
 
-    // Percent-encoding means nothing in an authority, and a punycode label nobody allowed is
-    // nobody's host.
+    // Percent-encoding means nothing in an authority, and a punycode name that no line allows is refused like any
+    // other.
     "github%2ecom:443",
     "xn--a.example:443",
 
@@ -223,7 +223,7 @@ class HostileInputTest extends munit.FunSuite:
     assertEquals(absolute.advice, RefusalAdvice.originForm)
 
   test("the TLS parser survives arbitrary bytes"):
-    // Nothing else feeds the ClientHello parser bytes that it did not build itself. A typed refusal or an EOF is the
+    // No other test feeds the ClientHello parser arbitrary bytes. A typed refusal or an EOF is the
     // whole contract; anything else escapes and fails.
     (1 to 500).foreach: _ =>
       val bytes = Array.fill(random.nextInt(96))(random.nextInt(256).toByte)
@@ -248,9 +248,9 @@ class HostileInputTest extends munit.FunSuite:
       Vector("Transfer-Encoding: chunked", "Transfer-Encoding: chunked"),
       Vector("Content-Length: 5", "Transfer-Encoding: chunked"),
     )
-    // AgentEgressProxyTest decides which of these are refused, and this test ignores the refusals. This test adds
-    // what holds of the heads that are *not* refused: the answer is stable, and it is never the response-only
-    // framing, on which the request forwarder throws at once.
+    // AgentEgressProxyTest tests which of these are refused, and this test ignores the refusals. This test adds
+    // that a head that is *not* refused never gets the response-only framing, on which the request forwarder throws at
+    // once.
     var framed = 0
     framings.foreach: headers =>
       val request =
@@ -303,7 +303,7 @@ class HostileInputTest extends munit.FunSuite:
         else "curl/8.5.0"
       assertEquals(line, s"allow github.com GET /a id=1 client=$expectedClient cred=1 -> 127.0.0.1", suffix)
 
-  test("no rule file, however malformed, allows a host or a grant nobody named"):
+  test("no rule file, however malformed, allows a host or a grant that no line names"):
     // The fail-open direction for rule parsing. A file that resolves at all must resolve to the defaults hosts plus
     // the hosts that its own text spells, never to a host that the arithmetic invented. Every grant on a resolved
     // scope is a word that some line wrote.
@@ -374,16 +374,16 @@ class HostileInputTest extends munit.FunSuite:
       intercept[IllegalArgumentException](resolveRuleset(Some("deny-unless-allowed"), None, Some(line)))
 
   // ---------------------------------------------------------------------------
-  // The reference evaluator. The simple order is the specification, and the fold must be invisible to it: PF's own
-  // discipline for its skip steps.
+  // The reference evaluator. The plain order of the lines is the specification, and the fold must not change a result,
+  // which is PF's own discipline for its skip steps.
   //
   // The evaluator is deliberately plain: it applies each line's contributions and removals to one request in textual
-  // order and builds no resolved scope. The evaluator is property-tested against the ruleset's authorization over a
-  // drawn domain that names every equation:
+  // order and builds no resolved scope. The evaluator is property-tested against the ruleset's authorization over
+  // randomly drawn cases that cover:
   // - each profile, with the preset selected and not;
   // - files with `deny defaults` and without;
-  // - presets allowed and denied, and `tunnel` taken and re-granted;
-  // - hosts the defaults lack and hosts the defaults inspect (the defaults hold no tunnel);
+  // - presets allowed and denied, and `tunnel` denied and re-granted;
+  // - hosts the defaults lack and hosts the defaults inspect (the defaults have no tunnel);
   // - requests to hosts that no line names, to inspected hosts under a denied subtree, and at both sides of a
   //   boundary.
   // ---------------------------------------------------------------------------

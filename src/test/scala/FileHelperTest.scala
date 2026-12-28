@@ -118,8 +118,8 @@ class FileHelperTest extends munit.FunSuite:
     )
 
   test("a tree holding a read-only file is deleted"):
-    // FileHelper.deleteEntry has the Windows refusal. POSIX checks only the directory's permissions,
-    // so on POSIX this tree is deleted with or without the retry.
+    // FileHelper.deleteEntry's comment describes the Windows refusal. POSIX checks only the
+    // directory's permissions, so on POSIX this tree is deleted with or without the retry.
     val tree = Files.createTempDirectory("delete-read-only")
     val run = Files.createDirectories(tree.resolve("run-0"))
     val file = Files.writeString(run.resolve("cacerts"), "x")
@@ -189,7 +189,7 @@ class FileHelperTest extends munit.FunSuite:
     assertEquals(Files.readString(mounted), "ROUND 200")
 
   test("a rewrite that changes nothing leaves the mount source's inode alone"):
-    // The test runs on POSIX only: planting a mode needs POSIX permissions, and Windows answers no
+    // The test runs on POSIX only: planting a mode needs POSIX permissions, and Windows gives no
     // fileKey for the inode assertions to compare.
     assume(posixPermissions(Files.createTempDirectory("perm-probe")), "POSIX permissions only")
     val dir = Files.createTempDirectory("unchanged-write").toRealPath()

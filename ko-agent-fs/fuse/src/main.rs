@@ -110,7 +110,7 @@ enum SelfTestFailure {
 }
 
 /// The exit code for [`SelfTestFailure::Setup`]. Also spelled in the launcher, which reads it to
-/// decide whether to retry; a test holds the two together (`KoAgentFsTest`).
+/// decide whether to retry; a test checks that the two agree (`KoAgentFsTest`).
 const SELF_TEST_SETUP_EXIT: u8 = 3;
 
 /// `--self-test`: on a scratch tree that is never the user's workspace, prove that
@@ -276,7 +276,7 @@ fn self_test_mounted(backing: &PathBuf, mountpoint: &PathBuf) -> Result<(), Self
     let outcome = checks().map_err(SelfTestFailure::Defect);
     match session.umount_and_join() {
         Ok(()) => outcome,
-        // A check failure is the more interesting report; an unmount failure alone still fails.
+        // A check failure is the more interesting report; an unmount failure by itself still fails.
         Err(err) => outcome.and(Err(SelfTestFailure::Defect(format!(
             "unmount failed: {err}"
         )))),
@@ -287,8 +287,8 @@ fn self_test_mounted(backing: &PathBuf, mountpoint: &PathBuf) -> Result<(), Self
 ///
 /// `init` refuses a kernel that cannot offer `AUTO_INVAL_DATA`. But a kernel that offers it and
 /// then does not invalidate would serve a build program stale bytes, from the page cache or from a
-/// mapping git took before the write. This checks both paths, and nothing else does: nothing else
-/// in the suites holds a mapping across a host write.
+/// mapping git took before the write. This checks both paths. Nothing else in the test
+/// suites of `ko-agent-fs` holds a mapping across a host write.
 ///
 /// - The rewrite is in place: `write(2)` over a file that already has its size, never the truncate
 ///   `fs::write` would do. So the file's length never changes, and an invalidation can only come
@@ -338,7 +338,7 @@ fn coherency_check(backing: &Path, mountpoint: &Path) -> Result<(), String> {
             std::io::Error::last_os_error()
         ));
     }
-    // read_volatile, because the mapping changes under the compiler's feet by design.
+    // read_volatile, because the mapping changes by design, without a write the compiler can see.
     let mapped_bytes = || -> Vec<u8> {
         (0..OLD.len())
             .map(|i| unsafe { std::ptr::read_volatile((mapped as *const u8).add(i)) })
@@ -358,7 +358,7 @@ fn coherency_check(backing: &Path, mountpoint: &Path) -> Result<(), String> {
 
         // Distinct mtimes, or the kernel has nothing to notice and nothing about coherency would
         // be proven. Rewritten until the backing's stamp actually moves, because a filesystem
-        // with whole-second granularity needs up to a tick to say anything at all.
+        // with whole-second granularity can take up to a second to show a change.
         let seeded = host_mtime()?;
         let stamped = Instant::now() + Duration::from_secs(5);
         loop {
@@ -498,8 +498,8 @@ mod tests {
 
     /// The check itself, not the mount (that is `--self-test`'s): with one directory playing both
     /// the backing and the mountpoint, a live page cache satisfies it by construction, so a wrong
-    /// mapping length, a read the compiler hoisted out of the poll, or a mapping left behind fails
-    /// here instead of at someone's `--build`.
+    /// mapping length or a read the compiler hoisted out of the poll fails here instead of at
+    /// someone's `--build`.
     #[test]
     fn the_coherency_check_holds_where_one_directory_plays_both_sides() {
         let dir =

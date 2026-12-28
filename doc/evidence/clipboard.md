@@ -1,15 +1,16 @@
 # Clipboard — recorded measurements
 
-This document records what a host's check and its sessions measured of the clipboard channel that
-[SECURITY.md](../../SECURITY.md#clipboard) describes. [design-win.md](../design-win.md) keeps the
-measurements of a copied PNG's bitmap beside that decision ("A copied PNG is stored with a bitmap,
-which the sandbox converts").
+This document records what a check on a host and sandbox sessions on that host measured about the
+clipboard channel that [SECURITY.md](../../SECURITY.md#clipboard) describes.
+[design-win.md](../design-win.md) keeps the measurements of a copied PNG's bitmap beside the
+decision that depends on them ("A copied PNG is stored with a bitmap, which the sandbox converts").
 
 ## Windows, measured
 
 `ClipboardRelayWindowsCheck` runs the relay's own commands against the host's clipboard, and its
-header lists the six checks. Every check passed (2026-12-14). In check 3, the hold that refused
-`Png` an open attempt lasted 2495 ms, and `get image/png` returned the PNG after it.
+header lists the six checks. Every check passed (2026-12-14). In check 3, another program held the
+clipboard open for 2495 ms and so refused `Png` an open attempt, and `get image/png` returned the
+PNG after that.
 
 In sessions:
 

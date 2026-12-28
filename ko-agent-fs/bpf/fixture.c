@@ -19,10 +19,11 @@
 //                                   or the guard's records file (the launcher passes the records)
 //   fixture run ROOT RULES [--unix-socket] [--no-root]
 //                                   run the proof from this process: one refused operation per
-//                                   hook, and one write per rule-line entry and per ordinary entry,
-//                                   each printed with its expected and actual answer. --no-root is
-//                                   a read-only session's policy, under which every write is
-//                                   refused
+//                                   hook, one write per rule-line entry (a rename for an
+//                                   immovable-path line), one per ordinary entry and one to
+//                                   .ko-agent-sandbox/file/rule, each printed with its expected and
+//                                   actual answer. --no-root is a read-only session's policy, under
+//                                   which every write is refused
 //   fixture join CGROUP CMD...      move this process into CGROUP, then run CMD
 //   fixture write PATH              open PATH for writing, creating it, and write one byte
 //   fixture rename FROM TO          rename(2), printing the errno name
@@ -685,7 +686,9 @@ static int bind_at(const char *path)
 // file_receive's refused operation. A child in a mount namespace of its own sends a directory
 // descriptor of the fixture over a socket pair. The hook refuses it on arrival ("The hooks",
 // file_receive), so nothing arrives and the message is truncated. Returns the answer's name:
-// `refused`, `arrived`, or `unsupported` when the child could not make a namespace.
+// `refused`; `arrived`; `unsupported` when the child could not make a namespace; `sender-failed`
+// when the child ended with another failure; or `nothing` when neither a descriptor nor a
+// truncation was seen.
 static const char *receive_dir(void)
 {
 	int pair[2], status;

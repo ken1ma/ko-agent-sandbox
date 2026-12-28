@@ -17,10 +17,10 @@
 //     directives at the top and the lines of every heredoc;
 //   - any other file, or one of those that is not valid UTF-8: nothing, its bytes count as they are.
 // Where the scanner cannot tell, it keeps the text: a misread can only make a digest stricter.
-// - A block comment stands as one space, as in C, so `a/**/b` stays two tokens.
+// - A block comment counts as one space, as in C, so `a/**/b` stays two tokens.
 // - A line left blank by removing comments is dropped, and so are the blanks before a comment that ends
 //   its line.
-// - Line endings count as `\n`, so a worktree with CRLF digests as one with LF.
+// - In a file with a syntax listed above, line endings count as `\n`, so its CRLF copy digests as its LF one.
 
 package agentsandbox.launcher
 
@@ -215,7 +215,7 @@ object SourceDigest:
           case end => end - start
 
   /** A line holding only removed comments is dropped. A line with code keeps that code, and each block
-    * comment in it stands as a space. */
+    * comment in it becomes a space. */
   private def resolvePlaceholders(text: String): String =
     val trailing = raw"[ \t]*[\u0000\u0001][ \t]*$$".r
     text.split("\n", -1).toSeq.flatMap: line =>

@@ -10,7 +10,7 @@ import HostCommands.{findOnPath, Os, Run, runWithEnvironment}
 
 object Wsl:
 
-  /** The update that brings WSL and its kernel forward. */
+  /** The commands that update WSL and its kernel. */
   val UpdateCommands = "`wsl --update`, then `wsl --shutdown`"
 
   /** WSL's version, such as `3.0.5.0`, or why `wsl --version` did not give one. */
@@ -40,6 +40,6 @@ object Wsl:
         Left(s"`wsl --version` exited with ${answered.exit}$said")
       else
         lines.headOption.flatMap(DottedVersion.findFirstIn)
-          .toRight(s"`wsl --version` named no version first: ${lines.headOption.getOrElse("no output")}")
+          .toRight(s"`wsl --version` printed no version on its first line: ${lines.headOption.getOrElse("no output")}")
 
   private val DottedVersion = raw"\d+(?:\.\d+)+".r

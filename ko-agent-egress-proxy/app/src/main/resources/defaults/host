@@ -6,7 +6,7 @@
 #
 # Before adding a host, answer each question:
 # - why does an arbitrary workspace need it by default;
-# - which paths does that need cover? Grant those alone: the host can add an API or a write endpoint later;
+# - which paths does that need cover? Grant only those: the host can add an API or a write endpoint later;
 # - what sandbox data could be sent to it;
 # - does it expose an unauthenticated write endpoint;
 # - which grants do its operations call for;
@@ -83,7 +83,7 @@ allow https://docs.nvidia.com/        read  # OpenShell
 
 # VS Code: the image's `code` CLI fetches the server release for `code agent host` at first start and on updates.
 # The CLI sends a GET for /commit:<commit>/server-linux-<arch>/stable to the update service, which redirects to the
-# CDN. Both hosts are `read` recipients.
+# CDN. `read` covers both requests.
 allow https://update.code.visualstudio.com/       read  # update service
 allow https://vscode.download.prss.microsoft.com/ read  # CDN
 

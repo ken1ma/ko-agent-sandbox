@@ -1,6 +1,6 @@
 // What src/test/measurement/MeasureAgents.scala reads in the agents' event streams to decide that a mode completed. The
-// driver pulls this file in with `//> using file`; sbt compiles it with the tests, and AgentEventsTest holds it to
-// recorded events.
+// driver pulls this file in with `//> using file`; sbt compiles it with the tests, and AgentEventsTest checks it
+// against recorded events.
 
 package agentsandbox.launcher
 
@@ -86,8 +86,8 @@ object AgentEvents:
   def codexThread(run: Vector[Json]): Option[String] =
     run.find(_.is("type", "thread.started")).flatMap(_.text("thread_id"))
 
-  /** Whether a rollout is a subagent's of the parent thread that completed its task with an answer holding every
-    * word. The rollout's session_meta names the parent thread. */
+  /** Whether a rollout is a subagent's of the parent thread that completed its task with an answer that contains
+    * every word. The rollout's session_meta names the parent thread. */
   def codexChildAnswered(rollout: Vector[Json], parent: String, words: Seq[String]): Boolean =
     rollout.exists(line =>
       line.is("type", "session_meta") && line.text("payload", "parent_thread_id").contains(parent),
@@ -99,7 +99,8 @@ object AgentEvents:
 
   /** Whether a subagent of the parent thread answered with every word, among the rollouts under `sessions`
     * (~/.codex/sessions). codex exec's events leave the spawn out and show only an empty wait item, so the child's own
-    * rollout decides. A rollout's first line is its own session_meta, so only the child's rollout is read whole. */
+    * rollout decides. A rollout's first line is its own session_meta, so only the child's rollout is read
+    * completely. */
   def codexChildAnswered(sessions: Path, parent: String, words: Seq[String]): Boolean =
     def firstLine(path: Path): Option[String] = Using.resource(Files.newBufferedReader(path, UTF_8))(reader =>
       Option(reader.readLine()),
@@ -213,8 +214,8 @@ object AgentEvents:
     run.filter(_.is("type", "tool.execution_complete")).flatMap(_.at("data"))
       .filter(_.at("success").contains(False)).flatMap(_.text("error", "message")).distinct
 
-  /** Whether a call to the built-in GitHub MCP server succeeded. The server's name is on the call's start event
-    * alone. */
+  /** Whether a call to the built-in GitHub MCP server succeeded. Only the call's start event has the server's
+    * name. */
   def copilotCalledGithubMcp(run: Vector[Json]): Boolean =
     val calls = run.filter(_.is("type", "tool.execution_start")).flatMap(_.at("data"))
       .filter(_.is("mcpServerName", "github-mcp-server")).flatMap(_.text("toolCallId")).toSet
@@ -243,8 +244,8 @@ object AgentEvents:
 
   def opencodeRanShell(run: Vector[Json]): Boolean = opencodePartsRanShell(opencodeParts(run))
 
-  /** The sessions of the run's completed subagents. The stream carries a subagent's task call alone; its own calls are
-    * in its session, which `opencode export <session>` prints. */
+  /** The sessions of the run's completed subagents. Of a subagent, the stream has only the task call; the subagent's
+    * own calls are in its session, which `opencode export <session>` prints. */
   def opencodeSubagentSessions(run: Vector[Json]): Vector[String] =
     opencodeCompleted(opencodeParts(run), "task").flatMap(_.text("state", "metadata", "sessionId"))
 

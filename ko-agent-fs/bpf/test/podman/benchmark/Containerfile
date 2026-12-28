@@ -6,7 +6,7 @@
 # Benchmark.scala builds this on the host, from a context it assembles out of the files sources.txt
 # lists. It then extracts /out from the image inside the podman machine, as the other suites'
 # drivers do. The measured containers run the sandbox image itself, not this one: the suite compares
-# three stacks over one tree, and the image must be the one a session runs.
+# up to three stacks over one tree, and the image must be the one a session runs.
 #
 # vmlinux.h is generated from the kernel this build runs on: the podman machine's kernel, which the
 # programs attach to. The binaries are static, so they run in the podman machine as they are.
@@ -28,8 +28,8 @@ COPY policy.bpf.c records.h backend.h loader.h controller.c readback.c fixture.c
 # the cache key.
 ARG BUILD_KERNEL=unknown
 
-# The user-space binaries take the hardening of ko-agent-fs/bpf/Containerfile, so the suite runs them
-# as they ship.
+# The user-space binaries are built with the hardening of ko-agent-fs/bpf/Containerfile, so the suite
+# runs them as they ship.
 RUN set -eux; \
     mkdir -p /out; \
     test "$(uname -r)" = "$BUILD_KERNEL"; \

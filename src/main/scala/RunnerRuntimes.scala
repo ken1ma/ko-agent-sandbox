@@ -24,13 +24,14 @@ import RunOnHostSession.{daemonRecordName, proxyRecordName, serverRecordName, Se
  *   - A runtime is kept warm across the launch's commands from that directory while its proxy lives.
  *   - Visiting another build directory leaves the runtimes already made alive, since `live` is keyed by program and
  *     the build directory's hash. Alternating between a root and a nested build therefore keeps both warm.
- *   - A runtime is replaced whole only when its own proxy is gone.
+ *   - The whole runtime is replaced only when its own proxy is gone.
  *   - A server or daemon that went away on its own, by `shutdown` or the program's idle exit, is replaced under the
- *     same proxy. The records and the build file are deleted only when the last runtime of the hash is retired.
+ *     same proxy. Each ended group's record is deleted with it, and the build file only once no record of the hash
+ *     remains (discardRuntime).
  *   - A mill daemon whose configuration changed is replaced the same way. The configuration is the one Mill's
  *     launcher restarts the daemon on (RunOnHostPrereqs.millDaemonConfig). The replacement is assembled afresh,
  *     since another Mill version grants another launcher.
- *   - On a cancel, the runner follows each program:
+ *   - On a cancel, the runner leaves the server or daemon to its program:
  *     - A cancelled sbt command's server is not retired, since stock sbt's disconnect cancels the exec and leaves the
  *       server.
  *     - A cancelled mill command's daemon shuts itself down, as stock Mill's daemon does on a disconnect
@@ -41,8 +42,8 @@ import RunOnHostSession.{daemonRecordName, proxyRecordName, serverRecordName, Se
  *   - A mill launcher that runs its build without a daemon (Assembled.millWithoutDaemon) has a runtime that is its
  *     proxy, as Gradle's is.
  *   - Maven is never here: Maven runs once and exits, and its proxy ends with the command.
- *   - The run-on-host checks' entry holds one of these objects over the command's own session for its one command. The
- *     one lifecycle thus has two callers and no second owner.
+ *   - RunOnHostSandbox.ownRuntime uses one of these objects over a command's own session, for the run-on-host checks'
+ *     entry. The runner and that entry thus share this one implementation.
  *
  * Another launch may own the build directory's server or daemon (SECURITY.md, "Run on host").
  *
@@ -123,8 +124,8 @@ final class RunnerRuntimes(
           ownDaemonDir.flatMap(_ => prepared(program, buildDirectory, hash, key, arguments))
 
   /** Records the launch's Gradle daemons after a dispatched command ended, however it ended, and before the session's
-    * end, so that the session's end takes them (RunOnHostGradleDaemons.record). The registry is the launch's, one for
-    * every build directory, so the program alone says whether there is anything to observe. */
+    * end, so that the session's end ends them too (RunOnHostGradleDaemons.record). The registry is the launch's, one
+    * for every build directory, so only the program decides whether there is anything to observe. */
   def commandEnded(program: Program): Unit =
     synchronized:
       if program == Program.Gradle then
@@ -168,8 +169,8 @@ final class RunnerRuntimes(
         //   daemon may also run under a changed configuration. In either case, a fresh daemon starts under the same
         //   proxy, from a fresh assembly: another Mill version grants another launcher, and the assembly is what
         //   grants it.
-        // - The exit file of the daemon's starter shows no liveness, since the starter is ended, or exits, by design
-        //   once the daemon is up.
+        // - The exit file of the daemon's starter does not show whether the daemon lives, since the starter is ended,
+        //   or exits, by design once the daemon is up.
         // - A runtime for a launcher that runs without a daemon is its proxy, reused until the configuration changes.
         daemonConfig(buildDirectory).flatMap: config =>
           val same = config == current.daemonConfig
@@ -260,7 +261,8 @@ final class RunnerRuntimes(
     *   - No other launch owns the build directory's server. Every caller decides that first (foreignRuntime).
     *   - The server starts once no foreign server holds its portfile.
     *   - Once up, the server is described for other launches (publishDescriptor).
-    *   - A start that fails, by refusal or exception, leaves no group behind its record.
+    *   - A start that fails, by refusal or exception, leaves no group behind its record, unless the record is kept
+    *     (discard).
     *   - A record that an earlier failure kept is discarded first. While that record's group lives, the record
     *     refuses the start, because the leader would rename over it. */
   private def startServer(current: Live, arguments: Seq[String]): Either[String, Unit] =
@@ -296,7 +298,8 @@ final class RunnerRuntimes(
     *   - The start itself ends a daemon of the user's own, once idle and after its start-time check
     *     (RunOnHostMillDaemons.start).
     *   - Once up, the daemon is described for other launches (publishDescriptor).
-    *   - A start that fails, by refusal or exception, leaves no group behind its record.
+    *   - A start that fails, by refusal or exception, leaves no group behind its record, unless the record is kept
+    *     (discard).
     *   - A record that an earlier failure kept is discarded first, as startServer does. */
   private def startDaemon(current: Live, config: String): Either[String, Live] =
     val record = daemonRecord(current.hash)
@@ -370,9 +373,9 @@ final class RunnerRuntimes(
    * Another launch's ownership is decided before this check (foreignRuntime). Another launch's server is attached to,
    * or ended by its record, never through the portfile. Beyond that:
    *
-   *   - This launch's own derived socket may be live while this launch has no record identifying that server. That
-   *     server is one this launch left unaccounted. The start is refused, so that the user ends the server by hand:
-   *     starting a second server on the same socket would fail at the bind.
+   *   - This launch's own derived socket may be live while this launch has no record identifying that server, which
+   *     this launch left running untracked. The start is refused, so that the user ends the server by hand: starting a
+   *     second server on the same socket would fail at the bind.
    *   - Any other live portfile socket is the user's own server, which is ended by protocol at the socket that sbt
    *     derives (RunOnHostSbtServer.shutdownForeignServer). The portfile's own spelling is never connected to.
    *   - A stale or planted portfile that names some other socket, and a missing portfile, authorize a start only once
@@ -431,8 +434,8 @@ final class RunnerRuntimes(
             takeOver(program, buildDirectory, hash, other, why).map(_ => None)
       case None => Right(None)
 
-  /** What another launch's runtime is to this launch's command: run against, or not, for the reason that a takeover
-    * names. */
+  /** Whether this launch's command can run against another launch's runtime, or the reason that it cannot, which
+    * takeOver reports. */
   private enum Attachment:
     case Attached(runtime: Runtime)
     case Unattachable(why: String)
@@ -443,27 +446,28 @@ final class RunnerRuntimes(
    * start.
    *
    * The runtime is attached to when the server or daemon that this launch would start has the running one's
-   * confinement and environment (RunOnHostRuntimeDescriptor.fingerprint has what that covers and leaves out). All of
+   * confinement and environment (RunOnHostRuntimeDescriptor.fingerprint says what that covers and leaves out). All of
    * these must hold:
    *
    *   - The owner is live, which means locked under the root. An owner that is ending or dead is never attached to.
-   *   - The owner's descriptor (RunOnHostRuntimeDescriptor) carries the fingerprint of this launch's own would-be
-   *     start. This launch derives that fingerprint with the owner's `tmp/` and proxy port, and the rule file as read
+   *   - The owner's descriptor (RunOnHostRuntimeDescriptor) holds the fingerprint that this launch's own start would
+   *     have. This launch derives that fingerprint with the owner's `tmp/` and proxy port, and the rule file as read
    *     now.
    *   - The descriptor is bound to the owner's present records, and the leader of the owner's proxy lives.
    *   - For sbt, the server's leader lives, and the portfile names the socket derived under the owner's `tmp/`,
    *     unredirected.
-   *   - For mill, the daemon bears its start time, and its configuration is the build directory's current one.
-   *     `leaderLives` shows no liveness for a mill runtime, whose starter has exited by design.
+   *   - For mill, the daemon's pid has the recorded start time, and its configuration is the build directory's current
+   *     one. `leaderLives` does not show whether a mill runtime lives, since its starter has exited by design.
    *
    * The command then runs against the owner's session, proxy and daemon port, exactly as the owner's own commands do
    * (`Runtime`). This launch records and keeps nothing of the runtime, and the next command asks again.
    *
    * What the sharer gives up (run-on-host-internals.md, "The channel and the command"):
    *
-   *   - A cancel is the program's own, because the server or daemon is not this launch's to retire.
-   *   - The owner's end takes the runtime, a build of this launch included.
-   *   - This launch's audit lines land in the owner's proxy log.
+   *   - A cancel does only what the program itself does on one, because this launch does not own the server or daemon
+   *     and never retires it.
+   *   - The owner's end also ends the runtime, and with it a build of this launch that runs there.
+   *   - This launch's audit lines go to the owner's proxy log.
    */
   private def attached(
     program: Program, buildDirectory: Path, hash: String, owner: Path,
@@ -501,7 +505,7 @@ final class RunnerRuntimes(
                 _ <-
                   if record(proxyName).contains(descriptor.proxy) && record(groupRecord).contains(descriptor.group)
                   then Right(())
-                  else Left("its descriptor names records other than the present ones")
+                  else Left("its descriptor does not match its present records")
                 _ <- if lives(ownerRecords.resolve(proxyName)) then Right(()) else Left("its proxy is gone")
                 _ <- config match
                   case Some(present) =>
@@ -527,7 +531,7 @@ final class RunnerRuntimes(
    * This method is one more holder of the record's retirement lock (RunOnHostSession.retirementLockFile).
    *
    *   - Under the build lock that its command holds, this method ends the group by `endRecordedGroup`'s own steps: the
-   *     record is read only under the lock, the leader's pid must bear the recorded start time, and the signal goes
+   *     record is read only under the lock, the leader's pid must have the recorded start time, and the signal goes
    *     to the pgid.
    *   - The record is left to its owner. The owner's next command finds the group dead, replaces the runtime under
    *     its own proxy, and decides here again: attach to this launch's runtime, or take it over.
@@ -536,8 +540,9 @@ final class RunnerRuntimes(
    *
    * Nothing is connected to, and no portfile is read.
    *
-   *   - The record is the attribution, per program and build directory by construction. Neither a planted portfile
-   *     nor a link under the owner's `tmp/` can therefore send this launch to another directory's server.
+   *   - Only the record identifies the group, and its name holds the program and the build directory's hash. Neither a
+   *     planted portfile nor a link under the owner's `tmp/` can therefore send this launch to another directory's
+   *     server.
    *   - The start that follows treats the portfile as any start does (noForeignServer).
    *
    * Races with the owner's teardown:
@@ -545,8 +550,8 @@ final class RunnerRuntimes(
    *   - An owner tearing itself down holds the lock through its own end of the group. The wait on the lock, bounded
    *     by `RetirementDeadlineMillis`, is therefore the wait for that end.
    *   - Between the owner's lookup and this read, the owner's session can move into `condemned/`
-   *     (RunOnHostSession.runtimeOwner has the rename). A record gone from where it was looked up is therefore looked
-   *     up once more.
+   *     (RunOnHostSession.runtimeOwner describes the rename). A record gone from where it was looked up is therefore
+   *     looked up once more.
    *   - A record gone from both places is a finished teardown, whose group ended before the record was deleted.
    *   - A group listed after its KILL, or a leaderless group, keeps the record and keeps admission blocked, as it does
    *     under `discard`.
@@ -586,9 +591,9 @@ final class RunnerRuntimes(
     *
     *   - The portfile must name the exact socket that sbt derives under that `tmp/`, connectable, with neither the
     *     socket entry nor its parent a symlink.
-    *   - The symlink checks matter because the server profile grants the build write across `tmp/`. Without them,
-    *     moving the socket directory aside and linking it to another warm directory's would redirect this client while
-    *     the spelling stayed the same. */
+    *   - The symlink checks matter because the server profile grants the build writes under all of `tmp/`. Without
+    *     them, moving the socket directory aside and linking it to another warm directory's would redirect this client
+    *     while the spelling stayed the same. */
   private def namesDerivedSocket(buildDirectory: Path, tmp: Path): Boolean =
     val derived = expectedServerSocket(tmp, buildDirectory)
     livePortfileServer(buildDirectory).contains(derived)

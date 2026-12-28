@@ -35,9 +35,9 @@ COPY bpf/backend.h bpf/loader.h bpf/controller.c bpf/readback.c bpf/fixture.c ./
 ARG BUILD_KERNEL=unknown
 ARG KO_AGENT_BPF_SOURCE_ID=unstamped
 
-# The controller and the read-back run as root. Neither compiler enables these by default here, and a
-# plain -static link drops the default PIE, so the binaries would load at a fixed address. The branch
-# protection flag is the architecture's own.
+# The controller and the read-back run as root. clang enables none of the hardening options by default
+# here, and a plain -static link drops the default PIE, so the binaries would load at a fixed address.
+# The branch protection flag depends on the architecture.
 RUN set -eux; \
     mkdir -p /out; \
     test "$(uname -r)" = "$BUILD_KERNEL"; \

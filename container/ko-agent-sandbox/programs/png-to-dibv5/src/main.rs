@@ -10,7 +10,7 @@
 //!   `ClipboardBitmapTest` compares this program's output with the relay's own header.
 //! - A bitmap of more than `<most-bytes>` is refused before the PNG's pixels are decoded. The relay passes the
 //!   most that it reads, so a large image costs neither a conversion nor a transfer.
-//! - An animated PNG gives its default image.
+//! - The program converts only the default image of an animated PNG.
 //! - The samples go into the bitmap as the PNG holds them: a gamma or a color profile in the PNG is not applied. A
 //!   program that pastes the bitmap can therefore show such an image in other colors than one that pastes the PNG.
 //!
@@ -27,7 +27,7 @@ const WINDOWS_COLOR_SPACE: u32 = 0x5769_6e20;
 /// `LCS_GM_IMAGES`.
 const INTENT_IMAGES: u32 = 4;
 
-/// The `BITMAPV5HEADER` of a `width` by `height` bitmap, every field that is absent here being zero. A positive
+/// The `BITMAPV5HEADER` of a `width` by `height` bitmap. Every field that is absent here is zero. A positive
 /// height says that the rows run bottom-up; Chromium records that not every program reads a negative one.
 fn header(width: u32, height: u32) -> [u8; HEADER_BYTES] {
     let mut header = [0u8; HEADER_BYTES];
@@ -45,7 +45,7 @@ fn header(width: u32, height: u32) -> [u8; HEADER_BYTES] {
     header
 }
 
-/// One pixel as the bitmap holds it. The rounding is the nearest value, so an opaque pixel keeps its colors.
+/// One pixel as the bitmap holds it. Each color rounds to the nearest value, so an opaque pixel keeps its colors.
 fn premultiplied_bgra(red: u8, green: u8, blue: u8, alpha: u8) -> [u8; 4] {
     let scaled = |color: u8| ((u32::from(color) * u32::from(alpha) + 127) / 255) as u8;
     [scaled(blue), scaled(green), scaled(red), alpha]
@@ -57,7 +57,7 @@ fn bitmap(png: &[u8], most_bytes: u64) -> Result<Vec<u8>, String> {
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder
         .read_info()
-        .map_err(|error| format!("not a PNG that decodes: {error}"))?;
+        .map_err(|error| format!("cannot decode the PNG: {error}"))?;
     let (width, height) = (reader.info().width, reader.info().height);
     // A positive i32 each, as the header's fields are.
     if i32::try_from(width).is_err() || i32::try_from(height).is_err() {
@@ -78,10 +78,10 @@ fn bitmap(png: &[u8], most_bytes: u64) -> Result<Vec<u8>, String> {
     let mut decoded = vec![0u8; decoded_bytes];
     let frame = reader
         .next_frame(&mut decoded)
-        .map_err(|error| format!("not a PNG that decodes: {error}"))?;
+        .map_err(|error| format!("cannot decode the PNG: {error}"))?;
     if (frame.width, frame.height) != (width, height) || frame.bit_depth != png::BitDepth::Eight {
         return Err(format!(
-            "the decoder gave a {}x{} image at {:?} bits",
+            "the decoder returned a {}x{} image at {:?} bits",
             frame.width, frame.height, frame.bit_depth
         ));
     }

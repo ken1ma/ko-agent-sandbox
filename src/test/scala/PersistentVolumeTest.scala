@@ -66,10 +66,11 @@ class PersistentVolumeTest extends munit.FunSuite:
   private def mode(path: Path, permissions: String): Unit =
     Files.setPosixFilePermissions(path, PosixFilePermissions.fromString(permissions)): Unit
 
-  /** Runs settledScript on a volume that VolumeLayout.settle settled and `change` then changed. The fake podman answers
+  /** Runs settledScript on a volume that VolumeLayout.settle settled and `change` then changed. The fake podman prints
     * the volume's name and root, and runs `listing` for `ps` and `label` for a container's label. `programs` are shell
-    * texts that the script finds before the system's programs of those names, with the volume's root in `$root`. Gives
-    * whether the script found the volume settled, and whether a VolumeLayout.settle after it accepts the volume. */
+    * texts that the script finds before the system's programs of those names, with the volume's root in `$root`.
+    * Returns whether the script found the volume settled, and whether a VolumeLayout.settle after it accepts the
+    * volume. */
   private def checked(
     listing: String = "echo labeled",
     label: String = s"echo ${VolumeLayout.Version}",
@@ -143,7 +144,7 @@ class PersistentVolumeTest extends munit.FunSuite:
     val answers = Vector(
       "an unlabeled container" -> checked(label = "echo")(sealRoot),
       "a container of another layout" -> checked(label = "echo 0.2")(sealRoot),
-      "an unlabeled container in the second listing alone" ->
+      "an unlabeled container only in the second listing" ->
         checked(listing = second + "echo old", label = "echo")(sealRoot),
       "a failed first listing" -> checked(listing = "exit 125")(sealRoot),
       "a failed second listing" -> checked(listing = second + "exit 125")(sealRoot),
@@ -192,7 +193,7 @@ class PersistentVolumeTest extends munit.FunSuite:
     )
     assert(planted.left.exists(_.contains("a\\x1b[2J\\u202eb\\nrun this")), planted)
     assert(!planted.left.exists(_.takeWhile(_ != '\n').exists(char => char == '\u001b' || char == '\u202e')), planted)
-    // podman answers 255 when --timeout ends the container, and keeps its own message.
+    // podman exits with 255 when --timeout ends the container, and keeps its own message.
     val timedOut = PersistentVolume.layoutOutcome(answer(255, err = "Error: timed out"), context)
     assert(timedOut.left.exists(_.contains("\nError: timed out\n")), timedOut)
     assert(timedOut.left.exists(_.endsWith("end those sessions, then launch again.")), timedOut)
@@ -201,7 +202,7 @@ class PersistentVolumeTest extends munit.FunSuite:
     val unknown =
       PersistentVolume.layoutOutcome(answer(VolumeLayout.UnknownLayoutExit, err = "update the launcher"), context)
     assertEquals(unknown, Left("error: the persistent volume vol: update the launcher"))
-    // An image that takes no SettleFlag answers 2, as the proxy refuses an unknown argument.
+    // An image that does not know SettleFlag exits with 2, as the proxy refuses an unknown argument.
     val other = PersistentVolume.layoutOutcome(answer(2, err = "takes no arguments"), context)
     assert(other.left.exists(_.endsWith("Rebuild the image with --build.")), other)
     val overridden = PersistentVolume.layoutOutcome(answer(2), context.copy(proxyImageOverridden = true))

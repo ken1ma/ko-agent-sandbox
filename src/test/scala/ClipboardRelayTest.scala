@@ -1,6 +1,6 @@
 // Tests the clipboard protocol end to end on one host: the reaper's real shell functions against the
-// image's real shim, with scripts in place of podman and the host clipboard programs. The suite holds
-// the contract between the three parties, which no unit test of either side can hold alone.
+// image's real shim, with scripts in place of podman and the host clipboard programs. The suite
+// checks the contract between the three parties, which no unit test of one side can check by itself.
 
 package agentsandbox.launcher
 
@@ -63,7 +63,7 @@ class ClipboardRelayTest extends munit.FunSuite:
     Files.write(dir.resolve(s"zeros-$bytes"), Array.ofDim[Byte](bytes))
 
   // Calls the shim by its symlink name, as Claude Code invokes it. ProcessBuilder resolves a bare name
-  // through the parent's PATH, so this method spells the name absolute.
+  // through the parent's PATH, so this method passes an absolute path.
   private def sandboxCall(sandboxBin: Path, stdin: Array[Byte], command: String*): (Int, Array[Byte]) =
     sandboxCallWith(Map.empty, sandboxBin, stdin, command*)
 
@@ -148,8 +148,8 @@ class ClipboardRelayTest extends munit.FunSuite:
     // Stand-ins for the host's real clipboard programs answer the three calls that the relay makes. The
     // relay calls them by absolute path, as the launcher resolves them; the test deliberately offers no
     // host PATH. xclip's copy leaves a child behind that holds stdout, as xclip's selection owner does
-    // (wl-copy's child has stdout on /dev/null). On the response pipe, that child would hold the shim
-    // past `ok` until the writer's timeout.
+    // (wl-copy's child has stdout on /dev/null). On the response pipe, that child would keep the shim
+    // waiting past `ok` until the writer's timeout.
     val copyAction =
       if blockingCopy then "sleep 60"
       else if failingCopy then "cat >/dev/null; exit 1"
@@ -231,7 +231,7 @@ class ClipboardRelayTest extends munit.FunSuite:
       Using.resource(Files.walk(path)): entries =>
         entries.iterator().asScala.toVector.reverse.foreach(Files.deleteIfExists)
 
-  test("paste serves the image under every name Claude Code asks by, and drops a set"):
+  test("paste serves the image to every command that Claude Code asks with, and drops a copy"):
     exchange("paste"): (sandboxBin, host) =>
       val (rc, types) = sandboxCall(sandboxBin, Array.empty, "xclip", "-selection", "clipboard", "-t", "TARGETS", "-o")
       assertEquals(rc, 0)
@@ -257,8 +257,8 @@ class ClipboardRelayTest extends munit.FunSuite:
       assertEquals(String(sandboxCall(sandboxBin, Array.empty, "wl-paste", "-l")._2, UTF_8), "image/png\n")
 
   /** Returns the call's exit status, and asserts that the call returned on the relay's answer rather
-    * than on the response writer's ten-second timeout. That timeout is what a copy's child that holds
-    * the pipe costs. */
+    * than on the response writer's ten-second timeout. A copy's child that holds the pipe would cost
+    * that timeout. */
   private def promptly(call: => (Int, Array[Byte])): Int =
     val started = System.nanoTime()
     val (rc, _) = call
@@ -290,7 +290,7 @@ class ClipboardRelayTest extends munit.FunSuite:
   private val PrimaryOptions = Seq(Seq("--primary", "--type", "text/plain"), Seq("--primary"), Seq("-p"))
 
   for (host, wayland, failingXclip) <- Seq(
-      ("xclip", false, false), ("wl-copy alone", true, false), ("wl-copy after a failing xclip", false, true),
+      ("xclip", false, false), ("only wl-copy", true, false), ("wl-copy after a failing xclip", false, true),
     )
   do
     test(s"bidirectional sets a Linux host's primary selection and leaves its clipboard ($host)"):
@@ -360,13 +360,13 @@ class ClipboardRelayTest extends munit.FunSuite:
           assertEquals(status, 0)
           assertEquals(String(types, UTF_8), "image/png\n")
 
-  test("a request the grammar or the cap refuses is dropped whole, and the next is served"):
+  test("the relay drops the whole of a request that the grammar or the cap refuses, and serves the next"):
     exchange("bidirectional"): (sandboxBin, host) =>
       def copied(): Option[String] =
         Thread.sleep(300)
         Option.when(Files.exists(host.resolve("copied.txt")))(Files.readString(host.resolve("copied.txt")))
-      // A line outside the grammar, with a request behind it: the reading ends at the line, so the
-      // relay never reads the `get` as a request. A PNG answered to nobody would hold the relay for
+      // A line outside the grammar, with a request behind it: the relay stops reading at the line,
+      // so it never reads the `get` as a request. A PNG answered to nobody would hold the relay for
       // the response writer's ten seconds, past the shim's own wait.
       // A `types` with an argument and a `get` without one are outside the grammar too, as the
       // Windows relay reads them.
@@ -421,7 +421,7 @@ class ClipboardRelayTest extends munit.FunSuite:
         // A FIFO is neither a regular file, a directory nor a link.
         assert(Files.readAttributes(fifo, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS).isOther, fifo)
 
-  test("a copy blocked in the clipboard program leaves no body file for the session's end"):
+  test("a copy blocked in the clipboard program leaves no body file when the session ends"):
     exchange("bidirectional", blockingCopy = true): (sandboxBin, host) =>
       // The copy never returns, so the shim waits out its own timeout for the `ok` that never comes. The
       // test checks the body file during that wait, in a thread that the exchange's teardown abandons.
@@ -475,7 +475,7 @@ class ClipboardRelayTest extends munit.FunSuite:
       assert(png.contains(tooLong), png)
       assertEquals(Files.size(host.resolve("copied.txt")), longest.toLong, "a refused copy reached the host")
 
-  test("the shim names each way that a relay leaves a call unserved"):
+  test("the shim says why a relay left a call unserved, for each cause"):
     assume(programs.forall(onPath), s"needs ${programs.mkString(", ")} on PATH")
     val (copy, read) = (Seq("wl-copy"), Seq("wl-paste", "-l"))
     val session = Map("KO_AGENT_SANDBOX_CLIPBOARD" -> "bidirectional")
@@ -608,7 +608,7 @@ class ClipboardRelayTest extends munit.FunSuite:
     // No PowerShell runs here: ClipboardRelayWindowsCheck runs the command against a Windows clipboard.
     val command = ClipboardRelay.copyPng(4321, 987)
     assert(command.contains("$n = 4321; $b = 987; "), command)
-    // The bitmap's handle exists only when stdin held both counts whole.
+    // The bitmap's handle exists only when stdin held both counts in full.
     assert(command.contains("if ($b -gt 0 -and $length -eq $n + $b) { try { $bitmap = & $handle $n $b }"), command)
     val pngStored = command.indexOf("SetClipboardData($f, $png)")
     val bitmapStored = command.indexOf("SetClipboardData(17, $bitmap)")
@@ -670,7 +670,7 @@ class ClipboardRelayTest extends munit.FunSuite:
     assertEquals(bodies("set 5\nhe\nlotypes\n"), Vector("he\nlo", "Types"))
     assertEquals(bodies("set 3\nabcdef"), Vector("abc"))
     assertEquals(bodies("types\njunk\ntypes\n"), Vector("Types"))
-    // A body that the stream does not hold whole, because the writer stopped or the cut did, is refused.
+    // A body that is incomplete in the stream, because the writer stopped or the cap cut the stream, is refused.
     Vector(
       "types", "junk\nget image/png\n", "types x\n", "types \n", "get\n",
       "set\n", "set -1\nx", "set +1\nx", "set 1 2\nx", "set 6\nabc",
@@ -708,7 +708,7 @@ class ClipboardRelayTest extends munit.FunSuite:
       val longer =
         sandboxCall(sandboxBin, Array.empty, "xclip", "-selection", "clipboard", "-t", "image/png", "-o", "x")
       assertEquals((longer._1, longer._2.toVector), (64, Vector.empty[Byte]))
-      // The refusal names the forms the called name answers, and how to paste text instead.
+      // The refusal lists the forms that the called name supports, and says how to paste text instead.
       for name <- Seq("wl-paste", "xsel", "wl-copy") do Files.createSymbolicLink(sandboxBin.resolve(name), Shim)
       def refusal(command: String*): String =
         val process = ProcessBuilder((sandboxBin.resolve(command.head).toString +: command.tail)*).start()

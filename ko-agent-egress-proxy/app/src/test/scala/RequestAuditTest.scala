@@ -17,7 +17,7 @@ class RequestAuditTest extends munit.FunSuite:
     val parsed = head(headers*)
     audit.allowFields(parsed, parsed.bodyFraming).text
 
-  /** The fields without the `id=` that every request takes. */
+  /** The fields without the `id=` that every request gets. */
   private def fields(audit: RequestAudit, headers: String*): String =
     allowText(audit, headers*).replaceFirst("id=[0-9]+ ", "")
 
@@ -42,7 +42,7 @@ class RequestAuditTest extends munit.FunSuite:
     assertEquals(client("x" * 200), Some("x" * 128))
     assertEquals(RequestAudit.client(head()), None)
 
-  test("every request takes an id, numbered from 1, distinct under concurrency"):
+  test("every request gets an id, numbered from 1, distinct under concurrency"):
     val audit = RequestAudit()
     def id(headers: String*) =
       val parsed = head(headers*)
@@ -96,7 +96,7 @@ class RequestAuditTest extends munit.FunSuite:
       "chunked-end api.example POST /v1/files id=4 send=65536 incomplete",
     )
 
-  test("a granted WebSocket handshake takes upgrade=websocket and an id, and its end line counts both directions"):
+  test("a granted WebSocket's allow line has upgrade=websocket and an id, and its end line counts both directions"):
     val audit = RequestAudit()
     assertEquals(
       allowText(audit, "Upgrade: websocket", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==", "User-Agent: claude-cli/2.1"),

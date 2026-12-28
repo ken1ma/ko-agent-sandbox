@@ -11,7 +11,7 @@ import ReviewFiles.*
 final class Commands(ctx: CommandContext):
 
   // Claude Code's default cleanupPeriodDays: a Claude reviewer's session transcripts, which hold each turn's exact
-  // prompt, are gone after that, so the review goes with them.
+  // prompt, are gone after that, so the review is deleted at the same age.
   private val RetentionDays = 30
 
   /** The review that the command created or opened, which a failure names. */
@@ -283,7 +283,8 @@ final class Commands(ctx: CommandContext):
       "files" -> observation.entries.size.asJson,
     )
 
-  /** The JSON that a failure adds: the review it names and what it shows, when the command had opened one. */
+  /** The JSON that a failure adds when the command had opened a review: the review's id, status, path and `inspect`
+    * lines. */
   def failureContext(): JsonObject =
     current.filter((store, root, id) => Files.isDirectory(store.reviewDir(root, id))).map: (store, root, id) =>
       try
@@ -527,7 +528,7 @@ final class Commands(ctx: CommandContext):
       "inspect" -> inspectLines(review).asJson,
     )
 
-  /** What a turn in progress shows: where the reviewer's output lands, and when the helper received its last event.
+  /** What a turn in progress shows: the path of the reviewer's output, and when the helper received its last event.
     * A recent event does not prove that the reviewer is still working. */
   private def activity(review: Review): Option[Json] =
     review.latest.filter(_ => review.inProgress).map: turn =>
@@ -557,9 +558,9 @@ final class Commands(ctx: CommandContext):
       Some(s"ko-review delete ${review.id}  # the review's files, once you no longer need them"),
     ).flatten
 
-  /** The session that runs this command, from what its tool exports: Claude Code its session, its executable, whose
-    * `--version` the helper asks, and its effort, which follows `/effort`; Codex its thread and version. A fact that
-    * cannot be read is absent, and never stops the turn. */
+  /** The session that runs this command, from what its tool exports. Claude Code exports its session, its executable,
+    * which the helper runs with `--version`, and its effort, which follows `/effort`. Codex exports its thread and
+    * version. A fact that cannot be read is absent, and never stops the turn. */
   private def coordinator(): Option[Coordinator] =
     def variable(name: String) = ctx.env.get(name).filter(_.nonEmpty)
     // CLAUDE_CODE_EXECPATH is undocumented; only output that names Claude Code is taken as its version.
@@ -623,7 +624,7 @@ final class Commands(ctx: CommandContext):
         throw reviewer.error(
           "REVIEWER_EGRESS_DENIED",
           s"the egress ruleset allows none of ${reviewer.modelHosts.mkString(", ")}: relaunch the session with " +
-            "--egress-preset naming both agents' presets, such as --egress-preset=anthropic,openai, and retry",
+            "--egress-preset listing both agents' presets, such as --egress-preset=anthropic,openai, and retry",
           "profile" -> ruleset.linesIterator.nextOption().asJson,
         )
     program
@@ -650,7 +651,7 @@ final class Commands(ctx: CommandContext):
 
   private def withLock[T](dir: Path, id: String)(body: () => T): T =
     val lock = ReviewLock.tryTake(dir)
-      .getOrElse(throw ReviewError("REVIEW_LOCKED", s"another command holds review $id; retry when it finishes"))
+      .getOrElse(throw ReviewError("REVIEW_LOCKED", s"another command has locked review $id; retry when it finishes"))
     try body()
     finally lock.close()
 
@@ -662,7 +663,7 @@ final class Commands(ctx: CommandContext):
   /** Deletes every review under the state root whose latest record is RetentionDays old or more, whichever worktree
     * it belongs to, so that the reviews of a removed linked worktree or a deleted main worktree expire too. Returns the
     * deleted ids, and for each review that it could not delete, the id and the error. A review that another command
-    * holds stays, silently. */
+    * has locked stays, and the result does not mention it. */
   private def expire(): (Vector[String], Vector[Json]) =
     val limit = Instant.now().minus(Duration.ofDays(RetentionDays))
     val expired = Vector.newBuilder[String]
@@ -681,7 +682,8 @@ final class Commands(ctx: CommandContext):
           case ex: java.io.IOException =>
             failures += Json.obj("reviewId" -> id.asJson,
               "error" -> ReviewError("STATE_IO_FAILED", ex.toString).toJson.asJson)
-      // A worktree's directory goes once it holds no review. A directory that is not empty refuses the deletion.
+      // A worktree's directory is deleted once it holds no review. The deletion fails for a directory that is not
+      // empty.
       try
         Files.deleteIfExists(worktree.resolve("reviews"))
         Files.deleteIfExists(worktree.resolve("worktree.json"))
@@ -753,7 +755,7 @@ object Failures:
       reviewer.hosts.flatMap: host =>
         Reviewer.output(ctx, Seq(checker.toString, host)).toSeq.flatMap((_, out, err) => (out + err).linesIterator)
 
-/** The signal that ended the helper, which the main thread's interrupt stands for. */
+/** The signal that ended the helper, which the main thread receives as an interrupt. */
 object Interruption:
   @volatile var signal: Option[String] = None
 

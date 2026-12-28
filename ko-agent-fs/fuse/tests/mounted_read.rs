@@ -148,7 +148,7 @@ fn symlinks_read_back_as_links() {
 #[test]
 #[ignore = "needs /dev/fuse and CAP_SYS_ADMIN; run in the privileged dev rig"]
 fn an_existing_repository_is_readable() {
-    // The FUSE backend hides nothing: a host repository reads normally, it is only writes that are
+    // The FUSE backend hides nothing: a host repository reads normally, and only writes are
     // checked.
     let mount = TestMount::new(tree);
     assert!(mount.at(".git").exists());
@@ -226,8 +226,8 @@ fn a_positional_write_goes_to_its_offset_not_the_descriptor_position() {
 #[test]
 #[ignore = "needs /dev/fuse and CAP_SYS_ADMIN; run in the privileged dev rig"]
 fn an_appending_handle_appends_to_the_end_the_file_actually_has() {
-    // Why `O_APPEND` is carried: `fs.rs`, `passthrough_flags`. git appends its reflogs, so this is
-    // an ordinary path.
+    // Why `O_APPEND` is passed on: `fs.rs`, `passthrough_flags`. git appends its reflogs, so this
+    // is an ordinary path.
     //
     // A control for this has to drop `O_APPEND` from `passthrough_flags` *as well as* forcing the
     // `pwrite` arm: with the flag still on the backing fd, Linux appends whatever offset `pwrite`
@@ -266,7 +266,7 @@ fn an_appending_handle_appends_to_the_end_the_file_actually_has() {
 fn appending_follows_fcntl_rather_than_how_the_handle_was_opened() {
     // A FUSE backend that decided at open time gets both directions wrong — a description switched
     // *to* appending would write at a stale offset, and one switched *away* would keep appending,
-    // because the backing descriptor still carried the flag and `pwrite` on such a descriptor
+    // because the backing descriptor still had the flag and `pwrite` on such a descriptor
     // ignores its offset (`fs.rs`, `Handle`).
     use std::fs::OpenOptions;
     use std::io::Write;
@@ -313,10 +313,10 @@ fn appending_follows_fcntl_rather_than_how_the_handle_was_opened() {
 /// What this can and cannot show:
 /// - Testing durability itself needs a host that loses power. So this tests that both calls
 ///   reach the daemon and succeed on the backing fd.
-/// - That failure mode is the one worth guarding against anyway. An `fh` the handle table does not
-///   know is `EBADF`. An unimplemented op is `ENOSYS`, which the kernel turns into success and
-///   stops sending. So a regression would be silent at the syscall and visible only after a
-///   crash.
+/// - A call that does not get there is the failure worth guarding against anyway. An `fh` the
+///   handle table does not know is `EBADF`. An unimplemented op is `ENOSYS`, which the kernel turns
+///   into success and stops sending. So a regression would be silent at the syscall and visible
+///   only after a crash.
 #[test]
 #[ignore = "needs /dev/fuse and CAP_SYS_ADMIN; run in the privileged dev rig"]
 fn fsync_and_fsyncdir_are_performed_rather_than_answered() {
@@ -409,7 +409,7 @@ fn an_open_handle_truncates_the_object_it_opened_not_a_replacement() {
     )
     .unwrap();
 
-    // The held handle truncates the object it opened; the replacement at that name is left whole.
+    // The held handle truncates the object it opened, not the replacement at that name.
     file.set_len(3).expect("truncate the held object");
     assert_eq!(
         fs::read(mount.backing_at("greeting.txt")).unwrap(),

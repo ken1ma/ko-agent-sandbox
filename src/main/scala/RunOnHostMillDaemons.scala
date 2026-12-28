@@ -17,7 +17,7 @@
 // - Before the runner's daemon starts, the runner ends the user's own daemon for the build directory, once that
 //   daemon is idle and after its start-time check. The user's sbt server is likewise shut down by protocol.
 // - The daemon is observed on macOS only, like the supervisor, because the observations are ps, pgrep and lsof.
-//   RunnerRuntimes therefore takes `start` as a parameter that tests replace, and ChannelCheck measures it.
+//   RunnerRuntimes therefore takes `start` as a parameter that tests replace, and ChannelCheck checks `start` itself.
 
 package agentsandbox.launcher
 
@@ -41,7 +41,7 @@ object RunOnHostMillDaemons:
   /** Where the starter's stdout and stderr go.
     *
     *   - A "Mill launcher failed" trace there marks a starter that the runner did not end: its daemon never
-    *     listened, or the launcher reached its own retry bound first. The trace is the finding when the start failed.
+    *     listened, or the launcher reached its own retry bound first. When the start failed, the trace shows why.
     *   - The file lies in the session directory, beside the sbt servers' logs, for the same reason
     *     (RunOnHostSbtServer.serverLog). */
   def starterLog(session: Session, hash: String): Path = session.directory.resolve(s"${daemonRecordName(hash)}.log")
@@ -72,7 +72,8 @@ object RunOnHostMillDaemons:
    * and the starter's group holds no daemon. This method ends that daemon like the first one, and runs the starter
    * once more.
    *
-   * A start that fails leaves no group behind its record. The caller discards the record.
+   * A start that fails can leave its group running behind the record. The caller ends the group and discards the record
+   * (RunnerRuntimes.startDaemon).
    */
   def start(
     session: Session, processes: Processes, log: String => Unit, start: RuntimeStart,
@@ -117,18 +118,19 @@ object RunOnHostMillDaemons:
     catch case ex: IOException => Left(s"starting the mill starter: ${ex.getMessage}")
 
   /**
-   * Waits for the starter's end, which the leader writes to the exit file. The starter ends in one of two ways:
+   * Waits for the starter's end, which the leader writes to the exit file. The starter ends in one of these ways:
    *
    *   - The runner ends the starter once its daemon is observed listening on the port that `socketPort` names
    *     (endStarter).
-   *   - Otherwise, the starter exits on its own, nonzero, at the end of the launcher's denied-connect retry.
+   *   - Otherwise, the starter exits on its own, nonzero: at the end of the launcher's denied-connect retry, or earlier
+   *     when its daemon dies at the start.
    *
    * The wait works as follows:
    *
    *   - The TERM is sent once. A launcher that the TERM does not end reaches that retry bound anyway.
    *   - This method looks at the group every half second until then, and runs `lsof` only once a daemon row exists.
-   *   - A starter that makes no progress for the bound that sbt's server start gets is a failed start. No progress
-   *     means that neither the starter's output nor the proxy log grows.
+   *   - A starter that makes no progress within the bound for sbt's server start (ServerStartSilenceMillis) is a failed
+   *     start. No progress means that neither the starter's output nor the proxy log grows.
    *   - A first start resolves Mill's own daemon classpath through the proxy, so the bound is on progress, not on
    *     time.
    */
@@ -160,7 +162,7 @@ object RunOnHostMillDaemons:
     result.get
 
   /**
-   * Sends TERM to the launcher alone, once the daemon that the launcher spawned is observed listening on the
+   * Sends TERM only to the launcher, once the daemon that the launcher spawned is observed listening on the
    * candidate port. Returns whether the TERM was sent.
    *
    *   - The launcher is the daemon's parent in the group (starterOf).
@@ -206,7 +208,7 @@ object RunOnHostMillDaemons:
    *
    *   - The start time is not parsed as a date, because `ps` spells dates its own way. The start time is split off at
    *     the width of the leader's start time, which the record spells.
-   *   - Only a listing whose leader row carries that very start time gives members, since that row shows that the
+   *   - Only a listing whose leader row has exactly that start time gives members, since that row shows that the
    *     width applies. Any other listing gives none.
    *   - A line that is no row is skipped.
    */
@@ -229,9 +231,10 @@ object RunOnHostMillDaemons:
    *   - The daemon is the member whose command line names DaemonMain.
    *   - The launcher is the daemon's parent: a member of the same group other than the leader, whose own command line
    *     does not name DaemonMain.
-   *   - The result is None for any other topology, so nothing is signalled then. A daemon that the launcher attached
-   *     to instead of spawning has its parent outside the group. A `java` that does not exec would put two rows
-   *     naming DaemonMain in the group, the daemon's parent among them.
+   *   - The result is None when the group has no such parent, so nothing is signalled then. A daemon that the launcher
+   *     attached to instead of spawning has its parent outside the group.
+   *   - A `java` that does not exec would put two rows naming DaemonMain in the group, the daemon's parent among them.
+   *     The result then depends on which row comes first, and endStarter signals only behind a listening daemon.
    */
   def starterOf(members: Vector[Member], leaderPgid: Long): Option[(Member, Member)] =
     for
@@ -254,9 +257,9 @@ object RunOnHostMillDaemons:
     FileHelper.readIfReadable(portFile(buildDirectory)).map(_.trim)
       .flatMap(agentsandbox.egress.HTTPHelper.parseDecimal).filter(port => port >= 1 && port <= 65535).map(_.toInt)
 
-  /** The candidate, once the pid listens on it. A client's one-port grant rests on this predicate, and so does the
-    * starter's end. Any listening port would not do: the daemon listens before it writes the file, and a killed
-    * daemon leaves a stale file. */
+  /** The candidate, once the pid listens on it. A client's one-port grant depends on this check, and so does the
+    * starter's end. Neither the file nor a listening port is enough by itself: the daemon listens before it writes the
+    * file, and a killed daemon leaves a stale file. */
   private def listeningCandidate(buildDirectory: Path, pid: Long): Option[Int] =
     portCandidate(buildDirectory).filter(listeningPorts(pid).contains)
 
@@ -305,8 +308,8 @@ object RunOnHostMillDaemons:
   /** A file read and a file deletion under the profile: what a build could do to the file, and no more.
     *
     *   - A link may be planted under `out/` after millDaemonDirIsOwn, by the bootstrap script or by build code in one
-    *     of the user's daemons that the start waited on. Neither operation then reaches past the build's own
-    *     writable roots.
+    *     of the user's daemons that the start waited on. Neither operation then does more through the link than the
+    *     profile lets the build do itself.
     *   - The read gives the file's text when the path names a file, and None otherwise. */
   case class Confined(read: Path => Option[String], delete: Path => Boolean)
 
@@ -424,8 +427,8 @@ object RunOnHostMillDaemons:
             if System.nanoTime > deadline then
               val (pid, _) = found.head
               result = Some(Left(
-                s"a mill daemon not this launch's (pid $pid) holds $buildDirectory and has been running a " +
-                  s"command for ${ForeignIdleDeadlineMillis / 1000}s; retry when it is done, or run " +
+                s"a mill daemon not this launch's (pid $pid) holds $buildDirectory and was not seen idle " +
+                  s"for ${ForeignIdleDeadlineMillis / 1000}s; retry when its command is done, or run " +
                   "`./mill shutdown` there",
               ))
             else Thread.sleep(500)
@@ -435,7 +438,7 @@ object RunOnHostMillDaemons:
   private def end(pid: Long, start: String, processes: Processes): Boolean =
     RunOnHostSession.termThenKill(!processes.startOf(pid).contains(start), signal(pid, start, _, processes))
 
-  /** Sends one signal to the pid, only while the pid bears the observed start time. The check runs immediately before
+  /** Sends one signal to the pid, only while the pid has the observed start time. The check runs immediately before
     * the signal, against a pid recycled since. Returns whether the signal was sent. */
   private def signal(pid: Long, start: String, name: String, processes: Processes): Boolean =
     val startMatches = processes.startOf(pid).contains(start)

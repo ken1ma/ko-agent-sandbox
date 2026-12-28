@@ -1,5 +1,5 @@
-// What a launch tells the user and the agent about the session's options: the stderr lines that name a boundary the
-// options weaken, and the section that the launch appends to the image's agent instructions.
+// What a launch tells the user and the agent about the session's options: the stderr lines that show which boundary
+// the options weaken, and the section that the launch appends to the image's agent instructions.
 
 package agentsandbox.launcher
 
@@ -15,10 +15,10 @@ import HostCommands.*
 object LaunchMessages:
 
   /** The launch's host-command lines:
-    * - the chosen programs, which hold authority that a container session alone does not have, so the line shows a
+    * - the chosen programs, which have authority that a container session does not otherwise have, so the line shows a
     *   weakened boundary's grant (HostCommands.weakened);
     * - what running the programs on the host costs the user, in gray: the orange line above is the warning, and this
-    *   line is what the reader looks up about it;
+    *   line gives its details;
     * - under `--workspace=read-only`, an extra line under the same label. The boundary is weaker than the option
     *   says: a host command writes the workspace as its program does, while the session's own writes are refused
     *   (SECURITY.md, "Run on host"). */
@@ -137,7 +137,7 @@ object LaunchMessages:
     "opencode" -> s"${LoginSelection.AnyOption} ${CommandLine.PresetOption}=openai opencode auth login openai",
   )
 
-  /** Whether a refused `login` stops the agent that `command` starts. The banner warns about such a login alone: a
+  /** Whether a refused `login` stops the agent that `command` starts. The banner warns only about such a login: a
     * warning about every login that the presets allow would show at every launch, for agents that the user never runs.
     * An agent with a selected credential at the login's API host works without the login. */
   def agentNeedsLogin(login: Login, command: Option[String], credentialHosts: Set[String]): Boolean =
@@ -230,14 +230,14 @@ object LaunchMessages:
    * The section appended to the image's agent instructions. The section tells the agent what to do under this
    * session's options, so the agent need not infer the options from failing commands.
    * - The section is directive by design: the section says what to do, never how to probe.
-   * - The section states the *grant* vocabulary, and the proxy owns that vocabulary. An agent told a grant word that
-   *   the proxy does not define writes a rule file, and the next launch fails on that file with "which is not a grant".
-   *   That failure is a confusing way to learn that these instructions drifted. AgentSandboxLauncherTest holds the
-   *   instruction vocabulary to the proxy source.
+   * - The section uses the *grant* vocabulary, which the proxy defines. An agent that reads here a grant word that the
+   *   proxy does not define would write a rule file with it, and the next launch would fail on that file with "which is
+   *   not a grant", an error that does not show that these instructions are out of date. AgentSandboxLauncherTest
+   *   compares the instruction vocabulary with the proxy source.
    */
   def appendedSection(
-    /** Where the container has the workspace root (SandboxWorkspace.mountPathOf). This section is the one place that
-      * the instructions name the path, since the image's own text says "the workspace root". */
+    /** Where the container has the workspace root (SandboxWorkspace.mountPathOf). Only this section of the instructions
+      * gives the path, since the image's own text says "the workspace root". */
     mountPath: String,
     workspaceMode: String,
     resolved: String,
@@ -257,15 +257,15 @@ object LaunchMessages:
     locked: Vector[String] = Vector.empty,
     // The logins for which the launch allows an account and that a host of `locked` accepts.
     allowed: Vector[Login] = Vector.empty,
-    // Which backend holds a live session's protections (CommandLine.WorkspaceBackends). The text that the agent reads
-    // names the backend, and the BPF backend changes two facts in that text.
+    // Which backend enforces a live session's protections (CommandLine.WorkspaceBackends). The text that the agent
+    // reads names the backend, and the BPF backend changes two facts in that text.
     backend: String,
     // The `unix-socket` value of --workspace (CommandLine.WorkspaceSettings). Under bpf the text tells the agent where
     // a Unix socket can be bound, because the policy answers a bind with a bare EPERM.
     unixSocket: Boolean = false,
     // Whether the host is Windows. The Windows 9p share itself refuses every socket bind with ENOTSUP
-    // (doc/bpf-lsm-cgroup.md, "What is gained and what is lost"), so `unixSocket` reaches only the agent-state volume
-    // there.
+    // (doc/bpf-lsm-cgroup.md, "What is gained and what is lost"), so `unixSocket` applies only to the agent-state
+    // volume there.
     windowsShare: Boolean = false,
     // Whether the launch is one with --accept-any-login, which mounts no workspace.
     acceptAnyLogin: Boolean = false,
@@ -303,19 +303,18 @@ object LaunchMessages:
         s"""`$mountPath` is writable and shared live with the same directory on the host, under the BPF
           |backend: a policy the kernel enforces on this container, which refuses what the FUSE backend
           |refuses. The Git state the workspace policy lists (refs, objects, the index, HEAD and the like)
-          |is writable; every other `.git` entry is frozen at any depth, among them config, hooks, `.git`
+          |is writable; every other `.git` entry is read-only at any depth, among them config, hooks, `.git`
           |pointer files, `commondir`, `gitdir`, rebase and rerere state and alternates, as are
           |`.ko-agent-sandbox` and what `$$KO_AGENT_SANDBOX_FILE_RULES` makes read-only; in those rules
           |the last line naming an entry or an ancestor decides. Symlink targets must be relative and
-          |remain inside the workspace. Two differences from the FUSE backend: an empty directory can be
-          |made and removed at any name, `.git` included, and the workspace policy still determines
-          |which files you can put inside it; and no FIFO can be made or opened in the workspace,
-          |nor can its times be set.
+          |remain inside the workspace. An empty directory can be made and removed at any name, `.git`
+          |included, and the workspace policy still determines which files you can put inside it.
+          |No FIFO can be made or opened in the workspace, nor can its times be set.
           |$socketSentence""".stripMargin
       case "live" =>
         s"""`$mountPath` is writable and shared live with the same directory on the host through the
           |FUSE backend. The Git state the workspace policy lists (refs, objects, the index, HEAD and the
-          |like) is writable; every other `.git` entry is frozen at any depth, among them config, hooks, `.git`
+          |like) is writable; every other `.git` entry is read-only at any depth, among them config, hooks, `.git`
           |pointer files, `commondir`, `gitdir`, rebase and rerere state and alternates, as are
           |`.ko-agent-sandbox` and what `$$KO_AGENT_SANDBOX_FILE_RULES` makes read-only; in those rules
           |the last line naming an entry or an ancestor decides. Symlink targets must be relative and
@@ -345,8 +344,9 @@ object LaunchMessages:
           case _                 => ""
         // The user builds in the same directories between replies. Where the user's client would run on this session's
         // server or daemon there, the command prints a note asking for the shutdown (RunOnHostSandbox.
-        // terminalClientNote). A sentence in this section makes the request one the agent follows, rather than text
-        // in a tool's output. Where no client attaches, no note asks, and the server stays warm across replies.
+        // terminalClientNote). The agent follows that request because a sentence in this section tells it to: the note
+        // by itself would be only text in a tool's output. Where no client attaches, no note asks, and the server stays
+        // warm across replies.
         val shutdownPrograms = selected("sbt", "mill")
         val shutdownWhenAsked =
           if shutdownPrograms.isEmpty then ""
@@ -371,8 +371,8 @@ object LaunchMessages:
           if noListener.isEmpty then ""
           else
             s""" Under ${listed(noListener)} the host grants no
-               |TCP listener, so a test that binds one fails there with `Operation not permitted`; that
-               |suite alone runs in the container.""".stripMargin
+               |TCP listener, so a test that binds one fails there with `Operation not permitted`; only
+               |that suite runs in the container.""".stripMargin
         val withListener = selected("mill", "gradle")
         val listenerGranted =
           if withListener.isEmpty then ""
@@ -401,7 +401,7 @@ object LaunchMessages:
       else ""
     val refused =
       s"""If a package registry or Git server you need is not allowed, do not look for another
-        |route: name its hostname to the user, who adds `${RulesetHelper.hostReadLine("<host>")}` for
+        |route: report its hostname to the user, who adds `${RulesetHelper.hostReadLine("<host>")}` for
         |a download, or `${RulesetHelper.hostGitFetchLine("<host>")}` for a clone or fetch, to
         |`${RulesetHelper.WorkspaceRuleFile}` on the host and relaunches (under the default
         |${RulesetHelper.DefaultProfile} profile, if this session's profile ignores the file's allow

@@ -44,8 +44,9 @@ object RelayFixtures:
 
   /**
    * One connection over the whole inspected path between a TLS client that `send` drives and a TLS origin that
-   * `serve` drives, each socket closed when its function returns. Returns the audit lines. The origin's TLS client
-   * trusts the default context (TlsInspection.connect), which this method sets to the test CA's context for the call.
+   * `serve` drives, each socket closed when its function returns. Returns the audit lines. The proxy's TLS client to
+   * the origin uses the default context (TlsInspection.connect), which this method sets to the test CA's context for
+   * the call.
    *
    * One call runs at a time in the test JVM: the default context and System.err are the process's, and two suites
    * call this method.

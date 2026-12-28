@@ -44,7 +44,7 @@ class LoginStoreTest extends munit.FunSuite:
     StoredAccount(),
   )
 
-  test("an opaque placeholder is one string, and a JWT's any header and claims under the login's signature"):
+  test("an opaque placeholder is one string, and a JWT's is any header and claims with the login's signature"):
     assertEquals(Opaque.access.standingFor("anything"), Some("sk-ant-oat01-ACCESSPH"))
     assertEquals(Opaque.resolveAccess("sk-ant-oat01-ACCESSPH"), Some("sk-ant-oat01-real"))
     assertEquals(Opaque.resolveAccess("sk-ant-oat01-ACCESSPH "), None)
@@ -83,7 +83,7 @@ class LoginStoreTest extends munit.FunSuite:
     val logins = Map("claude" -> holding(Opaque, Issued, another), "codex" -> Jwt)
     assertEquals(LoginStore.parse("logins", LoginStore.text(logins)), logins)
 
-  store.test("every write drops the issued tokens that ended a day before, whichever login it changes"): directory =>
+  store.test("every write drops the issued tokens that expired a day before, whichever login it changes"): directory =>
     val another = IssuedToken(Placeholder(TokenShape.Opaque, "ANOTHER"), "another", 9_000_000L)
     def at(seconds: Long) = LoginStore(directory, () => java.time.Instant.ofEpochSecond(seconds))
     val ended = Issued.ends + LoginStore.EndedKeptSeconds
@@ -96,7 +96,7 @@ class LoginStoreTest extends munit.FunSuite:
     assertEquals(issued(), Vector(Issued, another))
     at(ended).update(logins => (logins - "codex", ()))
     assertEquals(issued(), Vector(another))
-    // A refresh changes its login's other tokens alone.
+    // A refresh, which changes only its login's other tokens, drops them too.
     at(another.ends + LoginStore.EndedKeptSeconds).update: logins =>
       (logins + ("claude" -> logins("claude").copy(accessToken = "renewed")), ())
     assertEquals(at(0).logins(), Map("claude" -> Opaque.copy(accessToken = "renewed")))
@@ -107,7 +107,8 @@ class LoginStoreTest extends munit.FunSuite:
     Vector(
       issued.replace(", \"ends\": 2000000", "") -> "the login claude has an issued token without its end",
       issued.replace("\"token\": \"sk-ant-si-header.claims.real\", ", "") -> "an issued token without its value",
-      text.replace("\"account\": ", "\"issued\": 7, \"account\": ") -> "the login claude's issued tokens are no list",
+      text.replace("\"account\": ", "\"issued\": 7, \"account\": ") ->
+        "the login claude's issued tokens are not a list",
       "" -> "no JSON object",
       "[]" -> "no JSON object",
       text.replace("\"opaque\"", "\"other\"") -> "a shape that is neither opaque nor jwt",
@@ -123,7 +124,7 @@ class LoginStoreTest extends munit.FunSuite:
       assert(refusal.startsWith("/store/logins: ") && refusal.contains(problem), refusal)
       assert(!refusal.contains("sk-ant-oat01-real") && !refusal.contains("with space"), refusal)
 
-  store.test("a store without a file holds no login, and a change writes the file whole"):
+  store.test("a store without a file holds no login, and a change writes the whole file"):
     directory =>
       val logins = LoginStore(directory)
       assertEquals(logins.logins(), Map.empty[String, StoredLogin])
@@ -148,7 +149,7 @@ class LoginStoreTest extends munit.FunSuite:
       logins.update(held => (held + ("codex" -> Jwt), ()))
       assertEquals(logins.logins(), Map("claude" -> Opaque, "codex" -> Jwt))
       assert(!Files.exists(leftover))
-      // A second name of the store's file at the sibling's name is removed, never written through.
+      // A hard link to the store's file under the sibling's name is removed, never written through.
       Files.createLink(leftover, directory.resolve(LoginStore.File))
       logins.update(held => (held - "codex", ()))
       assertEquals(logins.logins(), Map("claude" -> Opaque))

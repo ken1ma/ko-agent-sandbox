@@ -3,7 +3,7 @@
 // - The proxy is the launcher, re-invoked under the proxy profile with the program's rules.
 // - The runner reads the proxy's port from the proxy's ready line.
 // - The proxy's audit log is kept in the run's log directory.
-// - After a command, the runner reads the refusals back from that log.
+// - After a command, the supervisor reads the refusals back from that log.
 
 package agentsandbox.launcher
 
@@ -27,7 +27,7 @@ object RunOnHostProxy:
     *     its log, instead of after the deadline. A proxy gone after its ready line gives no port. */
   def awaitProxyPort(log: Path, deadlineMillis: Long, ended: () => Option[String] = () => None): Either[String, Int] =
     val deadline = System.nanoTime + deadlineMillis * 1_000_000
-    // Decoded leniently, because the log carries what the proxy's clients asked for.
+    // Decoded leniently, because the log contains what the proxy's clients asked for.
     def text = if Files.exists(log) then String(Files.readAllBytes(log), UTF_8) else ""
     def said =
       if Files.exists(log) then text.linesIterator.take(5).mkString("\n")
@@ -66,7 +66,7 @@ object RunOnHostProxy:
    * The proxy profile's inputs for this executable (SeatbeltProfile.ProxyInputs): what
    * RunOnHostSandbox.selfInvocation runs.
    *
-   *   - The inputs are the native image alone, or the JDK and each class-path entry of the jar form.
+   *   - The inputs are only the native image, or the JDK and each class-path entry of the jar form.
    *   - The executable itself is checked first, in both forms (RunOnHostSandbox.selfPresent).
    *   - Any other entry that does not exist is skipped, as the JVM skips it.
    *   - A relative or empty entry is resolved as RunOnHostSandbox.selfClassPath spells it.
@@ -122,11 +122,12 @@ object RunOnHostProxy:
    *     than the session's.
    *
    * The result is Left when the file or the link cannot be made, so that the caller starts no proxy. A proxy that
-   * logs to the session's file alone loses its lines with that directory. Such a proxy loses all of its lines when a
+   * logs only to the session's file loses its lines with that directory. Such a proxy loses all of its lines when a
    * command's own session ends without a signal (RunOnHostSandbox.appendSessionLogs).
    */
   private[launcher] def keepAuditLog(channelLog: Path, proxyLog: Path): Either[String, Unit] =
-    // Owner-only, as the container proxy's log is, because the targets the log records are what a GET carries out.
+    // Owner-only, as the container proxy's log is, because the log records request targets, in which a GET can send
+    // data out.
     val ownerOnly = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
     def created(start: Int): Option[Path] =
       workspaceAuditLog(channelLog, proxyLog, start).flatMap: kept =>
@@ -211,9 +212,8 @@ object RunOnHostProxy:
       // The JVM asks for its working directory at start (SystemProps). The profile grants no directory of the
       // starter's, but it does grant the root.
       builder.directory(java.io.File("/"))
-      // Closed like the command's environment. The proxy needs its own settings, and the one selected variable to leave
-      // through an upstream proxy as the container's copy does. Nothing else of the launcher's environment has a reader
-      // here.
+      // Closed like the command's environment. The proxy needs its own settings, and the one variable that selects an
+      // upstream proxy, as the container's copy does. The proxy reads nothing else of the launcher's environment.
       builder.environment.clear()
       agentsandbox.egress.TransportHelper.upstreamProxyVariable(name => Option(System.getenv(name)))
         .foreach(builder.environment.put(_, _))
@@ -236,8 +236,8 @@ object RunOnHostProxy:
         builder.environment.put(CredentialGrammar.StdinVariable, CredentialGrammar.StdinValue)
       builder.redirectOutput(ProcessBuilder.Redirect.DISCARD)
       // The proxy's stderr is its log, opened here and inherited, because the profile grants no write
-      // (RunOnHostSbtServer.serverLog). What sandbox-exec or the JVM says before the proxy prints anything thus lands
-      // where the ready line is awaited.
+      // (RunOnHostSbtServer.serverLog). What sandbox-exec or the JVM prints before the proxy prints anything thus goes
+      // to the file in which the ready line is awaited.
       builder.redirectError(ProcessBuilder.Redirect.appendTo(proxyLog.toFile))
       val process = builder.start()
       // The write runs on its own thread, so that the wait for the proxy's port bounds it. Up to 256 bindings exceed a
@@ -291,7 +291,7 @@ object RunOnHostProxy:
    * field (Refusals.proxyStatus).
    *
    *   - This method asks the proxy, since the log that would say so is what failed. The programs need not print the
-   *     reason; run-on-host-internals.md has what sbt and mill print.
+   *     reason; run-on-host-internals.md says what sbt and mill print.
    *   - `OPTIONS *` is HTTP's request about the server itself, and it is no CONNECT. A proxy that still logs answers
    *     400 and logs `deny - -`, which deniedHosts does not read as a refused host.
    *   - `Max-Forwards: 0` is for a recipient that is not this proxy, in case the proxy died and another program took
@@ -332,8 +332,8 @@ object RunOnHostProxy:
     *   - Each part starts with an empty line, because the command's last line may lack its line end and nothing here
     *     sees the command's output: the command writes to the inherited streams directly, and the runner relays
     *     stdout and stderr to the sandbox separately.
-    *   - A program need not print a 403's body, so each request carries what that body said: the reason, and the step
-    *     for a refusal that the command answers by changing the request (RefusalAdvice.requestStep).
+    *   - A program need not print a 403's body, so the report adds to each request what that body said: the reason, and
+    *     the step for a refusal that a changed request avoids (RefusalAdvice.requestStep).
     *   - The user's step follows only a refusal of a grant, which the rule file cannot give. */
   private[launcher] def reportDenied(proxyLog: Path, from: Long, program: Program, log: String => Unit): Unit =
     val hosts = deniedHosts(proxyLog, from)
@@ -349,6 +349,6 @@ object RunOnHostProxy:
         val step = RefusalAdvice.requestStep(request.reason).fold("")(text => s". $text")
         s"  ${request.spelled}: ${request.reason}$step"
       val ungranted = Option.when(requests.exists(request => RefusalAdvice.grantRefused(request.reason))):
-        "Its rules grant `read`, a GET or HEAD without a body, and its rule file takes no other grant. If the" +
-          " command should send the requests no grant covers, ask the user to run it themselves, outside the sandbox."
+        "Its rules grant `read`, a GET or HEAD without a body, and its rule file accepts no other grant. If the" +
+          " command should send requests that no grant covers, ask the user to run it themselves, outside the sandbox."
       log((("\nCommand sent requests the host command sandbox refuses:" +: listed) ++ ungranted).mkString("\n"))

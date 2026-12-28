@@ -11,8 +11,8 @@
 # mapped without any filesystem access.
 #
 # To find a missing entry:
-# 1. Run `checks`, which tests each program in order from a shell to a real build and stops at the
-#    first that fails.
+# 1. Run `checks`, which tests each program in order from a shell to the sbt script, builds nothing
+#    and stops at the first that fails.
 # 2. Run `paths`, which measures the candidates.
 # 3. Edit this file.
 

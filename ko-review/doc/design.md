@@ -71,17 +71,17 @@ Where the parts are:
     another reviewer can be added under another name.
 - Installing takes an assembled plugin, which the subproject's `pluginAssembly` task builds:
   - `claude-plugin/` becomes `.claude-plugin/`, which Claude Code requires and most listings hide;
-  - `lib/` holds the helper's jar and its dependencies' jars, and `bin/ko-review` runs
-    `java -cp "lib/*"`;
+  - `lib/` holds the helper's jar, and the dependencies' jars once the image build or `sbt dist`
+    adds them; `bin/ko-review` runs `java -cp "lib/*"`;
   - `lib/dependencies.txt` lists every module of the helper's runtime classpath at the version sbt
     resolved.
-- The launcher jar carries the assembled plugin in the runtime image's build context, without the
+- The launcher jar contains the assembled plugin in the runtime image's build context, without the
   dependencies' jars. The image build fetches the listed modules with `cs fetch --intransitive`,
   which checks each file's checksum, into `lib/`.
-  - `--intransitive` names one module, so the command passes it before each listed module. It
+  - `--intransitive` takes one module, so the command passes it before each listed module. It
     keeps Coursier from resolving the graph again, so `lib/` holds the jars sbt tested with.
   - So the launcher jar grows by the helper's own jar, about 0.5 MiB, not by the Scala library,
-    circe, cats and tomlj, about 20 MiB, and no image build compiles anything.
+    circe, cats and tomlj, about 20 MiB, and no image build compiles the helper.
   - sbt writes every jar entry with one fixed timestamp, so the jar's bytes, and the runtime
     image's id, change only with the helper's sources.
   - Once CI publishes the helper's jar, the image build fetches it the same way.
@@ -148,7 +148,7 @@ Where the parts are:
    opinion beside the findings, with its reason: a design the reviewer prefers, a simpler way, an
    alternative another project took, or a question about a premise.
    - Findings and suggestions are separate because a finding blocks approval, and an opinion must
-     not block it. So `APPROVED` may carry suggestions.
+     not block it. So `APPROVED` may come with suggestions.
 3. The author fixes the findings it accepts, disputes the others with evidence, and adopts or
    disputes each suggestion the same way. The author then runs the relevant tests and checks,
    which the reviewer does not run. `ko-review continue REVIEW_ID --message-file FILE` sends all
@@ -163,7 +163,7 @@ Where the parts are:
    - The author adopts or disputes every other suggestion rather than relaying it to the user.
      - The reviewer already judges a suggestion worth attention before raising it, and the next
        turn reviews what the author adopted.
-   - The coordinator's turn report names each adopted suggestion that changes an interface or the
+   - The coordinator's turn report lists each adopted suggestion that changes an interface or the
      split into components. So the user learns of a design change made on the reviewer's opinion
      without reading the transcript.
    - `continue --instructions-file FILE` sends instructions that the user gives during a review.
@@ -217,8 +217,8 @@ The commands:
   - For a turn in progress, `show` adds `activity`: the path of the reviewer's standard output, the
     time elapsed, and the type and time of the last event received.
   - The last event says when the reviewer last wrote, not that the reviewer is still working.
-- `transcript REVIEW_ID [--turn N]`: the transcript as Markdown, one section per turn, or the
-  named turn's section alone.
+- `transcript REVIEW_ID [--turn N]`: the transcript as Markdown, one section per turn, or only the
+  named turn's section.
 - `diff REVIEW_ID [--from N] [--to M] [-- git options]`: the difference between two turns' starts,
   rebuilt from their patches ("The patches", below).
   - Without `--from`, the turn is the approved one, or the last one when none is approved.
@@ -226,12 +226,12 @@ The commands:
   - The two sides become trees in a scratch repository, so git's options, such as `--stat`, name
     the files as a diff of the worktree does.
   - A path that the patches leave out ("The patches", below) is named on stderr when its hashes in
-    the two sides' manifests differ. The rebuilt trees leave such paths out, so their content
-    never decides.
+    the two sides' manifests differ. The rebuilt trees leave such paths out, so only the hashes can
+    show a difference.
 - `restore REVIEW_ID --turn N DIR`: rebuilds a turn's start in `DIR`, a new or empty directory,
   without the paths that the patches leave out, and lists those paths in its output.
 - `delete REVIEW_ID`: deletes the review's directory, whatever its records hold. The coordinator
-  runs `delete` on the user's request only.
+  runs `delete` only on the user's request.
 - `defaults REVIEWER`: the model and effort that the reviewer's local configuration selects for
   this repository, the models to offer with each model's efforts, and the `recommended` pair
   ("Defaults", below).
@@ -277,8 +277,8 @@ working-tree edits like any other, and the user commits them when and as they ch
   - A path that enters the scope without a content change, as after `git reset --soft`, makes the
     approval stale: no reviewer looked at it. The rule is the one that `approvals` applies.
   - A failed turn keeps the approval, since neither the files nor the instructions changed.
-    Approvals of other reviews of the same content, by other reviewers, models or efforts, hold
-    alongside it.
+    Approvals of other reviews of the same content, by other reviewers, models or efforts, stay
+    valid too.
   - `staleReasons`, in `show` and in `check-approval`'s error, gives these reasons:
     - "working files changed", with the paths, from the approved turn's manifest;
     - "paths entered the scope since the approval", with the paths;
@@ -307,27 +307,27 @@ working-tree edits like any other, and the user commits them when and as they ch
   - The helper writes the thread id the moment the reviewer names it. So the retry resumes that
     thread, whatever ends the turn after that: a timeout, an interrupt or termination signal,
     unparsable later output, or a helper bug (`HELPER_FAILED`).
-  - The retry's prompt carries again every author message since the last turn the reviewer
-    answered, oldest first and as written. A failed turn may not have left its message in the
-    thread.
+  - The retry's prompt repeats every author message since the last turn the reviewer answered,
+    oldest first and as written. A failed turn may not have left its message in the thread.
   - Before any turn has been answered, the retry sends the reviewer prompt again.
   - A turn that ends in an error does not count toward the limit of answered turns, so retries
     after a usage limit do not use up the review.
   - Whatever ends the turn, the reviewer's own exit included, the helper kills the reviewer's
     process group and waits for the reviewer before the helper returns. So neither the reviewer
-    nor a process the reviewer left in that group runs on past the lock that serialized the turn.
+    nor a process the reviewer left in that group keeps running after the review's lock is released.
     - On Linux, the helper also adopts the reviewer's orphaned descendants for the turn
       (`PR_SET_CHILD_SUBREAPER`), and kills and reaps them until none is left. So a process that a
-      tool command left in a session of its own does not run on either.
-    - On Linux, a process left holding the reviewer's stdout therefore does not hold the turn.
-    - On a macOS host, the helper kills only the group, and such a holder holds the turn until the
-      holder exits.
+      tool command left in a session of its own does not keep running either.
+    - On Linux, a process left holding the reviewer's stdout open therefore does not delay the
+      turn's end.
+    - On a macOS host, the helper kills only the group. A process outside the group that holds the
+      reviewer's stdout open delays the turn's end until that process exits.
   - Every reviewer error's `error` carries `reviewer`, the name that the message uses:
     - `REVIEWER_AUTH_FAILED`: `codex login status` or `claude auth status` reports no login,
       whichever credential store the CLI uses. Log in to that CLI in this workspace's sandbox.
     - `REVIEWER_EGRESS_DENIED`: the ruleset in `KO_AGENT_SANDBOX_EGRESS_RULESET` allows none of
-      the reviewer's model hosts, as when the launch admitted the coordinator's preset alone.
-      Relaunch with `--egress-preset` naming both agents' presets, such as
+      the reviewer's model hosts, as when the launch included only the coordinator's preset.
+      Relaunch with `--egress-preset` listing both agents' presets, such as
       `--egress-preset=anthropic,openai`.
       - Codex's model hosts are `api.openai.com` and `chatgpt.com`. Claude's is
         `api.anthropic.com`: the proxy's defaults allow the documentation at `platform.claude.com`,
@@ -339,7 +339,8 @@ working-tree edits like any other, and the user commits them when and as they ch
       - A thread that the reviewer no longer has is also `REVIEWER_FAILED`, and its message says
         to start a new review.
     - `INVALID_RESULT`: the reviewer's final message does not follow the schema exactly. The
-      helper validates the message before touching state; the CLI's schema option only asks.
+      helper validates the message before touching state; the CLI's schema option only asks the
+      model to follow the schema.
     - `TURN_INTERRUPTED`: a timeout or a signal ended the reviewer. A signal that ended the helper
       itself raises the same code without `reviewer`.
   - The helper never edits the egress rules or a reviewer's configuration.
@@ -424,10 +425,10 @@ A turn's files:
 - `start` deletes every review under the state root whose latest record is 30 days old or more,
   whichever worktree it belongs to, and names them in its output's `expiredReviews`.
   - The sweep covers every worktree, so that the reviews of a removed linked worktree or a deleted
-    main worktree expire too. A worktree's directory goes once it holds no review.
+    main worktree expire too. `start` also deletes a worktree's directory once it holds no review.
   - A review that `start` cannot delete is in `expiryFailures` with the error. The new review
     starts regardless.
-  - A review that another command holds stays, silently.
+  - A review that another command has locked stays, and the output does not mention it.
   - For a review whose records the helper cannot read, the start minute in the id counts as the
     latest record.
 - A review id is its local start minute, `2026-09-24-1005-`, plus eight hex digits.
@@ -475,7 +476,7 @@ A turn's files:
 ### The patches
 
 - A turn's `start.patch` holds only the paths whose content changed since the previous turn's
-  start, which the two manifests name. The first turn's patch runs from the commit's bytes to the
+  start, as the two manifests show. The first turn's patch runs from the commit's bytes to the
   start.
   - The commit's bytes are its blobs as stored, which no later attribute or filter setting
     changes. So a rebuild of a turn writes the same files whenever it runs.
@@ -486,7 +487,7 @@ A turn's files:
 - The helper copies each changed path's earlier and current content into a temporary directory,
   then runs one `git diff --no-index` there.
   - The earlier content comes from the previous turn's rebuilt start, or from the commit's blob,
-    with `git cat-file blob`.
+    with one `git cat-file --batch` for all blobs.
   - The current content must match its hash in the turn's manifest, so a file edited after the scan
     cannot enter the patch.
   - Untracked files need no index, and the user's index is never read for it or written.
@@ -501,7 +502,7 @@ A turn's files:
 - The patches leave out two kinds of path, which the manifest still hashes:
   - a binary file, as Git's content check decides, which appears only as "Binary files … differ".
     A rebuild finds those paths with `git apply --numstat` and excludes them. A later patch that
-    holds the file whole, as after the file becomes text, brings it back;
+    holds the whole file, as after the file becomes text, brings it back;
   - a file inside a nested repository or submodule, since the superproject's commit holds only the
     nested repository's commit id, and the superproject lacks that commit's objects. A file that
     becomes, or becomes part of, a nested repository enters the patch as deleted, and one that
@@ -532,7 +533,7 @@ exports. A fact that the environment does not give stays absent; the helper gues
 
 - Claude Code: `CLAUDE_CODE_SESSION_ID`, the version that `$CLAUDE_CODE_EXECPATH --version` prints,
   and `CLAUDE_EFFORT`.
-  - `CLAUDE_CODE_EXECPATH` is undocumented, and was measured on the native install alone, where it
+  - `CLAUDE_CODE_EXECPATH` is undocumented, and was measured only on the native install, where it
     names `claude`. The helper takes the output as the version only when it names Claude Code, so
     another program's version, such as Node's under an npm install, is never recorded. A program
     that does not start leaves the version absent.
@@ -580,7 +581,8 @@ leaves that default to the reviewer by passing no option.
 - The skill recommends no model.
 - The skill recommends `high` as the effort when the configuration sets none, ahead of the model's
   own default. That default is `low` for the current Codex models.
-  - A configured effort stays first, since the user set it knowing the usage limit it spends.
+  - A configured effort stays first, since the user set it knowing how much of the usage limit it
+    uses.
   - Measured on 2026-10-13: Codex `gpt-6.1-sol` reviewed one tree once per level, with the
     reviewer prompt of 2026-10-13. The tree was the microphone plan as it stood during its review
     of 2026-10-09, in a clone.
@@ -663,8 +665,9 @@ For Claude:
   refused paths on a model host while `doc/design.md` recorded both as left out, and none of those
   findings and suggestions compared the two;
 - limits findings to material issues, and asks for suggestions beside them ("The cycle", step 2);
-- asks the reviewer to give as a suggestion each sentence of a changed document that leaves it to
-  work out what a person or a program can or cannot do, with the question it would ask.
+- asks the reviewer to give as a suggestion each sentence of a changed document that leaves the
+  reviewer to work out what a person or a program can or cannot do, with the question that the
+  reviewer would ask.
   - The author cannot make this check. It knows the consequence, so its own sentence reads as
     complete to it (`agents-prompt-rationale.md`, "what a person or a program can or cannot do").
 
@@ -703,7 +706,7 @@ Further rules of the review:
 - `codex mcp-server` resolves `codex-reply` threads only in the live server's memory
   (openai/codex #24833).
 - `codex app-server` would add JSON-RPC lifecycle handling for no gain over `codex exec`.
-- A persistent review primitive from Codex would replace the helper's Codex transport alone. The
+- A persistent review primitive from Codex would replace only the helper's Codex transport. The
   content binding, the turn records and the retries serve Claude reviews the same way.
 - Measured with codex-cli 0.155.1:
   - `exec` and `exec resume` both accept `--json`, `--output-schema` and `--output-last-message`;
@@ -718,7 +721,7 @@ Further rules of the review:
 - Measured with codex-cli 0.162.1: `codex exec` run with `CODEX_THREAD_ID` in its environment opens
   a thread of its own. A Codex coordinator's shell sets that variable.
   - So a Codex coordinator's Codex reviewer never resumes the coordinator's thread.
-  - The helper records the variable as the coordinator's session id only.
+  - The helper records the variable only as the coordinator's session id.
 
 ### Claude Code as it is called
 
@@ -744,7 +747,8 @@ Codex's final message.
   run with exit status 0, `is_error` true and the error text in `result`
   (anthropics/claude-code #79500).
   - The helper treats a `result` event with `is_error`, or with a `subtype` other than `success`,
-    as the turn's failure. The event's `errors` or `result` text become the reviewer's words.
+    as the turn's failure, and reports the event's `errors` or `result` text as the reviewer's
+    words.
 - `CLAUDE_CODE_EFFORT_LEVEL` overrides `--effort` (code.claude.com/docs/en/env-vars). So the
   helper sets the variable to the chosen effort in the reviewer's environment, on `start` and on
   every resumed turn.
@@ -783,9 +787,9 @@ beside another command, starts the helper as a process of its own.
 - `ReviewFilesTest` reads the samples of every format version, and fails when the classes change
   without a new format version and its samples.
 - Tests that call the helper's code directly cover cases that a fake reviewer cannot force: event
-  streaming with a timeout action paused into the cleanup, with an interrupt raised inside it,
-  with a failing reader, and with a turn that fails while the reviewer runs; and a child whose
-  command name is not UTF-8.
+  streaming with a timeout action paused until the cleanup runs, with an interrupt raised inside
+  the cleanup, with a failing reader, and with a turn that fails while the reviewer runs; and a
+  child whose command name is not UTF-8.
 - Claude's own tests cover its command line, the effort variable in its environment, the effort
   that a managed `env` block sets, and the sources of its defaults.
 - `PluginTest` runs `claude plugin validate` on the assembled plugin when `claude` is on `PATH`.
@@ -798,7 +802,7 @@ beside another command, starts the helper as a process of its own.
   test failing.
   - The fake reviewer exits on its own once the helper exits. So a test for an orphaned reviewer
     passes without the fix, and only that run shows the gap.
-- A run against a real reviewer spends model quota, so it is done by hand.
+- A run against a real reviewer uses model quota, so it is done by hand.
 - Measured with Claude Code 2.1.325 as the coordinator and codex-cli 0.169.0 as the reviewer in a
   session of the image (2026-11-15): the skill drove a Codex review of the helper's own rewrite on
   one thread through four turns to approval, with findings fixed between them. The first three

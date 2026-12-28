@@ -78,7 +78,7 @@ class PatchesTest extends HelperFixture:
     assertEquals(out.linesIterator.toVector, Vector("app.py"))
     assert(err.contains("the review keeps no copy of their content: data.bin"), err)
     Files.write(repo.resolve("data.bin"), Array[Byte](0, 1, 2, 3))
-    write("data.bin", "text again\n") // a binary file that becomes text is whole in the next patch
+    write("data.bin", "text again\n") // the next patch holds the whole file, since it became text
     plan(step("result" -> Approved))
     helper("continue", id, "--message-file", message())
     val (third, leftOut) = restore(id, 3)
@@ -132,7 +132,7 @@ class PatchesTest extends HelperFixture:
       HelperFixture.run(repo, Map.empty, Seq("sh", "-c", "rm odd && ln -s \"$(printf '\\376')\" odd"))
       assertEquals(error("check-approval", id).arr("staleReasons").head.asObject.get.strings("paths"), Vector("odd"))
 
-  test("a file that becomes part of a nested repository, or leaves one, keeps its representable side"):
+  test("a file is rebuilt only at the turns where it is outside a nested repository"):
     write("vendor/file.txt", "committed\n")
     git("add", "-A")
     git("commit", "-q", "-m", "vendored file")
@@ -149,7 +149,7 @@ class PatchesTest extends HelperFixture:
     assertEquals(secondLeftOut, Vector.empty)
     assertEquals(Files.readString(second.resolve("vendor/file.txt")), "committed\n")
 
-  test("a path that changes between a file and a nested repository keeps its representable side"):
+  test("a path is rebuilt only at the turns where it is a file, not a nested repository"):
     write("lib", "a regular file\n")
     git("add", "-A")
     git("commit", "-q", "-m", "a file that becomes a repository")

@@ -7,15 +7,15 @@
 // The corpus runs as the policy suite runs it, the setting its answers were measured in:
 // - in a container under the attach cgroup, from the self-test image, which compiles the exerciser;
 // - without a seccomp filter: a filter answers EPERM too, so a case that the hook should refuse would pass;
-// - under the sandbox's uid/gid mapping (AgentSandboxLauncher.UidGidMapping), so that the container's process owns
-//   the share's files as a session's does.
+// - under the sandbox's uid/gid mapping (AgentSandboxLauncher.UidGidMapping), where the suite uses plain `keep-id`:
+//   under both, the container's process owns the share's files as a session's does.
 //
-// What the rows hold to, beside the share rows' standard (SelfTestShare):
+// What the rows require, besides what the share rows require (SelfTestShare):
 // - the scratch lies under the state root on the machine's share, as the proof fixture does, since the policy
-//   judges objects on the share's superblock type alone ("The policy");
+//   judges only objects on the share's superblock type ("The policy");
 // - the policy is a session's (Session), recorded as one, so a killed run leaves an orphan that the next run and the
 //   reconcile at the next launch remove;
-// - the rows hold the launch lock, so that no reconcile takes the session while it runs, and the image-build lock,
+// - the rows hold the launch lock, so that no reconcile removes the session while it runs, and the image-build lock,
 //   so that no --build replaces the binaries meanwhile, in the launch's order (AgentSandboxLauncher.startSandbox).
 
 package agentsandbox.launcher
@@ -50,7 +50,7 @@ object BpfSelfTest:
 
   /**
    * The policies that launches on `os` load, each with the groups whose answers it was measured under:
-   * - the flags are a launch's (KoAgentBpf.policyFlags): `short-names` on Windows alone, then `unix-socket` off
+   * - the flags are a launch's (KoAgentBpf.policyFlags): `short-names` only on Windows, then `unix-socket` off
    *   and on;
    * - the `short` group expects the short-name flag, and `unix` expects `unix-socket`;
    * - the default groups run in the first load only, since their socket cases expect the refusal that `unix-socket`
@@ -163,8 +163,8 @@ object BpfSelfTest:
     * name as the target's own short name; any other refusal keeps its exception. */
   def shortNameNote(name: String, refusal: java.io.IOException): String = refusal match
     case _: java.nio.file.FileAlreadyExistsException =>
-      s"NTFS serves $name as a short name already, and that name stands in for the hard link"
-    case ex => s"hard link $name: $ex; NTFS's name stands in"
+      s"NTFS serves $name as a short name already, and the corpus uses that name instead of the hard link"
+    case ex => s"hard link $name: $ex; the corpus uses the name that NTFS serves"
 
   /** The note that the corpus skips the `fifo` group's cases, where the share refused the host FIFO that `make-tree`
     * makes (exercise.c, `cmd_corpus`). */

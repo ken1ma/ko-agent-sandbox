@@ -7,17 +7,17 @@ suite=/opt/ko-agent-fs-suite
 echo "kernel: $(uname -srm), uid $(id -u)"
 
 # The FUSE backend's own setup check runs first, with the product's mount options, allow_other among them.
-# - The check grades its own failure by the stage it reached. The check exits 3 for anything before its behavioral
-#   checks begin, the scratch tree and the mount alike, and the launcher answers exit 3 by retrying with more privilege.
-#   The check exits 1 for anything past that stage, which no change of host or privilege repairs.
+# - The check's exit status tells the stage at which it failed. The check exits 3 for a failure before its behavioral
+#   checks begin, in the scratch tree or the mount, and the launcher then retries with more privilege. The check exits
+#   1 for a failure after that stage, which no change of host or privilege repairs.
 # - mount_probe cannot serve as this check: it mounts with fuser's defaults, so an allow_other refusal passes it and
 #   appears later as an apparent defect.
 selftest=0
 "$suite/ko-agent-fs-fuse" --self-test || selftest=$?
 [ "$selftest" -ne 3 ] || exit 3
 
-# Past the mount, the self-test is a check like any other: the policy refusing a .git entry, and a host write
-# reaching both a cached read and an established mapping.
+# After the mount, the self-test is a check like any other: the policy must refuse a .git entry, and a host write
+# must be visible to both a cached read and an established mapping.
 status=0
 [ "$selftest" -eq 0 ] || status=1
 
@@ -58,7 +58,8 @@ done
 rm -f "$out" "$out.exit"
 
 echo
-# The rows count beside the tests, because a binary that crashes and a failed --self-test add no failed test.
+# The summary counts the rows besides the tests, because a binary that crashes and a failed --self-test add no failed
+# test.
 echo "suite summary: $passed tests passed, $failed failed; $failing of $rows rows failed"
 echo "$summary"
 exit $status
