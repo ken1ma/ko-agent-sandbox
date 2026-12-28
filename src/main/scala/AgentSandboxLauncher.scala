@@ -736,7 +736,9 @@ object AgentSandboxLauncher:
   /** After requirePodman's check, every podman action prints the memory headroom once, below the `using:` line.
     * - The figure is what the memory limit and the build's memory check act on, and the line shows the figure before
     *   they act.
-    * - The line tints the figure on the action's scale (launchMemoryHeadroom, buildMemoryHeadroom).
+    * - The line tints the figure on the action's scale (launchMemoryHeadroom, buildMemoryHeadroom), and grays
+    *   the words that are the same at every launch: whose memory it is, as machineKernel does on the line above, and
+    *   `available`.
     * - A missing figure prints nothing. */
   def machineMemoryLine(
     os: Os,
@@ -745,7 +747,7 @@ object AgentSandboxLauncher:
     color: Boolean = colorStderr,
     scale: Long => Headroom = launchMemoryHeadroom,
   ): Option[String] =
-    val label = if os == Os.Linux then "memory" else "podman machine memory"
+    val label = if os == Os.Linux then "memory" else s"${lookedUp("podman machine", color)} memory"
     for
       totalBytes <- total
       availableBytes <- available
@@ -753,21 +755,23 @@ object AgentSandboxLauncher:
       label,
       availableBytes,
       totalBytes,
-      "available",
+      lookedUp("available", color),
       gauged(_, scale(availableBytes), color),
     )
 
   /** The kernel release that the containers run on, for the end of the `using:` line, so that a bug report that pastes
     * the launch's output shows the kernel. On Windows the podman machine runs WSL's kernel. None when `podman info`
     * gave no release.
-    * - The release's version stays plain, since the user upgrades by it. The suffix from the first `.` or `-` that a
-    *   letter follows is gray (lookedUp): `.fc44.aarch64`, `-microsoft-standard-WSL2`, Debian's `-arm64`. */
+    * - `kernel` and the release's version stay plain, since the user upgrades by them. Whose kernel it is, which is the
+    *   same at every launch, is gray (lookedUp).
+    * - The suffix from the first `.` or `-` that a letter follows is gray too: `.fc44.aarch64`,
+    *   `-microsoft-standard-WSL2`, Debian's `-arm64`. */
   def machineKernel(os: Os, answer: HostCommands.Run, color: Boolean = colorStderr): Option[String] =
-    val label = if os == Os.Linux then "Linux kernel" else "podman machine kernel"
+    val owner = if os == Os.Linux then "Linux" else "podman machine"
     Option.when(answer.ok)(answer.text.trim).filter(_.nonEmpty).map: release =>
       val version = kernelVersion(release)
       val suffix = release.drop(version.length)
-      s"$label $version${if suffix.isEmpty then "" else lookedUp(suffix, color)}"
+      s"${lookedUp(owner, color)} kernel $version${if suffix.isEmpty then "" else lookedUp(suffix, color)}"
 
   /** The release before the suffix that machineKernel grays: `6.18.54.1` of `6.18.54.1-microsoft-standard-WSL2`. */
   def kernelVersion(release: String): String =
@@ -1781,15 +1785,17 @@ object AgentSandboxLauncher:
   /** The launch, phase by phase. Each phase takes the earlier phases' results and imports by name the values that its
     * body reads from them. The cleanup and the hold stay here, because the cleanup reads `heldLineClosed`, and the hold
     * sets it. */
-  def launch(options: OptionsInForce): Unit =
+  def launch(read: OptionsInForce): Unit =
     val timings = LaunchTimings()
+    val options = read.forLaunch
     val os = currentOs
     val parsed = options.parsed
     val settings = timings.timed("read the settings")(launchSettings(options, os))
     // The launch's first lines: the options that the file supplied, except those that another line states (ownLines),
     // so each option is printed once.
-    options.fileLines(ownLines(settings, parsed), os).foreach(System.err.println)
-    val workspace = timings.timed("resolved the workspace")(launchWorkspace(parsed, settings, os))
+    val startupLines = OptionsFile.StartupLines(options.file.map(OptionsFile.shown(_, os)))
+    options.fileLines(ownLines(settings, parsed), os).foreach(startupLines.println)
+    val workspace = timings.timed("resolved the workspace")(launchWorkspace(parsed, settings, startupLines, os))
     import parsed.command
     import settings.{workspaceRoot, runOnHost, sessionStartMode}
     import workspace.{mountPath, workspaceId}
@@ -1825,7 +1831,7 @@ object AgentSandboxLauncher:
     // while the pruning runs, which skips this run's own directory, and a launch refused earlier has written nothing
     // there. Creating the directory here would let each refused launch's empty directory count toward the RetainedRuns
     // that pruning keeps.
-    System.err.println(pathLine("log dir", runLogs, os, tint = lookedUp(_)))
+    System.err.println(pathLine("log", runLogs, os, tint = shown => lookedUp(asDirectory(shown, os))))
 
     val images = timings.timed("checked the images")(launchImages(settings, workspace, awaitImage, awaitProxyImage, os))
     // The persistent volume's layout settles beside the rules and the run's files, and the proxy's create waits for it
@@ -2072,10 +2078,11 @@ object AgentSandboxLauncher:
         () => timings.timed("waited for the egress proxy's transport line")(startingProxy()).map(_.log),
         settings.proxyImageOverridden,
       ).fold(reason => fail(s"error: $reason"), identity)
-    printLaunchLines(parsed, settings, workspace, rules, mount, git, cacheOverlays, transportLine, os)
+    printLaunchLines(parsed, settings, workspace, rules, mount, git, cacheOverlays, transportLine, startupLines, os)
     sbtVolumes.flatMap(planned => SbtBuildVolumes.skippedWarning(planned.skipped, os)).foreach(warn)
     val createCommand = sandboxCreateCommand(
-      parsed, settings, workspace, images, rules, names, mount, git, cacheOverlays, sandboxFiles, machineMemory, os,
+      parsed, settings, workspace, images, rules, names, mount, git, cacheOverlays, sandboxFiles, machineMemory,
+      startupLines, os,
     )
 
     // Before the hold, the launch offers the run that provisions each executable whose absence would make the first
@@ -2222,7 +2229,7 @@ object AgentSandboxLauncher:
 
   /** The options that another launch line states when in force. That line names the options file when the option came
     * from the file. The lines are the grants' orange lines, the shared agent-state volume's line, the workspace and
-    * egress lines, and the forwarded names and credentials. */
+    * egress lines, and those of `--env` and the credentials. */
   private def ownLines(settings: LaunchSettings, parsed: ParsedCommandLine): Set[String] =
     Set(
       Some("--workspace"),
@@ -2355,7 +2362,9 @@ object AgentSandboxLauncher:
       forwardedEnv, awsCredential, runOnHost, workspaceRoot, boundaryDir, programRules,
     )
 
-  private def launchWorkspace(parsed: ParsedCommandLine, settings: LaunchSettings, os: Os): LaunchWorkspace =
+  private def launchWorkspace(
+    parsed: ParsedCommandLine, settings: LaunchSettings, startupLines: OptionsFile.StartupLines, os: Os,
+  ): LaunchWorkspace =
     import parsed.workspaceMode
     import settings.{workspaceRoot, sessionStartMode}
     // -----------------------------------------------------------------------
@@ -2396,7 +2405,7 @@ object AgentSandboxLauncher:
     // (TODO.md) adds directories beside it.
     if parsed.acceptAnyLogin then
       System.err.println(s"workspace: not mounted, under ${chosen(LoginSelection.AnyOption)}")
-    else System.err.println(
+    else startupLines.println(
       pathLine("workspace", workspaceRoot, os, tint = chosen(_)) +
         workspaceModeClause(
           parsed.workspaceSettings.spelled, settings.options.from("--workspace", os), mountPath, os,
@@ -2405,7 +2414,7 @@ object AgentSandboxLauncher:
     )
     mainWorktree.foreach(main => System.err.println(pathLine("main git worktree", main, os)))
     sharedVolume.foreach: shared =>
-      System.err.println(sharedVolumeLine(shared, settings.options.from(PersistentVolumeOption, os)))
+      startupLines.println(sharedVolumeLine(shared, settings.options.from(PersistentVolumeOption, os)))
     // The launch prints the answer, as the workspace root and egress lines print their modes, because an answer is a
     // choice, and either answer continues the launch.
     val sharedWithMain: Option[Path] = mainWorktree.filter(_ => sharedVolume.isEmpty).filter: _ =>
@@ -3160,6 +3169,7 @@ object AgentSandboxLauncher:
     git: GitAccess,
     cacheOverlays: Vector[CacheOverlay.Resolved],
     transportLine: Option[String],
+    startupLines: OptionsFile.StartupLines,
     os: Os,
   ): Unit =
     import settings.{awsCredential, credentials}
@@ -3190,7 +3200,7 @@ object AgentSandboxLauncher:
         warn(joinWarning(running))
         FileRules.runningLaunchLines(sessionRuleLines).foreach(System.err.println)
       case None => if fileRulesInForce then FileRules.launchLines(workspaceFileRules).foreach(System.err.println)
-    System.err.println(egressLine)
+    startupLines.println(egressLine)
     EgressRules.launchLines(ruleFiles, rulesetText).foreach(System.err.println)
     // The transport, when this launch passed HTTPS_PROXY. The line is the proxy's own line, from the proxy's own parse,
     // so what is on the screen is what is used, never a launcher-side reading of the variable.
@@ -3199,15 +3209,15 @@ object AgentSandboxLauncher:
     if rulesetWarnings.nonEmpty then System.err.println(emphasized(rulesetWarnings))
     if inspectedHosts.isEmpty then
       System.err.println("egress tls inspection: this ruleset inspects no hosts; no leaf issued")
-    // The line prints only names, because a forwarded value may be a secret. Without this line, the user could not tell
-    // a forwarded variable from the image's own variables.
+    // The line prints only names, because a value may be a secret. Without this line, the user could not tell a
+    // variable of `--env` from the image's own variables.
     if parsed.env.nonEmpty then
       val fromFile = options.fileValues("--env").toSet
       val source = options.from("--env", os)
-      System.err.println(forwardedEnvironmentLine(parsed.env.map(_.name), fromFile, source))
+      startupLines.println(envLine(parsed.env.map(_.name), fromFile, source))
     awsCredential.foreach: resolved =>
       val source = options.from(AwsCredential.OptionName, os)
-      System.err.println(AwsCredential.bannerLine(resolved, Instant.now(), fromFile = source.nonEmpty) + source)
+      startupLines.println(AwsCredential.bannerLine(resolved, Instant.now(), fromFile = source.nonEmpty) + source)
     // The line is tinted as a loosening. The plugins are code that runs in the session without a tool call, chosen on
     // the host, which the image's allowManagedHooksOnly otherwise keeps out (SECURITY.md).
     // - A plugin counts as the file's when the file names the plugin's directory.
@@ -3218,19 +3228,19 @@ object AgentSandboxLauncher:
         options.fileValues(ClaudePlugins.OptionName).flatMap(spelled => realPath(Path.of(spelled))).toSet
       val source = options.from(ClaudePlugins.OptionName, os)
       val sourceOf = (plugin: ClaudePlugins.Plugin) => if fromFile(plugin.directory) then source else ""
-      System.err.println(ClaudePlugins.bannerLine(workspace.claudePlugins, sourceOf))
+      startupLines.println(ClaudePlugins.bannerLine(workspace.claudePlugins, sourceOf))
     val loginsFromFile = options.fileValues(LoginSelection.OptionName).map(_.takeWhile(_ != ':')).toSet
     val loginSource = (login: String) =>
       if loginsFromFile(login) then options.from(LoginSelection.OptionName, os) else ""
     LoginCatalog.Image.logins.map(_.name).filterNot(parsed.loginSelection.brokers).foreach: login =>
-      System.err.println(unbrokeredLoginLine(login, loginSource(login)))
+      startupLines.println(unbrokeredLoginLine(login, loginSource(login)))
     val (report, note) = if reachableLogins.isEmpty then (None, None) else reportedLogins(workspace, os)
     note.foreach(System.err.println)
     if parsed.acceptAnyLogin then System.err.println(AnyLoginLine)
     LoginReports.bannerLines(
       report, parsed.loginSelection, reachableLogins, loginsFromFile,
-      options.file.fold("")(OptionsFile.shown(_, os)),
-    ).foreach(System.err.println)
+      options.fileName(os).getOrElse(""),
+    ).foreach(startupLines.println)
     if !parsed.acceptAnyLogin then
       reachableLogins
         .filter(login => parsed.loginSelection.brokers(login.name))
@@ -3251,13 +3261,13 @@ object AgentSandboxLauncher:
           case Some(entry) => if presetsFromFile(entry.spelled) then presetSource else ""
           case None        => if fromFile(credential.binding.spelled) then source else ""
       EgressCredentials.bannerLines(credentials, sourceOf, locked = CredentialCatalog.lockedHostsOf(rulesetText))
-        .foreach(System.err.println)
+        .foreach(startupLines.println)
       System.err.println(s"note: ${EgressCredentials.SubstitutionNote}")
     // The line is tinted as a loosening: the session reads a host directory outside the workspace.
     cacheOverlays.foreach: overlay =>
       val fromFile = options.fileValues(CacheOverlay.OptionName).exists(_.takeWhile(_ != ':') == overlay.kind.name)
       val source = if fromFile then options.from(CacheOverlay.OptionName, os) else ""
-      System.err.println(CacheOverlay.line(overlay, source, os))
+      startupLines.println(CacheOverlay.line(overlay, source, os))
 
   /** The latest report of the volume's logins, for the banner: the saved one, or one that this workspace's earlier runs
     * on the volume logged since. When a report cannot be read or saved, the result has a note instead of a report. */
@@ -3315,6 +3325,7 @@ object AgentSandboxLauncher:
     cacheOverlays: Vector[CacheOverlay.Resolved],
     sandboxFiles: Vector[String],
     machineMemory: Option[Long],
+    startupLines: OptionsFile.StartupLines,
     os: Os,
   ): CreateCommand =
     import parsed.{command, workspaceMode}
@@ -3373,7 +3384,7 @@ object AgentSandboxLauncher:
 
     // The launch prints the nesting line in every session to which a nesting loosening applies, because a weaker
     // boundary must never apply silently.
-    if nesting != "none" then System.err.println(nestingLine(nesting, settings.options.from("--nesting", os)))
+    if nesting != "none" then startupLines.println(nestingLine(nesting, settings.options.from("--nesting", os)))
     val nestedArgs = nestingArguments(nesting, stateRoot(os))
 
     // The clipboard line prints for the same reason.
@@ -3383,7 +3394,7 @@ object AgentSandboxLauncher:
     val clipboardArgs = clipboard match
       case "off" => Vector.empty
       case mode =>
-        System.err.println(clipboardLine(mode, os, settings.options.from("--clipboard", os)))
+        startupLines.println(clipboardLine(mode, os, settings.options.from("--clipboard", os)))
         Vector(s"--env=$ClipboardVariable=$mode") ++
           (if mode == "bidirectional" then Vector("--env=WAYLAND_DISPLAY=ko-sandbox-clipboard") else Vector.empty)
 
@@ -3391,7 +3402,7 @@ object AgentSandboxLauncher:
     val micArgs =
       if mic.isEmpty then Vector.empty
       else
-        System.err.println(micLine(settings.options.from(AudioOption, os)))
+        startupLines.println(micLine(settings.options.from(AudioOption, os)))
         MicRelay.sandboxEnvironment().map((name, value) => s"--env=$name=$value")
 
     // The run-on-host lines print for the same reason: host-native execution is authority that a container session does
@@ -3399,7 +3410,8 @@ object AgentSandboxLauncher:
     val runOnHostArgs =
       if runOnHost.isEmpty then Vector.empty
       else
-        runOnHostLines(runOnHost, workspaceMode, settings.options.from("--run-on-host", os)).foreach(System.err.println)
+        runOnHostLines(runOnHost, workspaceMode, settings.options.from("--run-on-host", os))
+          .foreach(startupLines.println)
         runOnHostTerminalClientLines(RunOnHostSandbox.rootTerminalClients(runOnHost, workspaceRoot))
           .foreach(System.err.println)
         runOnHostWideningLines(programRules.map((program, hosts) => program.name -> hosts)).foreach(System.err.println)

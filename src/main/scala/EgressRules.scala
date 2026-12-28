@@ -200,8 +200,9 @@ object EgressRules:
         case names if names.contains(",") => s"presets ${names.split(",").map(named).mkString(", ")}"
         case name                         => s"preset ${named(name)}"
       val profileLine = s"egress: ${stated(profile, profileFrom, color)}$profileSource"
+      val hosts = if inspected == 1 then "host" else "hosts"
       (Vector(profileLine) ++ selected.map(_ + presetSource)
-        :+ s"$inspected inspected, $tunnel tunnel")
+        :+ s"$inspected $hosts inspected, $tunnel tunneled")
         .mkString("; ")
 
   /**
@@ -480,7 +481,8 @@ object EgressRules:
 
     if extra.isEmpty then
       val files = retainedProxyLogs(logDir)
-      if files.isEmpty then fail("error: no proxy logs for this workspace\n" + pathLine("egress log dir", logDir, os))
+      if files.isEmpty then
+        fail("error: no proxy logs for this workspace\n" + pathLine("log", logDir, os, tint = asDirectory(_, os)))
       files.foreach: file =>
         System.err.println(pathLine("==>", file, os, separator = " "))
         Files.copy(file, System.out)
@@ -498,7 +500,7 @@ object EgressRules:
           s"""error: no running egress proxy for this workspace; each run's proxy is
              |removed when its sandbox exits. Its retained logs are files:
              |run --egress-log without arguments, or read files under:
-             |${pathLine("egress log dir", logDir, os)}""".stripMargin,
+             |${pathLine("log", logDir, os, tint = asDirectory(_, os))}""".stripMargin,
         )
       val command = List(podman, "logs") ++ extra ++ proxies
       sys.exit(if stepOk(command*) then 0 else 1)
@@ -606,7 +608,8 @@ object EgressRules:
       .foreach(println)
     resolved.err.linesIterator.filter(_.startsWith("warning:")).foreach(line => System.err.println(emphasized(line)))
 
-    System.err.println(pathLine("egress log dir", logStateRoot(os).resolve(workspaceId), os))
+    val logDir = logStateRoot(os).resolve(workspaceId)
+    System.err.println(pathLine("log", logDir, os, tint = shown => lookedUp(asDirectory(shown, os))))
     sys.exit(0)
 
   /** The dry run's output as `--egress-effective` prints it. The locked line names each catalog host that the rules

@@ -128,7 +128,7 @@ object Podman:
     color: Boolean = colorStderr,
   ): String =
     val version = result.filter(_.ok).map(_.text.trim).collect:
-      case PodmanVersion(value) => s" ($value)"
+      case PodmanVersion(value) => s" $value"
     val separators = if os == Os.Windows then "/\\" else "/"
     def grayAllButName(shown: String): String =
       val nameStart = shown.lastIndexWhere(separators.contains(_)) + 1

@@ -605,9 +605,9 @@ class OptionsFileTest extends munit.FunSuite:
     def lines(color: Boolean) =
       options.fileLines(Set("--nesting"), Os.Linux, color).map(_.replace("/home/me/.config", "~/.config"))
     assertEquals(lines(color = false), Vector(s"--memory=8g$FromFile", s"--env SECRET$FromFile"))
-    // The line tints the value and the source, parentheses included, in the options file's shade.
-    val (file, off) = ("\u001b[38;5;135m", "\u001b[0m")
-    val source = s" $file(from $Shown)$off"
+    // The value has the options file's shade, and the source, parentheses included, is gray.
+    val (file, gray, off) = ("\u001b[38;5;135m", "\u001b[38;5;245m", "\u001b[0m")
+    val source = s" $gray(from $Shown)$off"
     assertEquals(
       lines(color = true),
       Vector(s"--memory=${file}8g$off$source", s"--env ${file}SECRET$off$source"),
@@ -632,6 +632,62 @@ class OptionsFileTest extends munit.FunSuite:
       LaunchMessages.sharedVolumeLine("team", color = false),
       "agent state: volume team, shared by --persistent-volume=team",
     )
+
+  test("a launch shows the file's path in its first note, and every later note says options file"):
+    val (parsed, supplied) =
+      merged("--egress=deny-unless-allowed\n--egress-preset=openai\n--env=A\n--env=C", "--egress-preset=anthropic")
+        .fold(fail(_), identity)
+    val read = OptionsInForce(parsed, supplied, Some(Path.of("/f/options")))
+    val options = read.forLaunch
+    val name = OptionsFile.shown(Path.of("/f/options"), Os.Linux)
+    def printed(lines: String*): Vector[String] =
+      val seen = Vector.newBuilder[String]
+      val startupLines = OptionsFile.StartupLines(Some(name), seen += _)
+      lines.foreach(startupLines.println)
+      seen.result()
+    def from(option: String) = options.from(option, Os.Linux, color = false)
+    val catalog = agentsandbox.egress.LoginCatalog.Image
+    def logins(settings: String, account: agentsandbox.egress.ReportedLogin) = LoginReports.bannerLines(
+      Some(agentsandbox.egress.LoginReport(java.time.Instant.EPOCH, Map("claude" -> account))),
+      agentsandbox.egress.LoginSelection.parse(settings, catalog).toOption.get, catalog.logins, Set("claude"),
+      options.fileName(Os.Linux).get, color = false,
+    )
+    // The provider's names of an account stay as they are, also where one spells the note, its mark included.
+    val project = s"p (from $name)"
+    val stranger = agentsandbox.egress.ReportedLogin(
+      Some("b@example.com"), projectName = Some(s"$project${OptionsFile.PathMark}"),
+    )
+    val lines = Vector(
+      "workspace: ~/w (live)",
+      s"egress: deny-unless-allowed${from("--egress")}; presets anthropic, openai" +
+        options.presetsFrom(Vector("anthropic", "openai"), Os.Linux, color = false),
+      LaunchMessages.envLine(Seq("A", "B", "C"), _ != "B", from("--env"), color = false),
+    ) ++ logins("claude:email=a@example.com", stranger)
+    assertEquals(
+      printed(lines*),
+      Vector(
+        "workspace: ~/w (live)",
+        s"egress: deny-unless-allowed (from $name); presets anthropic, openai (openai from options file)",
+        "env: A (from options file), B, C (from options file)",
+        "logins (allowed in options file):",
+        s"  claude: refused, the store has b@example.com (project $project\\x00), but this launch allows a@example.com",
+      ),
+    )
+    // An account that spells the path does not count as its first note.
+    assertEquals(printed(s"project $name)", s"--memory=8g${from("--env")}").last, s"--memory=8g (from $name)")
+    // Nor does a NUL that the user wrote into the file.
+    val (marked, markedSupplied) = merged(s"--memory=8g${OptionsFile.PathMark}").fold(fail(_), identity)
+    val markedOptions = OptionsInForce(marked, markedSupplied, Some(Path.of("/f/options"))).forLaunch
+    assertEquals(
+      printed(markedOptions.fileLines(os = Os.Linux, color = false)*), Vector(s"--memory=8g\\x00 (from $name)"),
+    )
+    val volume = LaunchMessages.sharedVolumeLine(s"team${OptionsFile.PathMark}", from("--env"), color = false)
+    assertEquals(
+      printed(volume),
+      Vector(s"agent state: volume team\\x00, shared by --persistent-volume=team\\x00 (from $name)"),
+    )
+    // An action prints its lines itself, with the path in each.
+    assertEquals(read.from("--env", Os.Linux, color = false), s" (from $name)")
 
   test("an action reads the file's options that configure it and ignores the rest"):
     val text =

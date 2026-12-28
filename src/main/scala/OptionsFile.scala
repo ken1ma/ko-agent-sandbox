@@ -13,7 +13,7 @@ import java.nio.file.{Files, NoSuchFileException, Path}
 import agentsandbox.egress.{AccountLabel, LoginSelection, LoginSetting}
 
 import CommandLine.*
-import HostCommands.{colorStderr, displayPath, fromOptionsFile, Os}
+import HostCommands.{colorStderr, displayPath, lookedUp, Os}
 import SandboxWorkspace.overlapsInAnySpelling
 
 object OptionsFile:
@@ -88,14 +88,44 @@ object OptionsFile:
 
   def shown(path: Path, os: Os): String = displayPath(path, os)
 
-  /** What a startup line adds after an option that the file supplied, in the file's shade
-    * (HostCommands.fromOptionsFile). */
-  def fromFile(path: Path, os: Os, color: Boolean = colorStderr): String =
-    s" ${fromOptionsFile(s"(from ${shown(path, os)})", color)}"
+  /** What a startup line adds after an option that the file supplied, in gray (HostCommands.lookedUp). `name` is the
+    * file's path, or PathMark (OptionsInForce.fileName). */
+  def fromFile(name: String, color: Boolean = colorStderr): String = s" ${lookedUp(s"(from $name)", color)}"
 
   /** fromFile with the values that the file supplied, for a line that also states values from elsewhere. */
-  def valuesFromFile(values: Vector[String], path: Path, os: Os, color: Boolean = colorStderr): String =
-    s" ${fromOptionsFile(s"(${values.mkString(", ")} from ${shown(path, os)})", color)}"
+  def valuesFromFile(values: Vector[String], name: String, color: Boolean = colorStderr): String =
+    s" ${lookedUp(s"(${values.mkString(", ")} from $name)", color)}"
+
+  /** The file's name in a launch's note until StartupLines prints the line. Only a note puts it into such a line:
+    * - no command-line argument, variable or path contains a NUL;
+    * - a value that the user writes into the file is validated, or printed escaped (HostCommands.shown), as fileLines
+    *   and LaunchMessages.sharedVolumeLine do;
+    * - a login's account, whose names the provider supplies, is printed escaped (LoginReports.described). */
+  val PathMark = "\u0000"
+
+  /**
+   * `line` with each PathMark replaced: the first that a launch prints by the options file's path, spelled `shown`, and
+   * each later one by "options file". `named` is whether an earlier line showed the path, and the result says it for
+   * the next line. The words stay in every note, since a redirected or pasted line has no color (HostCommands,
+   * "Emphasis").
+   */
+  def pathOnce(line: String, shown: String, named: Boolean): (String, Boolean) =
+    val later = "options file"
+    line.indexOf(PathMark) match
+      case -1 => (line, named)
+      case first =>
+        val rest = line.drop(first + PathMark.length).replace(PathMark, later)
+        (line.take(first) + (if named then later else shown) + rest, true)
+
+  /** Prints a launch's lines that can hold a note about the options file `shown`, in the order of the calls, with its
+    * path in the first note only. Which line is first depends on the options that the file supplies. */
+  final class StartupLines(shown: Option[String], print: String => Unit = System.err.println(_)):
+    private var named = false
+
+    def println(line: String): Unit =
+      val (printed, after) = shown.fold((line, named))(pathOnce(line, _, named))
+      named = after
+      print(printed)
 
   /**
    * The file's options as one source of arguments, or the reason the file fails the launch. The reason names the file
@@ -318,12 +348,20 @@ case class OptionsInForce(
   parsed: CommandLine.ParsedCommandLine,
   supplied: Vector[CommandLine.FileSupplied],
   file: Option[Path],
+  marksPath: Boolean = false,
 ):
+  /** The options for a launch, which prints every line that has a note through OptionsFile.StartupLines. */
+  def forLaunch: OptionsInForce = copy(marksPath = true)
+
+  /** The file's name in a note, where the launcher read a file. */
+  def fileName(os: HostCommands.Os = HostCommands.currentOs): Option[String] =
+    file.map(path => if marksPath then OptionsFile.PathMark else OptionsFile.shown(path, os))
+
   /** What the line that states `option` adds when the file supplied `option`, else nothing. */
   def from(
     option: String, os: HostCommands.Os = HostCommands.currentOs, color: Boolean = HostCommands.colorStderr,
   ): String =
-    file.filter(_ => supplied.exists(_.option == option)).fold("")(OptionsFile.fromFile(_, os, color))
+    fileName(os).filter(_ => supplied.exists(_.option == option)).fold("")(OptionsFile.fromFile(_, color))
 
   /** The values that the file supplied for `option`: every value, for a repeatable option. */
   def fileValues(option: String): Vector[String] =
@@ -349,9 +387,9 @@ case class OptionsInForce(
     selected: Vector[String], os: HostCommands.Os = HostCommands.currentOs, color: Boolean = HostCommands.colorStderr,
   ): String =
     val fromFile = fileValues(CommandLine.PresetOption)
-    file.filter(_ => fromFile.nonEmpty).fold(""): path =>
-      if selected.forall(fromFile.contains) then OptionsFile.fromFile(path, os, color)
-      else OptionsFile.valuesFromFile(fromFile, path, os, color)
+    fileName(os).filter(_ => fromFile.nonEmpty).fold(""): name =>
+      if selected.forall(fromFile.contains) then OptionsFile.fromFile(name, color)
+      else OptionsFile.valuesFromFile(fromFile, name, color)
 
   /** The startup line of each option that the file supplied, except the options in `covered`, whose own lines name
     * the file (from). Each line tints the option's value as the file's choice (HostCommands.chosen). */
@@ -360,8 +398,9 @@ case class OptionsInForce(
     os: HostCommands.Os = HostCommands.currentOs,
     color: Boolean = HostCommands.colorStderr,
   ): Vector[String] =
-    file.toVector.flatMap: path =>
+    fileName(os).toVector.flatMap: name =>
       supplied.filterNot(entry => covered(entry.option)).map: entry =>
         val shown = entry.value.fold(entry.option): value =>
-          s"${entry.option}${valueSeparator(entry.option, value)}${HostCommands.chosen(value, color, fromFile = true)}"
-        shown + OptionsFile.fromFile(path, os, color)
+          val visible = HostCommands.chosen(HostCommands.shown(value), color, fromFile = true)
+          s"${entry.option}${valueSeparator(entry.option, value)}$visible"
+        shown + OptionsFile.fromFile(name, color)

@@ -617,7 +617,7 @@ The costs, accepted:
 
 - The proxy holds every inspected model request's conversation and provider token in memory, in
   plaintext, whether or not the launch selects a credential. No launch asks for consent, and the
-  banner's `<n> inspected, <m> tunnel` counts are its only mention.
+  banner's `<n> hosts inspected, <m> tunneled` counts are its only mention.
 - To return a host to a tunnel, a workspace must write its whole ruleset itself: `deny defaults` and
   a `tunnel` line of its own (`egress-proxy.md`, "The rule file"). `deny-unless-selected` ignores
   both lines, so under that profile an inspected host cannot return to a tunnel. A client release

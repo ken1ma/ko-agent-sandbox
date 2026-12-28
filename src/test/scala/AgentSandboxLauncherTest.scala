@@ -437,6 +437,13 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       machineMemoryLine(Os.Mac, Some(8L << 30), Some(6L << 30), color = false),
       Some("podman machine memory: 75% (6.0G) available"),
     )
+    assertEquals(
+      machineMemoryLine(Os.Mac, Some(8L << 30), Some(6L << 30), color = true),
+      Some(
+        "\u001b[38;5;245mpodman machine\u001b[0m memory: \u001b[32m75% (6.0G)\u001b[0m " +
+          "\u001b[38;5;245mavailable\u001b[0m",
+      ),
+    )
     // Native Linux has no podman machine: the figures are this host's, and the label is only `memory`.
     assertEquals(
       machineMemoryLine(Os.Linux, Some(8L << 30), Some(6L << 30), color = false),
@@ -454,21 +461,25 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
         Podman.podmanUsingLine(
           path, version, machineKernel(Os.Mac, release, color = false), Os.Mac, _ => None, color = false,
         ),
-        s"using: $path (6.1.4), podman machine kernel 7.2.5-200.fc44.aarch64",
+        s"using: $path 6.1.4, podman machine kernel 7.2.5-200.fc44.aarch64",
       )
     assertEquals(machineKernel(Os.Linux, release, color = false), Some("Linux kernel 7.2.5-200.fc44.aarch64"))
     assertEquals(machineKernel(Os.Windows, HostCommands.Run(0, "".getBytes, ""), color = false), None)
 
-  test("the kernel release's version is plain, and its suffix from the first letter after `.` or `-` gray"):
+  test("`kernel` and the release's version are plain; whose kernel it is and the release's suffix are gray"):
     val (gray, off) = ("\u001b[38;5;245m", "\u001b[0m")
-    def shown(release: String) = machineKernel(Os.Linux, HostCommands.Run(0, release.getBytes, ""), color = true)
-    assertEquals(shown("7.2.5-200.fc44.aarch64"), Some(s"Linux kernel 7.2.5-200$gray.fc44.aarch64$off"))
+    def shown(release: String, os: Os = Os.Linux) =
+      machineKernel(os, HostCommands.Run(0, release.getBytes, ""), color = true)
+    val linux = s"${gray}Linux$off"
+    assertEquals(shown("7.2.5-200.fc44.aarch64"), Some(s"$linux kernel 7.2.5-200$gray.fc44.aarch64$off"))
+    Vector(Os.Mac, Os.Windows).foreach: os =>
+      assertEquals(shown("6.12.0", os), Some(s"${gray}podman machine$off kernel 6.12.0"))
     assertEquals(
       shown("6.18.54.1-microsoft-standard-WSL2"),
-      Some(s"Linux kernel 6.18.54.1$gray-microsoft-standard-WSL2$off"),
+      Some(s"$linux kernel 6.18.54.1$gray-microsoft-standard-WSL2$off"),
     )
-    assertEquals(shown("6.12.0-1-arm64"), Some(s"Linux kernel 6.12.0-1$gray-arm64$off"))
-    assertEquals(shown("6.12.0"), Some("Linux kernel 6.12.0"))
+    assertEquals(shown("6.12.0-1-arm64"), Some(s"$linux kernel 6.12.0-1$gray-arm64$off"))
+    assertEquals(shown("6.12.0"), Some(s"$linux kernel 6.12.0"))
 
   test("a host git older than 2.34 gets the bisect warning in every live workspace, and a later one gets none"):
     assertEquals(
@@ -585,7 +596,7 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
         .startsWith("audio: mic; it is open for the session, and any sandbox process can record it"),
     )
     // The label and what it grants are orange; the source and the explanation stay outside the color.
-    val (orange, file, off) = ("\u001b[38;5;208m", "\u001b[38;5;135m", "\u001b[0m")
+    val (orange, gray, off) = ("\u001b[38;5;208m", "\u001b[38;5;245m", "\u001b[0m")
     for (line, grant) <- Seq(
         nestingLine("same-uid", color = true) -> "nesting: same-uid",
         clipboardLine("paste", Os.Mac, color = true) -> "clipboard: paste",
@@ -596,8 +607,8 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       assert(line.startsWith(s"$orange$grant$off; "), line)
       assertEquals(line.count(_ == '\u001b'), 2, line)
     assertEquals(
-      clipboardLine("paste", Os.Mac, s" ${file}(from F)$off", color = true),
-      s"${orange}clipboard: paste$off $file(from F)$off; the agent can read an image you copy",
+      clipboardLine("paste", Os.Mac, s" $gray(from F)$off", color = true),
+      s"${orange}clipboard: paste$off $gray(from F)$off; the agent can read an image you copy",
     )
 
   test("the workspace line states the mode, and each line tints a value by its source, a default teal"):
@@ -634,12 +645,12 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       s" (${on}read-only$off,${teal}bpf$off)$source",
     )
     assertEquals(
-      forwardedEnvironmentLine(Vector("GH_TOKEN", "TERM"), Set("TERM"), source, color = false),
-      s"forwarded environment: GH_TOKEN, TERM$source",
+      envLine(Vector("GH_TOKEN", "TERM"), Set("TERM"), source, color = false),
+      s"env: GH_TOKEN, TERM$source",
     )
     assertEquals(
-      forwardedEnvironmentLine(Vector("GH_TOKEN", "TERM"), Set("TERM"), source, color = true),
-      s"forwarded environment: ${on}GH_TOKEN$off, ${file}TERM$off$source",
+      envLine(Vector("GH_TOKEN", "TERM"), Set("TERM"), source, color = true),
+      s"env: ${on}GH_TOKEN$off, ${file}TERM$off$source",
     )
 
   test("a program's hosts are reported in orange, joined on one line, with what a terminal acts on spelled out"):
@@ -679,18 +690,18 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     assertEquals(buildMemoryHeadroom(BuildMemoryWarnThreshold - 1), Headroom.Warned)
     assertEquals(buildMemoryHeadroom(MinimumMemoryLimit), Headroom.Warned)
     assertEquals(buildMemoryHeadroom(MinimumMemoryLimit - 1), Headroom.Short)
-    // On a terminal only the figure is tinted, and the label and state stay plain.
+    // On a terminal only the figure has the scale's color; the state is gray.
     assertEquals(
       machineMemoryLine(Os.Linux, Some(8L << 30), Some(2L << 30), color = true),
-      Some("memory: \u001b[32m25% (2.0G)\u001b[0m available"),
+      Some("memory: \u001b[32m25% (2.0G)\u001b[0m \u001b[38;5;245mavailable\u001b[0m"),
     )
     assertEquals(
       machineMemoryLine(Os.Linux, Some(8L << 30), Some(2L << 30), color = true, scale = buildMemoryHeadroom),
-      Some("memory: \u001b[38;5;208m25% (2.0G)\u001b[0m available"),
+      Some("memory: \u001b[38;5;208m25% (2.0G)\u001b[0m \u001b[38;5;245mavailable\u001b[0m"),
     )
     assertEquals(
       machineMemoryLine(Os.Linux, Some(8L << 30), Some(256L << 20), color = true),
-      Some("memory: \u001b[31m3% (256M)\u001b[0m available"),
+      Some("memory: \u001b[31m3% (256M)\u001b[0m \u001b[38;5;245mavailable\u001b[0m"),
     )
 
   test("the nesting opt-in fails closed, and its loosenings are exactly those whose cost SECURITY.md describes"):

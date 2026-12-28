@@ -324,7 +324,7 @@ the full ruleset there avoids including the host list in every prompt.
 ## Audit what has been allowed or denied
 
 Run with `--egress-log` from the workspace root. The proxy logs every connection and appends the
-log to a file in the run's directory on the host. The launch's `log dir` line names that
+log to a file in the run's directory on the host. The launch's `log` line names that
 directory:
 
     ~/.local/state/ko-agent-sandbox/log/<workspace>/     # Linux / macOS / WSL
@@ -367,7 +367,7 @@ SECURITY.md lists every field and reason (`../SECURITY.md`, "The audit line gram
 If a log line cannot be written, the proxy refuses every new connection for the rest of the
 session, and `ko-sandbox-egress-check <host>` prints
 `audit log cannot be written: <the I/O error>`. Make `proxy.log` in the directory on the launch's
-`log dir` line writable again, usually by freeing disk space, and relaunch (`../SECURITY.md`,
+`log` line writable again, usually by freeing disk space, and relaunch (`../SECURITY.md`,
 "Egress proxy").
 
 ## TLS inspection

@@ -991,7 +991,7 @@ object KoAgentBpf:
     val steps = launched.stepMillis.map((step, millis) => s"$step ${millis}ms")
     s"the launch script's steps in the podman machine: ${steps.mkString(", ")}"
 
-  /** The run's log of the backend's steps, which `log dir` names. A failed write loses only the line. */
+  /** The run's log of the backend's steps, which the launch's `log` line names. A failed write loses only the line. */
   def appendLog(file: Path, line: String): Unit =
     try
       Files.writeString(

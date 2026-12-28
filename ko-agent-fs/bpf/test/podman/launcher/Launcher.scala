@@ -163,7 +163,7 @@ object Launcher:
 
   // --- The pure parts ------------------------------------------------------------------------------------
 
-  /** The run suffix named by the launch's `log dir` line, once the launch has printed one. */
+  /** The run suffix named by the launch's `log` line, once the launch has printed one. */
   def runSuffixOf(output: String): Option[String] = RunSuffix.findFirstMatchIn(output).map(_.group(1))
 
   /** The workspace id named by the same line (SandboxWorkspace.WorkspaceIdPattern), which `--reset`

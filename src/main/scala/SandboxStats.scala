@@ -198,15 +198,20 @@ object SandboxStats:
    * One line per filesystem, labelled by whether the host or the podman machine holds the filesystem. The mount point
    * alone would not say whether `/home` is the host's or the podman machine's. The root's own path joins the label only
    * when the host's roots are split, because that is the one case where the path tells the lines apart.
+   * The lines gray the words that AgentSandboxLauncher.machineMemoryLine grays on the line above them.
    */
-  def storageLines(os: Os, roots: Vector[HostRoot], machine: Option[(Long, Long)]): Vector[String] =
+  def storageLines(
+    os: Os, roots: Vector[HostRoot], machine: Option[(Long, Long)], color: Boolean,
+  ): Vector[String] =
+    val state = lookedUp("free", color)
     val hostLabel = if os == Os.Linux then "storage" else "host storage"
     val filesystems = roots.map(_.filesystem).distinct
     val hostLines = filesystems.map: filesystem =>
       val group = roots.filter(_.filesystem == filesystem)
       val at = if filesystems.size > 1 then group.map(_.path).mkString(" at ", ", ", "") else ""
-      shareLine(hostLabel, group.head.freeBytes, group.head.totalBytes, "free") + at
-    hostLines ++ machine.map((free, total) => shareLine("podman machine storage", free, total, "free"))
+      shareLine(hostLabel, group.head.freeBytes, group.head.totalBytes, state) + at
+    hostLines ++ machine.map: (free, total) =>
+      shareLine(s"${lookedUp("podman machine", color)} storage", free, total, state)
 
   // -------------------------------------------------------------------------
   // Workspaces
@@ -360,7 +365,7 @@ object SandboxStats:
         if answer.ok
         space <- dfSpace(answer.text)
       yield space
-    storageLines(os, hostRoots, machineSpace).foreach(System.out.println)
+    storageLines(os, hostRoots, machineSpace, colorStdout).foreach(System.out.println)
 
     val ids = workspaceIdsUnder(stateDirs ++ cacheDir, volumes.toVector.flatMap(_.keys))
     val usages = ids.map: id =>

@@ -23,7 +23,7 @@ class PodmanTest extends munit.FunSuite:
       val result = Run(0, s"podman version $version\r\n".getBytes, "")
       assertEquals(
         podmanUsingLine(path, Some(result), os = os, environment = noHome, color = false),
-        s"using: $path ($version)",
+        s"using: $path $version",
       )
 
     if PosixPaths.readable then
@@ -56,7 +56,7 @@ class PodmanTest extends munit.FunSuite:
     assertEquals(warning("unexpected output"), None)
     assertEquals(podmanUpgradeWarning(None), None)
 
-  test("the Podman announcement shows the path as the log dir line does, with all but the name grayed"):
+  test("the Podman announcement shows the path as the log line does, with all but the name grayed"):
     val (gray, off) = ("\u001b[38;5;245m", "\u001b[0m")
     val home: String => Option[String] = Map("HOME" -> "/Users/me").get
     if PosixPaths.readable then
@@ -113,7 +113,7 @@ class PodmanTest extends munit.FunSuite:
           output.linesIterator.toVector,
           Vector(s"${status == 0}", version, executable.toString, s"${status == 0}", version),
         )
-        val suffix = if status == 0 then " (6.1.1)" else ""
+        val suffix = if status == 0 then " 6.1.1" else ""
         val tail = kernel.fold("")(", " + _)
         assertEquals(
           error.linesIterator.filter(_.startsWith("using:")).toVector,

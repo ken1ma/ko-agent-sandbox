@@ -341,9 +341,9 @@ object RunOnHostProxy:
           s"make $kept writable again, then relaunch."
         case Some((_, Some(kept))) =>
           s"this proxy belongs to another launch on this workspace. Make $kept writable again, end the launch " +
-            s"whose `log dir` line names ${kept.getParent}, then run the command again."
+            s"whose `log` line names ${kept.getParent}, then run the command again."
         case Some((_, None)) =>
-          "this proxy's audit log is in the directory on the `log dir` line of the launch that started the proxy, " +
+          "this proxy's audit log is in the directory on the `log` line of the launch that started the proxy, " +
             "which can be another launch on this workspace. Make the log writable again, end that launch, " +
             "then launch again."
 

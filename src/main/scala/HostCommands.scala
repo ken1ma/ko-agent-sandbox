@@ -98,6 +98,12 @@ object HostCommands:
   ): String =
     s"$label${shellLabel(path, os, environment)}$separator${tint(displayPath(path, os, environment))}"
 
+  /** A displayed path with a separator at its end, which shows that it names a directory. A quoted path stays as it is:
+    * after the quote, PowerShell would read the separator as another argument, and inside it, a program would read a
+    * Windows path's `\"` as an escaped quote. */
+  def asDirectory(shown: String, os: Os): String =
+    if shown.endsWith("'") || shown.endsWith("\"") then shown else shown + (if os == Os.Windows then "\\" else "/")
+
   /** A path inside a sentence. The shell label that pathLine puts on the line's label follows the path here instead,
     * because the sentence names a directory to act in, and cmd.exe cannot read the PowerShell form. */
   def pathInline(path: Path, os: Os = currentOs, environment: String => Option[String] = env): String =
@@ -173,18 +179,18 @@ object HostCommands:
    *     - A grant's color covers the label and what it grants, such as `audio: mic`; the explanation after it stays
    *       plain. A widening rule and the prompt are colored entirely.
    *   - purple: what the user chose, on a line that states no weakened boundary (chosen). Examples are the workspace
-   *     root and mode, the egress profile and presets, an upstream proxy, the forwarded variables, brokered
+   *     root and mode, the egress profile and presets, an upstream proxy, `--env`'s variables, brokered
    *     credentials and AWS profile. Purple is a hue of its own, so that it is never read as a severity.
-   *     - A value that the options file supplied is a bluer purple, and so is the file's `(from …)` after it
-   *       (fromOptionsFile). The hue tells a choice made once for every launch from one made for this launch.
-   *     - A grant stays orange, and only its `(from …)` is in the bluer purple.
+   *     - A value that the options file supplied is a bluer purple (stated). The hue tells a choice made once for
+   *       every launch from one made for this launch. A grant stays orange, and only its `(from …)` says so.
    *   - teal: the launcher's default, on a value that neither the command line nor the options file named (defaulted).
    *     Examples are `live,bpf` and `deny-unless-allowed` on a launch that states neither. The tint says who decided,
    *     not what was decided: a command line that spells the default gets purple. A grant has no teal, since a
    *     default weakens nothing.
-   *   - gray: what is there to look up, not to read (lookedUp). An example is the long path of the run's log
-   *     directory. The reader skips this text on every ordinary launch, and the tint teaches the reader to skip it
-   *     without learning to skip the lines around it.
+   *   - gray: what is there to look up, not to read (lookedUp). Examples are the long path of the run's log
+   *     directory, and the options file's `(from …)` after a value that it supplied. Words that every launch repeats
+   *     beside a figure are gray too, such as `podman machine` and `available`. The reader skips this text on every
+   *     ordinary launch, and the tint teaches the reader to skip it without learning to skip the lines around it.
    *   - green, orange and red on a headroom figure: a measurement's scale, outside this ranking (Headroom).
    *
    * Only the label of a line is tinted, as sbt and mill tint only `[warn]` and `[error]`, not the message. A grant is
@@ -245,15 +251,12 @@ object HostCommands:
   def chosen(text: String, color: Boolean = colorStderr, fromFile: Boolean = false): String =
     stated(text, if fromFile then ValueSource.OptionsFile else ValueSource.CommandLine, color)
 
-  /** A value in the shade of its source, for a line whose value can be the default. */
+  /** A value in the shade of its source, for a line whose value can be the default. The options file's is a bluer
+    * purple from the cube, legible on a light and a dark background alike. */
   def stated(text: String, source: ValueSource, color: Boolean = colorStderr): String = source match
     case ValueSource.CommandLine => tinted(Purple, text, color)
-    case ValueSource.OptionsFile => fromOptionsFile(text, color)
+    case ValueSource.OptionsFile => tinted(BluerPurple, text, color)
     case ValueSource.Default     => defaulted(text, color)
-
-  /** What the options file supplied, and the file's `(from …)`: a bluer purple from the cube, legible on a light and
-    * a dark background alike. */
-  def fromOptionsFile(text: String, color: Boolean = colorStderr): String = tinted(BluerPurple, text, color)
 
   /** The launcher's default, which no source stated: a teal from the cube, a hue of its own beside the two purples. */
   def defaulted(text: String, color: Boolean = colorStderr): String = tinted(Teal, text, color)
@@ -264,8 +267,8 @@ object HostCommands:
 
   /** The scale of a headroom figure: green where the available memory is enough for the action, orange where the
     * action gets a warning, and red where the memory is short. AgentSandboxLauncher.launchMemoryHeadroom and
-    * buildMemoryHeadroom each define their own scale. Only the figure is tinted, so the words lose nothing where the
-    * escape is not rendered. */
+    * buildMemoryHeadroom each define their own scale. Only the figure has the scale's color, so the words lose
+    * nothing where the escape is not rendered. */
   enum Headroom(val code: String):
     case Ample extends Headroom("32")
     case Warned extends Headroom(Orange)

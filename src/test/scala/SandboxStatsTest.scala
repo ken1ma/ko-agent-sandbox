@@ -162,19 +162,26 @@ class SandboxStatsTest extends munit.FunSuite:
     val state = HostRoot(Paths.get("/home/me/.local/state/x"), "/home (/dev/sda2)", 936L << 30, 1610L << 30)
     val cache = HostRoot(Paths.get("/home/me/.cache/x"), "/home (/dev/sda2)", 936L << 30, 1610L << 30)
     val store = HostRoot(Paths.get("/var/lib/containers"), "/var (/dev/sda3)", 30L << 30, 250L << 30)
-    assertEquals(storageLines(Os.Linux, Vector(state, cache), None), Vector("storage: 58% (936G) free"))
+    assertEquals(storageLines(Os.Linux, Vector(state, cache), None, color = false), Vector("storage: 58% (936G) free"))
     assertEquals(
-      storageLines(Os.Linux, Vector(state, cache, store), None),
+      storageLines(Os.Linux, Vector(state, cache, store), None, color = false),
       Vector(
         "storage: 58% (936G) free at /home/me/.local/state/x, /home/me/.cache/x",
         "storage: 12% (30G) free at /var/lib/containers",
       ),
     )
     assertEquals(
-      storageLines(Os.Mac, Vector(state, cache), Some((71L << 30, 100L << 30))),
+      storageLines(Os.Mac, Vector(state, cache), Some((71L << 30, 100L << 30)), color = false),
       Vector("host storage: 58% (936G) free", "podman machine storage: 71% (71G) free"),
     )
-    assertEquals(storageLines(Os.Windows, Vector.empty, None), Vector.empty)
+    assertEquals(storageLines(Os.Windows, Vector.empty, None, color = false), Vector.empty)
+    val (gray, off) = ("\u001b[38;5;245m", "\u001b[0m")
+    assertEquals(
+      storageLines(Os.Mac, Vector(state), Some((71L << 30, 100L << 30)), color = true),
+      Vector(
+        s"host storage: 58% (936G) ${gray}free$off", s"${gray}podman machine$off storage: 71% (71G) ${gray}free$off",
+      ),
+    )
 
   test("workspaces order largest first by total, volumes included, dated, and flag only a cache over 1% of free space"):
     val rendered = workspaceTable(

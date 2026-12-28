@@ -1175,7 +1175,7 @@ The runner does not learn the reason for a cancel. The shim's descriptor closes 
 whether the agent changed its mind or gave up on a command that sat silent.
 
 Before removing a command's directory, the supervisor appends the command's logs to the channel's
-log, `run-on-host.log` in the directory that the launch printed as `log dir`
+log, `run-on-host.log` in the directory on the launch's `log` line
 (`RunOnHostSandbox.appendSessionLogs`):
 
 - The supervisor appends the tail of the proxy audit log, under Maven.

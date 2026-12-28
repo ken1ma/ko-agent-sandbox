@@ -1984,7 +1984,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
     val kept = ownerChannel.resolveSibling("proxy-sbt-0a-owner.log")
     assert(report(ownerChannel).endsWith(s"make $kept writable again, then relaunch."), report(ownerChannel))
     val shared = report(sharerChannel)
-    assert(shared.contains(s"Make $kept writable again, end the launch whose `log dir` line names"), shared)
+    assert(shared.contains(s"Make $kept writable again, end the launch whose `log` line names"), shared)
     assert(shared.endsWith(s"names ${kept.getParent}, then run the command again."), shared)
     // A session directory that its ending launch renamed leaves no link, so the report names no directory as its own.
     Files.move(ownerLog.getParent, root.resolve("condemned"))

@@ -193,10 +193,10 @@ object LoginReports:
       text.map(login.name -> _)
     val allFromFile = listed.nonEmpty && listed.forall((name, _) => fromFile(name))
     val heading =
-      if allFromFile then s"logins (allowed in ${HostCommands.fromOptionsFile(file, color)}):" else "logins:"
+      if allFromFile then s"logins ${HostCommands.lookedUp(s"(allowed in $file)", color)}:" else "logins:"
     Option.when(listed.nonEmpty)(heading).toVector ++ listed.map: (name, text) =>
       val source =
-        if fromFile(name) && !allFromFile then s" ${HostCommands.fromOptionsFile(s"(from $file)", color)}" else ""
+        if fromFile(name) && !allFromFile then s" ${HostCommands.lookedUp(s"(from $file)", color)}" else ""
       s"  $name: $text$source"
 
   /** The report that `read` gives, or a note that says why there is none. */

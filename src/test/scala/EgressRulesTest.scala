@@ -82,21 +82,21 @@ class EgressRulesTest extends munit.FunSuite:
         color = false,
         profileFrom = ValueSource.CommandLine,
       ),
-      Right("egress: deny-unless-allowed; preset anthropic; 2 inspected, 1 tunnel"),
+      Right("egress: deny-unless-allowed; preset anthropic; 2 hosts inspected, 1 tunneled"),
     )
     assertEquals(
       egressBanner(
         "egress profile: deny-unless-allowed; egress presets: aws,google\n" + summary(9, 2),
         color = false, profileFrom = ValueSource.CommandLine,
       ),
-      Right("egress: deny-unless-allowed; presets aws, google; 9 inspected, 2 tunnel"),
+      Right("egress: deny-unless-allowed; presets aws, google; 9 hosts inspected, 2 tunneled"),
     )
     assertEquals(
       egressBanner(
         "egress profile: deny-unless-allowed; egress presets: none\n" + summary(9, 0),
         color = false, profileFrom = ValueSource.CommandLine,
       ),
-      Right("egress: deny-unless-allowed; no preset selected; 9 inspected, 0 tunnel"),
+      Right("egress: deny-unless-allowed; no preset selected; 9 hosts inspected, 0 tunneled"),
     )
     assertEquals(
       egressBanner(
@@ -105,18 +105,18 @@ class EgressRulesTest extends munit.FunSuite:
         color = false,
         profileFrom = ValueSource.CommandLine,
       ),
-      Right("egress: deny-unless-selected; preset anthropic; 0 inspected, 3 tunnel"),
+      Right("egress: deny-unless-selected; preset anthropic; 0 hosts inspected, 3 tunneled"),
     )
     assertEquals(
       egressBanner(
         "egress profile: deny-unless-selected; egress presets: none\n" + summary(0, 0),
         color = false, profileFrom = ValueSource.CommandLine,
       ),
-      Right("egress: deny-unless-selected; no preset selected; 0 inspected, 0 tunnel"),
+      Right("egress: deny-unless-selected; no preset selected; 0 hosts inspected, 0 tunneled"),
     )
     assertEquals(
       egressBanner("egress profile: deny-all\n" + summary(0, 0), color = false, profileFrom = ValueSource.CommandLine),
-      Right("egress: deny-all; 0 inspected, 0 tunnel"),
+      Right("egress: deny-all; 0 hosts inspected, 0 tunneled"),
     )
     // Each source from the options file follows the part of the banner that its option states.
     assertEquals(
@@ -125,7 +125,7 @@ class EgressRulesTest extends munit.FunSuite:
         profileSource = " (from F)", presetSource = " (from G)", color = false,
         profileFrom = ValueSource.CommandLine,
       ),
-      Right("egress: deny-unless-allowed (from F); presets anthropic, openai (from G); 9 inspected, 2 tunnel"),
+      Right("egress: deny-unless-allowed (from F); presets anthropic, openai (from G); 9 hosts inspected, 2 tunneled"),
     )
     // The banner stays concise by showing counts rather than the resolved host list.
     assert(
@@ -181,7 +181,8 @@ class EgressRulesTest extends munit.FunSuite:
       val output = (rulesetLines(resolved) ++ metadataLines(resolved)).mkString("\n")
       val banner = egressBanner(output, color = false, profileFrom = ValueSource.CommandLine).fold(fail(_), identity)
       assert(banner.startsWith(s"egress: $profile; "), banner)
-      assert(banner.endsWith(s"${resolved.inspected.size} inspected, ${resolved.tunnelHosts.size} tunnel"), banner)
+      val counts = s"${resolved.inspected.size} hosts inspected, ${resolved.tunnelHosts.size} tunneled"
+      assert(banner.endsWith(counts), banner)
 
   test("on a terminal, the profile and the preset selection have a chosen value's color, never the severity color"):
     val (on, teal, off) = ("\u001b[38;5;207m", "\u001b[38;5;44m", "\u001b[0m")
@@ -193,14 +194,14 @@ class EgressRulesTest extends munit.FunSuite:
         color = true,
         profileFrom = ValueSource.CommandLine,
       ),
-      Right(s"egress: ${on}deny-unless-allowed$off; ${teal}no preset$off selected; 1 inspected, 0 tunnel"),
+      Right(s"egress: ${on}deny-unless-allowed$off; ${teal}no preset$off selected; 1 host inspected, 0 tunneled"),
     )
     assertEquals(
       egressBanner(
         "egress profile: deny-unless-allowed; egress presets: anthropic\n" + summary(1, 0),
         color = true, profileFrom = ValueSource.Default,
       ),
-      Right(s"egress: ${teal}deny-unless-allowed$off; preset ${on}anthropic$off; 1 inspected, 0 tunnel"),
+      Right(s"egress: ${teal}deny-unless-allowed$off; preset ${on}anthropic$off; 1 host inspected, 0 tunneled"),
     )
     // The banner does not tint the counts: they are what the profile resolved to, not a mode of their own.
     assertEquals(
@@ -209,10 +210,10 @@ class EgressRulesTest extends munit.FunSuite:
         color = true,
         profileFrom = ValueSource.CommandLine,
       ),
-      Right(s"egress: ${on}deny-unless-selected$off; preset ${on}anthropic$off; 0 inspected, 1 tunnel"),
+      Right(s"egress: ${on}deny-unless-selected$off; preset ${on}anthropic$off; 0 hosts inspected, 1 tunneled"),
     )
-    // What the options file supplied has the file's shade: the profile with its source, and each preset that the file
-    // lists. The source text is the caller's (OptionsInForce.from).
+    // What the options file supplied has the file's shade: the profile, and each preset that the file lists. The source
+    // text, with its color, is the caller's (OptionsInForce.from).
     val file = "\u001b[38;5;135m"
     assertEquals(
       egressBanner(
@@ -222,7 +223,7 @@ class EgressRulesTest extends munit.FunSuite:
       ),
       Right(
         s"egress: ${file}deny-unless-allowed$off (from F); presets ${file}anthropic$off, ${on}openai$off " +
-          "(anthropic from G); 9 inspected, 2 tunnel",
+          "(anthropic from G); 9 hosts inspected, 2 tunneled",
       ),
     )
 
@@ -491,7 +492,7 @@ class EgressRulesTest extends munit.FunSuite:
     assertEquals(inspectedHostsOf(resolution), Right(Vector("github.com", "pypi.org", "storage.googleapis.com")))
     assertEquals(
       egressBanner(resolution, color = false, profileFrom = ValueSource.CommandLine),
-      Right("egress: deny-unless-allowed; preset anthropic; 3 inspected, 1 tunnel"),
+      Right("egress: deny-unless-allowed; preset anthropic; 3 hosts inspected, 1 tunneled"),
     )
 
   test("log pruning keeps the newest run directories and leaves room for the new one"):

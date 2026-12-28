@@ -81,13 +81,13 @@ object LaunchMessages:
     val parts = mode.split(",").map(part => stated(part, sourceOf(part), color)).mkString(",")
     s" ($parts$mountedAt)$source"
 
-  /** The forwarded variables by name, each tinted as what the user chose. `source` follows each variable that the
-    * options file supplied (`fromFile`). */
-  def forwardedEnvironmentLine(
+  /** The variables that `--env` forwards or sets, by name, each tinted as what the user chose. `source` follows each
+    * variable that the options file supplied (`fromFile`). */
+  def envLine(
     names: Seq[String], fromFile: String => Boolean, source: String, color: Boolean = colorStderr,
   ): String =
     val said = names.map(name => chosen(name, color, fromFile(name)) + (if fromFile(name) then source else ""))
-    s"forwarded environment: ${said.mkString(", ")}"
+    s"env: ${said.mkString(", ")}"
 
   /** The line for the two `--nesting` values that weaken the default's seccomp profile. That profile refuses creating
     * a user namespace and mounting (SeccompProfile). */
@@ -100,7 +100,8 @@ object LaunchMessages:
 
   /** The line for the shared agent-state volume, which the launch prints whichever source named the volume. */
   def sharedVolumeLine(volume: String, source: String = "", color: Boolean = colorStderr): String =
-    s"agent state: volume $volume, ${chosen("shared", color, source.nonEmpty)} by --persistent-volume=$volume$source"
+    val name = shown(volume)
+    s"agent state: volume $name, ${chosen("shared", color, source.nonEmpty)} by --persistent-volume=$name$source"
 
   /** The line for a login that this launch does not broker, printed whether or not a report names the login: the
     * report can lag a login in another workspace on the volume. */

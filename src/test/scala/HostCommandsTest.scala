@@ -208,8 +208,7 @@ class HostCommandsTest extends munit.FunSuite:
     do
       val path = directory.resolve(name)
       val displayed = displayPath(path, os, environment.get)
-      for label <- Seq("log dir", "egress log dir") do
-        assertEquals(pathLine(label, path, os, environment.get), s"$label: $displayed")
+      assertEquals(pathLine("log", path, os, environment.get), s"log: $displayed")
       assertEquals(pathLine("==>", path, os, environment.get, separator = " "), s"==> $displayed")
       val builder = ProcessBuilder("/bin/sh", "-c", s"set -- $displayed; printf '%s\\n' \"$$#\"; printf '%s' \"$$1\"")
       builder.environment().put("HOME", home.toString)
@@ -221,7 +220,7 @@ class HostCommandsTest extends munit.FunSuite:
       assertEquals(output, s"1\n$path", displayed)
     assertEquals(displayPath(home.resolve("host command.log"), Os.Mac, environment.get), "~/'host command.log'")
     val posix = Paths.get("/var/log/$USER.log")
-    assertEquals(pathLine("log dir", posix, Os.Linux, _ => None), "log dir: '/var/log/$USER.log'")
+    assertEquals(pathLine("log", posix, Os.Linux, _ => None), "log: '/var/log/$USER.log'")
 
   test("Windows paths abbreviate only the user profile, as PowerShell's ~"):
     for
@@ -239,15 +238,15 @@ class HostCommandsTest extends munit.FunSuite:
       assertEquals(displayPath(Paths.get(home), Os.Windows, environment), "~")
       assertEquals(displayPath(Paths.get(s"$home\\My Projects"), Os.Windows, environment), "\"~\\My Projects\"")
       assertEquals(
-        pathLine("log dir", Paths.get(s"$home\\$$x"), Os.Windows, environment),
-        "log dir (PowerShell): '~\\$x'",
+        pathLine("log", Paths.get(s"$home\\$$x"), Os.Windows, environment),
+        "log (PowerShell): '~\\$x'",
       )
       for missing <- Seq(None, Some(""), Some("Users\\me")) do
         assertEquals(displayPath(Paths.get(s"D:\\$relative"), Os.Windows, _ => missing), s"D:\\$relative")
     // The label follows the displayed text: a profile's `$` that the ~ replaces needs no PowerShell literal.
     val dollarProfile = Map("USERPROFILE" -> "C:\\Users\\a$b").get
     val underDollarProfile = Paths.get("C:\\Users\\a$b\\logs")
-    assertEquals(pathLine("log dir", underDollarProfile, Os.Windows, dollarProfile), "log dir: ~\\logs")
+    assertEquals(pathLine("log", underDollarProfile, Os.Windows, dollarProfile), "log: ~\\logs")
     assertEquals(pathInline(underDollarProfile, Os.Windows, dollarProfile), "~\\logs")
 
   test("Windows paths outside the user profile quote spaces and separators for cmd.exe and PowerShell"):
@@ -260,8 +259,7 @@ class HostCommandsTest extends munit.FunSuite:
       for path <- Seq(Paths.get(s"D:\\$user\\log\\$name"), Paths.get(s"$home-other\\log\\$name")) do
         val expected = if user == "kenichi" then path.toString else s"\"$path\""
         assertEquals(displayPath(path, Os.Windows, environment), expected)
-        for label <- Seq("log dir", "egress log dir") do
-          assertEquals(pathLine(label, path, Os.Windows, environment), s"$label: $expected")
+        assertEquals(pathLine("log", path, Os.Windows, environment), s"log: $expected")
         assertEquals(pathLine("==>", path, Os.Windows, environment, separator = " "), s"==> $expected")
 
   test("Windows paths with expansions use labeled PowerShell literals, including embedded quote characters"):
@@ -276,16 +274,21 @@ class HostCommandsTest extends munit.FunSuite:
         "\u2018\u2019\u201a\u201b$USER.log" -> "\u2018\u2018\u2019\u2019\u201a\u201a\u201b\u201b$USER.log",
         "\u201c\u201d\u201e.log" -> "\u201c\u201d\u201e.log",
       )
-      label <- Seq("log dir", "egress log dir")
     do
       val path = Paths.get(s"C:\\logs\\$name")
       val expected = s"'C:\\logs\\$escaped'"
       assertEquals(displayPath(path, Os.Windows), expected)
-      assertEquals(pathLine(label, path, Os.Windows), s"$label (PowerShell): $expected")
+      assertEquals(pathLine("log", path, Os.Windows), s"log (PowerShell): $expected")
       assertEquals(pathLine("==>", path, Os.Windows, separator = " "), s"==> (PowerShell) $expected")
       // Inside a sentence, the label follows the path. A tint covers only the path.
       assertEquals(pathInline(path, Os.Windows), s"$expected (PowerShell)")
-      assertEquals(pathLine(label, path, Os.Windows, tint = text => s"<$text>"), s"$label (PowerShell): <$expected>")
+      assertEquals(pathLine("log", path, Os.Windows, tint = text => s"<$text>"), s"log (PowerShell): <$expected>")
+
+  test("a directory's displayed path ends in the separator of its system, unless it is quoted"):
+    assertEquals(asDirectory("~/log/run-1", Os.Mac), "~/log/run-1/")
+    assertEquals(asDirectory("~\\log\\run-1", Os.Windows), "~\\log\\run-1\\")
+    Vector("~/'test user'", "'C:\\$x'", "\"C:\\test user\"").foreach: quoted =>
+      Vector(Os.Linux, Os.Windows).foreach(os => assertEquals(asDirectory(quoted, os), quoted))
 
   test("only an explicit yes is consent"):
     assert(consented(Some("y")))

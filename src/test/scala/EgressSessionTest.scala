@@ -349,7 +349,7 @@ class EgressSessionTest extends munit.FunSuite:
         ++ Vector("api", "api.individual", "api.business", "api.enterprise").map(name => s"$name.githubcopilot.com")
       hosts.foreach: host =>
         assertEquals(reachedIssuer(session, host), caSubject(session), s"$host is not inspected")
-      assert(Files.readString(session.log).contains(", 0 tunnel"), Files.readString(session.log))
+      assert(Files.readString(session.log).contains(", 0 tunneled"), Files.readString(session.log))
 
     // The way back to the tunnel: deny defaults, then the whole ruleset (egress-proxy.md, "The rule file"). A tunnel
     // at a host of a brokered login also needs that login's brokering off (login-brokering.md).
@@ -371,7 +371,7 @@ class EgressSessionTest extends munit.FunSuite:
         reachedIssuer(session, "api.anthropic.com"), caSubject(session), "api.anthropic.com is still inspected",
       )
       // platform.claude.com stays inspected.
-      assert(Files.readString(session.log).contains("1 inspected, 1 tunnel"), Files.readString(session.log))
+      assert(Files.readString(session.log).contains("1 host inspected, 1 tunneled"), Files.readString(session.log))
 
   test("--egress-preset selects the presets a session can reach, on top of the catalog"):
     requireTestWithPodman()

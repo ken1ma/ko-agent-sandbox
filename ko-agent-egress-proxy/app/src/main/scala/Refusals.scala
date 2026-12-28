@@ -132,12 +132,12 @@ object RefusalAdvice:
   def auditLog(rules: RuleSettings): String =
     val step = rules match
       case RuleSettings.HostCommand(_, false) =>
-        "the directory on the `log dir` line of the launch that started the proxy, which can be another launch on " +
+        "the directory on the `log` line of the launch that started the proxy, which can be another launch on " +
           "this workspace; make the log writable again, end that launch, then launch again."
       case RuleSettings.HostCommand(_, true) =>
-        "the directory on the launch's `log dir` line; make it writable again, then run the command again."
+        "the directory on the launch's `log` line; make it writable again, then run the command again."
       case RuleSettings.Session(_, _, _) =>
-        "the directory on the launch's `log dir` line; make it writable again, then relaunch."
+        "the directory on the launch's `log` line; make it writable again, then relaunch."
     s"This proxy serves no further connection. Tell the user: this proxy's audit log is in $step"
 
   val ipLiteral = "Connect by hostname; addresses are refused."
