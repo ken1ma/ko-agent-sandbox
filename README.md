@@ -25,30 +25,32 @@ The containers run rootless, and the programs run as the `nonroot` user.
     │  └─────────────────────────────────────────────────────────────────────┘  │
     │                                                                           │
     │  ┌─ workspace ───────────────────┐     ┌─ named volume (per workspace) ┐  │
-    │  │  files shared between host    │     │  agents' auth and config,     │  │
-    │  │  and sandbox                  │     │  kept across sessions;        │  │
-    │  │                               │     │  ~/.claude ~/.codex ~/.gemini │  │
-    │  │                               │     │  ... point into it            │  │
-    │  └────┬──────────────────────────┘     └───────┬───────────────────────┘  │
-    │       │ mounted at the same path               │ at ~/persistent-volume   │
-    │       │ (WSL's path on Windows)                │ writable                 │
-    │       │ writable by default                    │                          │
-    │       │                      ┌─────────────────┘                          │
-    │       │                      │                                            │
-    │  ┏━ sandbox container ━━━━━━━┷━━━┓     ┌─ egress proxy container ──────┐  │
-    │  ┃  runs claude/codex/agy/...    ┃     │  https only, stateless,       │  │
-    │  ┃  capabilities dropped,        ┃     │  TLS-inspects by default      │  │
-    │  ┃  read-only rootfs,            ┠────>│                               ├──┼─> Internet
-    │  ┃  ephemeral $HOME and /tmp     ┃     │                               │  │
-    │  ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛     └─────┬─────────────────────────┘  │
-    │              only internal network,          │                            │
-    │              no gateway, no outbound DNS     │                            │
-    │                                              │                            │
+    │  │  files shared between host    │  ┌──┤  agents' config, and          │  │
+    │  │  and sandbox                  │  │  │  placeholders for the tokens  │  │
+    │  │                               │  │  │  below; kept across sessions; │  │
+    │  │                               │  │  │  ~/.claude ~/.codex ~/.gemini │  │
+    │  │                               │  │  │  ... point into it            │  │
+    │  │                               │  │  │                               │  │
+    │  │                               │  │  ├─ only the proxy mounts this ──┤  │
+    │  │                               │  │  │  real auth tokens             │  │
+    │  └────┬──────────────────────────┘  │  └───────────────────────────┬───┘  │
+    │       │ mounted at the same path    │ at                           │      │
+    │       │ (WSL's path on Windows)     │ ~/persistent-volume          │      │
+    │       │ writable by default         │ writable                     │      │
+    │       │                      ┌──────┘                              │      │
+    │       │                      │                                     │      │
+    │  ┏━━━━┷━ sandbox container ━━┷━━━┓     ┌─ egress proxy container ──┴───┐  │
+    │  ┃  runs claude/codex/agy/...    ┃     │  https only,                  │  │
+    │  ┃  capabilities dropped,        ┃     │  TLS-inspects by default,     │  │
+    │  ┃  read-only rootfs,            ┠────>│  replaces placeholders with   ├──┼─> Internet
+    │  ┃  ephemeral $HOME and /tmp     ┃     │  the real tokens              │  │
+    │  ┃  reaches only the proxy,      ┃     └─────┬─────────────────────────┘  │
+    │  ┃  no outbound DNS              ┃           │                            │
+    │  ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛           │                            │
     │                                            ┌─┴─ proxy log (audit) ─────┐  │
-    │  the containers and networks are created   │  every allow and refusal; │  │
-    │  per run, and when the sandbox exits       │  outlives the run         │  │
-    │  they are all removed                      └───────────────────────────┘  │
-    │                                                                           │
+    │                                            │  every allow and refusal; │  │
+    │                                            │  outlives the run         │  │
+    │                                            └───────────────────────────┘  │
     │                                                                           │
     │  ┌─ macOS only: --run-on-host for resource-intensive commands ─────────┐  │
     │  │  sbt/mill/gradle/mvn run in a Seatbelt sandbox                      │  │
@@ -111,21 +113,96 @@ where you ran `sbt dist` ([Build the launcher and images](#build-the-launcher-an
 
     java -jar "<worktree>/dist/ko-agent-sandbox.jar" --build
 
-Log in to the agent once, for `claude`, `codex` and `opencode` ([Login](#login)):
+Go to a trusted directory, such as `~/my-project`, which becomes the workspace. Log in to the agent
+once there, for `claude`, `codex` and `opencode` ([Login](#login)):
 
     java -jar "<worktree>/dist/ko-agent-sandbox.jar" --accept-any-login claude auth login
 
-Start an agent from a trusted directory, such as `~/my-project`, which becomes the workspace:
+Start the agent:
 
     java -jar "<worktree>/dist/ko-agent-sandbox.jar" claude
 
-Insert these launcher options before the agent command (`claude` above):
+`opencode` also needs `--egress-preset=<names>` ([Common options](#common-options)).
 
-1. Use `--egress-preset=<names>` to reach model providers other than the agent's own, through the
-   presets `anthropic`, `openai`, `google`, `aws` or `github`, separated by commas. A preset is a
-   named set of default egress rules. `opencode` has no fixed model provider and is refused without
-   the option.
-   For example, to run `claude` and review with `codex` through `/ko-review`:
+### Running `<command>`
+
+1. The current directory is the workspace root; the sandbox mounts it at the same path.
+
+    1. The launcher refuses your home directory as the workspace: that workspace would expose the
+       credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#defended)).
+
+1. To change a session option such as `--egress=`, quit, then relaunch with the new options and
+   the agent's resume arguments:
+
+        java -jar "<worktree>/dist/ko-agent-sandbox.jar" --egress=deny-unless-selected claude --continue
+
+    1. The resume arguments are `claude --continue`, `codex resume --last`, `agy --continue`,
+       `kiro-cli chat --resume`, `copilot --continue` or `opencode --continue`.
+
+1. Use Ctrl-C to quit.
+1. Read your agent's guide for its login, permission prompts and known limits:
+   [`claude`](doc/agent/claude-code.md), [`codex`](doc/agent/codex.md), [`agy`](doc/agent/agy.md),
+   [`kiro-cli`](doc/agent/kiro-cli.md), [`copilot`](doc/agent/copilot.md) or
+   [`opencode`](doc/agent/opencode.md).
+
+#### Login
+
+Claude Code, Codex and OpenCode's "Sign in with ChatGPT" log in only to an account that the launch
+allows. Allow each account once:
+
+1. Launch with:
+
+    1. [Claude Code](doc/agent/claude-code.md): `--accept-any-login claude auth login`
+        1. With a Console account: `--accept-any-login claude auth login --console`
+    1. [Codex](doc/agent/codex.md):
+        1. On the ChatGPT website, turn on "Settings" → "Security and login" → "Enable device code
+           authorization for Codex".
+        1. Then launch with `--accept-any-login codex login --device-auth`.
+    1. [OpenCode](doc/agent/opencode.md):
+       `--accept-any-login --egress-preset=openai opencode auth login openai`
+        1. Choose "Sign in with ChatGPT", then paste back the `127.0.0.1` address that the browser
+           cannot open.
+
+1. Log in. The command ends once it has logged in.
+1. The launcher shows the account that logged in. Make sure it is yours, and answer `y`, which adds
+   the account to your [options file](#options-file).
+1. Launch without `--accept-any-login` from then on, also when you log in from another workspace:
+   the options file already allows the account.
+
+To change accounts, edit the `--egress-login` line in the options file, then log in again
+([doc/login-brokering.md](doc/login-brokering.md#allowing-your-account)).
+
+The egress proxy does not broker the other agents' logins, so do not use `--accept-any-login` for
+them. Log in once per workspace, in an ordinary launch:
+
+| agent | arguments |
+| --- | --- |
+| [`agy`](doc/agent/agy.md) | `agy login --no-browser` |
+| [`kiro-cli`](doc/agent/kiro-cli.md) | `kiro-cli login --use-device-flow` |
+| [`copilot`](doc/agent/copilot.md) | `copilot login --device-code` |
+
+#### Git linked worktrees
+
+1. The launch asks whether to share the main worktree's agent state.
+1. The session also mounts the main worktree's gitdir, read-only, so that `git` works there
+   ([SECURITY.md](SECURITY.md#defended), "The host's git executing what the sandbox wrote").
+   When the worktree's `.git` file points to `C:/...`, as `git worktree add` writes it on Windows,
+   the launcher overrides `.git` within the container with a file that points to the same gitdir at
+   its `/mnt/<drive>/...` path.
+
+#### Cloud credentials
+
+To use AWS, log in on the host and launch with `--env-aws-cred[=<profile>]`. For the endpoints to
+allow, and for other clouds, see [doc/cloud-credentials.md](doc/cloud-credentials.md).
+
+
+### Common options
+
+Insert these launcher options before the agent command, such as `claude`:
+
+1. Use `--egress-preset=<names>` to reach model providers other than the agent's own: `anthropic`,
+   `openai`, `google`, `aws` or `github`, separated by commas. For example, for `claude` with
+   `codex` as its `/ko-review` reviewer:
 
        java -jar "<worktree>/dist/ko-agent-sandbox.jar" --egress-preset=openai claude
 
@@ -136,253 +213,21 @@ Insert these launcher options before the agent command (`claude` above):
 
 1. Use `--workspace=read-only` to make the workspace read-only inside the sandbox.
 
-The launcher refuses your home directory as the workspace: that workspace would expose the
-credentials in directories such as `.aws` and `.ssh` ([SECURITY.md](SECURITY.md#defended)).
 
-### Running `<command>`
+### Options file
 
-1. The current directory is the workspace root; the sandbox mounts it at the same path.
-1. To change a session option such as `--egress=`, quit, then relaunch with the new options and
-   the agent's resume arguments:
+Put the options you give every launch in `$XDG_CONFIG_HOME/ko-agent-sandbox/options`, by default
+`~/.config/ko-agent-sandbox/options`, or in `%APPDATA%\ko-agent-sandbox\options` on Windows, one per
+line:
 
-        java -jar "<worktree>/dist/ko-agent-sandbox.jar" --egress=deny-unless-selected claude --continue
+    --egress-preset=anthropic,openai
+    --egress-login claude:email=me@example.com
+    --memory=8g
+    --clipboard=paste
+    --env GH_TOKEN          # forwards the host's value, read at each launch
 
-    1. The resume arguments are `claude --continue`, `codex resume --last`, `agy --continue`,
-       `kiro-cli chat --resume`, `copilot --continue` or `opencode --continue`.
-
-1. Use Ctrl-C to quit.
-1. Put the options you give every launch in the [options file](#options-file).
-
-#### `claude`
-
-1. Log in the first time with `--accept-any-login claude auth login` ([Login](#login)). It prints an
-   authorization URL; open it in an external browser and paste the resulting code back.
-1. The egress proxy brokers the login: the persistent volume holds placeholders, and the real
-   tokens stay in its store ([doc/egress-proxy.md](doc/egress-proxy.md#brokered-logins)).
-    1. When Claude Code reports `API Error: 403` with "a login for which the launch allows no
-       account", quit and do what the launcher's warning says. Claude Code starts as if logged in,
-       so the launcher warns before the start prompt.
-    1. When Claude Code reports `Failed to authenticate`, run `/login`.
-    1. For a Console account, choose "Sign in with your Console account". "Create an API key
-       (legacy)" fails with "Unable to create API key", because the proxy refuses the request that
-       creates the key.
-    1. Remote Control runs with placeholders too. Where you or your organization turned on "Require
-       trusted devices", launch with `--egress-login claude:no-broker` to run it, which keeps real
-       tokens in the volume: the proxy refuses the enrollment of a device.
-    1. Run `claude setup-token` outside the sandbox: the proxy refuses its token request.
-    1. At `api.anthropic.com` the proxy refuses every login and key except your allowed account's
-       login and the keys that you select, so that no process in the session can send your files to
-       another account ([SECURITY.md](SECURITY.md#not-defended)). For a key of your own, launch with
-       `--egress-preset-cred=ANTHROPIC_API_KEY@anthropic`.
-1. Ctrl-V pastes a copied image only under `--clipboard=paste` or `--clipboard=bidirectional`.
-1. `/voice` needs the `--audio=mic` launcher option.
-1. Under `--egress-preset-cred=ANTHROPIC_API_KEY@anthropic`, Claude Code asks once per agent-state
-   volume whether to use the key, with "No (recommended)" preselected: choose Yes. A declined key
-   stays declined on that volume until `/config`'s "Use custom API key" toggle turns it on
-   (anthropics/claude-code #74858). `claude -p` uses the key without asking.
-1. The image keeps Claude Code's conversation in the terminal's scrollback, where you can select
-   and copy it. For the fullscreen renderer, launch with `--env CLAUDE_CODE_NO_FLICKER=1`: the
-   image's managed setting overrides `/tui fullscreen`.
-1. Under `--clipboard=bidirectional` on a Linux host, `/copy` sets the clipboard and the primary
-   selection, which a middle click pastes. Selecting text in the fullscreen renderer sets both too.
-1. `/ko-review`, the skill of the image's `ko-review` plugin, reviews the working tree.
-   Choose Codex or a separate Claude Code session as the reviewer. Claude fixes or disputes each
-   finding on the same reviewer thread until the reviewer approves every change in the scope or
-   asks for a decision only you can make.
-   - A Codex reviewer needs `--egress-preset` to include `openai` (the launch example above).
-   - Claude adopts or disputes the reviewer's suggestions, which are opinions on the design that
-     do not block approval. Claude asks you about the suggestions that only you can decide, and
-     lists the adopted ones that changed the design.
-   - The review covers the uncommitted changes by default.
-   - Codex reviews under this workspace's Codex login.
-   - Each turn's files, with a patch that rebuilds the files the reviewer read, stay 30 days in the
-     workspace's persistent volume, for `ko-review diff` between turns
-     ([ko-review/doc/design.md](ko-review/doc/design.md)).
-1. To have a classifier screen Claude's actions, such as sending workspace data out on an injected
-   instruction, launch `claude --permission-mode auto`. It adds a check, not a boundary
-   ([SECURITY.md](SECURITY.md#not-defended), "Prompt injection").
-   - A `claude` started without the flag, such as one in the session's shell or the `/ko-review`
-     reviewer, runs under the image's managed `bypassPermissions`.
-1. A prompt remains for some `rm` commands
-   ([doc/limitations.md](doc/limitations.md#permission-prompts-that-remain)).
-
-#### `codex`
-
-1. Log in the first time with `--accept-any-login codex login --device-auth` ([Login](#login)).
-   Before that, on the ChatGPT website, turn on "Settings" → "Security and login" → "Enable device
-   code authorization for Codex". In Codex's own login UI, choose "Sign in with Device Code".
-1. The egress proxy brokers the login, as it does [Claude Code's](#claude).
-    1. Codex's remote control does not work: the proxy refuses its enrollment, and the WebSocket
-       that it opens afterwards.
-1. The image keeps Codex's conversation in the terminal's scrollback, where you can select and copy
-   it. To restore Codex's default, pass `-c tui.fullscreen_transcript=true` for one launch, or set
-   `tui.fullscreen_transcript = true` in `~/.codex/config.toml`.
-1. The image runs Codex without its background app-server daemon, so the TUI runs the image's
-   Codex and `--update` updates it.
-1. Ctrl-V pastes no image in any `--clipboard` mode
-   ([clipboard plan](doc/plan-clipboard.md)).
-1. `/voice` under `--audio=mic` reports "voice transport could not connect"
-   ([doc/mic.md](doc/mic.md#codex)).
-1. `$ko-review` runs the same review as [`/ko-review`](#claude), with Codex fixing or disputing
-   the findings. Codex asks its questions in replies, since it has no question tool outside Plan
-   mode. For a Claude reviewer, launch with `--egress-preset=anthropic`.
-
-#### `agy`
-
-1. Log in with `agy login --no-browser`, or in `agy` itself: open the URL in an external browser and
-   paste the resulting code back.
-1. `/voice` needs `--audio=mic` and the line `allow https://aicode.googleapis.com/ tunnel` in
-   `.ko-agent-sandbox/egress/rule`: agy streams the recording over gRPC (HTTP/2), which the proxy
-   forwards only through a tunnel.
-1. A `GEMINI_API_KEY` session or a Business login with a Gemini Enterprise license needs its
-   hosts as `tunnel` lines in `.ko-agent-sandbox/egress/rule`. The proxy image's
-   `defaults/preset/google` lists them with Google's pages; no measurement covers those
-   modes yet.
-1. `agy`'s terminal sandbox fails to start in a session, so in Auto mode its commands run without
-   that sandbox ([doc/limitations.md](doc/limitations.md#agys-terminal-sandbox-and-auto-mode)).
-
-#### `kiro-cli`
-
-1. `kiro-cli login --use-device-flow` prints a URL and a one-time code to enter there, and exits
-   once logged in; run `kiro-cli` again to chat.
-1. Kiro's V2 engine, which `kiro-cli --v2` and a headless run without `--trust-all-tools` start,
-   sends its model calls to `q.us-east-1.amazonaws.com`, which the defaults refuse. Pass `--v3`, or
-   add `allow https://q.us-east-1.amazonaws.com/ read method=POST,PUT,PATCH,DELETE` to
-   `.ko-agent-sandbox/egress/rule`.
-
-#### `copilot`
-
-1. Log in with `copilot login --device-code`, or run `/login` in `copilot` and choose "Sign in with
-   a device code"; open https://github.com/login/device
-
-    1. Unlike the other logins, the stored token grants access to your private repositories
-       (SECURITY.md, "The web reached through the model provider").
-    1. `/logout` fails in the sandbox. To switch accounts, run `/login`, which replaces the
-       login.
-
-1. Prompts for paths outside the workspace and for URLs remain unless you run `copilot --yolo`.
-1. `copilot`'s fullscreen TUI cannot be turned off, so use `/copy` to copy text out.
-
-    1. `/copy` writes OSC 52, which sets the clipboard on a terminal that honors it
-       ([SECURITY.md](SECURITY.md#terminal-clipboard-requests-osc-52)).
-    1. On another terminal, `/copy` needs `--clipboard=bidirectional`.
-    1. Under `--clipboard=bidirectional` on a Linux host, selecting text with the mouse sets the
-       primary selection, which a middle click pastes.
-
-#### `opencode`
-
-1. Launch with `--egress-preset=<names>`, listing the presets of the providers you will connect.
-1. Run `/connect`, then `/models` to pick a model from the connected provider.
-    1. For a Claude plan, log in with [`claude`](#claude) on the same persistent volume first, then
-       choose "Claude Agent": OpenCode runs the image's Claude Code under that login, so
-       `--egress-login claude:…` allows the account for OpenCode too.
-    1. Anthropic's API needs an API key. The proxy refuses a key typed into `/connect` at
-       `api.anthropic.com`: launch with `--egress-preset-cred=ANTHROPIC_API_KEY@anthropic` instead,
-       and choose an `anthropic/` model.
-       OpenCode prefers a key that `/connect` saved, so remove one with
-       `opencode auth logout anthropic`.
-    1. To stay on your Claude plan, launch without `ANTHROPIC_API_KEY`: where it is set, "Claude
-       Agent" uses that key without asking, and the API bills it.
-    1. Google's API needs an API key, and the line
-       `allow https://generativelanguage.googleapis.com/ tunnel` in
-       `.ko-agent-sandbox/egress/rule`: the defaults have no line for the Gemini API.
-    1. For a ChatGPT plan, choose "Sign in with ChatGPT", and paste back the `127.0.0.1` address
-       that the browser shows at the end. The egress proxy brokers this login, as it does
-       [Claude Code's](#claude): log in the first time with
-       `--accept-any-login --egress-preset=openai opencode auth login openai` ([Login](#login)). The
-       `opencode` login covers only this method, not OpenCode's other providers. A second account
-       logs the first one out.
-    1. To use a Claude plan and a ChatGPT plan in one session, launch with
-       `--egress-preset=anthropic,openai`, and allow an account for both the `claude` and the
-       `opencode` login.
-    1. The methods marked "Codex … (legacy)" share Codex's login: on one persistent volume, legacy
-       OpenCode and Codex log each other out. To use both, choose "Sign in with ChatGPT", or give
-       each its own volume with `--persistent-volume=<name>`.
-    1. GitHub Copilot prints a device code, and the token it stores has the `read:user` scope,
-       not `repo`. `/models` lists only the models that Copilot marks for its model picker, and
-       none when Copilot marks none.
-1. The default model, `opencode/big-pickle`, posts to `opencode.ai`, where the proxy allows only
-   reads, so its requests are refused.
-
-#### Login
-
-Use the device-code or pasted-code methods above. Login methods that redirect the browser to
-127.0.0.1 cannot reach the agent in the sandbox. [doc/design.md](doc/design.md#login)
-explains why.
-
-Claude Code, Codex and OpenCode's "Sign in with ChatGPT" log in only to an account that the launch
-allows. Allow each account once:
-
-1. From the workspace that you will work in, launch with these launcher arguments. The session does
-   not mount the workspace, but it has the agent's state in the persistent volume.
-
-   | login | arguments |
-   | --- | --- |
-   | Claude Code, with a Claude plan | `--accept-any-login claude auth login` |
-   | Claude Code, with a Console account | `--accept-any-login claude auth login --console` |
-   | Codex | `--accept-any-login codex login --device-auth` |
-   | OpenCode | `--accept-any-login --egress-preset=openai opencode auth login openai` |
-
-    - For OpenCode, choose "Sign in with ChatGPT".
-    - Add `--persistent-volume=<name>` if your launches use it.
-1. Log in. The command ends once it has logged in.
-1. The launcher shows the account that logged in. If it is yours, answer `y`: the launcher adds
-   `--egress-login <login>:email=<your email>` to your [options file](#options-file).
-1. Launch without `--accept-any-login` from then on. Another workspace has its own volume, so log in
-   again there. The options file already allows the account, so you need no `--accept-any-login`.
-
-To change accounts, edit the line in the options file, then log in again
-([doc/login-brokering.md](doc/login-brokering.md#allowing-your-account)).
-
-The egress proxy does not broker the other agents' logins, so do not use `--accept-any-login` for
-them. Log in once per workspace, in an ordinary launch:
-
-| agent | arguments |
-| --- | --- |
-| [`agy`](#agy) | `agy login --no-browser` |
-| [`kiro-cli`](#kiro-cli) | `kiro-cli login --use-device-flow` |
-| [`copilot`](#copilot) | `copilot login --device-code` |
-
-#### Cloud credentials
-
-The launcher forwards nothing from `~/.aws` or another cloud CLI's configuration directory.
-`--env-aws-cred[=<profile>]` forwards the temporary credentials an AWS login resolves on the host.
-[doc/cloud-credentials.md](doc/cloud-credentials.md) explains that option, how to forward the
-credentials another cloud's login produced, and what forwarding costs.
-
-#### Sessions
-
-1. Each launch prints the workspace mode and the resolved egress profile, plus the rule files, each
-   option the options file supplied, and any warning.
-1. More than one session can run at once from the same workspace. The sessions share the
-   workspace mount and the agent-state volume.
-
-    1. When sessions change the same file concurrently, later writes can overwrite earlier changes.
-    1. Each `--workspace=live,bpf` session runs under its own policy.
-    1. The launcher refuses a new launch while a session that shares the workspace or the
-       agent-state volume runs under the other backend or the other `unix-socket` setting.
-       A session that an older launcher started counts as a FUSE backend session.
-    1. An older launcher does not check this, so do not start an older launcher beside a `bpf` or
-       `unix-socket` session.
-
-1. From a Git linked worktree:
-
-    1. The launch asks whether to share the main worktree's agent state.
-    1. The session also mounts the main worktree's gitdir, read-only, so that `git` works
-       there ([SECURITY.md](SECURITY.md#defended), "The host's git executing what the sandbox
-       wrote"). When the worktree's `.git` file points to `C:/...`, as `git worktree add` writes it
-       on Windows, the launcher overrides `.git` within the container with a file that points to the
-       same gitdir at its `/mnt/<drive>/...` path.
-1. A session cannot create a user namespace or mount anything: `unshare -Ur`, bubblewrap and an
-   agent's or a browser's own sandbox fail with `Operation not permitted`.
-   `--nesting=user-namespace` allows both for the whole session
-   ([SECURITY.md](SECURITY.md#no-containers-inside-the-sandbox-by-default)), but a sandbox that
-   mounts a fresh `/proc`, as `bwrap --proc` does, still fails.
-1. `--nesting=same-uid` lets the session run containers of its own.
-
-    1. Follow [AGENTS-SANDBOX.md](container/ko-agent-sandbox/AGENTS-SANDBOX.md) for the container
-       limits: `debian` and `alpine` images work.
-    1. Stock `postgres` and `nginx` need multiple uids and fail.
+An option on the command line replaces the file's for that launch.
+[doc/options-file.md](doc/options-file.md) gives the exceptions and the file's format.
 
 
 ### Egress proxy
@@ -403,17 +248,14 @@ A running session keeps the ruleset it started with.
 See [doc/egress-proxy.md](doc/egress-proxy.md) for profiles, rule syntax, TLS inspection, audit logs
 and diagnostics, and [SECURITY.md](SECURITY.md#egress-proxy) for the limits.
 
-To use an upstream proxy, set `HTTPS_PROXY` in the launcher's environment. The launch banner prints
-the selected endpoint. A proxy that terminates TLS with its own certificate is unsupported:
-connections through it fail with certificate errors. See
-[doc/egress-proxy.md](doc/egress-proxy.md#through-an-upstream-proxy) for the upstream proxy's
-requirements.
+To use an upstream proxy, set `HTTPS_PROXY` in the launcher's environment
+([doc/egress-proxy.md](doc/egress-proxy.md#through-an-upstream-proxy)).
 
 
-### Agent settings
+### Project instructions
 
-[doc/agent-settings.md](doc/agent-settings.md) explains how to add project instructions,
-restore permission prompts and set the Claude Code status line.
+[doc/project-instructions.md](doc/project-instructions.md) explains how to give every agent a
+project's instructions, hold agents to a line width, and find the links that a rename broke.
 
 
 ### Reference
@@ -489,11 +331,12 @@ restore permission prompts and set the Claude Code status line.
       --nesting=none|user-namespace|same-uid
                          none (default) runs the session under the launcher's seccomp
                          profile, which refuses creating a user namespace and mounting;
-                         user-namespace allows both, under podman's default profile;
-                         same-uid also allows rootless containers with one uid, host
-                         networking and session-only storage, but unmasks /proc, disables
-                         SELinux labeling and adds SYS_CHROOT for the whole session
-                         (SECURITY.md)
+                         user-namespace allows both, under podman's default profile, but
+                         mounting a fresh /proc, as bwrap --proc does, still fails;
+                         same-uid also allows rootless containers with one uid (stock postgres
+                         and nginx fail), host networking and session-only storage, but
+                         unmasks /proc, disables SELinux labeling and adds SYS_CHROOT for the
+                         whole session (SECURITY.md)
       --session-start=pause|immediate
                          pause (default) keeps a launch's startup lines on screen, because the
                          agent TUIs clear the screen: Enter or y starts, n or EOF at the prompt
@@ -506,9 +349,10 @@ restore permission prompts and set the Claude Code status line.
                          The sandbox never swaps
       --persistent-volume=<name>
                          a podman volume name; every workspace launched with it shares that
-                         volume as its agent state, and --reset leaves it alone. Name a
-                         volume that only the launcher uses: its first launch moves what
-                         the volume holds into a home directory beside the egress proxy's store
+                         volume as its agent state, logins included, and --reset leaves it
+                         alone. Name a volume that only the launcher uses: its first launch
+                         moves what the volume holds into a home directory beside the egress
+                         proxy's store
       --image=<reference>
                          sandbox image (default ko-agent-sandbox:latest)
       --proxy-image=<reference>
@@ -617,8 +461,8 @@ restore permission prompts and set the Claude Code status line.
                          read-only as <dir's name>@host. Repeatable, in the order the mods run;
                          refused when it contains or is inside the workspace or a directory that
                          --run-on-host commands write; an organization's remote policy can keep
-                         it from loading. See doc/agent-settings.md "Claude Code plugins and
-                         mods"
+                         it from loading. See doc/agent/claude-code.md "Plugins
+                         and mods"
 
     Options file, $XDG_CONFIG_HOME/ko-agent-sandbox/options, by default
     ~/.config/ko-agent-sandbox/options (%APPDATA%\ko-agent-sandbox\options on Windows): one
@@ -628,7 +472,7 @@ restore permission prompts and set the Claude Code status line.
     it states, --env, --egress-cred and --egress-preset-cred the file's entry of the same name,
     --egress-login the file's entry for the same login, and --egress-preset adds its names to the
     file's. A few actions also read some of the file's options, to match what a launch would do;
-    README.md "Options file" lists them
+    doc/options-file.md lists them
       --accept-any-login before the command: accept one login to any account, in a session without
                          a workspace. Once the session ends, shows the account and asks whether to
                          keep the login and allow the account in the options file. Needs a
@@ -739,70 +583,6 @@ restore permission prompts and set the Claude Code status line.
    superseded, never a pulled image.
 
 
-### Options file
-
-Put the options you give every launch in the options file, one per line, spelled as on the
-command line:
-
-    --egress-preset=anthropic,openai
-    --egress-login claude:email=me@example.com
-    --memory=8g
-    --clipboard=paste
-    --env GH_TOKEN          # forwards the host's value, read at each launch
-
-1. The file is `$XDG_CONFIG_HOME/ko-agent-sandbox/options`, by default
-   `~/.config/ko-agent-sandbox/options`; on Windows, `%APPDATA%\ko-agent-sandbox\options`. An
-   absent file supplies nothing.
-1. Every launch prints each option the file supplies, with the file's path:
-   `--memory=8g (from ~/.config/ko-agent-sandbox/options)`. For an option that has a line of its
-   own, such as `run-on-host:` or `egress:`, that line shows the path instead.
-1. An option on the command line replaces the file's for that launch.
-
-    1. `--workspace` replaces the parts it states: `--workspace=read-only` keeps the file's
-       `fuse`.
-    1. `--env`, `--egress-cred` and `--egress-preset-cred` replace the file's entry of the same
-       name, `--egress-login` the file's entry for the same login, and `--cache-overlay` the file's
-       entry of the same kind; `--claude-plugin-dir` loads a directory only once when both
-       spell it alike, and `--egress-preset` adds its names to the file's.
-    1. An empty value returns an option to its default: `--memory=`, `--run-on-host=`. An option
-       with fixed values refuses an empty one, so write its default: `--clipboard=off`,
-       `--nesting=none`.
-    1. The empty value of `--env`, `--egress-cred`, `--egress-preset-cred`, `--egress-login`,
-       `--cache-overlay`, `--claude-plugin-dir` or `--egress-preset` drops the file's entries of
-       that option; later ones on the command line still add entries.
-
-1. `--no-options-file`, before the command, skips the file for one launch or action.
-1. `--accept-any-login` adds an `--egress-login` line to the file when you confirm a login
-   ([Login](#login)). Such a launch reads only the options that `--help` lists under
-   `--accept-any-login`. It ignores the file's other options, and refuses them on the command line.
-1. The following actions also read the file, to match what a launch would do; the other actions
-   read none.
-
-    1. `--reset` reads `--persistent-volume` and leaves that shared volume in place.
-    1. `--reset-login` reads `--persistent-volume`, and drops the login from that volume's store.
-    1. `--egress-effective` reads `--egress`, `--egress-preset`, `--egress-cred`,
-       `--egress-preset-cred`, `--egress-login` and `--proxy-image`, and prints the ruleset a launch
-       would enforce.
-    1. `--egress-check` reads the same options except `--egress-cred`, `--egress-preset-cred` and
-       `--egress-login`, because it sends no credential and brokers no login.
-1. Forward a secret as `--env <name>`, with the value in the launcher's environment. A value in the
-   file, as `--env <name>=<value>` or `--env <name>=${SECRET}`, ends up in podman's arguments
-   and in the create command that podman records for the container.
-
-The file's format:
-
-- `#` outside double quotes starts a comment, even inside a word. The parser removes the whitespace
-  around the line, the name and the value.
-- A value in double quotes keeps its whitespace and `#`, and supports the escapes `\"`, `\\` and
-  `\$`. Outside quotes every backslash is literal, so a Windows path needs no quotes.
-- `${NAME}` in a value, quoted or not, expands to the launcher's environment variable `NAME`. An
-  unset variable fails the launch, and so does a `$` that starts no `${`.
-- The launch fails, naming the file and the line, on invalid UTF-8 or syntax, a command, `--`, a
-  management action, `--no-options-file` or an unknown option.
-- The launch also fails on a file inside the workspace: a repository must not choose what
-  its own launch allows.
-
-
 ## Development
 
 1. The launcher is the sbt project at the repository root.
@@ -848,40 +628,4 @@ Run the commands below from the repository root.
 
 ## Uninstall
 
-1. Remove every workspace's state and logs:
-
-       java -jar "<worktree>/dist/ko-agent-sandbox.jar" --reset-all
-
-    1. Volumes you named with `--persistent-volume` are not removed.
-
-1. Remove the images that `--build` built:
-
-       podman image rm -f $(podman images -q --filter 'reference=ko-agent-*')
-       podman image rm -f $(podman images -q --filter 'reference=debian-temurin')
-       podman image rm -f $(podman images -q --filter 'reference=debian-coursier')
-       podman image rm -f $(podman images -q --filter 'reference=debian-graalvm')
-
-    1. The pulled base images are not removed, since other images may use them: `debian`, `rust`
-       and `distroless/base-debian13`.
-
-1. Remove the BPF and FUSE backends:
-    1. macOS and Windows:
-
-           podman machine ssh rm -r .local/share/ko-agent-sandbox
-           podman machine restart
-
-    1. Linux:
-
-           rm -r ~/.local/share/ko-agent-sandbox
-
-1. Remove the launcher's state, caches and options file on the host:
-    1. macOS and Linux:
-
-           rm -rf "${XDG_STATE_HOME:-$HOME/.local/state}/ko-agent-sandbox" \
-               "${XDG_CACHE_HOME:-$HOME/.cache}/ko-agent-sandbox" \
-               "${XDG_CONFIG_HOME:-$HOME/.config}/ko-agent-sandbox"
-
-    1. Windows, in PowerShell:
-
-           Remove-Item -Recurse -Force -ErrorAction Ignore "$env:LOCALAPPDATA\ko-agent-sandbox"
-           Remove-Item -Recurse -Force -ErrorAction Ignore "$env:APPDATA\ko-agent-sandbox"
+To remove the sandbox from the host, follow [doc/uninstall.md](doc/uninstall.md).

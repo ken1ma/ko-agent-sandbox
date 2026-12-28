@@ -119,8 +119,8 @@ What to read next, and what works:
 
 ### Codex
 
-The sandbox supports Codex's `/voice` only once Codex's helper is shown to accept the daemon. The
-README says what Codex's `/voice` does.
+The sandbox supports Codex's `/voice` only once Codex's helper is shown to accept the daemon.
+[agent/codex.md](agent/codex.md) says what Codex's `/voice` does.
 
 - The helper lists ALSA cards, and the sandbox has none.
 - openai/codex#47370 shows the helper failing without an ALSA-to-PulseAudio bridge (exit code 25),
@@ -219,7 +219,7 @@ Read from the image's binaries on 2026-10-09.
   - agy can instead read a microphone that `agy mic-serve` serves on another computer, at
     `127.0.0.1:4713`, through agy's own protocol over an SSH forward.
   - agy transcribes at `aicode.googleapis.com` over gRPC (HTTP/2). The defaults have no line for
-    that host, so a workspace adds a `tunnel` line (README, "`agy`").
+    that host, so a workspace adds a `tunnel` line (`agent/agy.md`).
 - kiro-cli 2.28.0, Copilot 1.0.94 and OpenCode 1.18.35 dictate nothing.
 
 ## The launch

@@ -16,7 +16,7 @@ java -jar ko-agent-sandbox.jar --claude-plugin-dir=/tmp/ko-agent-sandbox/managed
     claude --debug
 ```
 
-[doc/agent-settings.md](../../../../doc/agent-settings.md#claude-code-plugins-and-mods) says what
+[doc/agent/claude-code.md](../../../../doc/agent/claude-code.md#plugins-and-mods) says what
 to expect, and explains the mechanism.
 
 `claude plugin test` on `tests/` runs on the host only. Inside the sandbox,

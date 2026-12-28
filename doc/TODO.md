@@ -266,7 +266,7 @@ Sources:
   - The agent-state volume holds the agents' logins, which a worker does not need.
     `--persistent-volume` can give the worker a volume of its own.
   - Hosted sessions that share the workspace can overwrite each other's changes, as concurrent
-    launches can (`../README.md`, "Sessions"). Each session may need a worktree of its own.
+    launches can. Each session may need a worktree of its own.
   - Every process in the sandbox can use the key through its placeholder, and Anthropic's key gives
     access to every session of its environment.
   - With one sandbox per session, a poller on the host keeps the key and launches a sandbox with
@@ -1115,8 +1115,8 @@ Asked whether its additions are needed, an agent removes parts that it kept unde
 before the user reads the turn: its `additionalContext` continues the turn, and `stop_hook_active`
 tells the hook that it has asked (https://code.claude.com/docs/en/hooks, "Stop").
 
-- [ ] Measure the hook as a plugin, which needs no image change (`agent-settings.md`, "Claude Code
-  plugins and mods"): a `hooks/hooks.json` Stop command that returns one question once per turn.
+- [ ] Measure the hook as a plugin, which needs no image change (`agent/claude-code.md`,
+  "Plugins and mods"): a `hooks/hooks.json` Stop command that returns one question once per turn.
   - Replay the requests that `agents-prompt-rationale.md` records under "Add or keep", with and
     without the plugin, and compare what each first report contains.
   - The image gets the hook only if the hook's question removes what the user's question removes.
@@ -1126,7 +1126,7 @@ tells the hook that it has asked (https://code.claude.com/docs/en/hooks, "Stop")
     plugin's hook is a module, `hooks/register.tsx`.
 - [ ] Then add the hook to the image as the status line is added: a managed command that reads the
   question as data from the launch's environment, and asks nothing without it
-  (`agent-settings.md`, "Claude Code status line").
+  (`agent/claude-code.md`, "Status line").
   - The host user then sets the question in the options file and supplies no command, so no code
     of the user's runs in the session, as a plugin's would.
   - The image may include a default question, and an empty value asks nothing: a workspace can

@@ -84,10 +84,10 @@ A build removes what it superseded and never what another set holds.
   - It untags the set's leaf, cache, base and self-test tags, then removes each image that no
     launcher tag holds afterwards. An image that a container still uses stays, with the existing
     retention note.
-  - It refuses `latest`. README's "Uninstall" removes the default images.
+  - It refuses `latest`. `uninstall.md` removes the default images.
   - It removes nothing else: workspace state, volumes and the backends belong to `--reset`,
-    `--reset-all` and README's "Uninstall".
-- README's "Uninstall" filters already match every set's tags (`reference=ko-agent-*`,
+    `--reset-all` and `uninstall.md`.
+- `uninstall.md`'s filters already match every set's tags (`reference=ko-agent-*`,
   `reference=debian-temurin`).
 
 ## Seccomp profile
@@ -176,8 +176,8 @@ Each item names what it shows.
 
 ## Documents to update
 
-- README: the `--help` block, the `--build` section and a sentence in "Uninstall" naming
-  `--remove-image-set`.
+- README: the `--help` block and the `--build` section.
+- `uninstall.md`: a sentence naming `--remove-image-set`.
 - SECURITY.md, "The default's seccomp profile": which step stores podman's default, which step
   derives the profile, and what a launch refuses.
 - `LauncherImages.scala`'s comments on `ImgTagVersion`, the stale-base rule and the cleanup, and

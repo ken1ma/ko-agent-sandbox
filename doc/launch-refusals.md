@@ -73,7 +73,7 @@ a failure of the host or of a step has no reason beyond its message.
   with `--egress-preset`, and drop a workspace `deny` line for the provider's login hosts; for a
   login with an allowed account, log in without `--accept-any-login`.
 - `<file>:<line>: <reason>` for the options file: fix that line as the message says
-  ([README.md](../README.md#options-file)).
+  ([options-file.md](options-file.md)).
 - `the launcher's options file <file> is inside the workspace root <root> …`: point
   `XDG_CONFIG_HOME`, or `APPDATA` on Windows, outside the workspace, or pass `--no-options-file`
   ([design.md](design.md#host-resources-are-granted-by-launch-options-not-variables)).
@@ -240,7 +240,7 @@ a failure of the host or of a step has no reason beyond its message.
 ## Claude Code plugins and cache overlays
 
 - `--claude-plugin-dir=<dir>; <reason>`: fix the plugin directory as the reason says
-  ([agent-settings.md](agent-settings.md#claude-code-plugins-and-mods)).
+  ([claude-code.md](agent/claude-code.md#plugins-and-mods)).
 - `--claude-plugin-dir: no plugin can be shown to lie outside the run-on-host caches: <reason>` or
   `--cache-overlay: no cache can be shown to lie outside the run-on-host caches: <reason>`: make the
   cache tree readable, or repair or remove the cache link, as the reason says

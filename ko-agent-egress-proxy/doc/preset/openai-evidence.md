@@ -369,7 +369,7 @@ The "Documented" page was read on 2026-09-28.
   ran: [`github-evidence.md`](github-evidence.md) records why.
 - Still to measure: a Copilot turn, which waits for an account whose answer marks a model, and
   the Anthropic and Google API keys, which wait for keys. OpenCode's Google provider posts to
-  `generativelanguage.googleapis.com`, which the defaults refuse (README, `opencode`).
+  `generativelanguage.googleapis.com`, which the defaults refuse (`doc/agent/opencode.md`).
 
 ## Measured with opencode 1.19.5 on 2026-11-14
 

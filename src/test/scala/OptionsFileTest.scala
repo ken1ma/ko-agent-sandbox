@@ -69,7 +69,7 @@ class OptionsFileTest extends munit.FunSuite:
     // Outside quotes every backslash is literal, so a Windows path needs no quotes.
     assertEquals(argument("--claude-plugin-dir=C:\\mods\\band"), Right(Some("--claude-plugin-dir=C:\\mods\\band")))
     assert(argument("--env=NAME=\"a b\"").swap.exists(_.contains("unquoted value")))
-    // The KO_CLAUDE_STATUSLINE_FORMAT line as doc/agent-settings.md spells it. To the file, a
+    // The KO_CLAUDE_STATUSLINE_FORMAT line as doc/agent/claude-code.md spells it. To the file, a
     // status-line placeholder is a literal `${...}`, not a variable that the launcher expands.
     assertEquals(
       argument(

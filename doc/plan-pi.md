@@ -236,16 +236,18 @@ device codes. README's "Login" section describes the paste-back path.
 
 - README:
   - the preinstalled list (`[pi](https://pi.dev) (multiple providers)`);
-  - the `--egress-preset` paragraph ("`opencode` and `pi` have no fixed model provider");
+  - "Getting started": `pi` needs `--egress-preset`, as `opencode` does;
   - the resume arguments (`pi --continue`);
   - the usage text;
-  - a `#### pi` section: launch with the option; `/login` for an OAuth or API-key provider; paste
-    the redirect URL back; Bedrock through `--egress-preset=aws-bedrock` with forwarded
-    credentials; `/share` and `/bug` are refused.
+  - a link to `doc/agent/pi.md` among the agents' guides.
+- `doc/agent/pi.md`:
+  - Launch with the option; `/login` for an OAuth or API-key provider; paste the redirect URL back;
+    Bedrock through `--egress-preset=aws-bedrock` with forwarded credentials; `/share` and `/bug`
+    are refused.
+  - "Restoring permission prompts" says pi has none to restore, and names the example extension.
 - `doc/egress-proxy.md`: the sentence on agents without a fixed model provider.
 - `AGENTS-SANDBOX.md`: the list of paths into the volume.
-- `doc/agent-settings.md`: pi reads `AGENTS.md`. "Restoring permission prompts" says pi has none to
-  restore, and names the example extension.
+- `doc/project-instructions.md`: pi reads `AGENTS.md`.
 - `SECURITY.md`, "No containers inside the sandbox by default": the agents measured under the
   seccomp profile.
 - Check every other mention of `opencode` in the documents for whether pi joins it.

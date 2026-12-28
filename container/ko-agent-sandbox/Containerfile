@@ -719,7 +719,7 @@ RUN --mount=type=bind,target=/mnt/context \
         > /etc/claude-code/managed-settings.json; \
     # allowManagedHooksOnly also blocks user and project status-line commands. The managed command reads a data-only
     # template from the launch's environment, so the host user customizes the display without supplying a command.
-    # Usage: doc/agent-settings.md, "Claude Code status line".
+    # Usage: doc/agent/claude-code.md, "Status line".
     #
     # tui.json keeps Claude Code's classic renderer. doc/plan-clipboard.md reconsiders this choice.
     # - The fullscreen renderer keeps the conversation out of the terminal's scrollback.
@@ -806,7 +806,7 @@ RUN --mount=type=bind,target=/mnt/context \
     # project's files, so neither file can override these settings.
     # - permission allow: the counterpart of Claude Code's bypassPermissions above. OpenCode reads
     #   OPENCODE_PERMISSION after this file, so a launch that forwards the variable puts the prompts back
-    #   (doc/agent-settings.md, "Restoring permission prompts").
+    #   (doc/agent/opencode.md, "Restoring permission prompts").
     # - share disabled: /share would post the session to opncd.ai, or to an enterprise's own URL, and a workspace
     #   rule line could allow either destination.
     # - autoupdate false: the binary belongs to the image. OpenCode 1.19.5's TUI still reads its latest version

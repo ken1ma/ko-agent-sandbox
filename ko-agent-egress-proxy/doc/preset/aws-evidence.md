@@ -31,7 +31,7 @@ and how much a report establishes.
   - Under `deny-unless-selected`, which admits only the preset, a TUI turn completed.
 - The V2 engine, kiro-cli's own `acp` child, sends its model calls to
   `q.us-east-1.amazonaws.com`, and its turns completed under inspection. Kiro removes V2 in
-  January, so `q` has no line, and a workspace that runs V2 adds it (README, `kiro-cli`).
+  January, so `q` has no line, and a workspace that runs V2 adds it (`doc/agent/kiro-cli.md`).
 
 ## Measured with kiro-cli 3.3.0 on 2026-11-14
 

@@ -1,42 +1,58 @@
-# Agent settings
+# Claude Code — `claude`
 
-## Adding project instructions
+This file is named `claude-code.md`, so that it is not `CLAUDE.md` on a case-insensitive
+filesystem, such as APFS or NTFS: Claude Code would load that file as project instructions.
 
-Put a project's rules for how agents write, code, review and use git in `AGENTS.md` at the
-project root: `codex`, `agy`, `kiro-cli`, `copilot` and `opencode` read it.
-
-For `claude`, add a `.claude/CLAUDE.md` whose content is `@../AGENTS.md`, as this repository's
-[.claude/CLAUDE.md](../.claude/CLAUDE.md) does.
-
-- The import loads that one file. `claude` skips a subdirectory's `AGENTS.md` unless that
-  subdirectory has its own `.claude/CLAUDE.md` that imports it.
-- Claude Code reads `AGENTS.md` itself, subdirectories included, but not under the image's
-  `allowManagedHooksOnly`:
-  https://code.claude.com/docs/en/memory#when-agents-md-support-is-unavailable
-
-The sandbox's own instructions describe the container and the session's permissions. Where they
-also say what to do, they tell the agent to follow the project's instructions over their own. To
-stop the offer of `/ko-review`, for example, write "Do not offer a review" in `AGENTS.md`
-([design.md](design.md#a-workspace-can-replace-what-the-image-says-about-how-to-work)).
+1. Log in the first time with `--accept-any-login claude auth login`
+   ([Login](../../README.md#login)). It prints an authorization URL; open it in an external browser
+   and paste the resulting code back.
+1. The egress proxy brokers the login: the persistent volume holds placeholders, and the real
+   tokens stay in its store ([egress-proxy.md](../egress-proxy.md#brokered-logins)).
+    1. When Claude Code reports `API Error: 403` with "a login for which the launch allows no
+       account", quit and do what the launcher's warning says. Claude Code starts as if logged in,
+       so the launcher warns before the start prompt.
+    1. When Claude Code reports `Failed to authenticate`, run `/login`.
+    1. For a Console account, choose "Sign in with your Console account". "Create an API key
+       (legacy)" fails with "Unable to create API key", because the proxy refuses the request that
+       creates the key.
+    1. Remote Control runs with placeholders too. Where you or your organization turned on "Require
+       trusted devices", launch with `--egress-login claude:no-broker` to run it, which keeps real
+       tokens in the volume: the proxy refuses the enrollment of a device.
+    1. Run `claude setup-token` outside the sandbox: the proxy refuses its token request.
+    1. At `api.anthropic.com` the proxy refuses every login and key except your allowed account's
+       login and the keys that you select, so that no process in the session can send your files to
+       another account ([SECURITY.md](../../SECURITY.md#not-defended)). For a key of your own,
+       launch with `--egress-preset-cred=ANTHROPIC_API_KEY@anthropic`.
+1. Ctrl-V pastes a copied image only under `--clipboard=paste` or `--clipboard=bidirectional`.
+1. `/voice` needs the `--audio=mic` launcher option.
+1. Under `--egress-preset-cred=ANTHROPIC_API_KEY@anthropic`, Claude Code asks once per agent-state
+   volume whether to use the key, with "No (recommended)" preselected: choose Yes. A declined key
+   stays declined on that volume until `/config`'s "Use custom API key" toggle turns it on
+   (anthropics/claude-code #74858). `claude -p` uses the key without asking.
+1. The image keeps Claude Code's conversation in the terminal's scrollback, where you can select
+   and copy it. For the fullscreen renderer, launch with `--env CLAUDE_CODE_NO_FLICKER=1`: the
+   image's managed setting overrides `/tui fullscreen`.
+1. Under `--clipboard=bidirectional` on a Linux host, `/copy` sets the clipboard and the primary
+   selection, which a middle click pastes. Selecting text in the fullscreen renderer sets both too.
+1. `/ko-review` has Codex or a separate Claude Code session review the working tree
+   ([ko-review.md](../ko-review.md)). For a Codex reviewer, launch with `--egress-preset=openai`.
+1. To have a classifier screen Claude's actions, such as sending workspace data out on an injected
+   instruction, launch `claude --permission-mode auto`. It adds a check, not a boundary
+   ([SECURITY.md](../../SECURITY.md#not-defended), "Prompt injection").
+   - A `claude` started without the flag, such as one in the session's shell or the `/ko-review`
+     reviewer, runs under the image's managed `bypassPermissions`.
+1. A prompt remains for some `rm` commands
+   ([limitations.md](../limitations.md#permission-prompts-that-remain)).
 
 ## Restoring permission prompts
 
-1. `claude`: edit the managed settings in the Containerfile and rebuild the image. They take
-   precedence over user settings.
-1. `codex`: set `approval_policy = "on-request"` in `~/.codex/config.toml`. Your configuration
-   overrides the image's defaults.
-1. `agy`: set `"toolPermission": "request-review"` in `~/.gemini/antigravity-cli/settings.json`
-   (or via `/config`).
-1. `kiro-cli`: remove entries from `allowedTools` in the supplied agent configuration,
-   `~/.kiro/agents/ko-agent-sandbox.json`.
-1. `copilot`: set `COPILOT_ALLOW_ALL=false`.
-1. `opencode`: pass `OPENCODE_PERMISSION` with the value `{"*":"ask"}` through `--env` to
-   override the image's permission setting for one launch.
+Edit the managed settings in the Containerfile and rebuild the image. They take
+precedence over user settings.
 
-## Claude Code status line
+## Status line
 
 Show the model and effort level, like Codex, by setting the format in the
-[options file](../README.md#options-file):
+[options file](../../README.md#options-file):
 
 ```text
 --env "KO_CLAUDE_STATUSLINE_FORMAT=\${model.display_name} \${effort.level} · context \${context_window.used_percentage.getOrElse(0)}%"
@@ -94,12 +110,12 @@ stay as-is.
    - A variable that the launch sets belongs to the Claude Code process itself, so the command
      receives it.
 
-## Claude Code plugins and mods
+## Plugins and mods
 
 The image's `allowManagedHooksOnly` runs the hooks and the mod of a plugin only when managed
 settings force-enable it from a marketplace directory. A plugin installed in a session, or loaded
 through `--plugin-dir` or `CLAUDE_CODE_PLUGIN_DIRS`, loads with its hooks and mod inert. To run a
-plugin's hooks and mod, name its directory in the [options file](../README.md#options-file), once
+plugin's hooks and mod, name its directory in the [options file](../../README.md#options-file), once
 per plugin, in the order the mods run:
 
 ```text
@@ -119,7 +135,7 @@ What to expect:
    `hooks module` line with `tier prepend`.
 3. The directory is mounted read-only. Edit it on the host and run `/reload-plugins`.
 4. A plugin that draws a status band duplicates the image's status line. Hide that line by setting
-   `KO_CLAUDE_STATUSLINE_FORMAT` to `""` ([above](#claude-code-status-line)).
+   `KO_CLAUDE_STATUSLINE_FORMAT` to `""` ([above](#status-line)).
 5. The launch refuses these directories:
    - a directory that contains or is inside the workspace;
    - a directory that contains or is inside a directory `--run-on-host` commands write: the
@@ -142,13 +158,13 @@ What to expect:
      sets either key hides the drop-in's value.
 
 To check the mechanism before naming a mod of your own, launch with a copy of this repository's
-[`src/test/claude-plugins/managed-probe`](../src/test/claude-plugins/managed-probe/README.md):
+[`src/test/claude-plugins/managed-probe`](../../src/test/claude-plugins/managed-probe/README.md):
 its one hook draws a band above the prompt, and draws nothing where the hooks are inert.
 
 The plugin runs inside Claude Code with the session's access and no permission prompt. Before you
 name it, review it with `claude plugin validate <dir>` and read its `hooks:` and `calls:` lines
 (https://code.claude.com/docs/en/plugins/mods/admin#review-what-a-mod-can-do). A session can neither
-add nor change a managed plugin; [SECURITY.md](../SECURITY.md#defended), under hooks, says why.
+add nor change a managed plugin; [SECURITY.md](../../SECURITY.md#defended), under hooks, says why.
 
 Mechanism:
 
@@ -182,71 +198,3 @@ in `~/.claude/.claude.json` at launch when the key is absent.
 - Left on, the dialog returns in every session, not once per project. Claude Code shows the dialog
   on the first file edited in a language it has a plugin for, until the user chooses "Never for
   this plugin" or "Disable all LSP recommendations".
-
-## Holding agents to a line width
-
-Without a program that measures, an agent checking a width limit spends tokens three ways:
-
-1. It counts a line it has written and can still misjudge its width. Claude Fable 5.1 miscounted.
-2. The commands it improvises disagree wherever a line is not ASCII, so one check leads to
-   another. On this repository's Markdown files at a limit of 100 (2026-10-07):
-   - `awk 'length($0) > 100'` reports 125 lines, because the image's `awk` counts bytes;
-   - Python's `len()` reports 45, because it counts code points;
-   - 65 lines are wider than 100 columns.
-3. It rewraps lines a wrong count reported, and counts again.
-
-The image has `ko-sandbox-text-width`, which the sandbox's own instructions tell every agent to
-use in place of counting:
-
-```sh
-ko-sandbox-text-width --over 100 FILE...  # path:line:width for every line wider than 100 columns
-ko-sandbox-text-width FILE...             # per file, its widest line: the first of that width
-```
-
-Add `--show-text` to include the original line after each result, so the agent can inspect it for
-project-permitted exceptions, such as a URL, without opening the file.
-
-1. The program has no limit of its own. State yours in the project's `AGENTS.md`, with the files
-   it applies to and the lines that may exceed it, as this repository's
-   [AGENTS.md](../AGENTS.md#coding-style) does.
-2. A file containing a tab is an error unless `--tab-width COLUMNS` is given. If your files have
-   tabs, state the tab width beside the limit.
-3. East Asian Wide and Fullwidth characters and emoji sequences count as 2 columns, and a line
-   counts the same in NFC and NFD.
-4. East Asian Ambiguous characters (`—`, `“`, `…`, `→`, `α`, `§`, `é`) also count as 2,
-   matching Japanese, Korean or Chinese display settings configured to draw them wide.
-   An editor drawing them in 1 column shows such a line shorter than the reported width.
-
-## Finding the links a rename broke
-
-Renaming a heading or moving a file breaks links in files the change did not touch, and nothing
-shows the broken links. An agent looking for them greps for the old name, which misses a link
-spelled another way, and opens each target to compare headings.
-
-The image has `ko-sandbox-markdown-link-check`, which the sandbox's own instructions tell every
-agent to run after such a change:
-
-```sh
-ko-sandbox-markdown-link-check          # every *.md file of the repository that git does not ignore
-ko-sandbox-markdown-link-check FILE...  # these files
-```
-
-```text
-doc/setup.md:18: missing-file: scripts/install.sh
-doc/setup.md:42: missing-anchor: README.md#install
-doc/setup.md:57: unchecked-fragment: src/Main.scala#L10
-summary: files 8; local references 40: valid 37, broken 2, unchecked 1; external excluded 12
-```
-
-1. [lychee](https://lychee.cli.rs) finds and checks the links. The program chooses lychee's
-   options and shortens lychee's report. The program does not read the repository's own
-   `lychee.toml` and `.lycheeignore`: either file can exclude a broken link, and the summary would
-   count that link as external.
-2. Anchors follow lychee's rules, and the program's `--help` says how far they match GitHub's.
-   Another renderer can build anchors differently.
-3. The working tree is checked, not the commit: a link to an untracked or ignored file is valid.
-4. lychee looks for a fragment only in Markdown and HTML files. A fragment on any other file,
-   such as `#L10` on a source file, is reported as `unchecked-fragment` and does not fail the run.
-5. Links to `https:` and other schemes are counted and never fetched.
-6. A link that resolves can still point at the wrong section. The program says that references
-   resolve, not that they are right.

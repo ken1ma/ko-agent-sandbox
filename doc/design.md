@@ -284,8 +284,8 @@ relaunches.
 ### Login
 
 A browser callback to 127.0.0.1 reaches the host, while the agent listens inside the container.
-The supported device-code and pasted-code logins need no callback listener exposed to the
-host. [README.md](../README.md#running-command) gives each agent’s login steps.
+The supported device-code, pasted-code and pasted-address logins need no callback listener exposed
+to the host. [README.md](../README.md#login) gives each agent’s login steps.
 
 ### A workspace can replace what the image says about how to work
 
@@ -302,7 +302,7 @@ it refuses.
 
 How an agent writes, codes, reviews and uses git is each workspace's choice. That choice goes in
 the workspace's own instruction files, which each installed agent reads without the launcher's
-help ([agent-settings.md](agent-settings.md#adding-project-instructions)).
+help ([project-instructions.md](project-instructions.md#adding-project-instructions)).
 
 The image may tell an agent what to do, such as to offer a review after a change, only in a form
 that a workspace can replace:
@@ -826,7 +826,7 @@ The binding:
 - `--egress-cred` is an option of its own, not a form of `--env`. So a forgotten `@<host>` is a
   refusal, not the value forwarded into the sandbox.
 - Like `--env`, the option comes from the command line or the options file, never from a repository
-  file: a repository cannot bind a host ([README.md](../README.md#options-file)).
+  file: a repository cannot bind a host ([options-file.md](options-file.md)).
 - The option takes no `<name>=<value>@<host>`, though `--env` takes `<name>=<value>`:
   - `ps` shows a process's arguments to every user of the host. A launcher that stays resident
     keeps them for the whole launch, and a value typed there is in the shell's history file.
@@ -1571,7 +1571,7 @@ per-workspace opt-in marker, still a local check that never runs Codex.
 
 A grant of a host resource, such as `--clipboard=<mode>`, `--audio=mic` or `--nesting=same-uid`,
 comes from a launcher option, never from a variable. The launcher reads its options from its command
-line and from its options file (README, "Options file"), and from no `KO_AGENT_SANDBOX_*` variable.
+line and from its options file (`options-file.md`), and from no `KO_AGENT_SANDBOX_*` variable.
 Every launch prints each grant and each option the file supplies.
 
 - A variable that a shell profile exports reaches every child process: IDE terminals, scripts, and

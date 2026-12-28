@@ -288,8 +288,8 @@ Elsewhere:
 
 - The trust rationale is the repository's `SECURITY.md` ("The FUSE backend, on the platforms where
   it is unverified"): what an auditor relies on, and how the identity check closes each link.
-- What a host's administrator sees `--build` do, and how to undo it, is its `README.md`
-  ("`--build`").
+- What a host's administrator sees `--build` do is in its `README.md` ("`--build`"), and how to undo
+  it is in its `doc/uninstall.md`.
 
 This section is the build and installation steps:
 

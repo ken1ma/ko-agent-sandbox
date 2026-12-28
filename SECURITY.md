@@ -61,7 +61,7 @@ The sections below describe the limits and costs of each.
     ("Exfiltration through allowed network traffic", below). Any process in the session can use the
     credential with the authority its issuer granted.
   - A workspace cannot supply launch arguments. The launcher refuses an
-    [options file](README.md#options-file) inside the workspace.
+    [options file](doc/options-file.md) inside the workspace.
   - Only a launch argument can specify `--env`. A workspace file cannot choose which host
     variables the sandbox receives. The launcher refuses `KO_AGENT_SANDBOX_*` names, which describe
     the launcher's enforcement settings, and prints every forwarded name.
@@ -124,7 +124,7 @@ The sections below describe the limits and costs of each.
 - A plugin that the launch names with `--claude-plugin-dir` runs as a managed plugin, including its
   hooks and mod. The plugin's code runs inside Claude Code without a tool call, with the same access
   as the session's own commands
-  ([agent-settings.md](doc/agent-settings.md#claude-code-plugins-and-mods)).
+  ([claude-code.md](doc/agent/claude-code.md#plugins-and-mods)).
   - The host user names the plugin on the launch command line, like a `--env` forward. A workspace
     file cannot name a plugin.
   - The plugin directory is mounted read-only. The launcher refuses the directory when it contains
@@ -136,7 +136,7 @@ The sections below describe the limits and costs of each.
 - `allowManagedHooksOnly` also restricts `statusLine`, `subagentStatusLine` and `fileSuggestion`
   to managed settings. So refreshing a display or suggesting a file cannot run a command from user
   or project settings.
-- The image's [status-line command](doc/agent-settings.md#claude-code-status-line) lets the host
+- The image's [status-line command](doc/agent/claude-code.md#status-line) lets the host
   user customize the display through a template that the launch sets as an environment variable.
   The command substitutes field values without executing the template or evaluating the inserted
   values. That section defines the command's input and output limits.
@@ -467,8 +467,8 @@ root that the user selects.
 
 **Prompt injection.** The sandbox does not detect or prevent an agent from following malicious
 instructions. The sandbox limits the actions available to the compromised agent. Claude Code's auto
-mode (README, "`claude`") screens actions with a classifier. This document counts auto mode as no
-defense.
+mode ([claude-code.md](doc/agent/claude-code.md)) screens actions with a classifier. This document
+counts auto mode as no defense.
 
 **Exfiltration through allowed network traffic.**
 
@@ -861,7 +861,7 @@ What an auditor trusts, and how each link is checked:
   - The later launch makes this check. An older launcher does not, so it also starts beside a `bpf`
     or `unix-socket` session.
 - **The installation and the program set verified ahead.** `--build` installs the binaries at
-  `~/.local/share/ko-agent-sandbox/bpf/` in the podman machine ([README.md](README.md#uninstall)
+  `~/.local/share/ko-agent-sandbox/bpf/` in the podman machine ([uninstall.md](doc/uninstall.md)
   says how to remove them).
   - `--build` records the installed object's tags under the running kernel.
   - `--build` keeps one program set loaded and verified ahead of the next launch. That launch takes

@@ -411,7 +411,7 @@ files record the production image's runs of brokering itself, and `plan-login-br
     - Launch with `--egress-preset=aws --persistent-volume=measure-kiro-login bash`, log in with
       `kiro-cli login --use-device-flow`, and run `kiro-cli chat --v3 --no-interactive "say ok"`.
       Without `--v3` the headless run starts the V2 engine, whose model host the preset refuses
-      (README, "`kiro-cli`").
+      (`agent/kiro-cli.md`).
     - Record the files under `~/.local/share/kiro-cli` (`ls -la`), which of them holds the token,
       and its shape where it is JSON.
     - Record the log's lines at the login host: the device poll, `/refreshToken` at the token's

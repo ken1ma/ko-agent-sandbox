@@ -254,8 +254,8 @@ On that reading:
   - So a copy that the host refuses or fails reads as done to Codex and to Copilot's native
     module, and Codex writes no OSC 52 for it. Such a copy is one over `MaxRequestBytes`, one whose
     host program fails, or one whose relay is gone.
-  - "Documentation" says what the README says about such a copy. The shims keep reporting such a
-    copy as failed.
+  - "Documentation" says what `agent/codex.md` says about such a copy. The shims keep reporting such
+    a copy as failed.
 - When a new source replaces the old one, the service cancels the old source. The cancellation ends
   the copying client's serving thread: arboard and clipboard-rs serve a copy from a thread until
   the copy is cancelled.
@@ -316,7 +316,7 @@ The shim and both relays do the following. The service adds one caller: it sends
 
 ## Documentation
 
-- README, `codex`:
+- `agent/codex.md`:
   - under `paste`, Codex's copies reach no clipboard;
   - under `bidirectional`, a copy that the host refuses or fails still reads as done. The text can
     be selected in the terminal, since the image's `codex/config.toml` turns off Codex's fullscreen

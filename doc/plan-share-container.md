@@ -96,7 +96,7 @@ Measured on 2026-12-14, in bytes:
 ## What a launch does
 
 `--share-container=off|on`, a session option; `off` is the default. With these two values, the
-command line can turn off what the options file turns on (README, "Options file").
+command line can turn off what the options file turns on (`options-file.md`).
 
 - A launch with `--share-container=on` joins the live shared sandbox whose workspace root is its
   own. Where none is live, the launch creates one.
@@ -161,12 +161,13 @@ proxy's credential. It gives the remedies that apply:
 - launch with the container's setting;
 - end the container's sessions;
 - launch with `--share-container=off`. The refusal leaves this out for `--workspace`'s backend and
-  `unix-socket` setting, which every live session of the workspace fixes (README, "Sessions").
+  `unix-socket` setting, which every live session of the workspace fixes (SECURITY.md, "Two backends
+  never share a tree").
 
 ## What the sessions of a shared sandbox share
 
-Concurrent sessions of a workspace already share the workspace mount and the agent-state volume
-(README, "Sessions"). In a shared sandbox the sessions also share each of the following.
+Concurrent sessions of a workspace already share the workspace mount and the agent-state volume. In
+a shared sandbox the sessions also share each of the following.
 
 - **Processes.** One PID namespace and one uid: a session can signal another session's processes
   and read their environment. In one session (2026-12-13), a shell that
@@ -297,8 +298,7 @@ joining launch starts none of them.
 
 Each step revises the statements it changes:
 
-- README, "Sessions": "Each `--workspace=live,bpf` session runs under its own policy", and the
-  option's reference text.
+- README: the option's reference text.
 - SECURITY.md: "The networks and proxy are per run", "The rest of the sandbox home is discarded
   on exit", and a section of its own for "What the sessions of a shared sandbox share".
 - `design.md`, "Terminology": the proxy and the runner as one per session, and the run and the
