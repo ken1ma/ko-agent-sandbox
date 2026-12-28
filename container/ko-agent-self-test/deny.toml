@@ -6,10 +6,11 @@
 #   Cargo.lock of either workspace, or this file (`doc/development.md`, "ko-agent-fs").
 # - A user's `--build` does not run the check: a workspace's manifests, its Cargo.lock and this
 #   file decide what it answers, and the builds compile with `--locked`.
-# - Only permissive licenses, and only the ones a tree actually has. cargo-deny warns about an
-#   allowed license that the tree it checks does not use, so each check warns once for each license
-#   that only the other tree has, and a speculative entry would add a warning to both. Extend the
-#   list when a dependency actually arrives under a new (still permissive) license.
+# - Only permissive licenses: MIT and Apache-2.0, and another one only when a crate requires it. A
+#   crate under `Unlicense OR MIT` needs no entry for Unlicense. Extend the list when a dependency
+#   arrives that the listed licenses do not cover, and only with a permissive license.
+# - cargo-deny warns about an allowed license that no crate of the tree it checks names, so the
+#   check of `programs` warns about Unicode-3.0, which only `ko-agent-fs` has.
 # - Copyleft is left out deliberately, weak copyleft such as MPL-2.0 included: these binaries ship
 #   inside a user's environment, and `SECURITY.md` ("The FUSE backend, on the platforms where it is
 #   unverified") says this check allows only permissive licenses.
@@ -18,10 +19,7 @@
 allow = [
     "MIT",
     "Apache-2.0",
-    "BSD-2-Clause",
-    "BSD-3-Clause",
     "Unicode-3.0",
-    "Unlicense",
 ]
 confidence-threshold = 0.9
 
