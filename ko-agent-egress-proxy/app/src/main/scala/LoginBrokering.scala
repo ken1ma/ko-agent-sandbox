@@ -75,7 +75,7 @@ final class LoginBrokering(
   refreshMillis: Int = LoginBrokering.RefreshExchangeMillis,
   report: String => Unit = System.err.println,
   now: () => java.time.Instant = () => java.time.Instant.now(),
-  accounts: Map[String, AllowedAccount] = Map.empty,
+  accounts: Map[String, Vector[AllowedAccount]] = Map.empty,
   any: Boolean = false,
 ):
   private val hold = LoginHold()
@@ -160,14 +160,14 @@ final class LoginBrokering(
             ),
           )
 
-    /** The account that the launch allows for `login` and the store's login for it, where they differ. */
-    private def otherAccount(login: Login): Option[(AllowedAccount, StoredAccount)] =
+    /** The accounts that the launch allows for `login` and the store's login for it, where that is none of them. */
+    private def otherAccount(login: Login): Option[(Vector[AllowedAccount], StoredAccount)] =
       for
         allowed <- accounts.get(login.name)
-        held <- stored.get(login.name) if !allowed.matches(held.account)
+        held <- stored.get(login.name) if !allowed.exists(_.matches(held.account))
       yield (allowed, held.account)
 
-    /** The substitutes at `host`: a login that the launch does not accept, or for which it allows another account,
+    /** The substitutes at `host`: a login that the launch does not accept, or for which it allows only other accounts,
       * resolves to nothing. The account and the token come from one read of the store. */
     val substitutes: Vector[Substitute] =
       placeholders.filter(_.accepted).map: placeholder =>
@@ -180,8 +180,9 @@ final class LoginBrokering(
      * accept for it:
      *
      * - a login that the launch neither allows nor holds, as one that the store has from another launch;
-     * - a login whose stored account is not the allowed one: another launch on the volume can log in to another
-     *   account meanwhile. The refusal's reason goes to the log, so it shows no account. The advice shows both;
+     * - a login whose stored account is not an allowed one: another launch on the volume can log in to another
+     *   account meanwhile. The refusal's reason goes to the log, so it shows no account. The advice shows the
+     *   stored and the allowed ones;
      * - a held login, unless the request only reads: a process would otherwise write to an account that the user has
      *   not confirmed. A request that issues a further token of the login is refused too, since the proxy keeps such a
      *   token in the store, which does not contain the held login.
@@ -203,7 +204,7 @@ final class LoginBrokering(
             )
           otherAccount(login).foreach: (allowed, held) =>
             throw Refusal(
-              s"the ${login.name} login's account is not the one that the launch allows",
+              s"the ${login.name} login's account is not one that the launch allows",
               RefusalAdvice.loginOtherAccount(login.name, allowed, held),
             )
 
@@ -375,7 +376,9 @@ final class LoginBrokering(
     ): ResponseOutcome =
       val answered = exchange.run(Some(bytes), mark(login, "login"))
       val decided =
-        decision(Exchange.LogIn(login, grantType, loginOf(login.name), accounts.get(login.name)), answered)
+        decision(
+          Exchange.LogIn(login, grantType, loginOf(login.name), accounts.getOrElse(login.name, Vector.empty)), answered,
+        )
       decided.store match
         case None => decided.outcome
         case Some(entry) if accounts.contains(login.name) =>
@@ -506,7 +509,7 @@ object LoginBrokering:
     inspecting: Boolean,
     tunnels: Set[String],
     read: String => Option[String] = variable => Option(System.getenv(variable)),
-    accounts: Map[String, AllowedAccount] = Map.empty,
+    accounts: Map[String, Vector[AllowedAccount]] = Map.empty,
     inspectedHosts: Set[String] = Set.empty,
     any: Boolean = false,
   ): Option[LoginBrokering] =

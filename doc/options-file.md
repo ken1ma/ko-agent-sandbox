@@ -20,8 +20,8 @@ command line:
     1. `--workspace` replaces the parts it states: `--workspace=read-only` keeps the file's
        `fuse`.
     1. `--env`, `--egress-cred` and `--egress-preset-cred` replace the file's entry of the same
-       name, `--egress-login` the file's entry for the same login, and `--cache-overlay` the file's
-       entry of the same kind; `--claude-plugin-dir` loads a directory only once when both
+       name, `--egress-login` the file's entries for the same login, and `--cache-overlay` the
+       file's entry of the same kind; `--claude-plugin-dir` loads a directory only once when both
        spell it alike, and `--egress-preset` adds its names to the file's.
     1. An empty value returns an option to its default: `--memory=`, `--run-on-host=`. An option
        with fixed values refuses an empty one, so write its default: `--clipboard=off`,

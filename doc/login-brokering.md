@@ -55,7 +55,7 @@ The login catalog, `ko-agent-egress-proxy/app/src/main/resources/defaults/login`
   refused, for the same reason. To use another workspace, log in again and choose it.
   - Codex's remote control fails under `no-broker` too: the `openai` preset grants no WebSocket at
     `chatgpt.com`, where Codex connects after the enrollment.
-- The proxy accepts a login only for the account that the launch allows (below, "Allowing your
+- The proxy accepts a login only for an account that the launch allows (below, "Allowing your
   account"). To log in before you have allowed an account, launch once with `--accept-any-login`
   (below, "Logging in under `--accept-any-login`").
 - The proxy refuses every key at the logins' API hosts except those that you select. For a key of
@@ -91,15 +91,15 @@ The login catalog, `ko-agent-egress-proxy/app/src/main/resources/defaults/login`
 - The proxy accepts one login to any account, and keeps it in memory. Until you confirm the
   login, the proxy refuses every write that uses it, so a prompt to the model fails.
   - A login for which the launch allows an account is outside this limit: the proxy accepts it only
-    for that account and stores it at once, as in any launch.
+    for an allowed account and stores it at once, as in any launch.
 - Once the session ends, the launcher shows the login's email address, and its user ID and
   organization where the provider returned them, and asks whether to keep the login.
   - On `y`, the proxy writes the login to the volume's store, and the launcher adds the login's
     `--egress-login` line to the options file.
     - Check that the address is yours: a process in the session can log in too.
-    - Where the options file has another setting for the login, or the launch skipped the file, the
-      launcher leaves the file as it is and prints the line. Write it unless the file already allows
-      the account, as by `user=`.
+    - Where the options file has a `user=` or a `no-broker` line for the login, or the launch
+      skipped the file, the launcher leaves the file as it is and prints the line. Write it unless
+      the file already allows the account, as by `user=`.
   - On `n`, or when you interrupt the launcher, the proxy discards the login, and the store keeps
     the earlier one. The client must log in again.
   - If the provider returned no verified email address, the proxy discards the login: the launcher
@@ -110,6 +110,9 @@ The login catalog, `ko-agent-egress-proxy/app/src/main/resources/defaults/login`
   same launch, also after the client logged the first one out. You can repeat a login that failed,
   such as with a mistyped code.
 - An account that the options file allows needs no `--accept-any-login`: log in to it in any launch.
+- To allow a further account of a login that has one, write its line yourself, or launch with
+  `--egress-login= --accept-any-login`. The empty value drops every `--egress-login` line of the
+  options file for that launch, the other logins' included.
 - Such a launch reads only the options that `--help` lists under `--accept-any-login`. It ignores
   the options file's other options, such as `--run-on-host`, and refuses them on the command line.
 - A running session on the same volume under the BPF backend refuses the launch: end it first.
@@ -126,39 +129,45 @@ of each login:
 | `username=` (to be implemented) | your GitHub username, which can change | `copilot` |
 
 - Put `--egress-login <login>:email=<email>` in the [options file](../README.md#options-file), one
-  line per login, with the address that you log in with, or let `--accept-any-login` write it. The
+  line per account, with the address that you log in with, or let `--accept-any-login` write it. The
   line then applies in every workspace and on every volume. The option never comes from a
   repository file.
-  - For another account in one launch, give that launch's command line its own
-    `--egress-login <login>:email=<email>`, which replaces the file's. Add `--persistent-volume` to
-    keep the two accounts logged in, each on its own volume.
+  - With several lines for one login, the proxy accepts a login to any of the accounts. Each volume
+    keeps only its latest login. Workspaces that share a volume, by `--persistent-volume` or as
+    linked worktrees, therefore share it: after a login in one, the others can use the new
+    account where their launch allows it, and the earlier login's placeholders stop working.
+  - To limit one launch to one of the accounts, such as to keep a work project off a personal
+    account, give its command line `--egress-login <login>:email=<email>`, which replaces the file's
+    lines for that login.
+  - To keep two accounts logged in for one workspace, give each its own `--persistent-volume`.
 - Without an allowed account, the proxy refuses the login, and the placeholder of a login that the
   volume's store holds.
-- In a launch that allows an account, the proxy refuses:
+- In a launch that allows accounts, the proxy refuses:
   - a login to any other account, and under `email=` one whose address the provider did not
-    verify. The client gets a `502` that shows both accounts, and the store keeps the login it had;
-  - the volume's login while it is another account's, such as after another launch on the volume
-    logged in to that account. The client gets a `403` that shows both accounts, until you log in to
-    the allowed one;
+    verify. The client gets a `502` that shows that account and the allowed ones, and the store
+    keeps the login it had;
+  - the volume's login while its account is not an allowed one, such as after another launch on
+    the volume, which allows other accounts, logged in to one of them. The client gets a
+    `403` that shows the volume's account and the allowed ones, until you log in to an allowed one;
   - every other credential at the login's API hosts that are credential-locked (`egress-proxy.md`,
     "Preset credentials"), from the session's first request: a key that a process has from
     elsewhere, a real token that a client kept from before brokering, and the placeholder of a
     stored login that a later one replaced. Log in again, or bind a key of your own with
     `--egress-cred`.
 - The email address is compared exactly, letter case included. After a typing mistake, correct the
-  option and launch again: the refusal's body shows the allowed address and the login's. The
-  log's `deny` line shows neither.
+  option and launch again: the refusal's body shows the allowed addresses and the login's. The
+  log's `deny` line shows none.
 - `--egress-login <login>:user=<id>` allows the account by your user ID at the provider
   instead. Use it where your email address could be reassigned to another person, or where an
   organization's identity provider confirms it (`login-brokering-internals.md`, "Brokered agent
-  logins").
+  logins"). Remove the account's `email=` line then, since either line allows a login.
   - Copy the ID from the question that the launcher asks after an `--accept-any-login` session, or
     from the banner's line for a refused login. Check the email address beside it: on a volume where
     an attacker's account logged in, the banner shows that account.
   - Do not use the `account_id` of Codex's `~/.codex/auth.json`: it is the ChatGPT workspace's ID,
     and the proxy would refuse your login.
   - In a shell, quote the ID if it contains a character that the shell interprets, such as `|`.
-- The allowed email address or ID is in the proxy container's environment, which `podman inspect`
+- Each allowed email address or ID is in the proxy container's environment, which `podman inspect`
   shows, and a refusal shows it to the session.
 
 ## What the launch checks and shows
@@ -174,8 +183,10 @@ of each login:
     says that the login is unused, and a stored login has no line. A login's requests are any
     request at its API hosts and a `POST` at its token or revoke endpoints. Rules that allow only
     the documentation of `platform.claude.com` allow no request of the Claude login.
-  - The line shows the allowed account, and "not logged in" where the store has no login. The
-    heading or the line shows the options file where the account comes from it.
+  - The line shows the allowed accounts in the order that you gave them. Among several, it marks
+    each one that matches the store's login with "(logged in)": an `email=` and a `user=` line can
+    match the same login. Where the store has no login, the line says "not logged in". The heading
+    or the line shows the options file where the accounts come from it.
   - A refused login's line starts with "refused", and shows the store's account with its user ID,
     where the login accepts `user=`, and its organization and project.
   - A client's active account can differ from the store's, such as after a login in a launch without

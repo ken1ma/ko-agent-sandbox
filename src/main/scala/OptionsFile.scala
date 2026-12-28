@@ -10,7 +10,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.{CharacterCodingException, CodingErrorAction, StandardCharsets}
 import java.nio.file.{Files, NoSuchFileException, Path}
 
-import agentsandbox.egress.LoginSelection
+import agentsandbox.egress.{AccountLabel, LoginSelection, LoginSetting}
 
 import CommandLine.*
 import HostCommands.{colorStderr, displayPath, fromOptionsFile, Os}
@@ -129,9 +129,12 @@ object OptionsFile:
    * confirmed the account.
    *
    * - The read, the check and the write run under one lock (FileHelper.changingAlone), so two launchers that add one
-   *   login leave one line, and two that add different logins leave both.
-   * - A file that already has a line for `login` is left alone, since the file may hold one line per login: the
-   *   launch's command line dropped that setting. Where it is this setting, the file allows the account already.
+   *   setting leave one line, and two that add different ones leave both.
+   * - A file that has this setting already stays as it is. Other `email=` lines for `login` stay beside the new one,
+   *   since each allows its own account.
+   * - A file with a `no-broker` or a `user=` line for `login` is left alone. The first contradicts the new line. Beside
+   *   the second, the address would also allow a later owner of it, which `user=` prevents (SECURITY.md, "Not
+   *   defended").
    * - A file that a launch would refuse is left alone too, and so is one in which the line would not read back. `load`
    *   does not refuse a missing file inside the workspace, so `allow` asks `refusal` before it creates anything there.
    */
@@ -140,15 +143,19 @@ object OptionsFile:
     bound: java.time.Duration = java.time.Duration.ofSeconds(5),
   ): Added =
     val line = s"${LoginSelection.OptionName} ${quotedText(setting)}"
+    def deliberate(name: String, setting: LoginSetting): Boolean = name == login && (setting match
+      case LoginSetting.Account(allowed) => allowed.label != AccountLabel.Email
+      case LoginSetting.NoBroker         => true
+    )
     def byHand(reason: String) = Added.ByHand(line, reason.stripPrefix("error: "))
     val confirmed = LoginSelection.parseValue(setting, agentsandbox.egress.LoginCatalog.Image)
     def added(path: Path, replace: Array[Byte] => Unit): Added =
       load(os, workspaceRoot, env) match
         case Left(reason) => byHand(reason)
         case Right(Some(loaded)) if confirmed.exists(loaded.options.loginSettings.contains) => Added.Allowed(path)
-        case Right(Some(loaded)) if loaded.options.loginSettings.exists(_(0) == login) =>
-          val settings = loaded.options.loginSettings.filter(_(0) == login).map(LoginSelection.spelled(_, _))
-          byHand(s"${shown(path, os)} has ${LoginSelection.OptionName} ${settings.mkString(" ")}")
+        case Right(Some(loaded)) if loaded.options.loginSettings.exists(deliberate) =>
+          val settings = loaded.options.loginSettings.filter(deliberate).map(LoginSelection.spelled(_, _))
+          byHand(s"${shown(path, os)} has ${settings.map(s"${LoginSelection.OptionName} " + _).mkString(" and ")}")
         case Right(loaded) =>
           val before = loaded.fold(Array.emptyByteArray)(_ => Files.readAllBytes(path))
           val separator = if before.isEmpty || before.last == '\n'.toByte then "" else "\n"

@@ -276,7 +276,7 @@ class LoginExchangeTest extends munit.FunSuite:
     val answer = claudeAnswer(NewAccess, NewRefresh)
     def logIn(label: AccountLabel, value: String, body: String = answer) =
       val allowed = AllowedAccount(label, value)
-      respond(Exchange.LogIn(Claude, "authorization_code", Some(ClaudeLogin), Some(allowed)), body)
+      respond(Exchange.LogIn(Claude, "authorization_code", Some(ClaudeLogin), Vector(allowed)), body)
     Vector(AccountLabel.Email -> "a@example.com", AccountLabel.User -> "user-1").foreach: (label, value) =>
       val (decision, unrestricted) = (logIn(label, value), respond(claudeLogIn(Some(ClaudeLogin)), answer))
       assertEquals((decision.store, forwarded(decision)), (unrestricted.store, forwarded(unrestricted)))
@@ -294,6 +294,19 @@ class LoginExchangeTest extends munit.FunSuite:
           assertEquals(reason, "token response: a login to another account than the launch allows")
           named.foreach(name => assert(advice.contains(name), advice))
         case forward => fail(s"forwarded: $forward")
+    // Where the launch compares both names, the advice says which is which.
+    val mixed = Vector(AllowedAccount(AccountLabel.Email, "b@example.com"), AllowedAccount(AccountLabel.User, "user-2"))
+    respond(Exchange.LogIn(Claude, "authorization_code", None, mixed), answer).outcome match
+      case ResponseOutcome.Refuse(_, advice) =>
+        assert(
+          advice.startsWith(
+            "The new claude login is to email=\"a@example.com\", user=\"user-1\", and this launch allows " +
+              "email=\"b@example.com\" or user=\"user-2\".",
+          ),
+          advice,
+        )
+        assert(advice.endsWith("--egress-login claude:email=<email>|user=<id>."), advice)
+      case forward => fail(s"forwarded: $forward")
     // The advice shows two long addresses in full, since they can differ only near their end.
     val (one, other) = (s"me@${"sub." * 60}example", s"me@${"sub." * 60}example2")
     logIn(AccountLabel.Email, other, answer.replace("a@example.com", one)).outcome match

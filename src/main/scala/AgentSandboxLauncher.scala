@@ -3237,7 +3237,8 @@ object AgentSandboxLauncher:
         .filter(agentNeedsLogin(_, parsed.command.headOption, credentials.map(_.binding.host).toSet))
         .flatMap: login =>
           agentLoginWarning(
-            login, parsed.loginSelection.accounts.get(login.name), report.flatMap(_.logins.get(login.name)),
+            login, parsed.loginSelection.accounts.getOrElse(login.name, Vector.empty),
+            report.flatMap(_.logins.get(login.name)),
           )
         .foreach(warn)
     if credentials.nonEmpty then

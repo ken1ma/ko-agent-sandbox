@@ -169,7 +169,9 @@ allows. Allow each account once:
 1. Launch without `--accept-any-login` from then on, also when you log in from another workspace:
    the options file already allows the account.
 
-To change accounts, edit the `--egress-login` line in the options file, then log in again
+To use another account in some workspaces, add an `--egress-login` line for it to the options file,
+which can allow several accounts for one login, then log in there. Remove the line of an account
+that you no longer use
 ([doc/login-brokering.md](doc/login-brokering.md#allowing-your-account)).
 
 The egress proxy does not broker the other agents' logins, so do not use `--accept-any-login` for
@@ -425,18 +427,19 @@ project's instructions, hold agents to a line width, and find the links that a r
                          API hosts where the session's rules grant writes, the proxy refuses
                          every credential but the login's and the ones that the launch selects.
                          Without this option or --accept-any-login, it refuses the login too.
-                         email= and user= each set the one account that the launch
-                         allows. <email> is the address that you log in with, letter
-                         case included; <id> is the user ID that the banner shows, and
-                         opencode does not accept user=.
+                         email= and user= each allow one account; repeat the option to allow
+                         several. The volume keeps only the latest login. <email> is the
+                         address that you log in with, letter case included; <id> is the user
+                         ID that the banner shows, and opencode does not accept user=.
                          no-broker stops the brokering: a login writes real tokens that every
                          session on the volume can read, and an agent logged in under
                          brokering must log in again. The proxy then refuses other credentials
                          at the login's API hosts only if a preset credential or another
                          brokered login uses them.
                          Refused when the session's rules make one of a brokered login's hosts
-                         a tunnel. Repeatable, each login once; the logins are claude, codex
-                         and opencode. See doc/login-brokering.md
+                         a tunnel. Repeatable, but no-broker excludes the login's other
+                         settings; the logins are claude, codex and opencode. See
+                         doc/login-brokering.md
       --cache-overlay=<kind>[:<directory>]
                          let the session read a host cache through a podman overlay. Its
                          writes there go to a private layer that podman discards with the
@@ -470,7 +473,7 @@ project's instructions, hold agents to a line width, and find the links that a r
     value, ${NAME} expands a variable of the launcher's environment. Every launch prints each
     option it supplies. A command-line option replaces the file's; --workspace replaces the parts
     it states, --env, --egress-cred and --egress-preset-cred the file's entry of the same name,
-    --egress-login the file's entry for the same login, and --egress-preset adds its names to the
+    --egress-login the file's entries for the same login, and --egress-preset adds its names to the
     file's. A few actions also read some of the file's options, to match what a launch would do;
     doc/options-file.md lists them
       --accept-any-login before the command: accept one login to any account, in a session without

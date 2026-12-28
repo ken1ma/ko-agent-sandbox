@@ -23,7 +23,7 @@ enum AccountLabel(val spelled: String, val field: AccountField, val placeholder:
     case Email => email
     case User  => user
 
-/** The account that a launch allows for a login. */
+/** An account that a launch allows for a login. */
 case class AllowedAccount(label: AccountLabel, value: String):
   def spelled: String = s"${label.spelled}=$value"
 
@@ -45,20 +45,21 @@ enum LoginSetting:
 object LoginSetting:
   val NoBrokerSpelled = "no-broker"
 
-/** The launch's setting per login, and `any`, the launcher's --accept-any-login. The proxy brokers a login without a
-  * setting: it refuses that login, or accepts one under `any` until the user confirms it (LoginBrokering). */
+/** The launch's settings by login, and `any`, the launcher's --accept-any-login. A login has either allowed accounts or
+  * `no-broker` (LoginSelection.combined). The proxy brokers a login without a setting: it refuses that login, or
+  * accepts one under `any` until the user confirms it (LoginBrokering). */
 case class LoginSelection(settings: Vector[(String, LoginSetting)], any: Boolean = false):
   def brokers(name: String): Boolean = !settings.contains((name, LoginSetting.NoBroker))
 
   /** The catalog of the logins that the launch brokers. */
   def brokered(catalog: LoginCatalog): LoginCatalog = LoginCatalog(catalog.logins.filter(login => brokers(login.name)))
 
-  /** The account that the launch allows, by login. */
-  def accounts: Map[String, AllowedAccount] =
-    settings.collect { case (name, LoginSetting.Account(allowed)) => name -> allowed }.toMap
+  /** The accounts that the launch allows, by login. A login without one has no entry. */
+  def accounts: Map[String, Vector[AllowedAccount]] =
+    settings.collect { case (name, LoginSetting.Account(allowed)) => name -> allowed }.groupMap(_(0))(_(1))
 
-  /** The logins of `catalog` for which the launch allows an account, in the catalog's order. */
-  def allowed(catalog: LoginCatalog): Vector[(Login, AllowedAccount)] =
+  /** The logins of `catalog` for which the launch allows accounts, in the catalog's order. */
+  def allowed(catalog: LoginCatalog): Vector[(Login, Vector[AllowedAccount])] =
     catalog.logins.flatMap(login => accounts.get(login.name).map(login -> _))
 
   /** The logins of `catalog` that the launch brokers without allowing an account, in the catalog's order. */
@@ -128,12 +129,15 @@ object LoginSelection:
           Left(s"'$value' is not an email address$step")
         case None => Right(AllowedAccount(label, value))
 
-  /** The settings, or the login that they name twice. */
+  /** The settings, or why they contradict or repeat each other. */
   def combined(settings: Vector[(String, LoginSetting)]): Either[String, LoginSelection] =
-    val names = settings.map(_(0))
-    names.diff(names.distinct).headOption match
-      case Some(name) => Left(s"the login $name is named twice; give one setting per login")
-      case None       => Right(LoginSelection(settings))
+    val unbrokered = settings.collect { case (name, LoginSetting.NoBroker) => name }
+    settings.diff(settings.distinct).headOption.map((name, setting) => s"${spelled(name, setting)} is given twice")
+      .orElse:
+        settings.collectFirst:
+          case (name, _: LoginSetting.Account) if unbrokered.contains(name) =>
+            s"the login $name has both ${LoginSetting.NoBrokerSpelled} and an allowed account; give one of the two"
+      .toLeft(LoginSelection(settings))
 
   /** EGRESS_LOGIN's value, or what is wrong with it. */
   def parse(text: String, catalog: LoginCatalog): Either[String, LoginSelection] =

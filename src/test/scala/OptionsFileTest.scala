@@ -351,7 +351,7 @@ class OptionsFileTest extends munit.FunSuite:
     // The action, the command and --no-options-file come only from the command line.
     assertEquals(inForce("--memory=8g", "--reset", "x").action, Some(("--reset", List("x"))))
 
-  test("--egress-login takes one setting per login; the command line's replaces the file's, its empty value drops it"):
+  test("--egress-login allows several accounts; the command line's replace the login's in the file, or drop all"):
     def refused(args: String*) = parseArguments(args.toList).swap.toOption.getOrElse(fail(s"accepted $args"))
     assertEquals(inForce("--egress-login=claude:no-broker").loginSettings,
       Vector("claude" -> agentsandbox.egress.LoginSetting.NoBroker))
@@ -359,7 +359,7 @@ class OptionsFileTest extends munit.FunSuite:
     assertEquals(inForce("", "--egress-login=claude:no-broker").loginSelection.spelled, "claude:no-broker")
     assertEquals(
       refused("--egress-login=claude:no-broker", "--egress-login=claude:no-broker"),
-      "error: --egress-login claude:no-broker; the login claude is named twice; give one setting per login",
+      "error: --egress-login claude:no-broker; claude:no-broker is given twice",
     )
     assertEquals(
       refused("--egress-login=pi:no-broker"),
@@ -384,6 +384,20 @@ class OptionsFileTest extends munit.FunSuite:
       Set("claude:no-broker", "codex:user=user-1"),
     )
     assertEquals(inForce(file).loginSelection.spelled, "claude:email=me@example.com codex:no-broker")
+    // The options file allows several accounts, and one on the command line limits the launch to it.
+    val several = s"$file\n--egress-login claude:email=other@example.com"
+    assertEquals(
+      inForce(several).loginSelection.spelled,
+      "claude:email=me@example.com codex:no-broker claude:email=other@example.com",
+    )
+    assertEquals(
+      inForce(several, "--egress-login=claude:email=other@example.com").loginSelection.spelled,
+      "codex:no-broker claude:email=other@example.com",
+    )
+    assertEquals(
+      fileOptions(s"$file\n--egress-login claude:no-broker").swap.toOption.map(_.split("; ", 2)(1)),
+      Some("the login claude has both no-broker and an allowed account; give one of the two"),
+    )
     assertEquals(
       refused("--egress-login", "claude"),
       "error: --egress-login claude; 'claude' is not <login>:email=<email>|user=<id>|no-broker",
@@ -453,7 +467,7 @@ class OptionsFileTest extends munit.FunSuite:
           case OptionsFile.Added.ByHand(`line`, why) => assert(why.contains(reason), why)
           case other                                    => fail(other.toString)
 
-  test("a second setting for one login leaves the first one's line, under the mode that the file had"):
+  test("a second account for one login joins the first one's line, under the mode that the file had"):
     assume(!scala.util.Properties.isWin)
     val root = Files.createTempDirectory("allow").toRealPath()
     val path = root.resolve("config/ko-agent-sandbox/options")
@@ -464,8 +478,10 @@ class OptionsFileTest extends munit.FunSuite:
     val workspace = Files.createDirectories(root.resolve("workspace"))
     val outcomes = Vector("a@example.com", "b@example.com").map: email =>
       OptionsFile.allow(Os.Linux, workspace, env.get, "claude", s"claude:email=$email")
-    assertEquals(outcomes.map(_.isInstanceOf[OptionsFile.Added.Allowed]), Vector(true, false))
-    assertEquals(file(Files.readString(path)).loginSelection.spelled, "claude:email=a@example.com")
+    assertEquals(outcomes.map(_.isInstanceOf[OptionsFile.Added.Allowed]), Vector(true, true))
+    assertEquals(
+      file(Files.readString(path)).loginSelection.spelled, "claude:email=a@example.com claude:email=b@example.com",
+    )
     assertEquals(
       java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(path)), "rw-r--r--",
     )

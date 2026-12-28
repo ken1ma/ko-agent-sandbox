@@ -4002,7 +4002,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       ),
       RefusalRow(
         "LoginBrokering.checkLogin", "api.anthropic.com",
-        "The volume's claude login is \"user-1\", and this launch allows \"user-2\". Log in to the allowed " +
+        "The volume's claude login is \"user-1\", and this launch allows \"user-2\". Log in to an allowed " +
           "account, or ask the user to relaunch with --egress-login claude:user=<id>.",
         () =>
           val directory = java.nio.file.Files.createTempDirectory("store")
@@ -4014,7 +4014,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
           store.update(logins => (logins + ("claude" -> login), ()))
           val logins = LoginBrokering(
             LoginFixtures.Catalog, store, java.security.SecureRandom(),
-            accounts = Map("claude" -> AllowedAccount(AccountLabel.User, "user-2")),
+            accounts = Map("claude" -> Vector(AllowedAccount(AccountLabel.User, "user-2"))),
           )
           logins.Request("api.anthropic.com").checkLogin(
             head("GET /v1/models HTTP/1.1\r\nHost: api.anthropic.com\r\nAuthorization: Bearer PH\r\n\r\n"),

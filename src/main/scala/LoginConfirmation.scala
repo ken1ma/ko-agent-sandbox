@@ -135,7 +135,7 @@ object LoginConfirmation:
           val agreed = AgentSandboxLauncher.agreed(
             reader,
             s"\nThe session logged in with $login as $described.\n" +
-              s"Is this your account? Keep the login, and allow only this account from now on? [y/n] ",
+              s"Is this your account? Keep the login, and allow this account from now on? [y/n] ",
             enter = None,
           )
           if !agreed then

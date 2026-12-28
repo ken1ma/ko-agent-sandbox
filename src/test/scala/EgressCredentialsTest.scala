@@ -362,7 +362,7 @@ class EgressCredentialsTest extends munit.FunSuite:
     val stored = agentsandbox.egress.ReportedLogin(Some("me@example.com"))
     val other = agentsandbox.egress.ReportedLogin(Some("other@example.com"))
     assertEquals(
-      LaunchMessages.agentLoginWarning(claude, None, Some(stored)),
+      LaunchMessages.agentLoginWarning(claude, Vector.empty, Some(stored)),
       Some(
         "claude's requests will fail. If the claude account above is yours, add\n" +
           "  --egress-login claude:email=<email>",
@@ -370,20 +370,26 @@ class EgressCredentialsTest extends munit.FunSuite:
     )
     val logIn =
       Some("codex's requests will fail until you log in once with\n  --accept-any-login codex login --device-auth")
-    assertEquals(LaunchMessages.agentLoginWarning(codex, None, None), logIn)
+    assertEquals(LaunchMessages.agentLoginWarning(codex, Vector.empty, None), logIn)
     // Without a verified address, user= allows the account where the login has an ID.
     assertEquals(
-      LaunchMessages.agentLoginWarning(codex, None, Some(agentsandbox.egress.ReportedLogin(id = Some("user-1")))),
+      LaunchMessages.agentLoginWarning(
+        codex, Vector.empty, Some(agentsandbox.egress.ReportedLogin(id = Some("user-1"))),
+      ),
       Some("codex's requests will fail. If the codex account above is yours, add\n  --egress-login codex:user=<id>"),
     )
-    assertEquals(LaunchMessages.agentLoginWarning(codex, None, Some(agentsandbox.egress.ReportedLogin())), logIn)
     assertEquals(
-      LaunchMessages.agentLoginWarning(claude, Some(account), Some(other)),
-      Some("claude's requests will fail until you log in to the allowed account"),
+      LaunchMessages.agentLoginWarning(codex, Vector.empty, Some(agentsandbox.egress.ReportedLogin())), logIn,
     )
+    assertEquals(
+      LaunchMessages.agentLoginWarning(claude, Vector(account), Some(other)),
+      Some("claude's requests will fail until you log in to an allowed account"),
+    )
+    val both = Vector(account, account.copy(value = "other@example.com"))
+    assertEquals(LaunchMessages.agentLoginWarning(claude, both, Some(other)), None)
     // An agent without a login asks for one itself, and the launch accepts it.
-    assertEquals(LaunchMessages.agentLoginWarning(claude, Some(account), Some(stored)), None)
-    assertEquals(LaunchMessages.agentLoginWarning(claude, Some(account), None), None)
+    assertEquals(LaunchMessages.agentLoginWarning(claude, Vector(account), Some(stored)), None)
+    assertEquals(LaunchMessages.agentLoginWarning(claude, Vector(account), None), None)
     def needs(command: String, hosts: String*) = LaunchMessages.agentNeedsLogin(codex, Some(command), hosts.toSet)
     assertEquals((needs("codex"), needs("/opt/codex/bin/codex"), needs("claude")), (true, true, false))
     assertEquals((needs("codex", "chatgpt.com"), needs("codex", "api.github.com")), (false, true))

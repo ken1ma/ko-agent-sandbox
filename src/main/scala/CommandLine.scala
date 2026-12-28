@@ -313,7 +313,7 @@ object CommandLine:
     runOnHost: Option[Vector[String]] = None,
     credentialBindings: Vector[CredentialBinding] = Vector.empty,
     presetCredentials: Vector[PresetCredential] = Vector.empty,
-    /** `--egress-login <login>:<setting>`, by login. */
+    /** `--egress-login <login>:<setting>`. A login can have several allowed accounts. */
     loginSettings: Vector[(String, LoginSetting)] = Vector.empty,
     /** `--env-aws-cred=`, as one source gives it, is `Request(Some(""))`. */
     awsCredential: Option[AwsCredential.Request] = None,
@@ -388,8 +388,8 @@ object CommandLine:
         case (stated, value)             => value.filter(_ => stated.isEmpty)
       fromFile.map(chosen => FileSupplied(name, value(chosen))).toVector
 
-  /** A repeatable option, merged by `key`. The command line's entry replaces the file's entry of the same key, and the
-    * command line's empty value drops the file's entries. */
+  /** A repeatable option, merged by `key`. The command line's entries replace the file's entries of the same key, and
+    * the command line's empty value drops the file's entries. */
   private case class Repeated[A](
     name: String,
     get: ParsedCommandLine => Vector[A],

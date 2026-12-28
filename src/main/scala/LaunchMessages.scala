@@ -4,7 +4,7 @@
 package agentsandbox.launcher
 
 import agentsandbox.egress.{
-  AllowedAccount, CredentialBinding, Login, LoginCatalog, LoginSelection, PresetCredential, ReportedLogin,
+  AllowedAccount, CredentialBinding, Login, LoginCatalog, LoginSelection, LoginSetting, PresetCredential, ReportedLogin,
   RulesetHelper,
 }
 
@@ -109,7 +109,7 @@ object LaunchMessages:
       s"$source; a login leaves real tokens in the persistent volume, where every session on it can read them, " +
       "and a client that logged in under brokering must log in again"
 
-  /** `--egress-effective`'s line for a login for which the options allow an account. `locked` are the dry run's
+  /** `--egress-effective`'s line for an account that the options allow. `locked` are the dry run's
     * credential-locked hosts. */
   def allowedLoginLine(
     login: Login,
@@ -152,18 +152,18 @@ object LaunchMessages:
    *   account of an attacker's login.
    */
   def agentLoginWarning(
-    login: Login, allowed: Option[AllowedAccount], stored: Option[ReportedLogin],
+    login: Login, allowed: Vector[AllowedAccount], stored: Option[ReportedLogin],
   ): Option[String] =
     val fail = s"${login.name}'s requests will fail"
-    (allowed, stored) match
-      case (None, _) =>
+    stored match
+      case _ if allowed.isEmpty =>
         val firstLogin = FirstLogin.getOrElse(login.name, LoginSelection.AnyOption)
         val option = stored.flatMap(held => login.accountLabels.find(_.of(held.email, held.id).isDefined))
           .map(LoginSelection.allowingOption(login, _))
         Some(option.fold(s"$fail until you log in once with\n  $firstLogin"): allowing =>
           s"$fail. If the ${login.name} account above is yours, add\n  $allowing")
-      case (Some(setting), Some(held)) if !setting.matches(held.email, held.id) =>
-        Some(s"$fail until you log in to the allowed account")
+      case Some(held) if !allowed.exists(_.matches(held.email, held.id)) =>
+        Some(s"$fail until you log in to an allowed account")
       case _ => None
 
   /** What the launcher says once the proxy has stored a confirmed login. Where the launcher left the options file as it
@@ -178,7 +178,8 @@ object LaunchMessages:
     case OptionsFile.Added.ByHand(line, reason) =>
       Vector(
         s"the $login login is stored, and the launcher left the options file as it is: $reason",
-        s"unless the file already allows this account, write this line into it, in place of another $login line:",
+        s"unless the file already allows this account, write this line into it, in place of any " +
+          s"$login:${LoginSetting.NoBrokerSpelled} line:",
         s"  $line",
       )
 

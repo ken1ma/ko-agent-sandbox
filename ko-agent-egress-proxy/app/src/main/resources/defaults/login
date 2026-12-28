@@ -67,8 +67,8 @@
 #   doc/login-brokering-internals.md's table of these fields copies the `account` lines, and doc/login-brokering.md's
 #   table of labels the `account-label` lines: a change to either updates its table.
 # account-label <login> email|user
-#   A launch can allow one account for the login, by its email address or by the user's ID (--egress-login). The proxy
-#   then accepts a login to that account (doc/login-brokering.md, "Allowing your account"). `email` compares the value
+#   A launch can allow accounts for the login, by email address or by the user's ID (--egress-login). The proxy
+#   then accepts a login to any of them (doc/login-brokering.md, "Allowing your account"). `email` compares the value
 #   that the `account <login> email` line locates, and `user` the value that the `account <login> user` line locates.
 # write-without-credential <login> <host> <method> <path>
 #   The login's client sends this write without a credential to an API host. The proxy forwards it there though the

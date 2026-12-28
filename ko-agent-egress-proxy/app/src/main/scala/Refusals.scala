@@ -64,7 +64,7 @@ enum RuleSettings:
  * - A step holds fixed text, what the request itself named, the proxy's RuleSettings (hostNotAllowed,
  *   webSocketNotGranted, auditLog) and the paths of the host's rules (pathOutside). The reason above the step can also
  *   quote a deny line of the rule file. So a body carries no other workspace data and no credential. An allowed
- *   login's refusals also show two accounts, the launch's and the login's (loginOtherAccount, loginToOtherAccount),
+ *   login's refusals also show the launch's accounts and the login's (loginOtherAccount, loginToOtherAccount),
  *   which no audit line has.
  * - This object is the whole table, with one member per refusal. The audit line keeps only the short reason.
  */
@@ -186,13 +186,13 @@ object RefusalAdvice:
 
   val credentialForeign =
     "This host is credential-locked: send one credential, from the variable that the sandbox sets for the launch's " +
-      "--egress-preset-cred or --egress-cred, or the token of a login to the account that --egress-login allows. " +
+      "--egress-preset-cred or --egress-cred, or the token of a login to an account that --egress-login allows. " +
       "For another key, ask the user to relaunch with " +
       "--egress-cred=<name>@<host>, adding :<header> for a key in another header than Authorization."
 
   val credentialMissing =
     "This host is credential-locked: a write here carries the credential from the variable that the sandbox sets " +
-      "for the launch's --egress-preset-cred or --egress-cred, or the token of a login to the account that " +
+      "for the launch's --egress-preset-cred or --egress-cred, or the token of a login to an account that " +
       "--egress-login allows. Send it."
 
   /** The step names the option with a placeholder in the account's place (LoginSelection.allowingOption). */
@@ -220,18 +220,31 @@ object RefusalAdvice:
   private def shownAccount(name: String): String =
     TokenBody.jsonString(if name.length <= ShownAccountChars then name else name.take(ShownAccountChars) + "...")
 
-  private def shownAccount(allowed: AllowedAccount, account: StoredAccount): String =
-    allowed.label.of(account.email, account.user).fold(s"an account without ${allowed.label.missing}")(shownAccount)
+  /** `value` by `label`, which is named only where `allowed` compares several: a user ID can look like an address. */
+  private def shownBy(allowed: Vector[AllowedAccount], label: AccountLabel, value: String): String =
+    (if allowed.forall(_.label == label) then "" else s"${label.spelled}=") + shownAccount(value)
 
-  def loginOtherAccount(login: String, allowed: AllowedAccount, held: StoredAccount): String =
+  /** The account by each label that `allowed` compares. */
+  private def shownAccount(allowed: Vector[AllowedAccount], account: StoredAccount): String =
+    allowed.map(_.label).distinct.map: label =>
+      label.of(account.email, account.user).fold(s"an account without ${label.missing}")(shownBy(allowed, label, _))
+    .mkString(", ")
+
+  private def shownAllowed(allowed: Vector[AllowedAccount]): String =
+    allowed.map(account => shownBy(allowed, account.label, account.value)).mkString(" or ")
+
+  private def allowingOption(login: String, allowed: Vector[AllowedAccount]): String =
+    s"${LoginSelection.OptionName} $login:${allowed.map(_.label.form).distinct.mkString("|")}"
+
+  def loginOtherAccount(login: String, allowed: Vector[AllowedAccount], held: StoredAccount): String =
     s"The volume's $login login is ${shownAccount(allowed, held)}, and this launch allows " +
-      s"${shownAccount(allowed.value)}. Log in to the allowed account, or ask the user to relaunch with " +
-      s"${LoginSelection.OptionName} $login:${allowed.label.form}."
+      s"${shownAllowed(allowed)}. Log in to an allowed account, or ask the user to relaunch with " +
+      s"${allowingOption(login, allowed)}."
 
-  def loginToOtherAccount(login: String, allowed: AllowedAccount, loggedIn: StoredAccount): String =
+  def loginToOtherAccount(login: String, allowed: Vector[AllowedAccount], loggedIn: StoredAccount): String =
     s"The new $login login is to ${shownAccount(allowed, loggedIn)}, and this launch allows " +
-      s"${shownAccount(allowed.value)}. The proxy stored nothing. Log in to the allowed account, or ask the user " +
-      s"to relaunch with ${LoginSelection.OptionName} $login:${allowed.label.form}."
+      s"${shownAllowed(allowed)}. The proxy stored nothing. Log in to an allowed account, or ask the user " +
+      s"to relaunch with ${allowingOption(login, allowed)}."
 
   val loginBody =
     "A request to this endpoint is one JSON object or one form that names each field once, in any letter case. " +

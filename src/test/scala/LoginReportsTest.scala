@@ -130,6 +130,32 @@ class LoginReportsTest extends munit.FunSuite:
       "  opencode: refused, no account allowed; the store has no verified email address",
     )
 
+  test("a login with several allowed accounts has one line, in their order, which marks the one logged in"):
+    val settings = "claude:email=b@example.com claude:email=a@example.com claude:user=user-9"
+    val stored = Some(Map("claude" -> Claude))
+    val every = "b@example.com or a@example.com or user ID user-9"
+    assertEquals(
+      banner(stored, settings)(1), "  claude: b@example.com or a@example.com (logged in) or user ID user-9",
+    )
+    // Each setting that matches the one account is marked.
+    assertEquals(
+      banner(stored, "claude:user=user-1 claude:email=a@example.com")(1),
+      "  claude: user ID user-1 (logged in as a@example.com) or a@example.com (logged in)",
+    )
+    assertEquals(
+      banner(stored, "claude:email=a@example.com claude:user=user-1")(1),
+      "  claude: a@example.com (logged in) or user ID user-1 (logged in as a@example.com)",
+    )
+    assertEquals(banner(Some(Map.empty), settings)(1), s"  claude: $every, not logged in")
+    assertEquals(
+      banner(stored, settings, reachable = Vector.empty)(1),
+      s"  claude: $every, unused: this launch allows none of the login's requests",
+    )
+    assertEquals(
+      banner(Some(Map("claude" -> Codex)), settings)(1),
+      s"  claude: refused, the store has c@example.com (user ID user-2), but this launch allows $every",
+    )
+
   test("under --accept-any-login the banner leaves out the logins that the session may replace"):
     val stored = Some(Map("claude" -> Claude, "codex" -> Codex))
     assertEquals(

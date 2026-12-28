@@ -20,7 +20,7 @@ class LoginSelectionTest extends munit.FunSuite:
     assert(!LoginSelection.parse("claude:no-broker", Catalog).toOption.get.any)
     assert(LoginSelection.parseValue("any", Catalog).isLeft)
 
-  test("a value that names no login, another setting or one login twice is refused, with the forms"):
+  test("a value that names no login or another setting, or one given twice, is refused, with the forms"):
     def refused(text: String) = LoginSelection.parse(text, Catalog).swap.toOption.get
     assertEquals(refused("pi:no-broker"), "'pi' names no login of the catalog; the logins are claude, codex, opencode")
     val forms = "<login>:email=<email>|user=<id>|no-broker"
@@ -32,8 +32,9 @@ class LoginSelectionTest extends munit.FunSuite:
       assertEquals(refused(value), s"'$value' is not $forms")
     assertEquals(
       refused("codex:no-broker codex:no-broker"),
-      "the login codex is named twice; give one setting per login",
+      "codex:no-broker is given twice",
     )
+    assertEquals(refused("codex:user=u codex:user=u"), "codex:user=u is given twice")
     assertEquals(
       LoginSelection.parse("claude:no-broker", LoginCatalog(Vector.empty)),
       Left("'claude' names no login: the proxy image's catalog names none"),
@@ -49,8 +50,8 @@ class LoginSelectionTest extends munit.FunSuite:
     assertEquals(
       selection.allowed(Catalog).map((login, allowed) => login.name -> allowed),
       Vector(
-        "claude" -> AllowedAccount(AccountLabel.User, "user=1"),
-        "codex" -> AllowedAccount(AccountLabel.Email, "me@example.com"),
+        "claude" -> Vector(AllowedAccount(AccountLabel.User, "user=1")),
+        "codex" -> Vector(AllowedAccount(AccountLabel.Email, "me@example.com")),
       ),
     )
     val address = AllowedAccount(AccountLabel.Email, "me@example.com")
@@ -74,10 +75,24 @@ class LoginSelectionTest extends munit.FunSuite:
       refused("opencode:user=user-1"),
       "the opencode login accepts no user=; give it as email=<email>",
     )
+    Vector("codex:email=me@example.com codex:no-broker", "codex:no-broker codex:email=me@example.com").foreach: text =>
+      assertEquals(
+        LoginSelection.parse(text, Catalog),
+        Left("the login codex has both no-broker and an allowed account; give one of the two"),
+      )
+
+  test("one login can have several allowed accounts, which EGRESS_LOGIN keeps in their order"):
+    val text = "codex:email=a@example.com claude:email=me@example.com codex:email=b@example.com codex:user=u"
+    val selection = LoginSelection.parse(text, Catalog).toOption.get
+    assertEquals(selection.spelled, text)
     assertEquals(
-      LoginSelection.parse("codex:email=me@example.com codex:no-broker", Catalog),
-      Left("the login codex is named twice; give one setting per login"),
+      selection.allowed(Catalog).map((login, allowed) => login.name -> allowed.map(_.spelled)),
+      Vector(
+        "claude" -> Vector("email=me@example.com"),
+        "codex" -> Vector("email=a@example.com", "email=b@example.com", "user=u"),
+      ),
     )
+    assertEquals(selection.withoutAccount(Catalog).map(_.name), Vector("opencode"))
 
   test("a tunnel at a brokered login's host is refused, and the refusal gives each option that would allow it"):
     assertEquals(LoginSelection.tunnelProblem(Catalog, Set("example.com")), None)

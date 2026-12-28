@@ -19,10 +19,10 @@ filesystem, such as APFS or NTFS: Claude Code would load that file as project in
        trusted devices", launch with `--egress-login claude:no-broker` to run it, which keeps real
        tokens in the volume: the proxy refuses the enrollment of a device.
     1. Run `claude setup-token` outside the sandbox: the proxy refuses its token request.
-    1. At `api.anthropic.com` the proxy refuses every login and key except your allowed account's
+    1. At `api.anthropic.com` the proxy refuses every login and key except an allowed account's
        login and the keys that you select, so that no process in the session can send your files to
-       another account ([SECURITY.md](../../SECURITY.md#not-defended)). For a key of your own,
-       launch with `--egress-preset-cred=ANTHROPIC_API_KEY@anthropic`.
+       an account that the launch does not allow ([SECURITY.md](../../SECURITY.md#not-defended)).
+       For a key of your own, launch with `--egress-preset-cred=ANTHROPIC_API_KEY@anthropic`.
 1. Ctrl-V pastes a copied image only under `--clipboard=paste` or `--clipboard=bidirectional`.
 1. `/voice` needs the `--audio=mic` launcher option.
 1. Under `--egress-preset-cred=ANTHROPIC_API_KEY@anthropic`, Claude Code asks once per agent-state

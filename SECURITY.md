@@ -514,7 +514,7 @@ counts auto mode as no defense.
       owner retrieves later.
   - At the API hosts of the brokered logins where the rules grant writes, the proxy refuses any
     credential but an accepted login's and those that the launch selected, as above. It accepts a
-    login only for the account that `--egress-login <login>:email=<email>` or `:user=<id>` allows
+    login only for an account that `--egress-login <login>:email=<email>` or `:user=<id>` allows
     (`doc/login-brokering.md`). The limits above on the declared forms and on reads apply.
     - `email=` accepts a login whose provider reports the allowed address as verified, or whose
       login proves control of the address, as Claude's mailed link does. It relies on that
@@ -523,9 +523,12 @@ counts auto mode as no defense.
       across different End-Users at different points in time" (section 5.7), as OpenAI does 30
       days after a deletion. So it does not tell apart two accounts that held one address;
       `user=` pins one identity (`doc/login-brokering-internals.md`, "Brokered agent logins").
-    - The option applies only to its own launch. Another launch on the volume can log in to
-      another account, and this launch then refuses the stored login until the client logs in to
-      the allowed one.
+    - A launch that allows several accounts accepts a login to each, so the session's data can reach
+      whichever of them the volume is logged in to. The options file's accounts apply
+      in every workspace; the option on the command line replaces them for its login.
+    - The option applies only to its own launch. Another launch on the volume, from any workspace
+      that shares it, can log in to another account. This launch then accepts that login if it
+      allows the account too, and otherwise refuses it until the client logs in to an allowed one.
     - A WebSocket that opened before such a login keeps the account that it opened with.
   - An `--accept-any-login` launch accepts one login to any account, so a process can log in to its
     own.

@@ -36,9 +36,10 @@ enum RequestDecision:
  * the response must not repeat them either.
  */
 enum Exchange:
-  /** `allowed` is the account that the launch allows for the login. */
+  /** `allowed` are the accounts that the launch allows for the login. It is empty for a login that the proxy holds
+    * until the user confirms its account. */
   case LogIn(
-    login: Login, grantType: String, before: Option[StoredLogin], allowed: Option[AllowedAccount] = None,
+    login: Login, grantType: String, before: Option[StoredLogin], allowed: Vector[AllowedAccount] = Vector.empty,
   )
   case Refresh(login: Login, grantType: String, before: StoredLogin, earlier: Vector[StoredLogin] = Vector.empty)
   case Revoke(login: Login, carried: String, retired: StoredLogin, earlier: Vector[StoredLogin] = Vector.empty)
@@ -234,8 +235,8 @@ object LoginExchange:
    * - A field named like a token (TokenBody.tokenLike) that the catalog does not declare for the path is refused, at
    *   any depth, also in a response that holds a declared field.
    * - The response to a login grant replaces the stored login, behind new placeholders. A refused login stores
-   *   nothing: the client would not hold the new login's placeholders. A login to another account than the
-   *   launch allows, or to one that the response does not name, is refused too.
+   *   nothing: the client would not hold the new login's placeholders. A login to an account that the launch
+   *   does not allow, or to one that the response does not name, is refused too.
    * - A refresh's tokens are stored before the checks that decide only whether to forward: the provider has replaced
    *   the refresh token by then. A refresh stores nothing unless it names the user, the org and the
    *   project that the login named, and scopes within the login's. An answer that leaves one of them out is
@@ -545,8 +546,8 @@ object LoginExchange:
     val known = pairs(issued) ++ id.map((idSent, standing) => idSent.value -> standing)
       ++ exchange.before.toVector.flatMap(pairs)
     val stored = issued.copy(account = withoutTokens(issued.account, known.map(_(0))))
-    exchange.allowed.filterNot(_.matches(stored.account)).foreach: allowed =>
-      throw OtherAccount(RefusalAdvice.loginToOtherAccount(login.name, allowed, stored.account))
+    if exchange.allowed.nonEmpty && !exchange.allowed.exists(_.matches(stored.account)) then
+      throw OtherAccount(RefusalAdvice.loginToOtherAccount(login.name, exchange.allowed, stored.account))
     // A login that the proxy does not forward stores nothing, whatever refuses it.
     forwarded(parsed, byField, known) match
       case refuse: ResponseOutcome.Refuse => ResponseDecision(None, refuse)

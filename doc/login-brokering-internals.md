@@ -119,9 +119,9 @@ otherwise let real tokens into the volume.
 - Under `no-broker` the proxy does not credential-lock the login's API host for that login: the
   client sends real tokens there, which the lock would refuse. The host stays locked if a selected
   entry or another brokered login uses it.
-- No launch both allows a login's account and turns its brokering off: the option takes one
-  value per login. Without brokering, the session's own token is a real one, which the proxy cannot
-  tell from a foreign one.
+- No launch both allows a login's account and turns its brokering off: the launcher refuses the two
+  settings together. Without brokering, the session's own token is a real one, which the proxy
+  cannot tell from a foreign one.
 
 A client that holds real tokens, from before brokering or from a `no-broker` launch, gets a brokered
 login when it next logs in. The proxy refuses its refresh, and the refusal says to log in
@@ -218,11 +218,18 @@ The login's account:
 
 Allowing a login's account:
 
-- `--egress-login <login>:email=<email>` or `:user=<id>` sets the one account that the launch
-  allows. The proxy can refuse other credentials only by a value that the user chose at launch. A
+- `--egress-login <login>:email=<email>` or `:user=<id>` allows one account, and the user can give
+  several. The proxy can refuse other credentials only by values that the user chose at launch. A
   login's placeholder is no such value: any process can log in to its own account, and the
   placeholder then represents that account's token. `login-brokering.md`, "Allowing your account",
   gives each rule.
+- The user chose that the options file can allow several accounts per login, since the file applies
+  to every workspace and a workspace can use another account than the next one. A volume still
+  holds one login per client.
+  - A login to any allowed account passes in every launch that reads the file. A workspace whose
+    content must not reach one of them needs the option on its command line.
+  - `--accept-any-login` adds an `email=` line beside other `email=` lines, but never beside a
+    `user=` line: the user can have chosen `user=` because the address can pass to another person.
 - The user chose `:` between the login and its setting, over an `=`: the setting is not the login's
   value, and `<login>=email=<email>` would hold two `=` with different meanings.
 - The option comes from the command line or the options file, never from a repository file: a
@@ -252,8 +259,8 @@ Allowing a login's account:
 - A refresh and a revoke pass whatever account is allowed. Refusing them would protect nothing:
   both go only to a token or revoke endpoint, a refresh cannot change the login's account, and the
   refusal at the API hosts applies either way.
-- A refusal shows both accounts in its body and neither in its audit line, which contains no text
-  from a body ("Any log field from a body", above).
+- A refusal shows the login's account and the allowed ones in its body and none in its audit line,
+  which contains no text from a body ("Any log field from a body", above).
 - The user chose "allow" for the option's effect, over "declare", which does not say what the launch
   does with the account. Not "lock": "account locked" usually means that nobody can log in, and
   "credential-locked" already describes a host.

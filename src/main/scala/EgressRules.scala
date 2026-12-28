@@ -599,7 +599,7 @@ object EgressRules:
     EgressCredentials.effectiveLines(bindings, inspected, tunnels).foreach(println)
     val locked = CredentialCatalog.lockedHostsOf(resolved.text)
     EgressCredentials.effectivePresetLines(entries, inspected, tunnels, locked).foreach(println)
-    logins.allowed(LoginCatalog.Image).foreach: (login, allowed) =>
+    for (login, accounts) <- logins.allowed(LoginCatalog.Image); allowed <- accounts do
       println(LaunchMessages.allowedLoginLine(login, allowed, locked, color = false))
     val reachable = dryRunLoginsOf(resolved.text, LoginCatalog.ReachableLineHead, overridden).fold(fail(_), identity)
     LaunchMessages.refusedLoginsLine(logins.withoutAccount(LoginCatalog.Image).filter(reachable.contains))
