@@ -195,9 +195,10 @@ of each login:
   requests will fail, and says what to do. The agent reads the placeholders in its own credentials
   file, and starts as if logged in. A launch that selects a credential at the login's API host
   prints no warning, since the agent works with that credential.
-- `--egress-effective` prints an `allowed login:` line per allowed account, with the login's
-  credential-locked hosts, and one line that lists the logins without an allowed account. The agent
-  instructions list the credential-locked hosts.
+- For each login with an allowed account, `--egress-effective` prints a `credential-locked:` line
+  per credential-locked host, or one `no credential-locked host` line, with the login's allowed
+  accounts. If the rules let a client use brokered logins that have no allowed account, one more
+  line lists them. The agent instructions list the credential-locked hosts.
 - The banner lists each login that the launch does not broker, as it lists the other options that
   weaken a boundary.
 

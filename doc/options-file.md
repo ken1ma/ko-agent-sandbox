@@ -12,10 +12,11 @@ command line:
 1. The file is `$XDG_CONFIG_HOME/ko-agent-sandbox/options`, by default
    `~/.config/ko-agent-sandbox/options`; on Windows, `%APPDATA%\ko-agent-sandbox\options`. An
    absent file supplies nothing.
-1. Every launch prints each option the file supplies, and says so: the first note shows the file's
-   path, as in `--memory=8g (from ~/.config/ko-agent-sandbox/options)`, and later notes say
-   `options file` in place of the path. For an option that has a line of its own, such as
-   `run-on-host:` or `egress:`, that line has the note.
+1. Every launch, `--egress-effective` and `--egress-check` print each option that they take from the
+   file, and say so: the first note shows the file's path, as in
+   `--memory=8g (from ~/.config/ko-agent-sandbox/options)`, and later notes say `options file` in
+   place of the path. For an option that has a line of its own, such as `run-on-host:` or
+   `egress:`, that line has the note.
 1. An option on the command line replaces the file's for that launch.
 
     1. `--workspace` replaces the parts it states: `--workspace=read-only` keeps the file's

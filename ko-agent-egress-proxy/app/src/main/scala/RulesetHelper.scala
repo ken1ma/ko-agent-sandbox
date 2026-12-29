@@ -69,9 +69,6 @@ object RulesetHelper:
         ++ Option.when(grants(WebSocket))(WebSocket)
         ++ Option.when(grants(Tunnel))(Tunnel)).mkString(" ")
 
-    /** Every grant word, in the grammar's order, a method standing for its own word. */
-    val InOrder: Vector[String] = Vector(Read, GitFetch) ++ Methods ++ Vector(WebSocket, Tunnel)
-
   /** What a `deny` names: an exact host, or the apex and everything under it. */
   enum HostPattern:
     case Exact(host: String)
@@ -106,6 +103,12 @@ object RulesetHelper:
 
   /** How every allow line of a URL begins, as the parser reads it and the ruleset lines print it. */
   val AllowLineHead = "allow https://"
+
+  /** What a rule file is called where a reader need not know the proxy's own files. */
+  private def originOf(file: String): String =
+    if file == RuleFile then WorkspaceRuleFile
+    else if file.startsWith("defaults/preset/") then s"preset ${file.stripPrefix("defaults/preset/")}"
+    else "default"
 
   def allowLine(host: String, path: String, grants: String): String = s"$AllowLineHead$host$path $grants"
 
@@ -388,24 +391,35 @@ object RulesetHelper:
     def fromRule: Boolean = via.exists(_.file == RuleFile) || line.file == RuleFile
 
   /** One allow line's active grants at its path. A contribution that denies emptied stays in the state as the
-    * boundary that its path opened: a line is a boundary as well as a grant. */
+    * boundary that its path opened: a line is a boundary as well as a grant. `step` is the file line's place in the
+    * order (State.steps), and 0 for the defaults. */
   private case class Contribution(
     host: String,
     path: String,
     grants: Set[String],
     source: Source,
+    step: Int = 0,
+    denials: Vector[Denial] = Vector.empty,
   ):
     def active: Boolean = grants.nonEmpty
 
+  /** The grants that a `deny` line took from a contribution. */
+  private case class Denial(step: Int, line: Line, taken: Set[String])
+
+  /** `steps` counts the file's lines that the state has applied. */
   private case class State(
     contributions: Vector[Contribution] = Vector.empty,
     patterns: Vector[(HostPattern, Line)] = Vector.empty,
-    removals: Map[String, Vector[Line]] = Map.empty,
     warnings: Vector[String] = Vector.empty,
+    steps: Int = 0,
   ):
     def active: Vector[Contribution] = contributions.filter(_.active)
 
     def touched: Set[String] = contributions.map(_.host).toSet
+
+    /** The `deny` lines that took a grant of the host, in their order. */
+    def removals(host: String): Vector[Line] =
+      contributions.filter(_.host == host).flatMap(_.denials).sortBy(_.step).distinctBy(_.step).map(_.line)
 
     /** The resolved grants at `path` on `host` in the current state: what a line there adds to. */
     def enclosing(host: String, path: String): Set[String] =
@@ -425,7 +439,7 @@ object RulesetHelper:
    *     how a file stays valid as the image adopts its hosts.
    */
   private def contribute(state: State, contribution: Contribution, check: Boolean): State =
-    val Contribution(host, path, grants, source) = contribution
+    import contribution.{grants, host, path, source}
     val activeOnHost = state.active.filter(_.host == host)
     val tunnels = activeOnHost.filter(_.grants(Grant.Tunnel))
     val inspected = activeOnHost.filter(c => Grant.isInspected(c.grants))
@@ -447,22 +461,25 @@ object RulesetHelper:
           s"${source.spelled} grants nothing its enclosing scope lacks at its position; to narrow, take the " +
             s"grants first: deny https://$host/ ${Grant.spelled(grants)}, then this line",
         )
-    state.copy(contributions = state.contributions :+ contribution, warnings = state.warnings ++ warning)
+    state.copy(
+      contributions = state.contributions :+ contribution.copy(step = state.steps),
+      warnings = state.warnings ++ warning,
+    )
 
   /** A URL deny's step: the grants it names, or every grant, are taken from each contribution on the hosts it
     * matches, whichever line gave them. A whole-host or `read` deny is also kept as a pattern, so that the refusal
-    * of a host beneath the pattern can name the deny (Provenance.denialOf). */
+    * of a host beneath the pattern can name the deny (Sources.denialOf). */
   private def take(state: State, pattern: HostPattern, grants: Set[String], line: Line): State =
-    val (contributions, hit) =
-      state.contributions.foldLeft((Vector.empty[Contribution], Set.empty[String])):
-        case ((kept, hit), c) =>
-          val left = if grants.isEmpty then Set.empty[String] else c.grants -- grants
-          if c.active && pattern.matches(c.host) && left != c.grants then (kept :+ c.copy(grants = left), hit + c.host)
-          else (kept :+ c, hit)
-    val warning = Option.when(hit.isEmpty)(s"${line.spelled} matches nothing at its position")
+    val contributions = state.contributions.map: contribution =>
+      val left = if grants.isEmpty then Set.empty[String] else contribution.grants -- grants
+      if contribution.active && pattern.matches(contribution.host) && left != contribution.grants then
+        val denial = Denial(state.steps, line, contribution.grants -- left)
+        contribution.copy(grants = left, denials = contribution.denials :+ denial)
+      else contribution
+    val warning = Option.when(contributions == state.contributions)(s"${line.spelled} matches nothing at its position")
     val patterns =
       if grants.isEmpty || grants(Grant.Read) then state.patterns :+ (pattern -> line) else state.patterns
-    State(contributions, patterns, recordRemovals(state.removals, hit, line), state.warnings ++ warning)
+    State(contributions, patterns, state.warnings ++ warning, state.steps)
 
   /** A preset denial removes earlier grants on its hosts regardless of which line supplied them. The expanded
     * denials and any no-op warning are attributed to the single preset line. */
@@ -475,16 +492,10 @@ object RulesetHelper:
     )
     denied.copy(warnings = state.warnings ++ warning)
 
-  private def recordRemovals(
-    removals: Map[String, Vector[Line]],
-    hosts: Set[String],
-    line: Line,
-  ): Map[String, Vector[Line]] =
-    hosts.foldLeft(removals)((current, host) => current.updated(host, current.getOrElse(host, Vector.empty) :+ line))
-
-  private def step(state: State, line: Line, consult: Rule => Boolean, check: Boolean): State =
-    if !consult(line.rule) then state
+  private def step(before: State, line: Line, consult: Rule => Boolean, check: Boolean): State =
+    if !consult(line.rule) then before
     else
+      val state = before.copy(steps = before.steps + 1)
       line.rule match
         case Rule.DenyDefaults => state
         case Rule.Allow(host, path, grants) =>
@@ -547,10 +558,26 @@ object RulesetHelper:
     /** An allowed inspected host's scopes. */
     def scopesOf(host: String): Map[String, Set[String]] = inspectedScopes.getOrElse(host, Map.empty)
 
-  /** The sources behind a resolved scope: one set for its boundary, which is the lines at its exact path, and one
-    * set per grant it holds, which is the contributions currently supplying that grant. A folded scope has no single
-    * "source", so none is invented. */
-  case class ScopeProvenance(boundary: Vector[String], grants: Map[String, Vector[String]])
+  /** What a line of a file did to a host's grants. `origin` is the file (originOf). */
+  enum SourceAction:
+    /** `preset` is the name where the file's line is `allow preset <name>`. */
+    case Allows(origin: String, preset: Option[String])
+
+    /** `what` follows `deny`: the grant words that the line took or names, or the subtree or the preset that it
+      * names. */
+    case Denies(origin: String, what: String)
+
+    def spelled: String = this match
+      case Allows(origin, preset) => s"$origin allow${preset.fold("")(name => s" preset $name")}"
+      case Denies(origin, what)   => s"$origin deny $what".stripTrailing
+
+  /** Where a resolved scope's grants come from: what the lines did at its own path, in their order, and the grants that
+    * only lines at shorter paths supply, by the longest such path. A path has a scope because a line names it, even
+    * where every grant of that line is denied. */
+  case class ScopeSources(own: Vector[SourceAction], inherited: Vector[(String, Set[String])])
+
+  /** A host that a `deny` line leaves without a grant, and what the lines did to it. */
+  case class DeniedHost(host: String, actions: Vector[SourceAction])
 
   /**
    * Kept beside the ruleset, never in it: what the structure's equality must not depend on.
@@ -558,13 +585,15 @@ object RulesetHelper:
    * - `scopes` has one entry per inspected scope.
    * - `patterns` has one entry per whole-host or `read` deny and per host that a deny emptied, under every profile but
    *   deny-all, which applies no line. So a refusal can say `host denied (<line>)` where a file line matched the host.
-   * - `widening` holds the workspace lines that grant beyond the defaults, for the summary line's count and
-   *   `--egress-effective`'s listing. Such a line is `deny defaults`, or names a host that the launch's defaults lack,
+   * - `denied` has one entry per host that `patterns` names and the ruleset does not allow, in the hosts' order.
+   * - `widening` holds the workspace lines that grant beyond the defaults, for the summary line's count and the
+   *   widening line. Such a line is `deny defaults`, or names a host that the launch's defaults lack,
    *   a grant that they lack at the line's path, or a preset that the launch did not select.
    */
-  case class Provenance(
-    scopes: Map[(String, String), ScopeProvenance],
+  case class Sources(
+    scopes: Map[(String, String), ScopeSources],
     patterns: Vector[(HostPattern, Vector[String])],
+    denied: Vector[DeniedHost],
     widening: Vector[Line],
   ):
     /** Whether a `deny defaults` line cleared the launch's defaults: only deny-unless-allowed applies the line. */
@@ -577,14 +606,14 @@ object RulesetHelper:
 
   case class ResolvedEgress(
     ruleset: Ruleset,
-    provenance: Provenance,
+    sources: Sources,
     warnings: Vector[String],
   ):
     export ruleset.{allows, hosts, inspected, inspectedScopes, profile, presets, scopesOf, tunnelHosts}
 
     /** The settings of a session that enforces this ruleset. */
     def sessionSettings: RuleSettings =
-      RuleSettings.Session(profile, selectedPresets(presets), provenance.clearsDefaults)
+      RuleSettings.Session(profile, selectedPresets(presets), sources.clearsDefaults)
 
   /**
    * The variables resolved to the ruleset in force.
@@ -676,7 +705,7 @@ object RulesetHelper:
     val patterns: Vector[(HostPattern, Vector[String])] =
       (enforced.patterns.map((pattern, line) => pattern -> Vector(line.spelled))
         ++ emptied.map: host =>
-          HostPattern.Exact(host) -> enforced.removals.getOrElse(host, Vector.empty).map(_.spelled))
+          HostPattern.Exact(host) -> enforced.removals(host).map(_.spelled))
         .groupMapReduce(_(0))(_(1))(_ ++ _)
         .toVector
         .map((pattern, sources) => pattern -> sources.distinct)
@@ -684,20 +713,40 @@ object RulesetHelper:
 
     val ruleset = Ruleset(profile, Option.when(profile != DenyAll)(presets).flatten, hosts)
 
+    // The lines' order decides (step), so an allow after a deny shows after it. Of equal actions in a row, one shows.
+    def actionsOf(contributions: Vector[Contribution], denied: Denial => String): Vector[SourceAction] =
+      val allows = contributions.map: contribution =>
+        val source = contribution.source
+        val preset = source.via.map(_.rule).collect { case Rule.AllowPreset(name) => name }
+        contribution.step -> SourceAction.Allows(originOf(source.via.getOrElse(source.line).file), preset)
+      val denies = contributions.flatMap(_.denials).groupBy(_.step).toVector.map: (step, denials) =>
+        val whole = denials.head.copy(taken = denials.flatMap(_.taken).toSet)
+        step -> SourceAction.Denies(originOf(whole.line.file), denied(whole))
+      (allows ++ denies).sortBy(_(0)).map(_(1)).foldLeft(Vector.empty[SourceAction]): (shown, action) =>
+        if shown.lastOption.contains(action) then shown else shown :+ action
+
+    def namedBy(line: Line): String = line.rule match
+      case Rule.Deny(HostPattern.Exact(_), grants) => Grant.spelled(grants)
+      case _                                       => line.text.stripPrefix("deny ")
+
+    val denied = patterns.collect { case (HostPattern.Exact(host), _) if !hosts.contains(host) => host }.map: host =>
+      val actions = actionsOf(enforced.contributions.filter(_.host == host), denial => namedBy(denial.line))
+      // A line that denies a host which no line allowed took nothing.
+      val named = enforced.patterns.collect { case (HostPattern.Exact(`host`), line) => line }
+        .map(line => SourceAction.Denies(originOf(line.file), namedBy(line)))
+      DeniedHost(host, if actions.isEmpty then named.distinct else actions)
+
     val scopes = hosts.toVector.flatMap: (host, treatment) =>
       val own = enforced.contributions.filter(_.host == host)
-      val held = own.filter(_.active)
       val paths = treatment match
         case Treatment.Tunnel            => Vector(RulePath.Root)
         case Treatment.Inspected(scopes) => scopes.keys.toVector
       paths.map: path =>
-        val boundary = treatment match
-          case Treatment.Tunnel       => held.map(_.source.spelled)
-          case Treatment.Inspected(_) => own.filter(_.path == path).map(_.source.spelled)
-        val supplying = held.filter(c => RulePath.contains(c.path, path))
-        val grants = supplying.flatMap(_.grants).distinct.map: grant =>
-          grant -> supplying.filter(_.grants(grant)).map(_.source.spelled)
-        (host, path) -> ScopeProvenance(boundary.distinct, grants.toMap)
+        val (atPath, above) = own.filter(c => RulePath.contains(c.path, path)).partition(_.path == path)
+        val actions = actionsOf(atPath, denial => Grant.spelled(denial.taken))
+        val inherited = (above.flatMap(_.grants).toSet -- atPath.flatMap(_.grants)).groupBy: grant =>
+          above.filter(_.grants(grant)).map(_.path).maxBy(_.length)
+        (host, path) -> ScopeSources(actions, inherited.toVector.sortBy((from, _) => -from.length))
 
     // Widening is measured against what this launch starts from, not the whole defaults. A preset that the launch
     // did not select is a new recipient for this session, however familiar its host.
@@ -729,7 +778,7 @@ object RulesetHelper:
 
     ResolvedEgress(
       ruleset,
-      Provenance(scopes.toMap, patterns, widening),
+      Sources(scopes.toMap, patterns, denied, widening),
       validated.warnings ++ takenBack ++ reachability,
     )
 
@@ -738,10 +787,13 @@ object RulesetHelper:
   // ---------------------------------------------------------------------------
 
   /** One host's treatment as rule lines, one per scope: the form --check-host and the ruleset lines share. */
-  def ruleLines(host: String, treatment: Treatment): Vector[String] = treatment match
-    case Treatment.Tunnel => Vector(allowLine(host, RulePath.Root, Grant.Tunnel))
+  def ruleLines(host: String, treatment: Treatment): Vector[String] = scopeLines(host, treatment).map(_(1))
+
+  /** ruleLines, each with its scope's path. */
+  private def scopeLines(host: String, treatment: Treatment): Vector[(String, String)] = treatment match
+    case Treatment.Tunnel => Vector(RulePath.Root -> allowLine(host, RulePath.Root, Grant.Tunnel))
     case Treatment.Inspected(scopes) =>
-      scopes.toVector.sortBy(_(0)).map((path, grants) => allowLine(host, path, Grant.spelled(grants)))
+      scopes.toVector.sortBy(_(0)).map((path, grants) => path -> allowLine(host, path, Grant.spelled(grants)))
 
   /**
    * The ruleset, one line each, in the rule grammar, so a reader learns one grammar.
@@ -776,42 +828,47 @@ object RulesetHelper:
     val summary =
       s"$SummaryLineHead ${resolved.inspected.size} $InspectedHostsField; " +
         s"${resolved.tunnelHosts.size} $TunnelHostsField; " +
-        s"${resolved.provenance.widening.size} widening lines"
+        s"${resolved.sources.widening.size} widening lines"
     summary +: wideningLine(resolved).toVector
 
-  /** The workspace lines that grant beyond the defaults (Provenance.widening). The entries are lines, so `; `
+  /** The workspace lines that grant beyond the defaults (Sources.widening). The entries are lines, so `; `
     * separates them. */
   def wideningLine(resolved: ResolvedEgress): Option[String] =
-    val widening = resolved.provenance.widening
+    val widening = resolved.sources.widening
     Option.when(widening.nonEmpty)(s"$WideningLineHead${widening.size}): " + widening.map(_.text).mkString("; "))
 
+  /** The line before the sources. The launcher splits the dry run's text there (EgressRules.effectiveRulesetText). */
+  val SourcesHead = "sources:"
+
+  /** Between a line and the comment that names its sources. The launcher grays the comment
+    * (EgressRules.effectiveRulesetText). */
+  val SourceComment = "  # "
+
   /**
-   * Each ruleset line followed by its sources: an allow line's boundary and each of its grants. Then come the hosts
-   * that the file's lines denied, for which the structure keeps no line. `--print-ruleset --provenance` prints these
-   * lines, and `--egress-effective` runs that command.
+   * Each ruleset line with its sources, then one `deny` line per host that the file's lines denied. The ruleset
+   * itself has no line for such a host. `--print-ruleset --sources` prints these lines after the ruleset's own, and
+   * `--egress-effective`, which runs that command, shows them in place of the ruleset's own.
+   *
+   * - The sources follow the line as a comment of the rule grammar: `# default`, `# preset anthropic`, or the
+   *   workspace's rule file.
+   * - Where a `deny` line took a grant, or the file allows a preset, each file says what it does, in order:
+   *   `# default allow, .ko-agent-sandbox/egress/rule deny git-fetch`.
+   * - `read inherited from /` names a grant that only a line at a shorter path of the host gives. That path has a line
+   *   of its own here, with its sources.
    */
-  def provenanceLines(resolved: ResolvedEgress): Vector[String] =
-    val provenance = resolved.provenance
+  def sourceLines(resolved: ResolvedEgress): Vector[String] =
+    def said(actions: Vector[SourceAction]): String =
+      val shortened = actions.collect { case SourceAction.Allows(origin, None) => origin case other => other.spelled }
+      val denied = actions.exists { case _: SourceAction.Denies => true case _ => false }
+      if denied then actions.map(_.spelled).mkString(", ") else shortened.distinct.mkString(", ")
     val allowLines = resolved.hosts.toVector.sortBy(_(0)).flatMap: (host, treatment) =>
-      val paths = treatment match
-        case Treatment.Tunnel       => Vector(RulePath.Root)
-        case Treatment.Inspected(scopes) => scopes.keys.toVector.sorted
-      paths.flatMap: path =>
-        val scope = provenance.scopes((host, path))
-        val grants = treatment match
-          case Treatment.Tunnel       => Set(Grant.Tunnel)
-          case Treatment.Inspected(scopes) => scopes(path)
-        val grantLines = Grant.InOrder
-          .filter(grants)
-          .map(grant => s"  $grant: ${scope.grants.getOrElse(grant, Vector.empty).mkString("; ")}")
-        Vector(allowLine(host, path, Grant.spelled(grants)), s"  boundary: ${scope.boundary.mkString("; ")}")
-          ++ grantLines
-    val deniedHosts =
-      provenance.patterns.collect { case (HostPattern.Exact(host), sources) if !resolved.hosts.contains(host) =>
-        s"  $host: denied by ${sources.mkString("; ")}"
-      }
-    Vector("provenance:") ++ allowLines
-      ++ (if deniedHosts.nonEmpty then "denied hosts:" +: deniedHosts else Vector.empty)
+      scopeLines(host, treatment).map: (path, line) =>
+        val scope = resolved.sources.scopes((host, path))
+        val inherited = scope.inherited.map((from, grants) => s"${Grant.spelled(grants)} inherited from $from")
+        s"$line$SourceComment${(said(scope.own) +: inherited).mkString("; ")}"
+    val denyLines = resolved.sources.denied.map: denied =>
+      s"deny https://${denied.host}${RulePath.Root}$SourceComment${said(denied.actions)}"
+    Vector(SourcesHead) ++ allowLines ++ denyLines
 
   // ---------------------------------------------------------------------------
   // Enforcement
@@ -936,7 +993,7 @@ object RulesetHelper:
   /*
    * The IP-literal refusal is defence in depth: the map cannot contain an IP literal, and resolvePublic refuses
    * private answers. `Ruleset.allows` makes the decision.
-   * The refusal's reason is presentation: `host denied (<line>)` from provenance where a file line matched the host,
+   * The refusal's reason is presentation: `host denied (<line>)` from the sources where a file line matched the host,
    * and `host not allowed` otherwise.
    */
   def authorizeRequest(
@@ -953,7 +1010,7 @@ object RulesetHelper:
       throw Refusal("IP-literal target", RefusalAdvice.ipLiteral)
 
     if !resolved.allows(host) then
-      resolved.provenance.denialOf(host) match
+      resolved.sources.denialOf(host) match
         case Some(sources) =>
           throw Refusal(s"host denied (${sources.mkString("; ")})", RefusalAdvice.hostDenied)
         case None =>

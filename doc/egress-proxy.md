@@ -285,8 +285,8 @@ proxy. Every start prints, in order:
 1. the file's other lines, on one line, so each line of the file prints once;
 1. the launch banner: the profile and the counts, never a host name.
 
-The proxy prints the ruleset itself at its start, and `--egress-effective` shows the whole ruleset.
-Both use the rule grammar, with hosts and paths sorted:
+The proxy prints the ruleset itself at its start, and `--egress-effective` shows the whole ruleset
+with the source of each line. Both use the rule grammar, with hosts and paths sorted:
 
 1. the profile line, naming the selected presets under the two profiles that use presets;
 1. one `allow` line per resolved scope, with the scope's whole grant set.
@@ -300,20 +300,34 @@ allow https://github.com/login/device/code read git-fetch method=POST
 ...
 ```
 
-- Each `allow` line uses the rule grammar, so a reader learns one grammar. But the printout is a
-  serialization of the ruleset, not a rule file: it has no `deny defaults` header, nothing reads
-  it as input, and parsing it is not guaranteed to give the same ruleset.
-- Three things come from those lines:
+- Each `allow` line uses the rule grammar, so a reader learns one grammar. But the proxy's
+  printout is a serialization of the ruleset, not a rule file: it has no `deny defaults` header,
+  nothing reads it as input, and parsing it is not guaranteed to give the same ruleset.
+- Three things come from the proxy's printout:
   - the proxy's digest, one stable log line per run, comparable across runs;
   - the leaf certificate's names;
   - the value of `KO_AGENT_SANDBOX_EGRESS_RULESET`.
 
-  So two files that resolve to one ruleset print one digest and the same lines. The same file under
-  two profiles never does.
-- Metadata follows outside the digest: a summary of inspected hosts, tunnel hosts and widening
-  lines, then the widening line.
-- `--egress-effective` adds each line's sources: an `allow` line's boundary and each of its
-  grants, then the hosts the file's lines denied.
+  So two files that resolve to one ruleset give the same ruleset lines and one digest, though their
+  widening lines can differ. The same file under two profiles never does.
+- Metadata follows in the proxy's printout, outside the digest: a summary of inspected hosts, tunnel
+  hosts and widening lines, then the widening line.
+- `--egress-effective` shows where each `allow` line comes from, in a comment after it, then a
+  `deny` line per host that the file's lines denied:
+  - `# default`, `# preset anthropic` or `# .ko-agent-sandbox/egress/rule` names where the rules at
+    the line's own path come from: the defaults, a preset or the workspace's file.
+  - `# preset openai; read inherited from /` also names a grant that comes from the host's `/` line,
+    since a path that ends in `/` covers every path below it.
+  - `# default allow, .ko-agent-sandbox/egress/rule deny git-fetch` says what each source allows or
+    denies, where a `deny` line removed a grant or a whole host.
+  - `# .ko-agent-sandbox/egress/rule allow preset aws` marks a line of a preset that the file
+    allows.
+- Around that list, `--egress-effective` prints:
+  - before it, a line that says so where the workspace has no rules, or the profile ignores lines of
+    the file;
+  - under `deny-unless-allowed`, a `deny defaults` line of the file, right after the profile line;
+  - after it, the counts of inspected and tunneled hosts, and of the file's lines that allow more
+    than the defaults.
 - `--egress-effective` then prints a line for each `--egress-cred` binding and each
   `--egress-preset-cred` entry ("Brokered credentials", "Preset credentials").
 

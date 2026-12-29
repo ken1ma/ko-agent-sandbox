@@ -309,11 +309,8 @@ object EgressCredentials:
 
   /** What a preset credential's line adds for the entry's hosts among `locked`, the dry run's credential-locked hosts
     * (CredentialCatalog.lockedHostsOf). */
-  private def lockedClause(entry: PresetCredential, locked: Set[String]): String = lockedClause(entry.hosts, locked)
-
-  /** The same clause for an allowed login's API hosts (LaunchMessages.allowedLoginLine). */
-  def lockedClause(named: Vector[String], locked: Set[String]): String =
-    val hosts = named.filter(locked)
+  private def lockedClause(entry: PresetCredential, locked: Set[String]): String =
+    val hosts = entry.hosts.filter(locked)
     if hosts.isEmpty then "" else s"; credential-locked at ${hosts.mkString(", ")}"
 
   /** `--egress-effective`'s line per selected entry: where its value would go under this ruleset, and its

@@ -173,15 +173,7 @@ object EgressRules:
     proxyImageOverridden: Boolean = false,
   ): Either[String, String] =
     val lines = resolved.linesIterator.toVector
-
-    val counts: Map[String, Int] =
-      lines.find(_.startsWith(RulesetHelper.SummaryLineHead)).toVector
-        .flatMap(_.stripPrefix(RulesetHelper.SummaryLineHead).split(";").toVector)
-        .flatMap: field =>
-          field.trim.split(" ", 2) match
-            case Array(count, name) => count.toIntOption.map(name -> _)
-            case _                  => None
-        .toMap
+    val counts = summaryCounts(lines)
 
     for
       head <- lines.headOption.filter(_.startsWith(RulesetHelper.ProfileLineHead))
@@ -200,10 +192,20 @@ object EgressRules:
         case names if names.contains(",") => s"presets ${names.split(",").map(named).mkString(", ")}"
         case name                         => s"preset ${named(name)}"
       val profileLine = s"egress: ${stated(profile, profileFrom, color)}$profileSource"
-      val hosts = if inspected == 1 then "host" else "hosts"
-      (Vector(profileLine) ++ selected.map(_ + presetSource)
-        :+ s"$inspected $hosts inspected, $tunnel tunneled")
-        .mkString("; ")
+      (Vector(profileLine) ++ selected.map(_ + presetSource) :+ hostCounts(inspected, tunnel)).mkString("; ")
+
+  /** The counts of the dry run's summary line (RulesetHelper.metadataLines), by the words after each. */
+  private def summaryCounts(lines: Vector[String]): Map[String, Int] =
+    lines.find(_.startsWith(RulesetHelper.SummaryLineHead)).toVector
+      .flatMap(_.stripPrefix(RulesetHelper.SummaryLineHead).split(";").toVector)
+      .flatMap: field =>
+        field.trim.split(" ", 2) match
+          case Array(count, name) => count.toIntOption.map(name -> _)
+          case _                  => None
+      .toMap
+
+  private def hostCounts(inspected: Int, tunnel: Int): String =
+    s"$inspected ${if inspected == 1 then "host" else "hosts"} inspected, $tunnel tunneled"
 
   /**
    * Which of `names`, the entries of the workspace's log directory, to delete.
@@ -332,7 +334,7 @@ object EgressRules:
    * - The proxy combines its defaults, the profile and the workspace's rules.
    * - --egress-effective and every launch use this dry run's result, for the banner and for the leaf
    *   certificate's names alike.
-   * - `provenance` also reports every line's sources (--egress-effective's view).
+   * - `sources` also reports every line's sources (--egress-effective's view).
    */
   def resolvedRuleset(
     podman: String,
@@ -341,13 +343,13 @@ object EgressRules:
     presets: Option[String],
     ruleFiles: Vector[(String, String)],
     logins: LoginSelection,
-    provenance: Boolean = false,
+    sources: Boolean = false,
   ): Run =
     run(
       (Vector(podman, "run", "--rm", "--pull=never", "--network=none")
         ++ rulesetEnvArgs(profile, presets, ruleFiles) ++ loginEnvArgs(logins)
         ++ Vector(proxyImage, AgentEgressProxy.PrintRulesetFlag)
-        ++ Option.when(provenance)(AgentEgressProxy.ProvenanceFlag))*
+        ++ Option.when(sources)(AgentEgressProxy.SourcesFlag))*
     )
 
   /**
@@ -474,9 +476,7 @@ object EgressRules:
    *   live view of the same lines.
    */
   def egressLog(os: Os, extra: List[String]): Nothing =
-    val workspaceRoot = resolveWorkspaceRoot(os)
-    requireStateRootOutside(os, workspaceRoot)
-    val id = workspaceIdOf(workspaceRoot, os)
+    val (_, id) = checkedWorkspace(os)
     val logDir = logStateRoot(os).resolve(id)
 
     if extra.isEmpty then
@@ -505,24 +505,27 @@ object EgressRules:
       val command = List(podman, "logs") ++ extra ++ proxies
       sys.exit(if stepOk(command*) then 0 else 1)
 
+  /** This workspace's root, which the state root must be outside of, and its id. */
+  private def checkedWorkspace(os: Os): (Path, String) =
+    val workspaceRoot = resolveWorkspaceRoot(os)
+    requireStateRootOutside(os, workspaceRoot)
+    (workspaceRoot, workspaceIdOf(workspaceRoot, os))
+
   /** The steps that the egress preflights share and run first: this workspace's vetted rule files, the preset
     * that the given command selects, and the Id of the proxy image to consult. The proxy image is under
     * the same version lock as a launch (proxyImageLock). The method prints the command-selection notes
     * that a launch would print. `operands` is the action's optional `[--] [command [arguments...]]`,
     * which the action accepts without launching anything. */
   private def egressPreflight(
-    os: Os,
+    workspaceRoot: Path,
     profile: String,
     presets: Vector[String],
     proxyImageOption: Option[String],
     operands: List[String],
-  ): (String, String, Vector[(String, String)], Option[String]) =
+  ): (String, Vector[(String, String)], Option[String]) =
     val command = operands match
       case "--" :: rest => rest
       case rest         => rest
-    val workspaceRoot = resolveWorkspaceRoot(os)
-    requireStateRootOutside(os, workspaceRoot)
-    val workspaceId = workspaceIdOf(workspaceRoot, os)
     val (proxyImage, proxyImageOverridden) = proxyImageChoice(proxyImageOption)
 
     val proxyInspected = inspectProxyImage(proxyImage)
@@ -541,18 +544,30 @@ object EgressRules:
     if selection.isEmpty then
       noPresetLine(command.headOption, profile).foreach(line => System.err.println(s"egress: $line"))
 
-    if ruleFiles.nonEmpty then printRuleFiles(ruleFiles)
-    else System.err.println("egress rules: no workspace rule file; the launcher-owned defaults")
-
-    (workspaceId, proxyImageId, ruleFiles, selection)
+    (proxyImageId, ruleFiles, selection)
 
   private def ruleFileSource(name: String): String = s"${RulesetHelper.WorkspaceRuleDirectory}/$name"
 
-  /** Prints the workspace's rule file as written, on one line. The egress actions print this line and
-    * report no widening on stderr; a launch prints launchLines instead. */
-  def printRuleFiles(ruleFiles: Vector[(String, String)]): Unit =
-    ruleFiles.foreach: (name, text) =>
-      System.err.println(s"${ruleFileSource(name)}: ${lineSummary(text)}")
+  private val NoRuleFileLine = "egress rules: no workspace rules"
+
+  /** `--egress-check`'s line about the workspace's rule file: the file as written, on one line. */
+  private def ruleFileLines(ruleFiles: Vector[(String, String)]): Vector[String] =
+    if ruleFiles.isEmpty then Vector(NoRuleFileLine)
+    else ruleFiles.map((name, text) => s"${ruleFileSource(name)}: ${lineSummary(text)}")
+
+  /** `--egress-effective`'s line about the workspace's rule file, for what its list does not show: that the workspace
+    * has no rules, or that the profile ignores lines of the file. The lines are read by their first words, not by
+    * RulesetHelper.parseRules, which knows only this launcher's presets: a custom proxy image can have others. */
+  def ruleFileNote(profile: String, ruleFiles: Vector[(String, String)]): Option[String] =
+    val ignored = ruleFiles.flatMap((_, text) => text.linesIterator).exists: line =>
+      !Vector("deny https://", "deny preset ").exists(line.startsWith)
+    val file = RulesetHelper.WorkspaceRuleFile
+    profile match
+      case _ if ruleFiles.isEmpty  => Some(NoRuleFileLine)
+      case RulesetHelper.DenyAll   => Some(s"$file: no line of it applies under --egress=$profile")
+      case RulesetHelper.DenyUnlessSelected if ignored =>
+        Some(s"$file: only its lines that deny a host or a preset apply under --egress=$profile")
+      case _ => None
 
   /** A launch's lines about the workspace's rule file, once the dry run has answered.
     *
@@ -573,7 +588,7 @@ object EgressRules:
   /**
    * Prints the ruleset this workspace would apply, without a session. The action uses the same
    * readRuleFiles and resolvedRuleset as a launch, under the accompanying --egress=<profile>, and adds
-   * per-line provenance. Data goes to stdout and context to stderr, so the effective lists pipe cleanly.
+   * each line's sources. Data goes to stdout and context to stderr, so the effective lists pipe cleanly.
    */
   def egressEffective(
     os: Os,
@@ -585,15 +600,18 @@ object EgressRules:
     entries: Vector[PresetCredential] = Vector.empty,
     logins: LoginSelection = LoginSelection(Vector.empty),
   ): Nothing =
-    val (workspaceId, proxyImageId, ruleFiles, selection) =
-      egressPreflight(os, profile, presets, proxyImage, operands)
+    val (workspaceRoot, _) = checkedWorkspace(os)
+    val (proxyImageId, ruleFiles, selection) =
+      egressPreflight(workspaceRoot, profile, presets, proxyImage, operands)
 
-    val resolved = resolvedRuleset(podman, proxyImageId, profile, selection, ruleFiles, logins, provenance = true)
-    System.out.print(effectiveRulesetText(resolved.out))
-    System.out.flush()
+    val resolved = resolvedRuleset(podman, proxyImageId, profile, selection, ruleFiles, logins, sources = true)
     if !resolved.ok then
       fail(rulesetRefusal(resolved))
     val overridden = proxyImageChoice(proxyImage)._2
+    val shown = effectiveRulesetText(resolved.out, colorStdout, overridden).fold(fail(_), identity)
+    ruleFileNote(profile, ruleFiles).foreach(System.err.println)
+    System.out.print(shown)
+    System.out.flush()
     val inspected = inspectedHostsOf(resolved.text, overridden).fold(fail(_), identity).toSet
     checkCredentialCatalog(resolved.text, entries, overridden).fold(fail(_), identity)
     checkLoginCatalog(resolved.text, overridden).fold(fail(_), identity)
@@ -601,27 +619,67 @@ object EgressRules:
     EgressCredentials.effectiveLines(bindings, inspected, tunnels).foreach(println)
     val locked = CredentialCatalog.lockedHostsOf(resolved.text)
     EgressCredentials.effectivePresetLines(entries, inspected, tunnels, locked).foreach(println)
-    for (login, accounts) <- logins.allowed(LoginCatalog.Image); allowed <- accounts do
-      println(LaunchMessages.allowedLoginLine(login, allowed, locked, color = false))
+    logins.allowed(LoginCatalog.Image)
+      .flatMap((login, accounts) => LaunchMessages.allowedLoginLines(login, accounts, locked)).foreach(println)
     val reachable = dryRunLoginsOf(resolved.text, LoginCatalog.ReachableLineHead, overridden).fold(fail(_), identity)
     LaunchMessages.refusedLoginsLine(logins.withoutAccount(LoginCatalog.Image).filter(reachable.contains))
       .foreach(println)
     resolved.err.linesIterator.filter(_.startsWith("warning:")).foreach(line => System.err.println(emphasized(line)))
-
-    val logDir = logStateRoot(os).resolve(workspaceId)
-    System.err.println(pathLine("log", logDir, os, tint = shown => lookedUp(asDirectory(shown, os))))
     sys.exit(0)
 
-  /** The dry run's output as `--egress-effective` prints it. The locked line names each catalog host that the rules
-    * would lock for a selected entry, so it stays out: the preset credential lines name the hosts that the
-    * selection locks (EgressCredentials.effectivePresetLines). The login lines stay out too: the refused-logins line
-    * follows from them. */
-  def effectiveRulesetText(dryRunOutput: Array[Byte]): String =
-    String(dryRunOutput, StandardCharsets.UTF_8).linesWithSeparators
-      .filterNot(line =>
-        Vector(CredentialCatalog.LockedLineHead, LoginCatalog.ReachableLineHead, LoginCatalog.ExchangingLineHead)
-          .exists(line.startsWith),
-      ).mkString
+  /**
+   * The dry run's output as `--egress-effective` prints it: the profile line, each ruleset line with its sources, the
+   * denied hosts, and the summary's counts in the banner's words.
+   *
+   * - The ruleset's own lines stay out, since each line with its sources repeats one (RulesetHelper.sourceLines).
+   * - A `deny defaults` line of the workspace's file comes before the ruleset lines, none of which shows it.
+   * - The widening line stays out: each ruleset line names the workspace's rule file where the file gives it, the
+   *   summary counts those that allow more than the defaults, and a launch prints the widening lines (launchLines).
+   * - The catalogs' digests stay out: the launcher only compares them with its own.
+   * - The locked line names each catalog host that the rules would lock for a selected entry, so it stays out: the
+   *   preset credential lines name the hosts that the selection locks (EgressCredentials.effectivePresetLines).
+   * - The login lines stay out: the refused-logins line follows from them.
+   * - The comment that names a line's sources is gray (HostCommands.lookedUp), except where it names the workspace's
+   *   rule file: those few lines would otherwise be lost among the defaults. The `https://` that every line has before
+   *   its host is gray too.
+   * - An output without the sources is refused: it would show a ruleset without its lines.
+   */
+  def effectiveRulesetText(
+    dryRunOutput: Array[Byte], color: Boolean, proxyImageOverridden: Boolean,
+  ): Either[String, String] =
+    def grayed(line: String): String =
+      val (rule, comment) = line.indexOf(RulesetHelper.SourceComment) match
+        case -1 => (line, "")
+        case at => line.splitAt(at + RulesetHelper.SourceComment.indexOf('#'))
+      val shownRule = rule.split(" https://", 2) match
+        case Array(verb, rest) => s"$verb ${lookedUp("https://", color)}$rest"
+        case _                 => rule
+      val plain = comment.isEmpty || comment.contains(RulesetHelper.WorkspaceRuleFile)
+      shownRule + (if plain then comment else lookedUp(comment, color))
+    val lines = String(dryRunOutput, StandardCharsets.UTF_8).linesIterator.toVector
+    val (described, sources) = lines.span(_ != RulesetHelper.SourcesHead)
+    val (ruleset, metadata) = described.span(line => !MetadataPrefixes.exists(line.startsWith))
+    val counts = summaryCounts(metadata)
+    val hosts =
+      for
+        inspected <- counts.get(RulesetHelper.InspectedHostsField)
+        tunnel <- counts.get(RulesetHelper.TunnelHostsField)
+      yield hostCounts(inspected, tunnel)
+    val (clearing, allowing) = wideningLines(metadata.mkString("\n")).partition(_ == "deny defaults")
+    val file = RulesetHelper.WorkspaceRuleFile
+    val widening = allowing.size match
+      case 0     => Vector.empty
+      case 1     => Vector(s"1 line of $file allows more than the defaults")
+      case count => Vector(s"$count lines of $file allow more than the defaults")
+    val summary = hosts.map(shown => (shown +: widening).mkString("; "))
+    val profile = ruleset.takeWhile(_.startsWith(RulesetHelper.ProfileLineHead))
+    val cleared = clearing.map(line => s"$line${RulesetHelper.SourceComment}$file")
+    Either.cond(
+      sources.nonEmpty,
+      (profile ++ cleared ++ sources.drop(1).map(grayed) ++ summary).map(_ + "\n").mkString,
+      s"error: the proxy image's --print-ruleset has no '${RulesetHelper.SourcesHead}' line\n" +
+        otherFormat(proxyImageOverridden),
+    )
 
   /**
    * Reports one host's ruleset decision and current DNS resolution. A one-shot proxy container answers
@@ -636,8 +694,10 @@ object EgressRules:
     host: String,
     operands: List[String],
   ): Nothing =
-    val (workspaceId, proxyImageId, ruleFiles, selection) =
-      egressPreflight(os, profile, presets, proxyImage, operands)
+    val (workspaceRoot, workspaceId) = checkedWorkspace(os)
+    val (proxyImageId, ruleFiles, selection) =
+      egressPreflight(workspaceRoot, profile, presets, proxyImage, operands)
+    ruleFileLines(ruleFiles).foreach(System.err.println)
 
     val network = egressRunNetwork(workspaceId, newRunSuffix())
     createNetwork(network, internal = false)

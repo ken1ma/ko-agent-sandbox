@@ -643,7 +643,7 @@ class OptionsFileTest extends munit.FunSuite:
       merged("--egress=deny-unless-allowed\n--egress-preset=openai\n--env=A\n--env=C", "--egress-preset=anthropic")
         .fold(fail(_), identity)
     val read = OptionsInForce(parsed, supplied, Some(Path.of("/f/options")))
-    val options = read.forLaunch
+    val options = read.forStartupLines
     val name = OptionsFile.shown(Path.of("/f/options"), Os.Linux)
     def printed(lines: String*): Vector[String] =
       val seen = Vector.newBuilder[String]
@@ -682,7 +682,7 @@ class OptionsFileTest extends munit.FunSuite:
     assertEquals(printed(s"project $name)", s"--memory=8g${from("--env")}").last, s"--memory=8g (from $name)")
     // Nor does a NUL that the user wrote into the file.
     val (marked, markedSupplied) = merged(s"--memory=8g${OptionsFile.PathMark}").fold(fail(_), identity)
-    val markedOptions = OptionsInForce(marked, markedSupplied, Some(Path.of("/f/options"))).forLaunch
+    val markedOptions = OptionsInForce(marked, markedSupplied, Some(Path.of("/f/options"))).forStartupLines
     assertEquals(
       printed(markedOptions.fileLines(os = Os.Linux, color = false)*), Vector(s"--memory=8g\\x00 (from $name)"),
     )
@@ -691,7 +691,12 @@ class OptionsFileTest extends munit.FunSuite:
       printed(volume),
       Vector(s"agent state: volume team\\x00, shared by --persistent-volume=team\\x00 (from $name)"),
     )
-    // An action prints its lines itself, with the path in each.
+    // --egress-effective and --egress-check print each option's line, with the path in the first.
+    val actionLines = Vector.newBuilder[String]
+    read.printFileLines(Os.Linux, actionLines += _)
+    val notes = actionLines.result().map(line => line.drop(line.indexOf("(from ")).stripSuffix("\u001b[0m"))
+    assertEquals(notes, s"(from $name)" +: Vector.fill(supplied.size - 1)("(from options file)"))
+    // An action that prints one note, such as --reset, has the path in it.
     assertEquals(read.from("--env", Os.Linux, color = false), s" (from $name)")
 
   test("an action reads the file's options that configure it and ignores the rest"):

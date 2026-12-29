@@ -430,7 +430,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     assertEquals(rulesetOf(preset = "anthropic", rule = "allow preset anthropic").hosts, anthropic.hosts)
     val added = rulesetOf(preset = "anthropic", rule = "allow preset openai")
     assertEquals(added.hosts, rulesetOf(preset = "anthropic,openai").hosts)
-    assertEquals(added.provenance.widening.map(_.text), Vector("allow preset openai"))
+    assertEquals(added.sources.widening.map(_.text), Vector("allow preset openai"))
     assertEquals(
       rulesetOf(preset = "anthropic", rule = "deny preset anthropic").hosts,
       catalog.hosts -- anthropicOnly.hosts.keySet,
@@ -810,9 +810,10 @@ class AgentEgressProxyTest extends munit.FunSuite:
       intercept[Refusal](authorize("docs.python.org", 443, emptied)).getMessage,
       "host denied (rule: deny https://docs.python.org/ read)",
     )
-    // The provenance shows each form's own line.
-    assert(provenanceLines(emptied).contains("  docs.python.org: denied by rule: deny https://docs.python.org/ read"))
-    assert(provenanceLines(whole).contains("  docs.python.org: denied by rule: deny https://docs.python.org/"))
+    // The sources show each form's own line.
+    val denied = s"deny https://docs.python.org/  # default allow, $WorkspaceRuleFile deny"
+    assert(sourceLines(emptied).contains(s"$denied read"))
+    assert(sourceLines(whole).contains(denied))
     // Re-granted under a narrower path, the host is back in the map with only that path.
     val regranted = rulesetOf(rule = "deny https://docs.python.org/ read\nallow https://docs.python.org/3/ read")
     assertEquals(regranted.inspectedScopes("docs.python.org"), Map("/3/" -> Set("read")))
@@ -924,7 +925,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       "allow https://github.com/login/ method=POST",
       "allow https://www.googleapis.com/oauth2/ read",
     )
-    assertEquals(resolved.provenance.widening.map(_.text), widening)
+    assertEquals(resolved.sources.widening.map(_.text), widening)
     assertEquals(wideningLine(resolved), Some(s"widening lines (6): ${widening.mkString("; ")}"))
     // Printed after the ruleset lines and outside their digest: metadata about the file, not the ruleset.
     assert(!rulesetLines(resolved).exists(_.startsWith("widening")), rulesetLines(resolved).toString)
@@ -933,7 +934,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     assertEquals(
       rulesetOf(
         rule = "deny defaults\nallow https://github.com/ tunnel\nallow https://pypi.org/ read",
-      ).provenance.widening.map(_.text),
+      ).sources.widening.map(_.text),
       Vector("deny defaults", "allow https://github.com/ tunnel"),
     )
     // Against the launch's own defaults: a preset that the launch did not select is a new recipient, by its line
@@ -947,13 +948,13 @@ class AgentEgressProxyTest extends munit.FunSuite:
             "allow preset anthropic\n" +
             "allow https://auth.openai.com/ read method=POST,PUT,PATCH,DELETE\nallow preset openai\n" +
             "allow https://github.com/ read git-fetch",
-      ).provenance.widening.map(_.text),
+      ).sources.widening.map(_.text),
       Vector("allow https://auth.openai.com/ read method=POST,PUT,PATCH,DELETE", "allow preset openai"),
     )
     // Nothing widens under a profile the file cannot widen; a file that only denies prints no widening line.
     Vector("deny-all", "deny-unless-selected").foreach: profile =>
       assertEquals(
-        rulesetOf(profile = profile, rule = "allow https://new.example/ read").provenance.widening,
+        rulesetOf(profile = profile, rule = "allow https://new.example/ read").sources.widening,
         Vector.empty,
         profile,
       )
@@ -970,11 +971,13 @@ class AgentEgressProxyTest extends munit.FunSuite:
     )
     assert(rulesetLines(resolved).contains("allow https://new.example/raw read upgrade=websocket"))
     assert(
-      provenanceLines(resolved).contains("  upgrade=websocket: rule: allow https://new.example/raw upgrade=websocket"),
-      provenanceLines(resolved).mkString("\n"),
+      sourceLines(resolved).contains(
+        s"allow https://new.example/raw read upgrade=websocket  # $WorkspaceRuleFile; read inherited from /",
+      ),
+      sourceLines(resolved).mkString("\n"),
     )
     assertEquals(
-      resolved.provenance.widening.map(_.text),
+      resolved.sources.widening.map(_.text),
       Vector("allow https://new.example/ read", "allow https://new.example/raw upgrade=websocket"),
     )
     val taken = rulesetOf(rule = rule + "deny https://new.example/ upgrade=websocket\n")
@@ -1058,54 +1061,61 @@ class AgentEgressProxyTest extends munit.FunSuite:
       Vector("ruleset summary: 0 inspected hosts; 0 tunnel hosts; 0 widening lines"),
     )
 
-  test("provenance shows each scope's boundary and each grant's contributions, a pattern's lines, and a denied host's"):
-    val lines = provenanceLines(
+  test("each ruleset line shows who allowed it, what it inherits and what a deny took, and so does a denied host"):
+    val lines = sourceLines(
       rulesetOf(
         preset = Every,
         rule = "deny https://codeberg.org/ git-fetch\nallow https://codeberg.org/my-org/ git-fetch\n" +
-          "deny https://gitlab.com/\nallow https://api.example/ tunnel",
+          "deny https://gitlab.com/\ndeny https://**.quay.io/\ndeny preset google\ndeny https://unknown.example/\n" +
+          "allow https://api.example/ tunnel\n" +
+          "allow https://new.example/ read\nallow https://new.example/up/ method=PUT,POST\n" +
+          "allow https://new.example/up/raw upgrade=websocket\nallow https://new.example/gone/ git-fetch\n" +
+          "deny https://new.example/ git-fetch",
       ),
     )
-    assertEquals(lines(0), "provenance:")
-    val narrowed = lines.indexOf("allow https://codeberg.org/my-org/ read git-fetch")
-    assertEquals(
-      lines.slice(narrowed, narrowed + 4),
-      Vector(
-        "allow https://codeberg.org/my-org/ read git-fetch",
-        "  boundary: rule: allow https://codeberg.org/my-org/ git-fetch",
-        "  read: defaults/host: allow https://codeberg.org/ read git-fetch",
-        "  git-fetch: rule: allow https://codeberg.org/my-org/ git-fetch",
+    assertEquals(lines(0), "sources:")
+    val file = ".ko-agent-sandbox/egress/rule"
+    Vector(
+      "allow https://yaml.org/ read  # default",
+      s"allow https://codeberg.org/ read  # default allow, $file deny git-fetch",
+      s"allow https://codeberg.org/my-org/ read git-fetch  # $file; read inherited from /",
+      s"allow https://api.example/ tunnel  # $file",
+      s"allow https://new.example/up/ read method=POST,PUT  # $file; read inherited from /",
+      // Each inherited grant names the longest path that gives it.
+      s"allow https://new.example/up/raw read method=POST,PUT upgrade=websocket  # $file; " +
+        "method=POST,PUT inherited from /up/; read inherited from /",
+      // The line that names a path is shown even where a deny took all that it gave.
+      s"allow https://new.example/gone/ read  # $file allow, $file deny git-fetch; read inherited from /",
+      // A path's own line explains a grant, so the root's read is not repeated.
+      "allow https://api.github.com/copilot_internal/v2/token read  # preset github",
+    ).foreach(line => assert(lines.contains(line), s"no '$line' in:\n${lines.mkString("\n")}"))
+    // A denied host names the subtree or the preset that its line denies, and nothing that never allowed it.
+    Vector(
+      s"deny https://gitlab.com/  # default allow, $file deny",
+      s"deny https://cdn.quay.io/  # default allow, $file deny https://**.quay.io/",
+      s"deny https://oauth2.googleapis.com/  # preset google allow, $file deny preset google",
+      s"deny https://unknown.example/  # $file deny",
+    ).foreach(line => assert(lines.contains(line), s"no '$line' in:\n${lines.mkString("\n")}"))
+    // The lines' order decides, so the comment ends with what is in force: an allow after a deny shows after it, beside
+    // a grant that no deny took. One deny line shows once, however many lines had given what it took.
+    val restored = sourceLines(
+      rulesetOf(
+        rule = "allow https://new.example/ read\nallow https://new.example/ git-fetch\n" +
+          "deny https://new.example/ git-fetch\nallow https://new.example/ git-fetch\n" +
+          "allow https://codeberg.org/ git-fetch\ndeny https://codeberg.org/ git-fetch",
       ),
     )
-    val root = lines.indexOf("allow https://codeberg.org/ read")
-    assertEquals(
-      lines.slice(root, root + 3),
-      Vector(
-        "allow https://codeberg.org/ read",
-        "  boundary: defaults/host: allow https://codeberg.org/ read git-fetch",
-        "  read: defaults/host: allow https://codeberg.org/ read git-fetch",
-      ),
-    )
-    // A grant that two lines supply shows both: the preset's token read beside the catalog's root read.
-    val token = lines.indexOf("allow https://api.github.com/copilot_internal/v2/token read")
-    assertEquals(
-      lines(token + 2),
-      "  read: defaults/host: allow https://api.github.com/ read; " +
-        "defaults/preset/github: allow https://api.github.com/copilot_internal/v2/token read",
-    )
+    Vector(
+      s"allow https://new.example/ read git-fetch  # $file allow, $file deny git-fetch, $file allow",
+      s"allow https://codeberg.org/ read  # default allow, $file allow, $file deny git-fetch",
+    ).foreach(line => assert(restored.contains(line), s"no '$line' in:\n${restored.mkString("\n")}"))
+    // A preset that the file allows names both.
+    val expanded = sourceLines(rulesetOf(rule = "deny defaults\nallow preset aws"))
     assert(
-      lines.contains("  tunnel: rule: allow https://api.example/ tunnel"),
-      lines.toString,
-    )
-    assert(lines.contains("denied hosts:"), lines.toString)
-    assert(lines.contains("  gitlab.com: denied by rule: deny https://gitlab.com/"), lines.toString)
-    // A grant from a preset that the file allows shows both lines, the file's and the preset's.
-    val expanded = provenanceLines(rulesetOf(rule = "deny defaults\nallow preset aws"))
-    assert(
-      expanded.exists(_.endsWith(
-        ": rule: allow preset aws " +
-          "(defaults/preset/aws: allow https://runtime.us-east-1.kiro.dev/ read method=POST,PUT,PATCH,DELETE)",
-      )),
+      expanded.contains(
+        "allow https://runtime.us-east-1.kiro.dev/ read method=POST,PUT,PATCH,DELETE  " +
+          s"# $file allow preset aws",
+      ),
       expanded.mkString("\n"),
     )
     // A refusal shows every line that matched the host: the preset behind an expanded pattern,

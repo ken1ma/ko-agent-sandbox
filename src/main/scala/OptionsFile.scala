@@ -96,7 +96,7 @@ object OptionsFile:
   def valuesFromFile(values: Vector[String], name: String, color: Boolean = colorStderr): String =
     s" ${lookedUp(s"(${values.mkString(", ")} from $name)", color)}"
 
-  /** The file's name in a launch's note until StartupLines prints the line. Only a note puts it into such a line:
+  /** The file's name in a note until StartupLines prints the line. Only a note puts it into such a line:
     * - no command-line argument, variable or path contains a NUL;
     * - a value that the user writes into the file is validated, or printed escaped (HostCommands.shown), as fileLines
     *   and LaunchMessages.sharedVolumeLine do;
@@ -104,10 +104,10 @@ object OptionsFile:
   val PathMark = "\u0000"
 
   /**
-   * `line` with each PathMark replaced: the first that a launch prints by the options file's path, spelled `shown`, and
-   * each later one by "options file". `named` is whether an earlier line showed the path, and the result says it for
-   * the next line. The words stay in every note, since a redirected or pasted line has no color (HostCommands,
-   * "Emphasis").
+   * `line` with each PathMark replaced. The options file's path, spelled `shown`, replaces the first mark that is
+   * printed, and "options file" replaces each later one. `named` is whether an earlier line showed the path, and the
+   * result says it for the next line. The words stay in every note, since a redirected or pasted line has no color
+   * (HostCommands, "Emphasis").
    */
   def pathOnce(line: String, shown: String, named: Boolean): (String, Boolean) =
     val later = "options file"
@@ -117,8 +117,8 @@ object OptionsFile:
         val rest = line.drop(first + PathMark.length).replace(PathMark, later)
         (line.take(first) + (if named then later else shown) + rest, true)
 
-  /** Prints a launch's lines that can hold a note about the options file `shown`, in the order of the calls, with its
-    * path in the first note only. Which line is first depends on the options that the file supplies. */
+  /** Prints the lines of a launch or an action that can hold a note about the options file `shown`, in the order of the
+    * calls, with its path in the first note only. Which line is first depends on the options that the file supplies. */
   final class StartupLines(shown: Option[String], print: String => Unit = System.err.println(_)):
     private var named = false
 
@@ -350,8 +350,8 @@ case class OptionsInForce(
   file: Option[Path],
   marksPath: Boolean = false,
 ):
-  /** The options for a launch, which prints every line that has a note through OptionsFile.StartupLines. */
-  def forLaunch: OptionsInForce = copy(marksPath = true)
+  /** The options for a caller that prints every line that has a note through OptionsFile.StartupLines. */
+  def forStartupLines: OptionsInForce = copy(marksPath = true)
 
   /** The file's name in a note, where the launcher read a file. */
   def fileName(os: HostCommands.Os = HostCommands.currentOs): Option[String] =
@@ -404,3 +404,8 @@ case class OptionsInForce(
           val visible = HostCommands.chosen(HostCommands.shown(value), color, fromFile = true)
           s"${entry.option}${valueSeparator(entry.option, value)}$visible"
         shown + OptionsFile.fromFile(name, color)
+
+  /** Prints fileLines for an action whose other lines have no note. */
+  def printFileLines(os: HostCommands.Os, print: String => Unit = System.err.println(_)): Unit =
+    val startupLines = OptionsFile.StartupLines(file.map(OptionsFile.shown(_, os)), print)
+    forStartupLines.fileLines(os = os).foreach(startupLines.println)

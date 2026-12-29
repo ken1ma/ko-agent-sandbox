@@ -105,21 +105,21 @@ object AgentEgressProxy:
 
   /** The exit status of a refused configuration, such as --print-ruleset's refusal of a rule or a preset. */
   val RefusedExit = 2
-  val ProvenanceFlag = "--provenance"
+  val SourcesFlag = "--sources"
   val CheckHostFlag = "--check-host"
   val ResetLoginFlag = "--reset-login"
 
   def main(args: Array[String]): Unit =
     args.toList match
       case Nil                                       => serve()
-      case PrintRulesetFlag :: Nil                   => printRuleset(provenance = false)
-      case PrintRulesetFlag :: ProvenanceFlag :: Nil => printRuleset(provenance = true)
+      case PrintRulesetFlag :: Nil                   => printRuleset(sources = false)
+      case PrintRulesetFlag :: SourcesFlag :: Nil    => printRuleset(sources = true)
       case CheckHostFlag :: host :: Nil              => checkHost(host)
       case VolumeLayout.SettleFlag :: root :: Nil    => settleVolume(Path.of(root))
       case ResetLoginFlag :: root :: login :: Nil    => resetLogin(Path.of(root), login)
       case _ =>
         System.err.println(
-          s"ko-agent-egress-proxy takes no arguments, $PrintRulesetFlag [$ProvenanceFlag] to " +
+          s"ko-agent-egress-proxy takes no arguments, $PrintRulesetFlag [$SourcesFlag] to " +
             s"resolve the ruleset, print it, and exit, $CheckHostFlag <host> to report " +
             s"one host's ruleset decision and current DNS resolution, ${VolumeLayout.SettleFlag} <directory> to " +
             s"settle the persistent volume's layout there, or $ResetLoginFlag <directory> <login>|" +
@@ -222,7 +222,7 @@ object AgentEgressProxy:
    * reports actual inspection separately: a standalone image without material forwards even the configured inspected
    * hosts without inspection.
    */
-  def printRuleset(provenance: Boolean): Unit =
+  def printRuleset(sources: Boolean): Unit =
     try
       val resolved = configuredRuleset()
       val selection = LoginSelection.configured(LoginCatalog.Image, variable => Option(System.getenv(variable)))
@@ -234,7 +234,7 @@ object AgentEgressProxy:
       println(LoginCatalog.DigestLine)
       println(CredentialCatalog.lockedLine(resolved.scopesOf))
       LoginCatalog.reachabilityLines(resolved.scopesOf).foreach(println)
-      if provenance then provenanceLines(resolved).foreach(println)
+      if sources then sourceLines(resolved).foreach(println)
       resolved.warnings.foreach(warning => System.err.println(s"warning: $warning"))
     catch
       case ex: IllegalArgumentException =>

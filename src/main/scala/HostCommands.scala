@@ -319,8 +319,8 @@ object HostCommands:
    */
   lazy val colorStderr: Boolean = colorAllowed(env("NO_COLOR"), env("TERM")) && rendersEscapes(2)
 
-  /** For the `--stats` report, the only stdout output that the launcher tints. A reader is as likely to pipe stdout as
-    * to watch it, so the launcher asks about stdout separately. */
+  /** For the `--stats` report and `--egress-effective`'s list, the stdout output that the launcher tints. A reader is
+    * as likely to pipe stdout as to watch it, so the launcher asks about stdout separately. */
   lazy val colorStdout: Boolean = colorAllowed(env("NO_COLOR"), env("TERM")) && rendersEscapes(1)
 
   /** A program is expected to honour `NO_COLOR` and `TERM=dumb`. The launcher adds no variable of its own. */

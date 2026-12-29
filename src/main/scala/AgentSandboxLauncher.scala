@@ -733,7 +733,8 @@ object AgentSandboxLauncher:
               "`podman machine set --memory`\n  (podman machine stopped)")
       s"$owner has ${humanBytes(bytes)} of memory available; a cold image build peaks near 3.3G\n  $remedy"
 
-  /** After requirePodman's check, every podman action prints the memory headroom once, below the `using:` line.
+  /** After requirePodman's check, a launch, `--build`, `--update` and `--self-test` each print the memory headroom
+    * once, below the `using:` line.
     * - The figure is what the memory limit and the build's memory check act on, and the line shows the figure before
     *   they act.
     * - The line tints the figure on the action's scale (launchMemoryHeadroom, buildMemoryHeadroom), and grays
@@ -904,9 +905,10 @@ object AgentSandboxLauncher:
    *     and the next action, usually --build, brings the podman machine up itself.
    *   - The check gives the total memory, which the launch reuses: the podman machine's, or the host's on native
    *     Linux. Changing a podman machine's total (`podman machine set --memory`) needs that machine stopped.
-   *   - The check asks for the available memory while `podman info` runs. On macOS and Windows the question goes
-   *     through `podman machine ssh`, a second round trip to the machine. When the check starts the machine, it asks
-   *     again.
+   *   - With `memoryScale`, the check asks for the available memory while `podman info` runs, and prints it on that
+   *     scale (machineMemoryLine). On macOS and Windows the question goes through `podman machine ssh`, a second round
+   *     trip to the machine. When the check starts the machine, it asks again. An action that runs no session and
+   *     builds no image gives no scale: the little that it runs needs no figure.
    *   - The check prints the `using:` line once `podman info` has reported the kernel (machineKernel), and without the
    *     kernel before a failure that `podman info` causes.
    *   - The caller's own reads (`beside`) start with the memory probe, and are discarded and started again with it
@@ -914,7 +916,7 @@ object AgentSandboxLauncher:
    */
   def requirePodman(
     os: Os,
-    memoryScale: Long => Headroom = launchMemoryHeadroom,
+    memoryScale: Option[Long => Headroom] = None,
     refuseRootful: Boolean = true,
     requireLimits: Boolean = false,
     beside: BesideInfo = BesideInfo.Nothing,
@@ -928,7 +930,8 @@ object AgentSandboxLauncher:
            |Reinstall it: https://podman.io/docs/installation""".stripMargin,
         127,
       )
-    val awaitAvailable = inBackground("memory probe")(probedMachineAvailable(os, podman))
+    def availableMemory(): Option[Long] = memoryScale.flatMap(_ => probedMachineAvailable(os, podman))
+    val awaitAvailable = memoryScale.fold(() => None)(_ => inBackground("memory probe")(availableMemory()))
     val awaitWslVersion = Option.when(os == Os.Windows)(inBackground("WSL version probe")(Wsl.version()))
     beside.start()
     val answered = run(podman, "info", "--format", PodmanInfoFormat)
@@ -963,7 +966,7 @@ object AgentSandboxLauncher:
             if !again.ok then
               announcePodman(None)
               fail(machineStartedRefusal(again.err))
-            (again, probedMachineAvailable(os, podman))
+            (again, availableMemory())
     val kernel = podmanInfoField(info, 2)
     announcePodman(machineKernel(os, kernel))
     // The WSL provider's kernel release ends in `-microsoft-standard-WSL2`; the Hyper-V provider runs no WSL.
@@ -972,7 +975,7 @@ object AgentSandboxLauncher:
     if refuseRootful then rootfulRefusal(os, podmanInfoField(info, 0)).foreach(fail(_))
     if requireLimits then limitControllerRefusal(os, wsl, podmanInfoField(info, 3)).foreach(fail(_))
     val total = memoryTotal(podmanInfoField(info, 1))
-    machineMemoryLine(os, total, available, scale = memoryScale).foreach(System.err.println)
+    memoryScale.flatMap(scale => machineMemoryLine(os, total, available, scale = scale)).foreach(System.err.println)
     total
 
   /** The refusal when `podman info` failed and `podman machine start` could not repair it. The start names no
@@ -1481,14 +1484,14 @@ object AgentSandboxLauncher:
       case Some(("--build", rest)) =>
         noSessionOptions("--build")
         val noBpf = noBpfOperand("--build", rest, currentOs).fold(fail(_), identity)
-        requirePodman(currentOs, buildMemoryHeadroom)
+        requirePodman(currentOs, Some(buildMemoryHeadroom(_)))
         confirmMemoryForBuilds(currentOs)
         build(currentOs, noBpf)
 
       case Some(("--update", rest)) =>
         noSessionOptions("--update")
         if rest.nonEmpty then fail("error: --update takes no further arguments")
-        requirePodman(currentOs, buildMemoryHeadroom)
+        requirePodman(currentOs, Some(buildMemoryHeadroom(_)))
         confirmMemoryForBuilds(currentOs)
         update(currentOs)
 
@@ -1539,13 +1542,13 @@ object AgentSandboxLauncher:
       case Some(("--self-test", rest)) =>
         noSessionOptions("--self-test")
         val noBpf = noBpfOperand("--self-test", rest, currentOs).fold(fail(_), identity)
-        requirePodman(currentOs, buildMemoryHeadroom)
+        requirePodman(currentOs, Some(buildMemoryHeadroom(_)))
         selfTest(currentOs, noBpf)
 
       case Some(("--egress-effective", rest)) =>
         refuseGiven("--egress-effective", EgressEffectiveReads)
         val options = inForce(EgressEffectiveReads)
-        options.fileLines().foreach(System.err.println)
+        options.printFileLines(currentOs)
         import options.parsed
         requirePodman(currentOs)
         egressEffective(
@@ -1559,7 +1562,7 @@ object AgentSandboxLauncher:
           fail("error: --egress-check names no host; pass the host to check as --egress-check=<host>"),
         )
         val options = inForce(EgressCheckReads)
-        options.fileLines().foreach(System.err.println)
+        options.printFileLines(currentOs)
         import options.parsed
         requirePodman(currentOs)
         egressCheck(currentOs, parsed.egressProfile, parsed.presets, parsed.proxyImage, host, operands.tail)
@@ -1787,7 +1790,7 @@ object AgentSandboxLauncher:
     * sets it. */
   def launch(read: OptionsInForce): Unit =
     val timings = LaunchTimings()
-    val options = read.forLaunch
+    val options = read.forStartupLines
     val os = currentOs
     val parsed = options.parsed
     val settings = timings.timed("read the settings")(launchSettings(options, os))
@@ -1821,7 +1824,7 @@ object AgentSandboxLauncher:
     )
     val memoryOwner = if os == Os.Linux then "host" else "podman machine"
     val machineMemory = timings.timed(s"checked podman and the $memoryOwner's memory"):
-      requirePodman(os, requireLimits = true, beside = reads)
+      requirePodman(os, Some(launchMemoryHeadroom(_)), requireLimits = true, beside = reads)
     val LaunchReads(awaitImage, awaitProxyImage, awaitSettledCheck, startedBpfChecks, startedKoAgentFsChecks) =
       reads.started
     // Before the layout container, which would move the volume's entries for a mount that this podman refuses.

@@ -260,10 +260,91 @@ class EgressCredentialsTest extends munit.FunSuite:
     assertEquals(CredentialCatalog.lockedHostsOf(dryRun), Set("api.anthropic.com", "chatgpt.com"))
     assertEquals(CredentialCatalog.lockedHostsOf(s"${CredentialCatalog.LockedLineHead}"), Set.empty[String])
     assertEquals(CredentialCatalog.lockedHostsOf("allow https://a.example/ read"), Set.empty[String])
-    // --egress-effective leaves the line out: without a selected entry, no host is locked.
+    // --egress-effective shows each line once, with its sources, and leaves out what only the launcher reads.
+    import agentsandbox.egress.{LoginCatalog, RulesetHelper}
+    val resolved = RulesetHelper.resolveRuleset(
+      Some("deny-unless-allowed"), None, Some("deny defaults\nallow https://a.example/ read\ndeny https://b.example/"),
+    )
+    val printed = RulesetHelper.rulesetLines(resolved) ++ RulesetHelper.metadataLines(resolved)
+      ++ Vector(CredentialCatalog.DigestLine, LoginCatalog.DigestLine, s"${CredentialCatalog.LockedLineHead}a.example")
+      ++ LoginCatalog.reachabilityLines(resolved.scopesOf) ++ RulesetHelper.sourceLines(resolved)
     assertEquals(
-      EgressRules.effectiveRulesetText(dryRun.getBytes(java.nio.charset.StandardCharsets.UTF_8)),
-      s"allow https://a.example/ read\n${CredentialCatalog.DigestLine}\n",
+      EgressRules.effectiveRulesetText(
+        printed.mkString("\n").getBytes(java.nio.charset.StandardCharsets.UTF_8), color = false,
+        proxyImageOverridden = false,
+      ),
+      Right("""egress profile: deny-unless-allowed; egress presets: none
+        |deny defaults  # .ko-agent-sandbox/egress/rule
+        |allow https://a.example/ read  # .ko-agent-sandbox/egress/rule
+        |deny https://b.example/  # .ko-agent-sandbox/egress/rule deny
+        |1 host inspected, 0 tunneled; 1 line of .ko-agent-sandbox/egress/rule allows more than the defaults
+        |""".stripMargin),
+    )
+    // An image that prints no sources is refused, and one whose ruleset is empty is not.
+    def text(output: String) = EgressRules.effectiveRulesetText(
+      output.getBytes(java.nio.charset.StandardCharsets.UTF_8), color = false, proxyImageOverridden = true,
+    )
+    val refused = text(RulesetHelper.rulesetLines(resolved).mkString("\n"))
+    assert(clue(refused).swap.exists(_.contains("no 'sources:' line")))
+    assertEquals(text("egress profile: deny-all\nsources:"), Right("egress profile: deny-all\n"))
+
+  test("--egress-effective counts the hosts in the banner's words, and the rule file's lines that allow more"):
+    def counts(summary: String) = EgressRules.effectiveRulesetText(
+      s"egress profile: deny-unless-allowed; egress presets: none\nruleset summary: $summary\nsources:\n"
+        .getBytes(java.nio.charset.StandardCharsets.UTF_8),
+      color = false, proxyImageOverridden = false,
+    ).fold(fail(_), _.linesIterator.toVector.last)
+    assertEquals(
+      counts(
+        "2 inspected hosts; 1 tunnel hosts; 3 widening lines\n" +
+          "widening lines (3): deny defaults; allow https://a.example/ read; allow preset aws",
+      ),
+      "2 hosts inspected, 1 tunneled; 2 lines of .ko-agent-sandbox/egress/rule allow more than the defaults",
+    )
+    // `deny defaults` widens what the file may say, and allows nothing itself.
+    assertEquals(
+      counts("0 inspected hosts; 0 tunnel hosts; 1 widening lines\nwidening lines (1): deny defaults"),
+      "0 hosts inspected, 0 tunneled",
+    )
+    assertEquals(counts("0 inspected hosts; 0 tunnel hosts; 0 widening lines"), "0 hosts inspected, 0 tunneled")
+
+  test("--egress-effective grays `https://` and a line's sources on a terminal, but not the workspace's rule file"):
+    val file = agentsandbox.egress.RulesetHelper.WorkspaceRuleFile
+    val byFile = Vector(
+      s"allow https://a.example/ read  # $file",
+      s"allow https://b.example/ read  # default allow, $file deny git-fetch",
+      s"deny https://c.example/  # default allow, $file deny https://**.example/",
+    )
+    def shown(color: Boolean) = EgressRules.effectiveRulesetText(
+      ("sources:" +: "allow https://d.example/x read  # preset p; read inherited from /" +: byFile).mkString("\n")
+        .getBytes(java.nio.charset.StandardCharsets.UTF_8),
+      color, proxyImageOverridden = false,
+    ).fold(fail(_), _.linesIterator.toVector)
+    val (gray, off) = ("\u001b[38;5;245m", "\u001b[0m")
+    // Only the scheme before the line's own host is gray, not one inside a comment.
+    assertEquals(
+      shown(color = true),
+      s"allow ${gray}https://${off}d.example/x read  $gray# preset p; read inherited from /$off" +:
+        byFile.map(_.replaceFirst("https://", s"${gray}https://$off")),
+    )
+    assert(!shown(color = false).mkString.contains('\u001b'))
+
+  test("--egress-effective names the rule file only for what its list does not show"):
+    def note(profile: String, rules: String*) =
+      EgressRules.ruleFileNote(profile, Option.when(rules.nonEmpty)("rule" -> rules.mkString("\n")).toVector)
+    val (allow, deny) = ("allow https://a.example/ read", "deny https://b.example/")
+    assertEquals(note("deny-unless-allowed", "deny defaults", allow, deny), None)
+    assert(note("deny-unless-allowed").exists(_.contains("no workspace rules")))
+    assertEquals(note("deny-unless-selected", deny, "deny preset aws"), None)
+    val onlyDenies =
+      ".ko-agent-sandbox/egress/rule: only its lines that deny a host or a preset apply under " +
+        "--egress=deny-unless-selected"
+    // A preset of a custom proxy image, which this launcher does not know, is read too.
+    assertEquals(note("deny-unless-allowed", "allow preset custom"), None)
+    Vector(allow, "allow preset aws", "allow preset custom", "deny defaults").foreach: ignored =>
+      assertEquals(note("deny-unless-selected", ignored, deny), Some(onlyDenies), ignored)
+    assertEquals(
+      note("deny-all", deny), Some(".ko-agent-sandbox/egress/rule: no line of it applies under --egress=deny-all"),
     )
 
   test("--egress-effective lists each selected entry's targets, and whether the session's proxy substitutes there"):
@@ -350,8 +431,17 @@ class EgressCredentialsTest extends munit.FunSuite:
     )
     val account = agentsandbox.egress.AllowedAccount(agentsandbox.egress.AccountLabel.Email, "me@example.com")
     assertEquals(
-      LaunchMessages.allowedLoginLine(claude, account, dryRunLocked, color = false),
-      "allowed login: claude:email=me@example.com; credential-locked at api.anthropic.com",
+      LaunchMessages.allowedLoginLines(claude, Vector(account), dryRunLocked),
+      Vector("credential-locked: api.anthropic.com (claude login: me@example.com)"),
+    )
+    val byId = agentsandbox.egress.AllowedAccount(agentsandbox.egress.AccountLabel.User, "user-1")
+    assertEquals(
+      LaunchMessages.allowedLoginLines(claude, Vector(account, byId), dryRunLocked),
+      Vector("credential-locked: api.anthropic.com (claude login: me@example.com or user ID user-1)"),
+    )
+    assertEquals(
+      LaunchMessages.allowedLoginLines(claude, Vector(account), Set.empty),
+      Vector("no credential-locked host (claude login: me@example.com)"),
     )
     assertEquals(LaunchMessages.refusedLoginsLine(Vector.empty), None)
     assertEquals(

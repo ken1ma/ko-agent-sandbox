@@ -365,7 +365,8 @@ No test covers these checks yet.
   starts, and the binding's placeholder passes there as the login's does; a foreign token is
   refused.
 - No workspace file allows an account or gives `no-broker`.
-- `--egress-effective` prints an `allowed login:` line for each account that a launch would allow.
+- `--egress-effective` prints each account that a launch would allow, in the `credential-locked:`
+  lines of the login's API hosts, or in a `no credential-locked host` line.
 - After a login whose proxy died before reporting it, the next launch's banner names the new
   address where that launch's proxy reported before the banner printed, and the old one where it
   had not; the launch after names the new one in both orders.

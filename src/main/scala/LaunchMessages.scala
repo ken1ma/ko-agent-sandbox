@@ -4,8 +4,8 @@
 package agentsandbox.launcher
 
 import agentsandbox.egress.{
-  AllowedAccount, CredentialBinding, Login, LoginCatalog, LoginSelection, LoginSetting, PresetCredential, ReportedLogin,
-  RulesetHelper,
+  AccountLabel, AllowedAccount, CredentialBinding, Login, LoginCatalog, LoginSelection, LoginSetting, PresetCredential,
+  ReportedLogin, RulesetHelper,
 }
 
 import HostCommands.*
@@ -114,16 +114,18 @@ object LaunchMessages:
       s"$source; a login leaves real tokens in the persistent volume, where every session on it can read them, " +
       "and a client that logged in under brokering must log in again"
 
-  /** `--egress-effective`'s line for an account that the options allow. `locked` are the dry run's
-    * credential-locked hosts. */
-  def allowedLoginLine(
-    login: Login,
-    allowed: AllowedAccount,
-    locked: Set[String],
-    color: Boolean = colorStderr,
-  ): String =
-    s"allowed login: ${chosen(s"${login.name}:${allowed.spelled}", color)}" +
-      EgressCredentials.lockedClause(login.apiHosts.map(_.host).distinct, locked)
+  /** An allowed account as a line shows it: the email address, or `user ID <id>`. */
+  def accountText(allowed: AllowedAccount): String =
+    if allowed.label == AccountLabel.User then s"user ID ${allowed.value}" else allowed.value
+
+  /** `--egress-effective`'s lines for a login whose accounts the options allow: one per credential-locked host of the
+    * login, or one that says that there is none, for example where the rules grant only `read` at its hosts. `locked`
+    * are the dry run's credential-locked hosts. */
+  def allowedLoginLines(login: Login, allowed: Vector[AllowedAccount], locked: Set[String]): Vector[String] =
+    val accounts = s"${login.name} login: ${allowed.map(accountText).mkString(" or ")}"
+    login.apiHosts.map(_.host).distinct.filter(locked).toVector match
+      case Vector() => Vector(s"no credential-locked host ($accounts)")
+      case hosts    => hosts.map(host => s"credential-locked: $host ($accounts)")
 
   /** `--egress-effective`'s line for the logins that a launch would refuse. */
   def refusedLoginsLine(logins: Vector[Login]): Option[String] =

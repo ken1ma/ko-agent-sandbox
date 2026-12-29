@@ -164,8 +164,7 @@ object LoginReports:
       val allowed = selection.accounts.getOrElse(login.name, Vector.empty)
       val account = stored.get(login.name)
       def shownAllowed(setting: AllowedAccount) =
-        val value = if setting.label == AccountLabel.User then s"user ID ${setting.value}" else setting.value
-        HostCommands.chosen(value, color, fromFile(login.name))
+        HostCommands.chosen(LaunchMessages.accountText(setting), color, fromFile(login.name))
       def anyAllowed = allowed.map(shownAllowed).mkString(" or ")
       val text = account match
         case _ if !reachable.contains(login) =>

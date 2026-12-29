@@ -65,7 +65,7 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     assert(plugin.startsWith("error: --claude-plugin-dir: no plugin can"), plugin)
     assert(overlay.startsWith("error: --cache-overlay: no cache can"), overlay)
     assert(overlay.endsWith("make that directory readable, then launch again"), overlay)
-  test("requirePodman settles the reads started beside podman info and starts them again once the podman machine runs"):
+  test("requirePodman restarts the reads beside it once the machine runs, and asks for memory only with a scale"):
     // A probe JVM (RequirePodmanProbe), because podman resolves once per JVM from PATH and prints its `using:` line
     // once. The fake's `info` fails until `podman machine start` has run, as a stopped machine's does; PATH holds only
     // the fake, so the script uses only shell builtins.
@@ -79,7 +79,7 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
           |case "$1 $2" in
           |  '--version ') echo 'podman version 6.1.1' ;;
           |  'machine start') : > "$0.started" ;;
-          |  'machine ssh') echo 'MemAvailable: 4194304 kB' ;;
+          |  'machine ssh') : > "$0.asked"; echo 'MemAvailable: 4194304 kB' ;;
           |  info*) [ -e "$0.started" ] || { echo 'the machine is not running' >&2; exit 125; }
           |    printf 'true\n8589934592\n6.12.0\ncpu memory pids\n' ;;
           |  *) exit 9 ;;
@@ -87,21 +87,25 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
           |""".stripMargin,
       )
       podman.toFile.setExecutable(true)
-      val builder = ProcessBuilder(
-        (JavaWithParsedStdout.command ++ Vector("-cp", EmitRunOnHostProfile.classpathForRelaunch,
-          "agentsandbox.launcher.RequirePodmanProbe", s"$podman.started"))*,
-      )
-      builder.environment().put("PATH", dir.toString)
-      val process = builder.start()
-      process.getOutputStream.close()
-      val output = String(process.getInputStream.readAllBytes())
-      val error = String(process.getErrorStream.readAllBytes())
-      assertEquals(process.waitFor(), 0, error)
-      assertEquals(
-        output.linesIterator.toVector,
-        Vector("start stopped", "discard", "start running", "read running"),
-        "the launch must read only the answers of the running podman machine",
-      )
+      for scaled <- Seq(true, false) do
+        Seq("started", "asked").foreach(name => Files.deleteIfExists(dir.resolve(s"podman.$name")))
+        val builder = ProcessBuilder(
+          (JavaWithParsedStdout.command ++ Vector("-cp", EmitRunOnHostProfile.classpathForRelaunch,
+            "agentsandbox.launcher.RequirePodmanProbe", s"$podman.started", scaled.toString))*,
+        )
+        builder.environment().put("PATH", dir.toString)
+        val process = builder.start()
+        process.getOutputStream.close()
+        val output = String(process.getInputStream.readAllBytes())
+        val error = String(process.getErrorStream.readAllBytes())
+        assertEquals(process.waitFor(), 0, error)
+        assertEquals(
+          output.linesIterator.toVector,
+          Vector("start stopped", "discard", "start running", "read running"),
+          "the launch must read only the answers of the running podman machine",
+        )
+        assertEquals(error.contains("podman machine memory: 50% (4.0G) available"), scaled, error)
+        assertEquals(Files.exists(dir.resolve("podman.asked")), scaled, "the machine was asked for its memory")
     finally FileHelper.deleteRecursively(dir)
 
   test("a failed image inspect is a missing image only when podman says the image does not exist"):
@@ -432,7 +436,7 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     assertEquals(machineMemoryAvailable(Os.Windows, "", sshRefused), None)
     assertEquals(machineMemoryAvailable(Os.Mac, "", HostCommands.Run(0, "MemTotal: 1 kB\n".getBytes, "")), None)
 
-  test("every podman action prints the memory headroom, when podman reports it"):
+  test("the memory line shows the headroom, when podman reports it"):
     assertEquals(
       machineMemoryLine(Os.Mac, Some(8L << 30), Some(6L << 30), color = false),
       Some("podman machine memory: 75% (6.0G) available"),
@@ -3383,8 +3387,8 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
 
 object RequirePodmanProbe:
   /** Runs requirePodman as on macOS against the fake podman on PATH. Prints each start of the reads beside `podman
-    * info` with whether the podman machine ran then (the marker file in the argument), each discard, and the reads
-    * taken. */
+    * info` with whether the podman machine ran then (the marker file in the first argument), each discard, and the
+    * reads taken. The second argument says whether the check has a memory scale. */
   def main(args: Array[String]): Unit =
     val machineStarted = Paths.get(args(0))
     val reads = BesideInfo.Restartable[String](
@@ -3395,5 +3399,6 @@ object RequirePodmanProbe:
       },
       _ => println("discard"),
     )
-    requirePodman(Os.Mac, refuseRootful = false, beside = reads)
+    val scale = Option.when(args(1).toBoolean)(launchMemoryHeadroom(_))
+    requirePodman(Os.Mac, scale, refuseRootful = false, beside = reads)
     println(s"read ${reads.started}")
