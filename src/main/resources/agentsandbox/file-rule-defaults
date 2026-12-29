@@ -1,7 +1,7 @@
 # The launcher's default file rules. The rules list two kinds of workspace file:
 # - files from which a program on your host runs a command when you start an agent in the
-#   workspace, commit, open the workspace in an editor, enter its directory, or reopen it in a Dev
-#   Container;
+#   workspace, commit, run hg or Google's repo, open the workspace in an editor, enter its
+#   directory, or reopen it in a Dev Container;
 # - the file from which git-lfs on your host reads its server's URL when you check out or push.
 #
 # A session cannot change these files at any depth, except inside node_modules (the last line).
@@ -50,6 +50,15 @@ read-only lefthook.*                    # .config/lefthook.* too: a name matches
 read-only .lefthook.*
 read-only lefthook-local.*
 read-only .lefthook-local.*
+
+# Google's repo, which checks out many Git repositories: the program that the repo command runs.
+# Listed although `repo sync` updates it, since every repo command runs it: update it on the host.
+read-only .repo/repo
+
+# Mercurial: the hooks and aliases that each hg command reads.
+read-only .hg/hgrc
+read-only .hg/hgrc-not-shared
+read-only .hg/sharedpath                # a directory whose hgrc is read too
 
 # Editors: the configuration they run for a trusted folder.
 read-only .vscode                       # VS Code, and Zed for its tasks and launch files

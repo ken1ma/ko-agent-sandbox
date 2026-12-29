@@ -228,9 +228,10 @@ and these layouts:
 - a repository at the workspace root that keeps its gitdir, or part of it such as `config`,
   at an ordinary path in the workspace, as `git init --separate-git-dir` can. The FUSE backend
   protects Git entries under a `.git` name, so the session could write that path;
-- a bare layout at the workspace root, as `git init --bare` and `git clone --bare` make it. The
-  guard does not recognize every layout that git accepts (`doc/TODO.md`, "The guard's bare-layout
-  check");
+- a workspace root that is laid out as a gitdir itself, a bare repository, as `git init --bare`
+  makes it. Its `config` and `hooks` have ordinary names, so the session could write them. A `.git`
+  beside that layout makes no difference, since git passes over a `.git` directory that it cannot
+  use;
 - in a gitdir inside the workspace, a symlink at `objects`, `objects/info` or either
   alternates file below it that leads back into the workspace. Through that link the session would
   write `alternates` under another name;

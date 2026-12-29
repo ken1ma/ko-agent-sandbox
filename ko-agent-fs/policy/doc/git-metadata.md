@@ -476,10 +476,18 @@ The same recognition covers the layout with no `.git` name at all:
 
 - A workspace root that is itself laid out as a gitdir is refused. Ascending discovery would adopt
   it, and its config and hooks have ordinary writable names.
-  - The layout is a valid `HEAD` plus `objects/` and `refs/`, after git's `is_git_directory`. Git
-    accepts more forms (`../../../doc/TODO.md`, "The guard's bare-layout check").
-    Reftable repositories keep it precisely so that old gits recognize them.
-- Check the triple against git's discovery rules again on each git upgrade (P5).
+  - The layout is a valid `HEAD` plus `objects` and `refs`, as git's `is_git_directory` decides
+    (`guard.rs`, `check_bare_root`). Reftable repositories keep it precisely so that old gits
+    recognize them.
+  - `HEAD` can be a symlink to `refs/...`, with or without a file there, and text can follow a hash.
+  - `objects` and `refs` can be executable files, and can be in the directory that a `commondir`
+    file names.
+  - Git asks this of a root whose `.git` is a directory that it does not take for a gitdir, too,
+    such as an empty one. Whether git takes it depends on what the host's user may search, which the
+    guard cannot tell through a share. So a `.git` never excuses a bare layout.
+  - `GIT_OBJECT_DIRECTORY` in the host's environment replaces `objects` in git's test. The guard
+    cannot see that environment, and serves a root that has no `objects` of its own.
+- Check these forms against git's discovery rules again on each git upgrade (P5).
 
 The read-only root is added only when the hook directory resolves **inside** the workspace.
 
@@ -798,7 +806,8 @@ command leaves.
     the name rule and of freezing the pointer entry.
   - A directory that is itself a gitdir is the bare layout: a valid `HEAD`, `objects/` and `refs/`,
     git's `is_git_directory` triple. Reftable repositories keep it so that old gits recognize them.
-    The guard's bare-root check looks for this form, and the bare-layout gap is recorded for it.
+    The guard's bare-root check looks for this layout in each form that git accepts, and the gap
+    below the root and during a session is recorded for it.
   - Check again on each upgrade that git adds no third form of discovery and does not change the
     triple.
 

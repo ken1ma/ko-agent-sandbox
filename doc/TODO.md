@@ -406,21 +406,6 @@ its item (`../ko-agent-fs/bpf/doc/evidence.md` has the procedure).
 - [ ] Rerun the launcher suite on macOS and on Windows, and rewrite "Launcher on macOS" and
   "Launcher on WSL podman" from the reruns.
 
-## The guard's bare-layout check
-
-At launch the guard refuses a workspace root that is itself a gitdir (`check_bare_root` in
-`../ko-agent-fs/policy/src/guard.rs`). It accepts three layouts whose config git 2.47.3 runs
-commands from, measured on 2026-12-28 with `core.fsmonitor` and `git status`:
-
-- `HEAD` is a symlink to a `refs/...` path that does not exist;
-- `HEAD` holds a commit hash and more text after it;
-- `objects` and `refs` are executable files, not directories.
-
-- [ ] Refuse the three, following git's `validate_headref` and `is_git_directory` (`setup.c`), and
-  add each to `a_bare_layout_at_the_workspace_root_is_refused_and_near_misses_are_served`.
-  - Measure a fourth form too: `objects` and `refs` below the directory that a `commondir` file
-    names. The guard accepts it; one run of git did not execute its config's command.
-
 ## Smaller faults that a check of the documents found
 
 - [ ] `CredentialRewrite.printedTarget`: in `?<placeholder>=<placeholder>`, the parameter's name
@@ -763,6 +748,69 @@ the policy refuses every mutation on the share's filesystem type outside a recor
   - Rerun its rows that pair a linked worktree with its main worktree: `worktreeRow` and the
     refusals beside a session under the other backend or `unix-socket` setting.
 - [ ] Update `SECURITY.md`'s linked worktree list for the BPF backend.
+
+## Nested and bare repositories below the workspace root
+
+The guard judges only the repository at the workspace root (`../SECURITY.md`, "Not defended"). Two
+gaps let a session choose a command that host git runs:
+
+- A nested repository whose configuration names a writable place, such as `core.hooksPath =
+  githooks`. Only the host can make one, since a session cannot write a `.git/config`.
+- A bare repository, whose `config` and `hooks` have ordinary names. A session can change one or
+  make one. Host git adopts it in its directory, where a shell prompt that runs `git status` is
+  enough. Swift's package manager keeps such repositories in `.build/repositories/`, and Jujutsu in
+  `.jj/repo/store/git/` without a colocated `.git`, and both run git on them.
+
+- [ ] Search the workspace at launch, on the host, and give what it finds to both backends:
+  - each nested `.git` gets the check that the root gets;
+  - each bare repository gets the rules of a `.git`: its control files are read-only, and `objects`,
+    `refs` and `HEAD` stay writable. Everyday `jj` 0.48 commands work with `config` and `hooks`
+    unwritable.
+  - `.jj/repo/store/git_target` names the Git directory that `jj` uses. Make it read-only too: with
+    another path in it, `jj git fetch` 0.48 ran a command from that directory's `config`.
+  - The cost follows the number of directories. A walk in a JVM on a Mac took 0.2 s for 3,700
+    directories with 24,000 files, and `find` through the podman machine's share 0.5 s.
+  - The BPF backend's bound of 62 guarded objects is too small for a workspace with many of them.
+- [ ] Refuse a session a new or changed non-directory named `HEAD` outside a gitdir, in both
+  backends, so that it cannot make a bare repository after the search. The BPF backend has the rule
+  inside a `.git` (`R_HEAD`), and cannot ask whether a directory holds a `HEAD` when a `config` is
+  made there.
+  - It costs `git init --bare` in the workspace, and any file named `HEAD` or `head`, as in a
+    package that npm unpacks. Swift cannot fetch a new Git dependency into `.build`: tell the agent
+    to use `swift build --scratch-path` with a directory under `~`. Let a `writable` line of the
+    workspace's rule file permit it for a directory.
+  - It revises a conclusion of `../ko-agent-fs/policy/doc/git-metadata.md`, that no rule per name
+    can refuse a bare layout ("Consequences: git operations blocked inside the workspace").
+- [ ] Describe `git config --global safe.bareRepository explicit` in SECURITY.md as a further
+  protection on the host. Do not require it: it is global, and it breaks tools that run git inside a
+  bare repository, among them Xcode's package resolution at some versions.
+- [ ] Test with real Swift, `jj` and `repo` workspaces.
+
+## Workspaces that Google's `repo` manages
+
+`repo` (https://gerrit.googlesource.com/git-repo) checks out many Git repositories together, as for
+Android. It keeps their Git data under `.repo/`, at the top of the checkout. The default file rules
+protect its own program there, `.repo/repo`.
+Measured with a `repo` built from its main branch (v2.75-1-gc306084) and git 2.47.3 on 2026-12-28:
+
+- Each project's `.git` is a symlink to `.repo/projects/<path>.git`, whose `config` is a file and
+  whose `hooks` leads to `.repo/project-objects/`.
+- A launch at the top is accepted. A session can then change those `config` files, since no part of
+  their path is named `.git`, and host git reads them through the project's `.git`.
+- A launch in one project is refused, since its `.git` is a symlink. So no launch protects a
+  project's Git configuration and works.
+
+To support it:
+
+- [ ] At a launch at the top, protect the control files of each repository under `.repo/`
+  (`projects/`, `project-objects/`, `manifests.git`, and `modules/` and `worktrees/` where they
+  exist) as those of a `.git`. Keep `git commit` and the other everyday commands working.
+  - The search of "Nested and bare repositories below the workspace root" (above) finds them. A
+    checkout can have hundreds, far over the BPF backend's bound of 62 guarded objects.
+- [ ] Accept a launch in one project, or have the refusal say to launch at the top. Accepting it
+  needs the Git data under `.repo/`, which is outside that workspace.
+- [ ] Test with a checkout that `repo init` and `repo sync` make, also with `repo init --worktree`,
+  under both backends.
 
 ## Japanese names in file rules
 

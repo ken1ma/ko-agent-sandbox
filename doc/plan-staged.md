@@ -261,15 +261,16 @@ Full-tree validation is a launch-time cost. Benchmark the validation on build-ou
 workspaces on every platform. An acceleration must still validate the current complete tree, since
 a skipped directory or a stale result would reopen the gap.
 
-- The bare-layout rule uses Git's discovery layout: a valid `HEAD`, plus `objects/`, plus `refs/`.
+- The bare-layout rule uses Git's discovery layout, a valid `HEAD`, plus either `objects` and `refs`
+  or `commondir`, in each form that the launch guard refuses
+  (`../ko-agent-fs/policy/src/guard.rs`, `check_bare_root`).
 - Gitdirs reached from an existing worktree's `.git` metadata are classified separately.
-- Elsewhere, only a mutation that affects an entry whose basename is one of those three candidates
+- Elsewhere, only a mutation that affects an entry whose basename is one of those four candidates
   performs sibling lookups, and validates `HEAD` when necessary. Operations on other names, and
   tree walks, pay no extra checks.
 - Benchmark the candidate path against the existing FUSE performance measurements.
 
-The rule cannot tell a bare repository from a workspace fixture that contains the same valid
-triple.
+The rule cannot tell a bare repository from a workspace fixture that has the same valid layout.
 
 - Live mode deliberately refuses to complete either one, and the recursive preflight refuses an
   existing one.

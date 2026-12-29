@@ -23,8 +23,8 @@ names when you check out, and uploads to that server when you push.
 - The names that the launcher's defaults list, at any depth.
   `src/main/resources/agentsandbox/file-rule-defaults` lists them with their programs. The defaults
   cover Claude Code, Codex, Gemini CLI, Antigravity, Kiro, Copilot CLI and OpenCode; husky,
-  pre-commit and lefthook; VS Code, Visual Studio, IntelliJ IDEA, Cursor, Windsurf and Zed; Dev
-  Containers; mise; and git-lfs.
+  pre-commit and lefthook; Google's `repo` and Mercurial; VS Code, Visual Studio, IntelliJ IDEA,
+  Cursor, Windsurf and Zed; Dev Containers; mise; and git-lfs.
 - Inside `node_modules`, nothing: npm installs packages that carry these names.
 - A Git hook directory that the repository keeps in the worktree, such as husky's `.husky/_` or a
   `core.hooksPath` of `githooks`. The workspace policy's guard finds such a directory when a
@@ -307,6 +307,35 @@ Git hook managers:
   - `lefthook`, `.lefthook` and `.config/lefthook`, each with a `-local` variant, with `.yml`,
     `.yaml`, `.json`, `.jsonc` or `.toml`; the installed stub reads them at each commit.
   - The stub runs lefthook from the workspace, `node_modules/lefthook/bin/index.js` among others.
+
+Repository tools:
+
+- Google's `repo` (https://gerrit.googlesource.com/git-repo, `repo`, `docs/internal-fs-layout.md`):
+  - The installed `repo` command runs `.repo/repo/main.py`, a checkout of `repo` itself, from the
+    checkout that contains the current directory.
+  - With `.repo/repo` unwritable, `repo status`, `start`, `branches`, `diff`, `forall` and `abandon`
+    work, and `repo selfupdate` fails: run it on the host (v2.75-1-gc306084, 2026-12-28).
+  - `repo sync` also fetches `repo` itself when the last fetch is over a day old, and updates
+    `.repo/repo` when there is a new version. A session cannot update it. If `repo sync` stops
+    there, run it on the host; for the next day, `repo sync` in a session syncs only the projects.
+    Measured with file permissions that stand for the rules (v2.75-1-gc306084, 2026-12-29):
+    - The BPF backend applies the rule to `.repo/repo/.git` too: the fetch of `repo` fails, and the
+      projects are synced with the old version.
+    - The FUSE backend leaves the Git state there writable: the fetch works, and `repo sync` stops
+      when there is a new version.
+    - Under both, `repo sync` stops if none on the host has fetched `repo` since `repo init`, since
+      it then has to change `.repo/repo/.git/hooks`.
+  - The Git configuration of the projects under `.repo/projects/` stays writable (`TODO.md`,
+    "Workspaces that Google's `repo` manages").
+- Mercurial (`hg help config`, `hg help config.hooks`, `hg help config.alias`):
+  - `hg status` ran a hook from `.hg/hgrc`, from `.hg/hgrc-not-shared`, and from the `hgrc` of the
+    directory that `.hg/sharedpath` names, in a repository of the `share-safe` format (Mercurial
+    7.2.6, 2026-12-28).
+  - `hg commit`, `status`, `branch`, `bookmark`, `shelve`, `push` and `rollback` work with `hgrc`
+    unwritable. `hg clone` into the workspace writes `hgrc`, and `hg share` writes `sharedpath`: run
+    both on the host, or under `~`.
+  - A file that `hgrc` includes (`%include ../team.rc`) stays writable, and `hg status` ran a hook
+    from one. Add a `read-only` line for each such file in the workspace.
 
 Editors:
 

@@ -469,7 +469,8 @@ defended"). That leaves:
   - Move the explanation of build trust beside the verified guarantee.
 - [ ] The guard's scope gap (`SECURITY.md`, "Not defended"): a nested repository's relocated hooks
   or redirected gitdir stay writable. The default `read-only .husky` covers husky's `.husky/`.
-  Decide whether to close the gap or keep recording it:
+  `../../../doc/TODO.md`, "Nested and bare repositories below the workspace root", plans a search at
+  launch for both backends. The two ways to close it in the FUSE backend by itself:
   - a walk of the whole tree at every mount, `node_modules` and `target/` included, checking each
     repository and bare layout it finds. It costs mount time on large workspaces, and still misses
     a repository the host creates mid-session;

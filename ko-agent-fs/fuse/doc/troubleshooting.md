@@ -133,7 +133,8 @@ launcher fills in, and `…` marks left-out text.
     `<subject>, a symlink or below one, leads into the workspace, to <path>`: a protected Git path
     resolves through writable workspace files.
   - `<path> is itself laid out as a gitdir (a bare repository): …`: the workspace root has a
-    layout the workspace policy cannot protect.
+    layout the workspace policy cannot protect. A `.git` in the root does not change that, since the
+    guard cannot tell whether git on the host can use it.
   - `<subject> resolves through <path>, outside the workspace and outside the directories the
     podman machine shares with the host`: a Git setting or a symlink below a listed entry leads
     where the machine cannot see the host's files. On Windows, that is another drive than the

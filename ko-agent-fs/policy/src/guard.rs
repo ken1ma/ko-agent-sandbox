@@ -10,9 +10,9 @@
 use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
 use crate::policy::{
@@ -126,10 +126,10 @@ pub fn resolve(
         host_drives.map(Path::to_path_buf),
         rules.clone(),
     )?;
-    match workspace.locate_gitdir()? {
-        Some(gitdir) => workspace.check_repository(&gitdir)?,
-        None => workspace.check_bare_root()?,
+    if let Some(gitdir) = workspace.locate_gitdir()? {
+        workspace.check_repository(&gitdir)?;
     }
+    workspace.check_bare_root()?;
     workspace.walk_listed()?;
     workspace.collect_guarded()?;
     Ok(workspace.additions)
@@ -789,8 +789,7 @@ impl Workspace {
     }
 
     /// The gitdir of the workspace-root repository: `.git` itself when it is a directory, or the
-    /// resolved path a `.git` pointer file names. `None` when there is no `.git` entry at all —
-    /// the caller then asks whether the root is itself a bare layout.
+    /// resolved path a `.git` pointer file names. `None` when there is no `.git` entry at all.
     fn locate_gitdir(&self) -> Result<Option<PathBuf>, Refusal> {
         let dotgit = self.root.join(".git");
         let metadata = match fs::symlink_metadata(&dotgit) {
@@ -1304,70 +1303,106 @@ impl Workspace {
         Ok(listed)
     }
 
-    /// Whether the workspace root is itself laid out as a gitdir: `git init --bare`,
+    /// Refuses a workspace root that is laid out as a gitdir itself: `git init --bare`,
     /// `git clone --bare|--mirror`, or built by hand.
-    /// - Host git's upward discovery adopts such a directory. Its config and hooks have ordinary
-    ///   names the workspace policy must keep writable, so the tree is refused.
-    /// - The test follows git's `is_git_directory`: a valid `HEAD` (symref or detached hash), an
-    ///   `objects` directory and a `refs` directory. Git also accepts forms that this test does not:
-    ///   doc/TODO.md, "The guard's bare-layout check". Reftable repositories also keep these
-    ///   three, precisely so old gits recognize them.
+    /// - Git's upward discovery adopts such a directory. Its config and hooks have ordinary names
+    ///   the workspace policy must keep writable.
+    /// - Git asks the question only where the directory's `.git` is absent, or is a directory that
+    ///   git does not take for a gitdir (`setup_git_directory_gently_1`, setup.c). Here a `.git`
+    ///   makes no difference: whether git takes it depends on what the host's user may search,
+    ///   which this side of a share cannot tell.
+    /// - Git wants a valid `HEAD`, and `objects` and `refs`, which it seeks in the directory that a
+    ///   `commondir` file names, where there is one (`is_git_directory`). It asks only whether it
+    ///   may execute them, so a file passes. Here any entry of these names counts, for the same
+    ///   reason.
+    /// - Reftable repositories also keep `HEAD`, `objects` and `refs`, precisely so old gits
+    ///   recognize them.
     fn check_bare_root(&self) -> Result<(), Refusal> {
-        let head = self.root.join("HEAD");
-        let text = match fs::read_to_string(&head) {
-            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
-            Err(err) if err.kind() == ErrorKind::IsADirectory => return Ok(()),
-            Err(err) => {
-                return Err(Refusal {
-                    reason: format!("cannot read {head:?}: {err}"),
-                    remedy: "The workspace policy will not serve a tree whose repository layout \
-                             it cannot decide. Make the reported path readable on the host, then \
-                             relaunch."
-                        .to_string(),
-                });
-            }
-            Ok(text) => text,
+        let present = |name: &str| match fs::symlink_metadata(self.root.join(name)) {
+            Ok(_) => Ok(true),
+            Err(err) if err.kind() == ErrorKind::NotFound => Ok(false),
+            Err(err) => Err(undecided_layout(&self.root.join(name), &err.to_string())),
         };
-        let first = text.lines().next().unwrap_or("").trim();
-        // git's validate_headref: a symref must aim under refs/ — `ref: nonsense` is a file git
-        // does not recognize, and refusing on it would call a non-repository workspace a repository.
-        let head_valid = match first.strip_prefix("ref:") {
-            Some(target) => target.trim_start().starts_with("refs/"),
-            None => {
-                (first.len() == 40 || first.len() == 64)
-                    && first.chars().all(|ch| ch.is_ascii_hexdigit())
-            }
-        };
-        if !head_valid {
+        if !(present("commondir")? || present("objects")? && present("refs")?)
+            || !has_headref(&self.root)?
+        {
             return Ok(());
-        }
-        for name in ["objects", "refs"] {
-            match fs::metadata(self.root.join(name)) {
-                Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
-                Err(err) => {
-                    return Err(Refusal {
-                        reason: format!("cannot read {:?}: {err}", self.root.join(name)),
-                        remedy: "The workspace policy will not serve a tree whose repository \
-                                 layout it cannot decide. Make the reported path readable on the \
-                                 host, then relaunch."
-                            .to_string(),
-                    });
-                }
-                Ok(metadata) if !metadata.is_dir() => return Ok(()),
-                Ok(_) => {}
-            }
         }
         Err(Refusal {
             reason: format!(
-                "{:?} is itself laid out as a gitdir (a bare repository): it holds a \
-                 valid HEAD, objects/ and refs/",
+                "{:?} is itself laid out as a gitdir (a bare repository): it has a valid HEAD, \
+                 with objects and refs or a commondir file",
                 self.root
             ),
             remedy: "Its config and hooks have workspace-root names the workspace policy must \
                      keep writable, so it cannot be served. Move the bare repository elsewhere, \
-                     or use a worktree with a .git entry as the workspace, then relaunch."
+                     use a worktree with a .git entry as the workspace, or rename HEAD if these \
+                     files are not a repository, then relaunch."
                 .to_string(),
         })
+    }
+}
+
+/// Whether git takes `dir`'s `HEAD` for a gitdir's, as `validate_headref` decides (setup.c).
+/// - A symlink counts by its target's text, `refs/...`, whatever is there.
+/// - Of a file, git reads 255 bytes. They begin with `ref:`, any white space and `refs/`, or with
+///   the 40 hex digits of a hash, whatever follows.
+fn has_headref(dir: &Path) -> Result<bool, Refusal> {
+    let head = dir.join("HEAD");
+    if let Ok(target) = fs::read_link(&head) {
+        return Ok(target.as_os_str().as_bytes().starts_with(b"refs/"));
+    }
+    let Some(text) = head_text(&head)? else {
+        return Ok(false);
+    };
+    let symref = text.strip_prefix(b"ref:").is_some_and(|name| {
+        let start = name.iter().position(|byte| !b" \t\n\r".contains(byte));
+        start.is_some_and(|start| name[start..].starts_with(b"refs/"))
+    });
+    let detached = text.len() >= 40 && text[..40].iter().all(u8::is_ascii_hexdigit);
+    Ok(symref || detached)
+}
+
+/// The first 255 bytes of `head`, which was no symlink, or `None` where there is no file of that
+/// name. Another session can rename an entry to `HEAD` meanwhile, so the open neither waits for a
+/// FIFO's writer nor follows a symlink, and the opened object is the one checked.
+fn head_text(head: &Path) -> Result<Option<Vec<u8>>, Refusal> {
+    // Linux's values on x86-64 and arm64; this crate has no dependency that names them.
+    const O_NONBLOCK: i32 = 0o4000;
+    const O_NOFOLLOW: i32 = if cfg!(target_arch = "aarch64") {
+        0o100000
+    } else {
+        0o400000
+    };
+    let undecided = |err: std::io::Error| undecided_layout(head, &err.to_string());
+    let opened = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NONBLOCK | O_NOFOLLOW)
+        .open(head);
+    let file = match opened {
+        Ok(file) => file,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(undecided(err)),
+    };
+    let kind = file.metadata().map_err(undecided)?.file_type();
+    if kind.is_dir() {
+        return Ok(None);
+    }
+    if !kind.is_file() {
+        return Err(undecided_layout(head, "it is not a regular file"));
+    }
+    let mut text = Vec::new();
+    file.take(255).read_to_end(&mut text).map_err(undecided)?;
+    Ok(Some(text))
+}
+
+fn undecided_layout(path: &Path, why: &str) -> Refusal {
+    Refusal {
+        reason: format!("cannot read {path:?}: {why}"),
+        remedy: "The workspace policy will not serve a tree whose repository layout it cannot \
+                 decide. Make the reported path a file readable on the host, or rename it, then \
+                 relaunch."
+            .to_string(),
     }
 }
 
@@ -2494,10 +2529,10 @@ mod tests {
             Workspace::open(root, vec![PathBuf::from("/")], None, FileRules::default())?;
         let metadata = fs::metadata(alias).unwrap();
         workspace.root_identity = (metadata.dev(), metadata.ino());
-        match workspace.locate_gitdir()? {
-            Some(gitdir) => workspace.check_repository(&gitdir)?,
-            None => workspace.check_bare_root()?,
+        if let Some(gitdir) = workspace.locate_gitdir()? {
+            workspace.check_repository(&gitdir)?;
         }
+        workspace.check_bare_root()?;
         workspace.collect_guarded()?;
         Ok(workspace.additions)
     }
@@ -2992,38 +3027,149 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    const HASH: &str = "0123456789abcdef0123456789ABCDEF01234567";
+
+    /// A root with `head` as its `HEAD`, and `objects` and `refs` directories.
+    fn bare_root(name: &str, head: &[u8]) -> PathBuf {
+        let root = scratch(name);
+        fs::write(root.join("HEAD"), head).unwrap();
+        fs::create_dir_all(root.join("objects")).unwrap();
+        fs::create_dir_all(root.join("refs")).unwrap();
+        root
+    }
+
+    /// Host git 2.47.3 adopts each of these roots and runs commands from its config.
     #[test]
-    fn a_bare_layout_at_the_workspace_root_is_refused_and_near_misses_are_served() {
-        let root = scratch("bare-root");
+    fn a_root_that_git_takes_for_a_gitdir_is_refused_in_every_form() {
+        let refused = |root: PathBuf| {
+            refused_with(&root, "a bare repository");
+            let _ = fs::remove_dir_all(&root);
+        };
+        for (name, head) in [
+            ("symref", "ref: refs/heads/main\n".to_string()),
+            ("symref-spaces", "ref:\n\t refs/heads/main".to_string()),
+            ("detached", format!("{HASH}\n")),
+            ("detached-sha256", format!("{HASH}{}\n", &HASH[..24])),
+            ("detached-then-text", format!("{HASH} text\n")),
+            ("detached-then-digits", format!("{HASH}0")),
+        ] {
+            refused(bare_root(&format!("bare-{name}"), head.as_bytes()));
+        }
+        let mut binary = HASH.as_bytes().to_vec();
+        binary.extend([b'\n', 0xff]);
+        refused(bare_root("bare-binary", &binary));
+
+        // The branch has no file while it has no commit, and after `git pack-refs`.
+        let root = bare_root("bare-symlink-head", b"");
+        fs::remove_file(root.join("HEAD")).unwrap();
+        std::os::unix::fs::symlink("refs/heads/main", root.join("HEAD")).unwrap();
+        refused(root);
+
+        let root = bare_root("bare-files", b"ref: refs/heads/main\n");
+        for name in ["objects", "refs"] {
+            fs::remove_dir(root.join(name)).unwrap();
+            fs::write(root.join(name), b"").unwrap();
+            let executable = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+            fs::set_permissions(root.join(name), executable).unwrap();
+        }
+        refused(root);
+
+        let root = scratch("bare-commondir");
         fs::write(root.join("HEAD"), b"ref: refs/heads/main\n").unwrap();
-        fs::create_dir_all(root.join("objects")).unwrap();
-        fs::create_dir_all(root.join("refs")).unwrap();
-        refused_with(&root, "bare");
+        fs::write(root.join("commondir"), b"common\n").unwrap();
+        fs::create_dir_all(root.join("common/objects")).unwrap();
+        fs::create_dir_all(root.join("common/refs")).unwrap();
+        refused(root);
+    }
+
+    /// Git passes over a `.git` directory that it cannot use, such as an empty one, and which ones
+    /// it can use depends on the host's user.
+    #[test]
+    fn a_bare_root_is_refused_whatever_its_dotgit_holds() {
+        let beside = |name: &str, prepare: &dyn Fn(&Path)| {
+            let root = bare_root(name, b"ref: refs/heads/main\n");
+            prepare(&root.join(".git"));
+            refused_with(&root, "a bare repository");
+            let _ = fs::remove_dir_all(&root);
+        };
+        beside("bare-dotgit-empty", &|dotgit| {
+            fs::create_dir(dotgit).unwrap()
+        });
+        beside("bare-dotgit-usable", &|dotgit| {
+            for entry in ["objects", "refs"] {
+                fs::create_dir_all(dotgit.join(entry)).unwrap();
+            }
+            fs::write(dotgit.join("HEAD"), b"ref: refs/heads/main\n").unwrap();
+        });
+    }
+
+    #[test]
+    fn a_fifo_named_head_never_blocks() {
+        let fifo_head = |root: &Path| {
+            let _ = fs::remove_file(root.join("HEAD"));
+            let made = std::process::Command::new("mkfifo")
+                .arg(root.join("HEAD"))
+                .status()
+                .unwrap();
+            assert!(made.success());
+        };
+        let root = bare_root("bare-head-fifo", b"");
+        fifo_head(&root);
+        refused_with(&root, "not a regular file");
         let _ = fs::remove_dir_all(&root);
 
-        // The recognition follows git's triple, so a partial or invalid layout stays ordinary
-        // workspace data: a HEAD without refs, and a HEAD git would not validate.
-        let root = scratch("bare-near-miss");
-        fs::write(root.join("HEAD"), b"ref: refs/heads/main\n").unwrap();
-        fs::create_dir_all(root.join("objects")).unwrap();
+        let root = scratch("head-fifo");
+        fifo_head(&root);
         assert!(check_hook_location(&root).is_ok());
         let _ = fs::remove_dir_all(&root);
+    }
 
-        let root = scratch("bare-invalid-head");
-        fs::write(root.join("HEAD"), b"an ordinary file named HEAD\n").unwrap();
-        fs::create_dir_all(root.join("objects")).unwrap();
-        fs::create_dir_all(root.join("refs")).unwrap();
-        assert!(check_hook_location(&root).is_ok());
+    /// A symlink that takes HEAD's place after `has_headref` found none there. Git takes the dangling
+    /// one for a valid HEAD, so the root must not pass as one without a HEAD.
+    #[test]
+    fn a_symlink_that_replaces_head_during_the_check_is_refused() {
+        let root = scratch("head-replaced");
+        fs::write(root.join("text"), b"text\n").unwrap();
+        for target in ["refs/heads/main", "text"] {
+            std::os::unix::fs::symlink(target, root.join("HEAD")).unwrap();
+            let refusal = head_text(&root.join("HEAD")).unwrap_err();
+            assert!(refusal.reason.contains("cannot read"), "{refusal}");
+            fs::remove_file(root.join("HEAD")).unwrap();
+        }
         let _ = fs::remove_dir_all(&root);
+    }
 
-        // A symref git's own validate_headref rejects — the target must be under refs/ — so
-        // the guard must not call this a repository either.
-        let root = scratch("bare-invalid-symref");
-        fs::write(root.join("HEAD"), b"ref: nonsense\n").unwrap();
-        fs::create_dir_all(root.join("objects")).unwrap();
-        fs::create_dir_all(root.join("refs")).unwrap();
-        assert!(check_hook_location(&root).is_ok());
-        let _ = fs::remove_dir_all(&root);
+    #[test]
+    fn a_root_that_only_resembles_a_gitdir_is_served() {
+        let served = |root: PathBuf| {
+            assert!(check_hook_location(&root).is_ok(), "{root:?} was refused");
+            let _ = fs::remove_dir_all(&root);
+        };
+        let root = bare_root("bare-near-miss", b"ref: refs/heads/main\n");
+        fs::remove_dir(root.join("refs")).unwrap();
+        served(root);
+        for (name, head) in [
+            ("text", b"an ordinary file named HEAD\n".as_slice()),
+            ("symref-outside-refs", b"ref: nonsense\n"),
+            ("short-hash", &HASH.as_bytes()[..39]),
+            (
+                "space-before-hash",
+                b" 0123456789abcdef0123456789abcdef01234567\n",
+            ),
+            ("not-utf8", b"\xff\xfe"),
+            ("empty", b""),
+        ] {
+            served(bare_root(&format!("bare-head-{name}"), head));
+        }
+        let root = bare_root("bare-head-link-elsewhere", b"");
+        fs::rename(root.join("HEAD"), root.join("other")).unwrap();
+        fs::write(root.join("other"), b"ref: refs/heads/main\n").unwrap();
+        std::os::unix::fs::symlink("other", root.join("HEAD")).unwrap();
+        served(root);
+        let root = bare_root("bare-head-directory", b"");
+        fs::remove_file(root.join("HEAD")).unwrap();
+        fs::create_dir(root.join("HEAD")).unwrap();
+        served(root);
     }
 
     #[test]
@@ -3281,7 +3427,10 @@ mod tests {
         std::os::unix::fs::symlink("..", root.join(".vscode")).unwrap();
         let refusal = resolve(&root, &listed(&[".vscode"]), &[PathBuf::from("/")], None)
             .expect_err("a listed entry holding the workspace was served");
-        assert!(refusal.reason.contains("contains the workspace"), "{refusal}");
+        assert!(
+            refusal.reason.contains("contains the workspace"),
+            "{refusal}"
+        );
         fs::remove_file(root.join(".vscode")).unwrap();
         std::os::unix::fs::symlink(".", root.join(".vscode")).unwrap();
         let refusal = resolve(&root, &listed(&[".vscode"]), &[PathBuf::from("/")], None)
