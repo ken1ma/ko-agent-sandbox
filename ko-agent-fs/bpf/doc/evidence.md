@@ -401,14 +401,15 @@ for that reason ("One hook on WSL podman").
     - a host rename of the workspace between the two launches, which then name two volumes;
     - beside a live container of an earlier launcher without the labels;
     - two such launches racing, one of them refused;
-  - a linked git worktree, whose main gitdir the launcher binds read-only
-    (`../../../doc/TODO.md`, "Writable git from a linked worktree, under the BPF backend"), and
-    a symlink under its main worktree's `.git/objects` to a socket outside. The worktree's
-    container cannot connect through the symlink;
+  - a linked git worktree, whose main gitdir the launcher binds read-only, and a symlink under its
+    main worktree's `.git/objects` to a socket outside. The worktree's container cannot connect
+    through the symlink;
   - a linked git worktree made by `git worktree add`, under each backend: `git status` works in
     its session and `git add` fails, and the host's `.git` pointer is unchanged. On Windows that
     pointer is absolute, `C:/...`, and the container reads a pointer file the launcher writes
     (`SandboxWorkspace.GitdirBind`);
+  - git with and without `git-write`, under each backend, beside the host's git; and two FUSE
+    backend sessions of one workspace with different settings, the second of which is refused;
   - the preloaded set ("Lifecycle"):
     - a launch takes it by rename and fills its maps through the pinned programs' ids. It passes
       the read-back and the proof, and its step 2 costs what a recreate's does;

@@ -2,7 +2,8 @@
 # Seatbelt profile's rendered rules (the launcher's `SeatbeltProfileTest`).
 #
 # A case lists resolved lines, as the launcher and the guard write them, then paths with their
-# answer: `read-only`, `immovable` (not read-only, but not to be renamed or unlinked) or `free`.
+# answer: `read-only`, `immovable` (not read-only, but not to be renamed or unlinked),
+# `read-only-file` (not to be made or written, unless it is a directory) or `free`.
 #
 # `path` rows hold for both enforcement points. `folded` rows spell a name as a filesystem may fold
 # it; the workspace policy folds, and the profile relies on the volume resolving the spelling to the
@@ -135,3 +136,20 @@ line writable a*/a*
 path ax immovable
 path ax/ab free
 path ax/ab/c free
+
+# A `read-only-file` line names an entry that only a directory can be, and nothing below it.
+case a name that only a directory can take
+line writable node_modules
+line read-only-file head
+line writable vendor
+line read-only vendor/locked
+path head read-only-file
+path apps/bare/head read-only-file
+path head/x free
+path heads free
+path node_modules/pkg/head read-only-file
+path vendor/head free
+path vendor/deep/head free
+path vendor/locked/head read-only
+folded HEAD read-only-file
+folded apps/Head. read-only-file

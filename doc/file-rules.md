@@ -23,12 +23,15 @@ names when you check out, and uploads to that server when you push.
 - The names that the launcher's defaults list, at any depth.
   `src/main/resources/agentsandbox/file-rule-defaults` lists them with their programs. The defaults
   cover Claude Code, Codex, Gemini CLI, Antigravity, Kiro, Copilot CLI and OpenCode; husky,
-  pre-commit and lefthook; Google's `repo` and Mercurial; VS Code, Visual Studio, IntelliJ IDEA,
-  Cursor, Windsurf and Zed; Dev Containers; mise; and git-lfs.
-- Inside `node_modules`, nothing: npm installs packages that carry these names.
+  pre-commit and lefthook; Google's `repo`, Jujutsu and Mercurial; VS Code, Visual Studio, IntelliJ
+  IDEA, Cursor, Windsurf and Zed; Dev Containers; mise; and git-lfs.
+- Inside `node_modules/`, only a file named `HEAD` (below): npm installs packages that carry the
+  other names.
+- A file or symlink named `HEAD`, in any case, outside a `.git` ("A file named `HEAD`", below).
 - A Git hook directory that the repository keeps in the worktree, such as husky's `.husky/_` or a
-  `core.hooksPath` of `githooks`. The workspace policy's guard finds such a directory when a
-  session starts.
+  `core.hooksPath` of `githooks`, in the workspace root's repository and in those below it. The
+  workspace policy's guard finds such a directory when a session starts.
+- Each bare Git repository below the workspace root, as a whole. The guard finds these too.
 - The target of a symlink inside a listed entry at the workspace root. With
   `.vscode/tasks.json -> ../tasks-data.json`, `tasks-data.json` is read-only too, even when
   `.vscode` itself links to a directory outside the workspace.
@@ -43,8 +46,10 @@ names when you check out, and uploads to that server when you push.
     immovable too, such as `shared` and `shared/claude` for `.claude -> shared/claude`. So is such
     a name where no entry exists yet.
 
-When a session starts, the launch prints the paths that the workspace policy's guard makes
-read-only.
+Before the start prompt, the launch lists the paths that the workspace policy's guard makes
+read-only, with the file or symlink that led to them: the `config` that sets `core.hooksPath`, the
+`HEAD` of a bare repository, or the symlink. It groups a long list and says how many paths it left
+out.
 
 The session's own writes to these paths fail with `Operation not permitted`. The session's agent
 sees the rule lines in `$KO_AGENT_SANDBOX_FILE_RULES`.
@@ -64,6 +69,36 @@ sees the rule lines in `$KO_AGENT_SANDBOX_FILE_RULES`.
 - A sandboxed agent's own write to a listed file fails, for example Claude Code's "Yes, and don't
   ask again" or OpenCode's install into an existing `.opencode/`. A workspace whose agent or editor
   maintains a listed file in the sandbox makes that file writable in its rule file (below).
+
+## A file named `HEAD`
+
+Git takes a directory for a repository only if it holds a valid `HEAD`, and host git runs the
+commands in a repository's configuration. So a session cannot make or write a file or symlink of
+that name:
+
+- The last default line is `read-only-file head`. The word names the entry itself, unless it is a
+  directory. Only the defaults use the word.
+- A session can make a directory `head` with `mkdir`, and write in it. It cannot rename a directory
+  to that name.
+- A session can remove such a file, rename it, and change its mode.
+- The line follows `writable node_modules`, so it decides there too. npm prints
+  `npm warn tar TAR_ENTRY_ERROR` for a package's file of that name.
+- The line does not apply in a `.git`: `--workspace=git-write` lets git write `.git/HEAD`.
+
+This stops `git init --bare`, tools that clone Git dependencies into the workspace, such as
+`swift build`, and a `git switch` or `git pull` that brings a file of that name.
+[troubleshooting.md](../ko-agent-fs/fuse/doc/troubleshooting.md#operation-not-permitted-for-a-file-named-head)
+says what to do instead.
+
+A `writable` line in the workspace's rule file makes everything that it names writable, a `HEAD`
+included. `writable vendor/fixtures` allows each `HEAD` in that directory, and `writable src/head`
+the one in `src/`. **A session can then make a Git repository there that git on your host uses, with
+commands of the session's choice.** Such a line also leaves the bare repositories that it covers
+writable. Jujutsu without a colocated `.git` needs one: `writable .jj/repo/store/git`.
+
+`writable head` lifts the rule in the whole workspace. It also makes everything below each directory
+named `head` writable, listed files such as `.vscode/tasks.json` included, and a session cannot
+rename such a directory.
 
 ## The rule file
 
@@ -100,13 +135,15 @@ protect. So both backends refuse:
   `node_modules` work;
 - a hard link of a symlink out of that directory, and a symlink into it from outside.
 
-No line applies in a gitdir's operational state, such as `.git/objects`. So both backends
-refuse:
+A `read-only` line above a `.git` applies in it too, also with `git-write`: a session cannot commit
+in a repository below such a line. Under the FUSE backend, a session with `git-write` can write a
+listed name inside a `.git`, as in `.git/objects/`. To keep such an entry out of the workspace, both
+backends refuse:
 
-- moving a directory or symlink out of that state into the workspace, and a hard link of a symlink
-  out of that state;
+- moving a directory or symlink out of a `.git` into the workspace, and a hard link of a symlink out
+  of one;
 - a symlink in the workspace whose target names any `.git` entry, `.git/config` included, since
-  another link's `..` after that symlink reaches the state;
+  another link's `..` after that symlink reaches the rest of the `.git`;
 - a symlink whose target spells an NTFS 8.3 short name such as `GIT~1`, whatever that name holds
   when the link is made. A Windows host resolves the name when it reads the link, and the session
   can change what the name holds meanwhile. Spell the long name instead.
@@ -168,6 +205,11 @@ one limit and two stricter rules:
 
 Concurrent sessions of a workspace share one FUSE backend mount. The mount serves the rules that its
 first session resolved.
+
+- The mount has one Git setting too, so the launcher refuses a launch with `git-write` beside a
+  session without it, and the reverse.
+- A repository that the host made since the first launch is not checked until a launch after those
+  sessions end.
 
 Under `--workspace=live,bpf` there is no mount:
 
@@ -313,24 +355,15 @@ Repository tools:
 - Google's `repo` (https://gerrit.googlesource.com/git-repo, `repo`, `docs/internal-fs-layout.md`):
   - The installed `repo` command runs `.repo/repo/main.py`, a checkout of `repo` itself, from the
     checkout that contains the current directory.
-  - With `.repo/repo` unwritable, `repo status`, `start`, `branches`, `diff`, `forall` and `abandon`
-    work, and `repo selfupdate` fails: run it on the host (v2.75-1-gc306084, 2026-12-28).
-  - `repo sync` also fetches `repo` itself when the last fetch is over a day old, and updates
-    `.repo/repo` when there is a new version. A session cannot update it. If `repo sync` stops
-    there, run it on the host; for the next day, `repo sync` in a session syncs only the projects.
-    Measured with file permissions that stand for the rules (v2.75-1-gc306084, 2026-12-29):
-    - The BPF backend applies the rule to `.repo/repo/.git` too: the fetch of `repo` fails, and the
-      projects are synced with the old version.
-    - The FUSE backend leaves the Git state there writable: the fetch works, and `repo sync` stops
-      when there is a new version.
-      - So under the FUSE backend, the rule does not fully protect `repo`. A session can write a
-        changed copy of a file to `.repo/repo/.git/objects/`, under the hash that the file has in a
-        new version of `repo`. The next `repo sync --no-repo-verify` on the host put that copy into
-        `.repo/repo/` and ran it.
-    - Under both, `repo sync` stops if none on the host has fetched `repo` since `repo init`, since
-      it then has to change `.repo/repo/.git/hooks`.
-  - The Git configuration of the projects under `.repo/projects/` stays writable (`TODO.md`,
-    "Workspaces that Google's `repo` manages").
+  - `repo` keeps every project's Git directory in `.repo/`. The `config` in each can name commands.
+  - With `.repo/` unwritable but for `.repo/TRACE_FILE`, `repo status`, `diff` and `forall` work,
+    and `repo start` and `repo sync` fail: run them on the host (v2.75-1-gc306084, 2026-12-29).
+  - `git-write` does not lift this line. Committing to a project in a session needs a `writable`
+    line for the Git data under `.repo/` as well (`TODO.md`, "Workspaces that Google's `repo`
+    manages").
+- Jujutsu (https://github.com/jj-vcs/jj): `.jj/repo/store/git_target` holds the path of the Git
+  directory that `jj` uses. With another path in it, `jj git fetch` 0.48 ran a command from that
+  directory's `config`.
 - Mercurial (`hg help config`, `hg help config.hooks`, `hg help config.alias`):
   - `hg status` ran a hook from `.hg/hgrc`, from `.hg/hgrc-not-shared`, and from the `hgrc` of the
     directory that `.hg/sharedpath` names, in a repository of the `share-safe` format (Mercurial

@@ -27,7 +27,7 @@ object CommandLine:
   val DefaultWorkspaceMode = "live"
 
   /**
-   * `--workspace` takes up to three parts, in any order, each at most once per source, in one value or across several
+   * `--workspace` takes up to four parts, in any order, each at most once per source, in one value or across several
    * `--workspace` options (joinWorkspace):
    * - the mode (WorkspaceModes);
    * - the backend that enforces the workspace's protections:
@@ -38,6 +38,10 @@ object CommandLine:
    *   because the FUSE backend cannot honor the value.
    *   - On Windows the share itself refuses every socket bind (`ENOTSUP`), so the value applies only to the volume
    *     there (doc/bpf-lsm-cgroup.md, "What is gained and what is lost").
+   * - the Git setting: `git-write` lets a live session write the objects, refs, index and `HEAD` of a Git directory,
+   *   and `no-git-write`, the default, nothing in one (ko-agent-fs/policy/doc/git-metadata.md).
+   *   - One value with `read-only` and `git-write` is refused. Where the two come from different sources, `read-only`
+   *     decides, since such a session writes nothing in the workspace.
    *
    * Each part has a value for every setting, defaults included, so a command line can state any part over the options
    * file's (WorkspaceValue.over).
@@ -46,19 +50,23 @@ object CommandLine:
   val DefaultWorkspaceBackend = "bpf"
   val UnixSocketValue = "unix-socket"
   val NoUnixSocketValue = "no-unix-socket"
+  val GitWriteValue = "git-write"
+  val NoGitWriteValue = "no-git-write"
 
   /** The settings in force once the sources' `--workspace` values are merged. */
-  final case class WorkspaceSettings(mode: String, backend: String, unixSocket: Boolean):
+  final case class WorkspaceSettings(mode: String, backend: String, unixSocket: Boolean, gitWrite: Boolean = false):
     def bpf: Boolean = backend == "bpf"
     def live: Boolean = mode == "live"
     def readOnly: Boolean = mode == "read-only"
     /** Whether the FUSE backend mounts the workspace, which happens in a live session under the `fuse` backend. */
     def fuseMounted: Boolean = live && !bpf
 
-    /** The mode, the backend, then `unix-socket` when set. The launch line uses commas without spaces to match the
-      * `--workspace` command-line value and the container label (KoAgentBpf.SettingsLabel). The launch line always
-      * spells the backend, the default included. */
-    def spelled: String = s"$mode,$backend" + (if unixSocket then s",$UnixSocketValue" else "")
+    /** The mode, the backend, then `unix-socket` and `git-write` when set. The launch line uses commas without spaces
+      * to match the `--workspace` command-line value and the container label (KoAgentBpf.SettingsLabel). The launch
+      * line always spells the backend, the default included. */
+    def spelled: String =
+      (Vector(mode, backend) ++ Option.when(unixSocket)(UnixSocketValue) ++ Option.when(gitWrite)(GitWriteValue))
+        .mkString(",")
 
   object WorkspaceSettings:
     val Default: WorkspaceSettings = WorkspaceValue.Unstated.settings
@@ -67,14 +75,23 @@ object CommandLine:
    * The parts that one source's `--workspace` states. Each source is parsed separately, and the merge then puts the
    * command line's parts over the file's (CommandLine.merge), so the merge knows where each part came from.
    */
-  final case class WorkspaceValue(mode: Option[String], backend: Option[String], unixSocket: Option[Boolean]):
+  final case class WorkspaceValue(
+    mode: Option[String],
+    backend: Option[String],
+    unixSocket: Option[Boolean],
+    gitWrite: Option[Boolean] = None,
+  ):
     def parts: Vector[String] =
       mode.toVector ++ backend ++ unixSocket.map(if _ then UnixSocketValue else NoUnixSocketValue)
+        ++ gitWrite.map(if _ then GitWriteValue else NoGitWriteValue)
     def spelled: String = parts.mkString(",")
 
     /** This value's parts, with `file`'s for the parts this value does not state. */
     def over(file: WorkspaceValue): WorkspaceValue =
-      WorkspaceValue(mode.orElse(file.mode), backend.orElse(file.backend), unixSocket.orElse(file.unixSocket))
+      WorkspaceValue(
+        mode.orElse(file.mode), backend.orElse(file.backend), unixSocket.orElse(file.unixSocket),
+        gitWrite.orElse(file.gitWrite),
+      )
 
     /** `file`'s parts that this value does not state, which the startup line credits to the file; None for none. */
     def leftOf(file: WorkspaceValue): Option[WorkspaceValue] =
@@ -82,6 +99,7 @@ object CommandLine:
         file.mode.filter(_ => mode.isEmpty),
         file.backend.filter(_ => backend.isEmpty),
         file.unixSocket.filter(_ => unixSocket.isEmpty),
+        file.gitWrite.filter(_ => gitWrite.isEmpty),
       )
       Option.when(left.parts.nonEmpty)(left)
 
@@ -89,6 +107,7 @@ object CommandLine:
       mode.getOrElse(DefaultWorkspaceMode),
       backend.getOrElse(DefaultWorkspaceBackend),
       unixSocket.contains(true),
+      gitWrite.contains(true) && !mode.contains("read-only"),
     )
 
   object WorkspaceValue:
@@ -105,22 +124,32 @@ object CommandLine:
         "mode" -> markedDefault(WorkspaceModes, Some(DefaultWorkspaceMode)),
         "backend" -> markedDefault(WorkspaceBackends, Some(DefaultWorkspaceBackend)),
         "socket setting" -> markedDefault(Vector(UnixSocketValue, NoUnixSocketValue), Some(NoUnixSocketValue)),
+        "Git setting" -> markedDefault(Vector(GitWriteValue, NoGitWriteValue), Some(NoGitWriteValue)),
       )
       ("the parts are these, separated by commas, at most one of each kind:" +:
         kinds.map((kind, values) => f"  $kind%-16s${values.mkString(", ")}")).mkString("\n")
     val sockets = Vector(UnixSocketValue, NoUnixSocketValue)
+    val gits = Vector(GitWriteValue, NoGitWriteValue)
     val modes = values.filter(WorkspaceModes.contains)
     val backends = values.filter(WorkspaceBackends.contains)
     val socketValues = values.filter(sockets.contains)
-    val unknown = values.filterNot(value =>
-      WorkspaceModes.contains(value) || WorkspaceBackends.contains(value) || sockets.contains(value),
-    )
-    if unknown.nonEmpty || modes.size > 1 || backends.size > 1 || socketValues.size > 1 then
+    val gitValues = values.filter(gits.contains)
+    val unknown = values.diff(modes ++ backends ++ socketValues ++ gitValues)
+    if unknown.nonEmpty || Vector(modes, backends, socketValues, gitValues).exists(_.size > 1) then
       Left(s"error: --workspace=$value; $grammar")
     else
       val unixSocket = socketValues.headOption.map(_ == UnixSocketValue)
-      val parsed = WorkspaceValue(modes.headOption, backends.headOption, unixSocket)
-      unixSocketRefusal(parsed.settings).map(reason => s"error: --workspace=$value; $reason").toLeft(parsed)
+      val gitWrite = gitValues.headOption.map(_ == GitWriteValue)
+      val parsed = WorkspaceValue(modes.headOption, backends.headOption, unixSocket, gitWrite)
+      sourceRefusal(parsed).map(reason => s"error: --workspace=$value; $reason").toLeft(parsed)
+
+  /** Why one source's `--workspace` cannot be meant, or None. */
+  private def sourceRefusal(value: WorkspaceValue): Option[String] =
+    unixSocketRefusal(value.settings).orElse:
+      Option.when(value.mode.contains("read-only") && value.gitWrite.contains(true))(
+        s"$GitWriteValue needs the live mode, because a read-only session writes nothing in the workspace; give " +
+          s"--workspace the live mode or the $NoGitWriteValue setting",
+      )
 
   /** Why no launch can run under `settings`, or None: the FUSE backend cannot honor `unix-socket`. */
   def unixSocketRefusal(settings: WorkspaceSettings): Option[String] =
@@ -130,21 +159,22 @@ object CommandLine:
     )
 
   /** One source's later `--workspace` value joined to its earlier ones. A part stated twice is refused, as within one
-    * value, and so is a join the FUSE backend cannot honor. */
+    * value, and so is a join that one value would be refused for. */
   def joinWorkspace(earlier: WorkspaceValue, later: WorkspaceValue): Either[String, WorkspaceValue] =
     val repeated = WorkspaceValue(
       earlier.mode.filter(_ => later.mode.isDefined),
       earlier.backend.filter(_ => later.backend.isDefined),
       earlier.unixSocket.filter(_ => later.unixSocket.isDefined),
+      earlier.gitWrite.filter(_ => later.gitWrite.isDefined),
     )
     val joined = later.over(earlier)
     if repeated.parts.nonEmpty then
       Left(
         s"error: --workspace=${later.spelled}; an earlier --workspace already states ${repeated.spelled}; " +
-          "state the mode, the backend and the socket setting each in one --workspace only",
+          "state the mode, the backend, the socket setting and the Git setting each in one --workspace only",
       )
     else
-      unixSocketRefusal(joined.settings).map(reason => s"error: --workspace=${joined.spelled}; $reason").toLeft(joined)
+      sourceRefusal(joined).map(reason => s"error: --workspace=${joined.spelled}; $reason").toLeft(joined)
 
   /** Why the two sources' `--workspace` values conflict once merged, or None. Each source by itself passed
     * parseWorkspace, so only parts from both sources can conflict. */
@@ -557,7 +587,8 @@ object CommandLine:
 
   /** The options that require a value, with what the value is. `--env-aws-cred`'s value is optional. */
   val ValuedOptions: Map[String, String] = Map(
-    "--workspace" -> "read-only|live|bpf|fuse|unix-socket|no-unix-socket[,...]", "--egress" -> "<profile>",
+    "--workspace" -> "read-only|live|bpf|fuse|unix-socket|no-unix-socket|git-write|no-git-write[,...]",
+    "--egress" -> "<profile>",
     PresetOption -> "<names>",
     "--clipboard" -> "<mode>", AudioOption -> "off|<devices>", "--nesting" -> "none|user-namespace|same-uid",
     "--session-start" -> "pause|immediate", "--memory" -> "<size>", PersistentVolumeOption -> "<name>",

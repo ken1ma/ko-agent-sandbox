@@ -46,6 +46,7 @@ char LICENSE[] SEC("license") = "GPL";
 // a target of that form whatever the flag.
 #define FLAG_SHORT_NAMES 1u
 #define FLAG_UNIX_SOCKETS 2u  // allow a socket inode beneath a root outside a gitdir; file_receive judges arrivals
+#define FLAG_GIT_WRITE 4u     // allow writes to a gitdir's operational entries; without it, no entry of one changes
 
 // An index masked to its array size, written so the compiler cannot drop the mask as redundant. On
 // some kernels, a bound the verifier learns from a check on a spilled or 32-bit value does not
@@ -61,7 +62,8 @@ char LICENSE[] SEC("license") = "GPL";
 #define S_IFLNK 0120000
 #define S_IFSOCK 0140000
 #define S_IFIFO 0010000
-#define ATTR_ATIME (1u << 4)  // include/linux/fs.h: the ia_valid bits of a time change
+#define ATTR_SIZE (1u << 3)   // include/linux/fs.h: the ia_valid bits of a truncate and of a time change
+#define ATTR_ATIME (1u << 4)
 #define ATTR_MTIME (1u << 5)
 #define MAX_ERRNO 4095
 #define MNT_NS_ANON_INO 0xEFFFFFF7u  // every anonymous mount namespace's inode number on Linux 6.18 (measured)
@@ -198,7 +200,8 @@ struct position {
 	__u8 rule_immovable;
 	__u8 short_name;      // an ancestry component of the NTFS short-name form, under FLAG_SHORT_NAMES
 	__u8 alias_overflow;
-	__u8 pad[3];
+	__u8 rule_file;       // a read-only-file line names the target, and no later line decides it
+	__u8 pad[2];
 	__s16 region;         // the `writable` line whose region the entry is in, or -1
 	__s16 deciding;
 };
@@ -212,8 +215,9 @@ struct position {
 struct loop_state {
 	__u32 depth;          // walk_once: the components recorded so far, and the levels read
 	__u32 levels;
-	__s32 mark_level;     // walk_once: the level of a gitdir or guarded root met on the way, or -1
+	__s32 mark_level;     // walk_once: the level of a gitdir, bare or guarded root met on the way, or -1
 	__u32 mark_kind;
+	__u32 immovable_root; // walk_level: the walked object itself is a ROOT_IMMOVABLE
 	__u32 fold_out;       // fold_component: bytes written, and the position read
 	__u32 fold_pos;
 	__u32 glob_p;         // component_matches: the pattern and name positions, the backtrack point
@@ -225,6 +229,7 @@ struct loop_state {
 	__s32 deciding;       // the rule state: the last line naming the entry or an ancestor, -1 for none
 	__u32 immovable_path; // an immovable-path line names the entry
 	__u32 any_partial;    // some line is an interior match: the entry is immovable
+	__s32 file_line;      // rule_child: the last read-only-file line naming the entry itself, -1 for none
 	__u32 activate;       // rule_child: the alias contexts (bit a: aliases[a]) the entry activates
 	__u32 git_kind;       // locate: the git context so far
 	__s32 rel_start;
@@ -255,7 +260,7 @@ struct rule_state {
 	__u8 immovable_path;
 	__u8 any_partial;
 	__u8 live;
-	__u8 pad;
+	__u8 read_only_file;  // policy.rs, `RuleContext::read_only_file`
 };
 
 // The walk's names, leaf first, and the classifier's working state. They are kept per CPU and per
@@ -410,7 +415,7 @@ struct walk {
 	__u32 root_kind;
 	__u32 status;
 	__u32 retries;
-	__s32 mark_level;     // the level of a gitdir or guarded root below the walk's root, or -1
+	__s32 mark_level;     // the level of a gitdir, bare or guarded root below the walk's root, or -1
 	__u32 mark_kind;
 };
 
@@ -481,7 +486,10 @@ __noinline int walk_level(__u64 slot, __u64 level)
 				ls->status = WALK_OK;
 				return 0;
 			}
-			if (ls->mark_level < 0) {
+			if (kind == ROOT_IMMOVABLE) {
+				if (i == 0)
+					ls->immovable_root = 1;
+			} else if (ls->mark_level < 0) {
 				ls->mark_level = i;
 				ls->mark_kind = kind;
 			}
@@ -520,7 +528,7 @@ __noinline int walk_recheck(__u64 slot, __u64 level)
 // One pass from `start` toward the root. It copies each component's name into `sc->raw`, until it
 // reaches a dentry whose inode is a workspace or volume root, the filesystem root, or the bound.
 //
-// - A gitdir root or a guarded object met on the way is marked, and the walk goes on, so that the
+// - A gitdir root, a bare repository or a guarded object met on the way is marked, and the walk goes on, so that the
 //   rules and the symlink depth keep the workspace's ancestry. Such a mark is the walk's root only
 //   where no workspace root lies above it.
 // - Each dentry's fields are read under its own sequence count, `d_seq`. `__d_move` and `d_exchange`
@@ -542,6 +550,7 @@ static __always_inline int walk_once(__u64 slot, struct dentry *start, struct sc
 	ls->levels = 0;
 	ls->mark_level = -1;
 	ls->mark_kind = 0;
+	ls->immovable_root = 0;
 	ls->cur = (__u64)start;
 	ls->status = WALK_BOUND_HIT;
 	ls->root_kind = 0;
@@ -928,10 +937,12 @@ static __always_inline __u8 rule_word(__s32 line)
 // An ordinary entry's state under the rules, computed from its parent's state and its folded
 // name, `sc->fold`. The child's state replaces the parent's in `sc->ctx[ctx_index]`. Returns the
 // alias contexts (bit a: aliases[a]) that the immovable-path lines ending here activate, or -1 for an
-// error. `anchored_ok` is set for a child of a workspace root. It is a global function, so the
+// error. `anchored_ok` is set for a child of a workspace root, and `in_git` at a `.git` and below it, where no
+// writable line decides: it would lift a read-only line above the `.git`, which policy.rs applies in
+// it (`RuleContext::in_git`). It is a global function, so the
 // verifier checks it once per program, although the main context and each alias context call it at
 // every level.
-__noinline int rule_child(__u64 slot, __u64 ctx_index, __u64 anchored_ok)
+__noinline int rule_child(__u64 slot, __u64 ctx_index, __u64 anchored_ok, __u64 in_git)
 {
 	struct policy_config *cfg = get_config();
 	struct scratch *sc = get_scratch(slot);
@@ -951,6 +962,7 @@ __noinline int rule_child(__u64 slot, __u64 ctx_index, __u64 anchored_ok)
 	ls->immovable_path = 0;
 	ls->any_partial = 0;
 	ls->activate = 0;
+	ls->file_line = -1;
 	bpf_for(line, 0, RULE_LINES) {
 		__u32 key = line;
 		struct rule_line *rule;
@@ -963,6 +975,10 @@ __noinline int rule_child(__u64 slot, __u64 ctx_index, __u64 anchored_ok)
 		rule = bpf_map_lookup_elem(&rules, &key);
 		if (!rule)
 			break;
+		if (in_git && rule->word == WORD_WRITABLE) {
+			sc->partial_next[BOUNDED(line, RULE_LINES)] = 0;
+			continue;
+		}
 		// Continue the parent's partial matches, and start a new match of the first component
 		// where the line may start here.
 		ls->reached = 0;
@@ -988,6 +1004,8 @@ __noinline int rule_child(__u64 slot, __u64 ctx_index, __u64 anchored_ok)
 				ls->immovable_path = 1;
 				if (rule->alias)
 					ls->activate |= 1u << ((rule->alias - 1) & 15);
+			} else if (rule->word == WORD_READ_ONLY_FILE) {
+				ls->file_line = line;
 			} else if (line > ls->deciding) {
 				ls->deciding = line;
 			}
@@ -1017,6 +1035,7 @@ __noinline int rule_child(__u64 slot, __u64 ctx_index, __u64 anchored_ok)
 	st->deciding = ls->deciding;
 	st->immovable_path = ls->immovable_path;
 	st->any_partial = ls->any_partial;
+	st->read_only_file = ls->file_line > ls->deciding;
 	return ls->activate;
 }
 
@@ -1291,9 +1310,9 @@ static __always_inline int classify_in_gitdir(struct scratch *sc, struct positio
 // - the alias contexts this level activates.
 //
 // Returns 0 on an alias overflow or an error.
-static __always_inline int rules_at_level(struct scratch *sc, __u64 slot, __u32 level, int anchored_ok)
+static __always_inline int rules_at_level(struct scratch *sc, __u64 slot, __u32 level, int anchored_ok, int in_git)
 {
-	int mask = rule_child(slot, 0, anchored_ok), a;
+	int mask = rule_child(slot, 0, anchored_ok, in_git), a;
 
 	if (mask < 0)
 		return 0;
@@ -1305,7 +1324,7 @@ static __always_inline int rules_at_level(struct scratch *sc, __u64 slot, __u32 
 
 		if (!st->live)
 			continue;
-		more = rule_child(slot, 1 + a, 0);
+		more = rule_child(slot, 1 + a, 0, in_git);
 		if (more < 0)
 			return 0;
 		mask |= more;
@@ -1340,6 +1359,7 @@ static __always_inline int locate(struct scratch *sc, __u64 slot, const struct p
 	pos->rule_immovable = 0;
 	pos->short_name = 0;
 	pos->alias_overflow = 0;
+	pos->rule_file = 0;
 	pos->region = -1;
 	pos->deciding = -1;
 	if (w->status != WALK_OK)
@@ -1374,10 +1394,12 @@ static __always_inline int locate(struct scratch *sc, __u64 slot, const struct p
 					 sc->raw_len[BOUNDED(index, WALK_BOUND)]))
 			pos->short_name = 1;
 		// The rules are computed at every position. A `read-only` line keeps applying below a
-		// `.git` entry ("Directories"), and a line may start inside one; that is the stricter
+		// `.git` entry ("Directories"), and one may start inside it; that is the stricter
 		// reading.
 		if (cfg->rule_count &&
-		    !rules_at_level(sc, slot, i + 1, at_root_child && w->root_kind == ROOT_WORKSPACE)) {
+		    !rules_at_level(sc, slot, i + 1, at_root_child && w->root_kind == ROOT_WORKSPACE,
+				    ls->git_kind != GIT_NOT || FOLD_IS(sc, ".git") ||
+					    index == (__u32)w->mark_level)) {
 			pos->alias_overflow = 1;
 			return 0;
 		}
@@ -1423,9 +1445,11 @@ static __always_inline int locate(struct scratch *sc, __u64 slot, const struct p
 		}
 		if (w->mark_level >= 0 && index == (__u32)w->mark_level) {
 			// The recorded gitdir root or guarded object, whatever its name: the gitdir
-			// entry, or the launcher's directory (.ko-agent-sandbox).
+			// entry, the launcher's directory (.ko-agent-sandbox), or a bare repository.
 			if (w->mark_kind == ROOT_GUARDED_SANDBOX) {
 				ls->git_kind = GIT_SANDBOX;
+			} else if (w->mark_kind == ROOT_READ_ONLY) {
+				pos->rule_read_only = 1;
 			} else {
 				ls->git_kind = GIT_IN;
 				ls->rel_start = index;
@@ -1457,13 +1481,14 @@ static __always_inline int locate(struct scratch *sc, __u64 slot, const struct p
 	switch (git_kind) {
 	case GIT_NOT:
 		pos->protected_git = 0;
+		pos->rule_file = sc->ctx[0].read_only_file;
 		break;
 	case GIT_SANDBOX:
 	case GIT_MODULE_NS:
 		pos->protected_git = 1;
 		break;
 	case GIT_IN:
-		pos->protected_git = classify_in_gitdir(sc, pos);
+		pos->protected_git = !(cfg->flags & FLAG_GIT_WRITE) || classify_in_gitdir(sc, pos);
 		if (pos->rel_len == 1 && pos->rel_start >= 0 && RAW_IS(sc, (__u32)pos->rel_start, "objects"))
 			pos->immovable_git = 1;
 		if (pos->rel_len == 2 && pos->rel_start >= 1 && RAW_IS(sc, (__u32)pos->rel_start, "objects") &&
@@ -1472,8 +1497,10 @@ static __always_inline int locate(struct scratch *sc, __u64 slot, const struct p
 		break;
 	}
 	pos->deciding = sc->ctx[0].deciding;
-	pos->rule_read_only = rule_word(sc->ctx[0].deciding) == WORD_READ_ONLY;
-	pos->rule_immovable = sc->ctx[0].immovable_path || sc->ctx[0].any_partial;
+	// A bare repository's mark, met on the way or as the walk's own root, or a line.
+	if (w->root_kind == ROOT_READ_ONLY || rule_word(sc->ctx[0].deciding) == WORD_READ_ONLY)
+		pos->rule_read_only = 1;
+	pos->rule_immovable = sc->ctx[0].immovable_path || sc->ctx[0].any_partial || ls->immovable_root;
 	pos->region = rule_word(sc->ctx[0].deciding) == WORD_WRITABLE ? sc->ctx[0].deciding : -1;
 	// Under any of the entry's other names (policy.rs, `RuleContext::read_only` and `immovable`).
 	bpf_for(a, 0, ALIAS_SLOTS) {
@@ -1510,7 +1537,7 @@ static __always_inline __u32 walk_reason(const struct position *pos)
 	}
 }
 
-// Mutation::Write and Mutation::SetAttr of an existing entry.
+// Mutation::SetAttr of an existing entry.
 static __always_inline __u32 decide_modify(const struct position *pos)
 {
 	if (pos->short_name)
@@ -1522,6 +1549,16 @@ static __always_inline __u32 decide_modify(const struct position *pos)
 	if (pos->rule_read_only)
 		return R_RULE_READ_ONLY;
 	return R_ALLOW;
+}
+
+// Mutation::Write and Mutation::Link of an existing entry, which is never a directory.
+static __always_inline __u32 decide_write(const struct position *pos)
+{
+	__u32 reason = decide_modify(pos);
+
+	if (reason)
+		return reason;
+	return pos->rule_file ? R_RULE_READ_ONLY : R_ALLOW;
 }
 
 // Mutation::Unlink and Mutation::RenameFrom.
@@ -1552,7 +1589,7 @@ static __always_inline __u32 decide_create(const struct position *pos)
 		return R_GIT_PROTECTED;
 	if (pos->immovable_git)
 		return R_GIT_IMMOVABLE;
-	if (pos->rule_read_only)
+	if (pos->rule_read_only || pos->rule_file)
 		return R_RULE_READ_ONLY;
 	if (pos->rule_immovable)
 		return R_RULE_IMMOVABLE;
@@ -1765,7 +1802,7 @@ __noinline int judge_symlink(__u64 slot, __u64 target)
 		// region (policy.rs, `RuleContext::region`).
 		__builtin_memcpy(sc->ctx[0].partial, sc->level_partial[BOUNDED(level - 1, WALK_BOUND)], RULE_LINES);
 		sc->ctx[0].deciding = sc->level_deciding[BOUNDED(level - 1, WALK_BOUND)];
-		if (rule_child(slot, 0, level == 1 && pos->root_kind == ROOT_WORKSPACE) < 0)
+		if (rule_child(slot, 0, level == 1 && pos->root_kind == ROOT_WORKSPACE, 0) < 0)
 			return R_INTERNAL;
 		__builtin_memcpy(sc->level_partial[BOUNDED(level, WALK_BOUND)], sc->ctx[0].partial, RULE_LINES);
 		sc->level_deciding[BOUNDED(level, WALK_BOUND)] = sc->ctx[0].deciding;
@@ -1859,7 +1896,7 @@ int BPF_PROG(file_open, struct file *file)
 	ENTER(HOOK_FILE_OPEN, cfg, sc, slot, start, sb_of_inode(inode));
 	reason = prologue(HOOK_FILE_OPEN, dentry, slot, 0);
 	if (reason == R_ALLOW)
-		reason = decide_modify(&sc->pos[0]);
+		reason = decide_write(&sc->pos[0]);
 	return finish(HOOK_FILE_OPEN, reason, &sc->pos[0], sc, start, slot);
 }
 
@@ -1883,7 +1920,7 @@ int BPF_PROG(inode_setattr, struct mnt_idmap *idmap, struct dentry *dentry, stru
 		return finish(HOOK_INODE_SETATTR, R_FIFO, note_dentry(sc, dentry), sc, start, slot);
 	reason = prologue(HOOK_INODE_SETATTR, dentry, slot, 0);
 	if (reason == R_ALLOW)
-		reason = decide_modify(&sc->pos[0]);
+		reason = valid & ATTR_SIZE ? decide_write(&sc->pos[0]) : decide_modify(&sc->pos[0]);
 	return finish(HOOK_INODE_SETATTR, reason, &sc->pos[0], sc, start, slot);
 }
 
@@ -2007,7 +2044,7 @@ static __always_inline int two_names(enum hook hook, struct dentry *old_dentry, 
 		return finish(hook, R_OUTSIDE, NULL, NULL, start, slot);
 	reason = prologue(hook, old_dentry, slot, 0);
 	if (reason == R_ALLOW)
-		reason = hook == HOOK_INODE_RENAME ? decide_remove(from) : decide_modify(from);
+		reason = hook == HOOK_INODE_RENAME ? decide_remove(from) : decide_write(from);
 	if (reason != R_ALLOW)
 		return finish(hook, reason, from, sc, start, slot);
 	// A rename or link across superblocks is EXDEV before any hook, so the destination's
@@ -2176,7 +2213,7 @@ int BPF_PROG(file_receive, struct file *file)
 		if (reason == R_WALK_NOROOT)
 			reason = R_RECEIVE_NS;
 		if (reason == R_ALLOW && (f_mode & FMODE_WRITE))
-			reason = decide_modify(&sc->pos[0]);
+			reason = decide_write(&sc->pos[0]);
 	} else if (cfg->vol_fs_type[0] && sb_type_is(sb, cfg->vol_fs_type)) {
 		reason = judge_position(HOOK_FILE_RECEIVE, as_scalar(dentry), slot, 0);
 		if (reason != R_ALLOW || sc->pos[0].root_kind != ROOT_VOLUME)

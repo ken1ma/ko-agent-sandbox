@@ -71,16 +71,19 @@ object KoAgentBpf:
   def fuseRemedy(settings: WorkspaceSettings): String = fuseAdvice(settings).capitalize
 
   private def fuseAdvice(settings: WorkspaceSettings): String =
-    s"launch with ${settingsOption(settings.mode, "fuse", unixSocket = false)} in place of any --workspace on the " +
+    s"launch with ${settingsOption(settings, "fuse", unixSocket = false)} in place of any --workspace on the " +
       "command line, or put that option in the options file when the command line states no backend or socket " +
       "setting."
 
-  /** The `--workspace` option for `mode`, `backend` and a socket setting. The option always states the socket setting:
-    * it replaces a command line's `--workspace`, and a socket setting it left out would come from the options file
-    * (CommandLine.WorkspaceValue.over). */
-  private def settingsOption(mode: String, backend: String, unixSocket: Boolean): String =
+  /** The `--workspace` option for `settings` under another `backend` and socket setting. The option always states the
+    * socket setting, and the Git setting of a live session: it replaces a command line's `--workspace`, and a setting
+    * it left out would come from the options file (CommandLine.WorkspaceValue.over). */
+  private def settingsOption(settings: WorkspaceSettings, backend: String, unixSocket: Boolean): String =
     val socket = if unixSocket then CommandLine.UnixSocketValue else CommandLine.NoUnixSocketValue
-    s"--workspace=$mode,$backend,$socket"
+    val git =
+      if !settings.live then ""
+      else s",${if settings.gitWrite then CommandLine.GitWriteValue else CommandLine.NoGitWriteValue}"
+    s"--workspace=${settings.mode},$backend,$socket$git"
 
   /** What a podman machine without the backend still starts, after the build's error below. */
   private val FuseMeanwhile =
@@ -202,7 +205,7 @@ object KoAgentBpf:
       val nestingOption =
         if backend == "bpf" && nesting != CommandLine.DefaultNestingMode then " --nesting=none" else ""
       if settingsFixed then "End that session first."
-      else s"End that session first, or launch with ${settingsOption(mine.mode, backend, unixSocket)}$nestingOption."
+      else s"End that session first, or launch with ${settingsOption(mine, backend, unixSocket)}$nestingOption."
     live.iterator.map { other =>
       other.settings match
         case None if mine.bpf || mine.unixSocket =>
@@ -542,11 +545,13 @@ object KoAgentBpf:
     if facts.manager == "systemd" then slice(session) else cgroupfsParent(facts.uid, session)
 
   /** The policy's flags: `short-names` on Windows, where the share is NTFS and a generated short name
-    * such as `VSCODE~1` is a second name of a guarded entry ("The policy"); `unix-socket` when that
-    * setting is on. */
+    * such as `VSCODE~1` is a second name of a guarded entry ("The policy"); `unix-socket` and `git-write` when those
+    * settings are on. */
   def policyFlags(settings: WorkspaceSettings, os: Os): String =
-    val names = Vector(Option.when(os == Os.Windows)("short-names"), Option.when(settings.unixSocket)("unix-socket"))
-      .flatten
+    val names = Vector(
+      Option.when(os == Os.Windows)("short-names"), Option.when(settings.unixSocket)("unix-socket"),
+      Option.when(settings.gitWrite)("git-write"),
+    ).flatten
     if names.isEmpty then "" else s"--flags ${names.mkString(",")}"
 
   val StepMarker = "step="
@@ -626,8 +631,10 @@ object KoAgentBpf:
     val hookList = hooks(settings.unixSocket).mkString(" ")
     val flags = policyFlags(settings, os)
     val noRootFlag = if noRoot then "--no-root" else ""
-    val proofFlags = Vector(Option.when(settings.unixSocket)("--unix-socket"), Option.when(noRoot)("--no-root"))
-      .flatten.mkString(" ")
+    val proofFlags = Vector(
+      Option.when(settings.unixSocket)("--unix-socket"), Option.when(noRoot)("--no-root"),
+      Option.when(settings.gitWrite)("--git-write"),
+    ).flatten.mkString(" ")
     val recordsOption = if noRoot then "" else "--records \"$sess/records.bin\""
     // A read-only session's proof expects every write refused, whatever the rules, so an empty rule
     // file lays out only the fixture's fixed entries.
@@ -670,7 +677,8 @@ object KoAgentBpf:
          else "\"$HOME/" + KoAgentFsBinary + "\" --source \"$backing\" --resolve --file-rules \"$sess/rules\" " +
            "--bpf-records \"$sess/records.bin\" > \"$sess/resolved\""}
          |${stepLine("fixture")}
-         |stamp="$$({ echo $bpfSourceId; cat "$$sess/rules" $proofRules 2>/dev/null; } | sha256sum | cut -d' ' -f1)"
+         |stamp="$$({ echo $bpfSourceId; grep -v '^${FileRules.RepositoryPrefix}' "$$sess/rules"
+         |  cat $proofRules 2>/dev/null; } | sha256sum | cut -d' ' -f1)"
          |if [ "$$(cat "$$marks/$FixtureStamp" 2>/dev/null || true)" != "$$stamp" ]; then
          |  rm -rf "$$marks/$FixtureStamp"
          |  find "$$fixture" -mindepth 1 -delete

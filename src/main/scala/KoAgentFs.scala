@@ -230,6 +230,8 @@ object KoAgentFs:
    * The file rules (FileRules.ruleFileText) belong to the mount, as its source id does. A launch joins
    * a live mount only under the same rules, since every session on one mount runs under the set its
    * first launch resolved.
+   * - The repositories that the launches found do not count (FileRules.withoutRepositories). A repository that the
+   *   host made since the mount is protected from the next mount on.
    * - A launch after an edit passes the running mount's rules that the start prompt showed
    *   (joinUnderOtherRules). A refusal here, naming the sessions holding the mount, therefore means
    *   that the running mount's rules changed after the start prompt.
@@ -256,7 +258,8 @@ object KoAgentFs:
        |if mountpoint -q "$$mnt"; then
        |  if [ "$$(cat "$$dir/source-id" 2>/dev/null || true)" = "$sourceId" ] \\
        |      && ls "$$mnt" >/dev/null 2>&1; then
-       |    if [ "$$(cat "$$dir/file-rules.new")" != "$$(cat "$$dir/file-rules" 2>/dev/null || true)" ]; then
+       |    if [ "$$(grep -v '^${FileRules.RepositoryPrefix}' "$$dir/file-rules.new")" != \\
+       |        "$$(grep -v '^${FileRules.RepositoryPrefix}' "$$dir/file-rules" 2>/dev/null || true)" ]; then
        |      rm -f "$$dir/file-rules.new"
        |      others=""
        |      for marker in "$$dir/sessions"/*; do
@@ -402,8 +405,7 @@ object KoAgentFs:
   private val NamespaceScriptEnd = "KO_AGENT_FS_NAMESPACE_SCRIPT_END"
 
   def runInPodmanNamespaces(podman: String, os: Os, script: String, outside: String = ""): Run =
-    val entering = inPodmanNamespaces(koAgentFsScriptPodman(podman, os), script, outside)
-    run(koAgentFsScriptCommand(podman, os, entering)*)
+    runScript(podman, os, inPodmanNamespaces(koAgentFsScriptPodman(podman, os), script, outside))
 
   /** Exports the identity of the workspace root outside podman's namespaces, for backingCheck. */
   private[launcher] def exportBackingIdentity(backing: String): String =
@@ -453,8 +455,8 @@ object KoAgentFs:
 
   /**
    * `remove_state <directory>` unmounts and removes one workspace's FUSE backend state. It prints a line for each
-   * unmount and removal it made. An unmount is reported only when fusermount3 made one, because a resolve
-   * (koAgentFsResolveScript) leaves the state directory without a mount.
+   * unmount and removal it made. An unmount is reported only when fusermount3 made one, because a launch that ended
+   * before its mount (koAgentFsPrepareScript) leaves the state directory without one.
    *
    * - `-z`, because a bind may still hold the mount.
    * - The script removes the mountpoint only with rmdir, and removes nothing that could hold it recursively. rmdir(2)
@@ -524,6 +526,35 @@ object KoAgentFs:
       case Os.Mac | Os.Windows =>
         Vector(podman, "machine", "ssh", s"${printingCommand(script)} | sh")
 
+  /** Runs a script of any length where koAgentFsScriptCommand runs it. The repositories below the workspace root can
+    * make a script longer than the host allows a command's argument to be, so the script goes through stdin. An ssh
+    * that passes no input gets it as an argument (MachineShell), if it is short enough for one. */
+  def runScript(podman: String, os: Os, script: String): Run =
+    MachineShell(Some(stdinScriptCommand(podman, os)), runAsArgument(podman, os, _)).run(script)
+
+  private[launcher] def stdinScriptCommand(podman: String, os: Os): Vector[String] =
+    os match
+      case Os.Linux            => Vector("/bin/sh", "-c", withScriptPath(EarlyShellCommand))
+      case Os.Mac | Os.Windows => Vector(podman, "machine", "ssh", EarlyShellCommand)
+
+  /** Windows allows a command line of 32,767 characters (CreateProcessW), and Linux, which runs the script's shell for
+    * the other two hosts, an argument of 128 KiB (execve(2)). The bounds leave room for the rest of the command. */
+  private[launcher] def runAsArgument(podman: String, os: Os, script: String): Run =
+    val command = koAgentFsScriptCommand(podman, os, script)
+    val longest = if os == Os.Windows then 30_000 else 120_000
+    if command.last.length <= longest then run(command*)
+    else
+      Run(
+        1,
+        Array.emptyByteArray,
+        s"ko-agent-sandbox: a script of ${command.last.length} characters is too long for a command's argument, and " +
+          "it could not be passed through stdin.\n" +
+          (if os == Os.Linux then "Report this."
+           else
+             "If your ssh configuration sets `StdinNull yes`, set it to `no` for the podman machine, then launch " +
+               "again."),
+      )
+
   /**
    * Runs machine scripts as koAgentFsScriptCommand does, the first of them through a `podman machine
    * ssh` started before the script is known, so the connection's setup overlaps the launch's other
@@ -531,7 +562,7 @@ object KoAgentFs:
    * script in 0.13s.
    * - The script is passed on stdin as its base64 length, a newline and its base64 text
    *   (EarlyShellCommand). The machine then runs it as koAgentFsScriptCommand's `| sh` does.
-   * - `run` uses koAgentFsScriptCommand instead when the started shell has already ended, or when its
+   * - `run` uses the cold run, runScript, instead when the started shell has already ended, or when its
    *   machine side refused the script before running any of it. An ssh configured with
    *   `StdinNull yes` passes the shell no input, and podman runs the user's ssh.
    * - `close` lets an unused shell's machine side read the end of its input and exit. A launcher
@@ -563,7 +594,7 @@ object KoAgentFs:
     def start(podman: String, os: Os): MachineShell =
       MachineShell(
         Option.when(os != Os.Linux)(Vector(podman, "machine", "ssh", EarlyShellCommand)),
-        script => HostCommands.run(koAgentFsScriptCommand(podman, os, script)*),
+        script => runScript(podman, os, script),
       )
 
   // Defined before EarlyShellCommand, since an object initializes its vals in order.
@@ -586,7 +617,7 @@ object KoAgentFs:
   private[launcher] val EarlyShellCommand =
     "read n && x=$(head -c $n) && [ ${#x} = $n ] " +
       s"|| { echo $EarlyShellRefusal >&2; exit 2; }; " +
-      s"echo; echo $EarlyShellRunning; printf %s $$x | base64 -d | sh"
+      s"echo; echo $EarlyShellRunning; printf %s $$x | base64 -d | /bin/sh"
 
   /** A started MachineShell process, its stdout and stderr drained from the start, since either can
     * fill its pipe before the script arrives. */
@@ -640,8 +671,8 @@ object KoAgentFs:
    * - The script runs under the workspace lock, like every decision about the mount. A live mount
    *   answers `ls` and is left alone.
    * - The script describes a live mount that the mount script would join, one that a daemon of the
-   *   build `sourceId` serves, after RunningMountMarker: its sessions and its file rules
-   *   (runningMountOf).
+   *   build `sourceId` serves, after RunningMountMarker: its sessions, its file rules and what its guard
+   *   resolved them to (runningMountOf).
    */
   def koAgentFsPrepareScript(workspaceId: String, sourceId: String): String =
     withScriptPath(
@@ -659,39 +690,60 @@ object KoAgentFs:
        |  done
        |  echo "$RunningRulesMarker"
        |  cat "$$dir/file-rules"
+       |  echo "$RunningResolvedMarker"
+       |  cat "$$dir/file-rules.resolved" 2>/dev/null
        |fi""".stripMargin,
     )
 
-  /** The lines before a running mount's sessions and before its file rules (koAgentFsPrepareScript). */
+  /** The lines before a running mount's sessions, its file rules and its resolved set (koAgentFsPrepareScript). */
   val RunningMountMarker = "running mount:"
   val RunningRulesMarker = "running mount's file rules:"
+  val RunningResolvedMarker = "running mount's resolved file rules:"
 
   /** A live mount of the workspace a launch would join: the sessions holding it, as their containers
-    * are named, and the file rules it serves, as FileRules.ruleFileText wrote them. */
-  final case class RunningMount(sessions: Vector[String], rules: String)
+    * are named, the file rules it serves, as FileRules.ruleFileText wrote them, and what its guard resolved them to,
+    * None where that could not be read. */
+  final case class RunningMount(
+    sessions: Vector[String],
+    rules: String,
+    resolved: Option[FileRules.Resolved] = None,
+  )
 
   def runningMountOf(output: String): Option[RunningMount] =
     val lines = output.linesIterator.toVector
     val start = lines.indexOf(RunningMountMarker)
     val rules = lines.indexOf(RunningRulesMarker)
-    Option.when(start >= 0 && rules > start)(
+    val resolved = lines.indexOf(RunningResolvedMarker)
+    Option.when(start >= 0 && rules > start && resolved > rules)(
       RunningMount(
         lines.slice(start + 1, rules).collect { case s"session $name" => name },
-        lines.drop(rules + 1).map(_ + "\n").mkString,
+        lines.slice(rules + 1, resolved).map(_ + "\n").mkString,
+        FileRules.parseResolved(lines.drop(resolved + 1).mkString("\n")).toOption.filter(_.lines.nonEmpty),
       ),
     )
 
   /**
    * The mount that a launch whose file rules are `wanted` joins under rules other than its own, with
-   * the start prompt as the consent (doc/file-rules.md, "One mount per workspace"). When no prompt
-   * will ask, the result is the refusal, because the running rules may be weaker than the edit.
+   * the start prompt as the consent (doc/file-rules.md, "One mount per workspace").
+   * - When no prompt will ask, the result is the refusal, because the running rules may be weaker than the edit.
+   * - A mount with another Git setting is refused, prompt or not: `git-write` is an option of each launch, and a
+   *   session without it could write `.git` through a mount that has it.
    */
   def joinUnderOtherRules(
     running: Option[RunningMount],
     wanted: String,
     prompted: Boolean,
   ): Either[String, Option[RunningMount]] =
-    running.filter(_.rules != wanted) match
+    val wantsGitWrite = FileRules.allowsGitWrite(wanted)
+    running.filter(other => FileRules.withoutRepositories(other.rules) != FileRules.withoutRepositories(wanted)) match
+      case Some(other) if FileRules.allowsGitWrite(other.rules) != wantsGitWrite =>
+        val (theirs, option) =
+          if wantsGitWrite then ("without", CommandLine.NoGitWriteValue) else ("with", CommandLine.GitWriteValue)
+        Left(
+          s"error: this workspace's concurrent sessions (${other.sessions.mkString(", ")}) run $theirs " +
+            s"${CommandLine.GitWriteValue}, and sessions under the FUSE backend share one mount. Launch once they " +
+            s"end, or with $option among the --workspace values.",
+        )
       case Some(other) if !prompted =>
         Left(
           s"error: this workspace's concurrent sessions (${other.sessions.mkString(", ")}) run under other " +
@@ -911,19 +963,18 @@ object KoAgentFs:
       case at => FileRules.parseResolved(lines.drop(at + 1).mkString("\n")).fold(fail(_), identity)
 
   /**
-   * The resolved file rules without a mount, for `--workspace=read-only` with `--run-on-host`, where
-   * host commands write the workspace while no daemon runs. The script runs `ko-agent-fs --resolve`
-   * over the workspace root as the daemon's filesystem spells it, through the channel the mount
-   * uses, under the same build check.
+   * The resolved file rules without a mount. The script runs `ko-agent-fs --resolve` over the workspace root as the
+   * daemon's filesystem spells it, through the channel the mount uses, under the same build check. It serves:
+   * - `--workspace=read-only` with `--run-on-host`, where host commands write the workspace while no daemon runs;
+   * - the start prompt of a live launch, which shows what the guard protects. The backend's own step after the prompt
+   *   resolves again, and only that answer is enforced.
    */
-  def koAgentFsResolveScript(backing: String, workspaceId: String, sourceId: String, fileRules: String): String =
+  def koAgentFsResolveScript(backing: String, sourceId: String, fileRules: String): String =
     withScriptPath(
       s"""set -eu
        |${assigningCommand("backing", backing)}
-       |dir="$$HOME/${koAgentFsMountDir(workspaceId)}"
-       |mkdir -p "$$dir"
        |${HostCommands.versionCheck(installedFsBinary, "ko-agent-fs", sourceId, KoAgentBpf.StaleKoAgentFs)}
-       |rules="$$dir/file-rules.resolve.$$$$"
+       |rules="$$(mktemp)"
        |${printingCommand(fileRules)} > "$$rules"
        |echo "${FileRules.ResolvedMarker}"
        |status=0
@@ -935,13 +986,14 @@ object KoAgentFs:
   def resolveFileRules(
     podman: String,
     os: Os,
-    workspaceId: String,
     backing: String,
     fileRules: String,
   ): FileRules.Resolved =
-    val script = koAgentFsResolveScript(backing, workspaceId, bundledKoAgentFsSourceId(), fileRules)
-    val resolved = withFileLock(ImageBuilds.imageBuildLockFile(os)):
-      run(koAgentFsScriptCommand(podman, os, script)*)
+    val script = koAgentFsResolveScript(backing, bundledKoAgentFsSourceId(), fileRules)
+    resolvedBy(os, withFileLock(ImageBuilds.imageBuildLockFile(os))(runScript(podman, os, script)))
+
+  /** What a run of koAgentFsResolveScript resolved, or the refusal of its failure. */
+  def resolvedBy(os: Os, resolved: Run): FileRules.Resolved =
     if !resolved.ok then
       fail(
         (s"error: resolving the file rules with ${koAgentFsLabel(os)} failed:" +: resolved.err.stripLineEnd +:

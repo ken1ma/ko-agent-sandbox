@@ -32,7 +32,8 @@ What the first version covers:
 ## What the backend must hold
 
 - The property `../ko-agent-fs/policy/doc/git-metadata.md` states: no sandbox write makes a later
-  host `git` run a program the sandbox chose, or open an object directory it chose.
+  host `git` run a program the sandbox chose, or open an object directory it chose. `git-write`
+  leaves the two routes open that the document names.
   - The backend applies that document's immutable set, its name rule, and its rename and link rules,
     which judge both sides.
   - One exception: a directory may be created and removed at any name, under the rules in
@@ -81,8 +82,9 @@ Under `--workspace=live,bpf` on a podman machine:
   - A hard link the host makes to a guarded file is ordinary data to the policy, unless the launch
     recorded the file's identity, as it does for the `.git` pointer file of a submodule whose gitdir
     names its worktree ("The policy", the second-name rule).
-- The file rules apply at any depth, with the resolved `read-only-path` lines. Git's everyday
-  commands work, and the commands the FUSE backend blocks stay blocked and listed.
+- The file rules apply at any depth, with the resolved `read-only-path` lines.
+- By default, git only reads. With `git-write`, git's everyday commands work, and the commands the
+  FUSE backend blocks stay blocked and listed.
 - Under `NESTING=none` with the launcher's profile ("Attributes, flags and ioctls", "Mounts"):
   - the session creates no user namespace, and no mount syscall succeeds;
   - no xattr or ACL is set, and no `file_setattr` call succeeds, anywhere in the container, `~`
@@ -130,6 +132,9 @@ it, so three rules differ from `policy.rs`:
     (`setup.c`, `is_git_directory`, `validate_headref`). It walks past a `.git` directory that
     fails this, to the parent (`setup_git_directory_gently_1`). So a `.git` the session makes never
     becomes a repository.
+  - The default file rule on `HEAD` (`file-rules.md`, "A file named `HEAD`") does not reach into a
+    `.git`, where no line of that word applies. Without `git-write`, nothing can be written there
+    either way, so this rule matters with `git-write`.
   - Without the rule, a planted `sub/.git` holding `HEAD`, `objects/` and `refs/` would be a
     repository for host `git` in `sub/`. A global relative `core.hooksPath` would then point to a
     writable `sub/` path and run a hook the session wrote, even on a host whose
@@ -138,22 +143,31 @@ it, so three rules differ from `policy.rs`:
     `.git/objects/x/.git`, where `classify_within_gitdir` admits every name, `config` included.
   - Cost: a session that removes a `HEAD` cannot restore it. The commands that create one,
     `git init`, `git clone` and `git worktree add`, are already blocked.
-- **A `read-only` line keeps applying below a `.git` entry.** `policy.rs` applies no line in git
-  state (`file-rules.md`). Without this rule, a `.git` made under `read-only locked` would make
-  `locked/.git/objects/payload` writable. Cost: a host repository below a `read-only` line is
-  read-only to the session's `git`.
+- **The file rules match names in a `.git` too, except `writable` lines.** This is stricter: a
+  branch with a listed name is refused. A `writable` line there, or one such as `writable .g*` that
+  matches the `.git` itself, would lift a `read-only` line above it.
+  - Under the FUSE backend, only a `read-only` line that names a directory above the `.git` applies
+    in it (`RuleContext::in_git`).
+  - Both backends need that part. Without it, a `.git` made under `read-only locked` would make
+    `locked/.git/objects/payload` writable. Its cost is that a host repository below a `read-only`
+    line is read-only to the session's `git`.
 - **A `.ko-agent-sandbox` component protects everything below it in git state too.**
   `child_context` recognizes the name only outside git state, so `.git/objects/x/.ko-agent-sandbox`
   would otherwise accept files. No name that git writes collides with it: `git check-ref-format`
   refuses a ref component that begins with a dot, and the other operational trees hold git's own
   names.
 
-What else a session can do with directories, and why each is safe:
+What else a session can do with directories, and what it leads to:
 
 - Create an empty `.git` or `.ko-agent-sandbox`, or a tree of empty directories in one. No file can
   be created in it except what the classifier admits, and a `.git` without `HEAD` is not a
   repository.
 - Create an empty directory at a name whose existence a host program acts on:
+  - A directory at `.git/index.lock` stops `git add` and `git commit` on the host until the user
+    removes it, and one at another lock's name stops the commands that take that lock.
+  - A refused `git rebase` leaves an empty `.git/rebase-merge/`. Git then reports a rebase in
+    progress and refuses `git switch`, until `git rebase --quit` removes the directory (git 2.47.3
+    in a session with `git-write`, 2026-12-29).
   - `rr-cache` turns rerere on in host merges (`classify_within_gitdir`). Every entry under it
     stays protected, so rerere replays only resolutions the host recorded.
   - A directory at a hook's name passes git's `access(X_OK)` test and then fails to start, which
@@ -162,8 +176,8 @@ What else a session can do with directories, and why each is safe:
   - In `.ko-agent-sandbox`, a directory at a rule file's name, or at a name the launcher does not
     read, makes the next launch fail. A directory holding no rule reads as absent
     (`SandboxWorkspace.readBoundaryRuleFiles`).
-  - The last two fail closed and cost availability, which `../SECURITY.md` ("Resource exhaustion")
-    does not bound.
+  - All but `rr-cache` fail closed and cost availability, which `../SECURITY.md` ("Resource
+    exhaustion") does not bound.
 - Remove a protected directory after removing everything inside it. "Protected" here means what
   `policy.rs` protects at the commit "Inventory" names. A directory that holds a protected
   non-directory stays, since unlinking that file is refused. So the directories a session can
@@ -180,11 +194,21 @@ What else a session can do with directories, and why each is safe:
   not protected: the FUSE backend lets the session remove them too, since only `mkdir` can create
   them again (`is_immovable_within_gitdir`).
 
+  Judging `mkdir` and `rmdir` would take two more hooks, which do not fit beside `unix-socket`: the
+  kernel has slots for ten.
+- Remove `.git/refs/` where it holds only empty directories, as after `git gc` in a repository
+  without a remote.
+  - Git on the host then passes over that `.git/` and fails with `not a git repository`, until the
+    user makes `refs/` again.
+  - Git also looks at the directories around and above that `.git/`. A session cannot make a
+    repository there, since it cannot make a `HEAD` outside a `.git`
+    (`../ko-agent-fs/policy/doc/git-metadata.md`, "What a session could make host git run", 5).
+
 
 ## Launches
 
 Besides the mode, `--workspace` takes comma-separated values for the backend and for sockets (the
-user's decisions of 2026-10-26):
+user's decisions of 2026-10-26), and for Git:
 
 - The backend is `bpf`, or `fuse` for the FUSE backend. `bpf` is the default of both modes, by the
   user's decision of 2026-11-02.
@@ -196,6 +220,15 @@ user's decisions of 2026-10-26):
 - `unix-socket` allows Unix sockets in the workspace and beneath the persistent volume, at the cost
   of the ninth hook ("The hooks", `file_receive`). `no-unix-socket`, the default, allows none. With
   `fuse`, `unix-socket` is a fatal error, since the FUSE backend cannot honor it.
+- `git-write` lets a live session write what `git commit` needs in a `.git`. `no-git-write`, the
+  default by the user's decision of 2026-12-29, lets it write nothing there: a session that writes
+  objects or refs can make the host's git run a command
+  (`../ko-agent-fs/policy/doc/git-metadata.md`, "What a session could make host git run"). The
+  launch line shows `git-write` in red.
+  - One source with both `read-only` and `git-write` is refused. Across sources, `read-only`
+    decides.
+  - Two sessions of a workspace may differ in it, since each has a policy of its own. FUSE backend
+    sessions may not, since they share a mount.
 - The values are accepted in any order, and each part is optional. The command line's parts replace
   the options file's parts, by the user's decision of 2026-11-02 (`CommandLine.WorkspaceValue`).
 - One source may give the parts in one `--workspace` or across several, each part once, by the

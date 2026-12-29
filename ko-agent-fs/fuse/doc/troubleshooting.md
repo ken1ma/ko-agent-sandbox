@@ -48,6 +48,9 @@ of a program's name, so it finds nothing for the whole name `ko-agent-fs-fuse`:
 
 Find the matching `DENY` line in `daemon.log`. It names the operation, the target and the rule:
 
+- `reason=read-only-git` — the session runs without `git-write`. Run the command on the host, or
+  read what `git-write` allows before you relaunch with it (`SECURITY.md`, "The host's git executing
+  what the sandbox wrote").
 - `reason=protected-git-control` on a file a normally allowed Git command needs — report the
   command and the DENY line. The workspace policy may lack an operational path in its allowlist
   (`../../policy/doc/git-metadata.md`, P2).
@@ -75,6 +78,52 @@ Find the matching `DENY` line in `daemon.log`. It names the operation, the targe
 
 If no DENY line matches, first check whether the log has reached its cap. If it has not, check the
 backing share's permissions and SELinux label from inside the podman machine.
+
+## "Operation not permitted" for a file named `HEAD`
+
+Under both backends, a session cannot make or write a file or symlink named `HEAD` or `head` outside
+a `.git/`, also with `git-write`. A directory with such a file can become a Git repository whose
+configuration runs commands on your host
+([file-rules.md](../../../doc/file-rules.md#a-file-named-head)).
+
+- `git clone --bare` prints
+  `fatal: could not open '<path>/HEAD' for writing: Operation not permitted`, and `git init --bare`
+  prints `error: couldn't set 'HEAD'`: use a directory under `~`.
+- `swift build` cannot fetch a new or updated Git dependency: see the table below. A `writable` line
+  does not help, since Swift also makes a `.git` in `.build/checkouts/`, which no line allows.
+- With `git-write`, `git switch` prints
+  `error: unable to create file HEAD: Operation not permitted`, switches, and leaves the project's
+  own file of that name missing: run `git restore <path>` on the host.
+- `jj` cannot write its repository where it has no colocated `.git`: add
+  `writable .jj/repo/store/git` to `.ko-agent-sandbox/file/rule`.
+
+A tool that clones Git dependencies into the workspace fails at a `HEAD` or at a `.git`.
+Dependencies that you fetched on the host stay readable. To fetch in a session, keep the tool's Git
+data under `~`:
+
+| Tool | Git data it makes in the workspace | In a session |
+|---|---|---|
+| Swift | `.build/repositories/`, `.build/checkouts/` | `swift build --scratch-path <directory>` |
+| Bundler | below the install path, if that is in the workspace | set `BUNDLE_PATH` |
+| Mix | a `.git` in `deps/<name>/` | set `MIX_DEPS_PATH` |
+| CMake `FetchContent` | a `.git` in the build directory | set `FETCHCONTENT_BASE_DIR` |
+| Composer | a `.git` in `vendor/`, for a package from source | keep `preferred-install` at `dist` |
+| Cargo, npm | none | nothing to do |
+
+The table comes from each tool's source on 2026-12-29. Only Cargo and npm were run.
+
+To allow the file, add a `writable` line to `.ko-agent-sandbox/file/rule` on the host, then
+relaunch. Such a line lets a session write everything that it names, a `HEAD` included. Names in the
+rule file are in lowercase, so `head` stands for `HEAD` too. Use one of these:
+
+```text
+writable vendor/fixtures   # everything in vendor/fixtures/, so also each HEAD in it
+writable src/head          # the file HEAD in src/
+writable head              # each file HEAD outside a .git/, and everything in a directory head/
+```
+
+Name as little as you can, since a session can then make a repository there that git on your host
+uses.
 
 ## "Too many levels of symbolic links" (ELOOP) on a path that has none
 
@@ -132,9 +181,12 @@ launcher fills in, and `…` marks left-out text.
   - `<subject> resolves through <path>, inside the workspace and writable by the sandbox` or
     `<subject>, a symlink or below one, leads into the workspace, to <path>`: a protected Git path
     resolves through writable workspace files.
-  - `<path> is itself laid out as a gitdir (a bare repository): …`: the workspace root has a
-    layout the workspace policy cannot protect. A `.git` in the root does not change that, since the
-    guard cannot tell whether git on the host can use it.
+  - `<path> is itself laid out as a gitdir (a bare repository), or would be …`: the workspace root
+    has a `HEAD` that git accepts, and the workspace policy cannot protect the rest of such a
+    repository. A `.git` in the root does not change that, since the guard cannot tell whether git
+    on the host can use it.
+  - A reason that names a repository below the root, such as `<path>/.git/config has a path key`:
+    the launch checks every repository in the workspace. Follow the remedy in that repository.
   - `<subject> resolves through <path>, outside the workspace and outside the directories the
     podman machine shares with the host`: a Git setting or a symlink below a listed entry leads
     where the machine cannot see the host's files. On Windows, that is another drive than the

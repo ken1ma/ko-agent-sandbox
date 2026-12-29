@@ -719,9 +719,9 @@ class SessionBoundaryTest extends munit.FunSuite:
     val netProperties = env("JAVA_HOME").map(_ + "/conf/net.properties")
     // A linked worktree's session has the main worktree's gitdir, read-only, where git finds the common gitdir
     // (SandboxWorkspace.GitdirBind), and beside the workspace only that host path.
-    val mainGitdir = Option.when(env(AgentSandboxLauncher.GitVariable).contains("read-only"))(
-      run("git", "-C", workspace.toString, "rev-parse", "--path-format=absolute", "--git-common-dir").text.trim,
-    )
+    val mainGitdir = Option.when(!env(AgentSandboxLauncher.GitVariable).contains("unavailable"))(
+      run("git", "-C", workspace.toString, "rev-parse", "--path-format=absolute", "--git-common-dir"),
+    ).filter(_.ok).map(_.text.trim).filterNot(gitdir => Paths.get(gitdir).startsWith(workspace))
     mainGitdir.foreach: gitdir =>
       assert(mountOptions(gitdir).exists(_.split(',').contains("ro")), s"$gitdir is not a read-only mount")
     val unexpected = mountPoints.distinct.filterNot: at =>

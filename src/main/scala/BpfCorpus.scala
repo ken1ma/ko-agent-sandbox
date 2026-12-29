@@ -49,6 +49,8 @@ object BpfCorpus:
     "guarded-git" -> s"$Tree/.git",
     "guarded-sandbox" -> s"$PointerTree/.ko-agent-sandbox",
     "guarded-sandbox" -> s"$Tree/.ko-agent-sandbox",
+    "read-only" -> s"$Tree/above/bare.git",
+    "immovable" -> s"$Tree/above",
   )
 
   /**

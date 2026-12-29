@@ -123,7 +123,8 @@ fn a_workspace_whose_hooks_live_inside_it_is_resolved_with_them_read_only() {
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         "read-only .vscode\nread-only-path shared-hooks\nread-only-path tools/githooks\n\
-         immovable-path tools\n",
+         immovable-path tools\nsource shared-hooks .git/hooks leads%20there\n\
+         source tools/githooks .git/config sets%20core.hooksPath\n",
     );
 
     let _ = fs::remove_dir_all(&source);
@@ -157,7 +158,9 @@ fn the_ends_of_symlinks_the_rules_reach_are_printed_as_the_profile_reads_them() 
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         "read-only .vscode\nread-only .claude/settings.json\nread-only-path tasks-data.json\n\
-         immovable-path shared\nimmovable-path shared/claude\nread-only-under shared/claude settings.json\n",
+         immovable-path shared\nimmovable-path shared/claude\nread-only-under shared/claude settings.json\n\
+         source shared/claude .claude leads%20there\n\
+         source tasks-data.json .vscode/tasks.json leads%20there\n",
     );
 
     let _ = fs::remove_dir_all(&source);

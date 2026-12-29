@@ -392,7 +392,10 @@ class KoAgentBpfTest extends munit.FunSuite:
       "the next preloaded set is prepared after a launch took one",
     )
     assert(script.contains("pins=/sys/fs/bpf/ko-agent-bpf/s1\n"), script)
-    assert(script.contains("stamp=\"$({ echo bpf-id; cat \"$sess/rules\" "), "a backend upgrade lays the fixture again")
+    assert(
+      script.contains("stamp=\"$({ echo bpf-id; grep -v '^repository ' \"$sess/rules\"\n  cat "),
+      "a backend upgrade lays the fixture again, and another repository found does not",
+    )
 
   test("a read-only session's launch records no root, writes no records, and proves every write refused"):
     val facts = parseFacts("manager=cgroupfs\nuid=1000")
@@ -410,6 +413,7 @@ class KoAgentBpfTest extends munit.FunSuite:
     assertEquals(policyFlags(settings("live,bpf"), Os.Mac), "")
     assertEquals(policyFlags(settings("live,bpf"), Os.Windows), "--flags short-names")
     assertEquals(policyFlags(settings("live,bpf,unix-socket"), Os.Mac), "--flags unix-socket")
+    assertEquals(policyFlags(settings("unix-socket,git-write"), Os.Mac), "--flags unix-socket,git-write")
     assert(script.contains(": > \"$sess/proof-rules\""), "an empty rule file lays out only the fixed entries")
     assert(script.contains(" file_receive"), "the ninth hook")
     assert(script.contains("mkdir -p \"$cg/proof\"") && script.contains("fixture\" join \"$cg/proof\""), "a leaf")
@@ -484,8 +488,8 @@ class KoAgentBpfTest extends munit.FunSuite:
   test("a failed launch script's error shows the step, the refusal and its meaning, then the FUSE backend's option"):
     val live = settings("live,bpf,unix-socket")
     val fuse = "To start this session under the FUSE backend instead, launch with " +
-      "--workspace=live,fuse,no-unix-socket in place of any --workspace on the command line, or put that option in " +
-      "the options file when the command line states no backend or socket setting."
+      "--workspace=live,fuse,no-unix-socket,no-git-write in place of any --workspace on the command line, or put " +
+      "that option in the options file when the command line states no backend or socket setting."
     // A controller's refusal goes to stdout, with spaces in its values.
     val attach =
       """step=checks at_ms=1
@@ -542,9 +546,9 @@ class KoAgentBpfTest extends munit.FunSuite:
         "fixture op=open path=x expect=EPERM got=0 verdict=mismatch",
         "fixture ops=68 mismatches=1 share_answered=0 ms=1.0",
         "the proof fixture found a mismatch or did not run",
-        "To start this session under the FUSE backend instead, launch with --workspace=live,fuse,no-unix-socket in " +
-          "place of any --workspace on the command line, or put that option in the options file when the command " +
-          "line states no backend or socket setting.",
+        "To start this session under the FUSE backend instead, launch with " +
+          "--workspace=live,fuse,no-unix-socket,no-git-write in place of any --workspace on the command line, or put " +
+          "that option in the options file when the command line states no backend or socket setting.",
       ).mkString("\n"),
     )
     // The FUSE backend runs the same guard and needs the same ko-agent-fs, so neither failure offers it.
@@ -597,7 +601,7 @@ class KoAgentBpfTest extends munit.FunSuite:
     val good = s"status=initialized pid=1196 cgroup=$cgroupfsLine waited_ms=0"
     val failedInit = HostCommands.Run(125, Array.emptyByteArray, "Error: no such container")
     val live = settings("live,bpf,unix-socket")
-    val fuseOption = "launch with --workspace=live,fuse,no-unix-socket in place of any --workspace"
+    val fuseOption = "launch with --workspace=live,fuse,no-unix-socket,no-git-write in place of any --workspace"
     val unmade = confirmPlacement(live, failedInit, fail("the report is awaited after a failed init"), directory)
       .swap.getOrElse(fail("a failed init was accepted"))
     // A mount that fails under either backend fails the init, so podman's error comes before the FUSE option.
@@ -705,14 +709,14 @@ class KoAgentBpfTest extends munit.FunSuite:
     // Each refusal names the option that launches beside the session.
     assert(
       refusal("live,bpf,unix-socket", "vol-app", Vector(tree), unlabelled)
-        .exists(_.endsWith("or launch with --workspace=live,fuse,no-unix-socket.")),
+        .exists(_.endsWith("or launch with --workspace=live,fuse,no-unix-socket,no-git-write.")),
     )
     assert(refusal("read-only,fuse", "vol-app", Vector(tree), socketLive)
       .exists(_.endsWith("or launch with --workspace=read-only,bpf,unix-socket.")))
     assert(refusal("read-only,bpf,unix-socket", "vol-other", Vector.empty, unlabelled).isDefined)
     // The BPF backend serves only --nesting=none, so a FUSE launch under another mode is told to change it too.
     assert(refusalBeside(settings("live,fuse"), "same-uid", "vol-app", Vector(tree), Vector(bpfLive), reread)
-      .exists(_.endsWith("or launch with --workspace=live,bpf,no-unix-socket --nesting=none.")))
+      .exists(_.endsWith("or launch with --workspace=live,bpf,no-unix-socket,no-git-write --nesting=none.")))
     assertEquals(refusal("live,fuse", "vol-app", Vector(tree), unlabelled), None)
     assertEquals(refusal("read-only,fuse", "vol-app", Vector(tree), unlabelled), None)
     // A recorded path that no longer names its identity, because of a host rename in between.
@@ -753,7 +757,7 @@ class KoAgentBpfTest extends munit.FunSuite:
     val linux = placementRefusal(settings("live"), Os.Linux, "none")
     assert(
       linux.exists(_.contains("runs only on the podman machines of macOS and Windows")) &&
-        linux.exists(_.contains("--workspace=live,fuse,no-unix-socket in place of")),
+        linux.exists(_.contains("--workspace=live,fuse,no-unix-socket,no-git-write in place of")),
       linux,
     )
     // Native Linux is refused first, whatever the nesting mode.

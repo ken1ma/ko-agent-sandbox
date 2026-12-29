@@ -207,6 +207,9 @@ object HostCommands:
 
   def weakened(text: String, color: Boolean = colorStderr): String = tinted(Orange, text, color)
 
+  /** A setting with which a session can make programs on the host run its commands. */
+  def dangerous(text: String, color: Boolean = colorStderr): String = tinted(Red, text, color)
+
   /** A heading `<source>: <count> widening lines`, then one indented line per rule, or per group of rules that
     * `grouped` joins. Each line is tinted on its own, so that a line filtered out of a saved log still opens and
     * closes its color. */

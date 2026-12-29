@@ -224,7 +224,10 @@ class KoAgentFsTest extends munit.FunSuite:
     assert(script.contains(s"printf %s $encoded | base64 -d > \"$$dir/file-rules.new\""), script)
     // The script compares the rules under the workspace lock, inside the reuse branch, before the
     // launch joins.
-    val compare = script.indexOf("\"$(cat \"$dir/file-rules.new\")\" != \"$(cat \"$dir/file-rules\"")
+    val compare = script.indexOf(
+      "[ \"$(grep -v '^repository ' \"$dir/file-rules.new\")\" != \\\n        " +
+        "\"$(grep -v '^repository ' \"$dir/file-rules\" 2>/dev/null || true)\" ]",
+    )
     assert(compare > script.indexOf("flock 9"), script)
     assert(compare < script.indexOf("echo \"reusing the existing mount\""), script)
     assert(script.contains("mounted for sessions under other file rules"), script)
@@ -243,10 +246,14 @@ class KoAgentFsTest extends munit.FunSuite:
     assert(script.contains("[ \"$(cat \"$dir/source-id\" 2>/dev/null || true)\" = \"" + "d" * 64 + "\" ]"), script)
     assert(script.indexOf(s"echo \"$RunningRulesMarker\"") < script.indexOf("cat \"$dir/file-rules\""), script)
     val rules = "host-view /\nread-only .vscode\n"
-    assertEquals(
-      runningMountOf(s"$RunningMountMarker\nsession run-a\nsession run-b\n$RunningRulesMarker\n$rules"),
-      Some(RunningMount(Vector("run-a", "run-b"), rules)),
+    val described = s"$RunningMountMarker\nsession run-a\nsession run-b\n$RunningRulesMarker\n$rules" +
+      s"$RunningResolvedMarker\n"
+    val sessions = Vector("run-a", "run-b")
+    assertEquals(runningMountOf(described), Some(RunningMount(sessions, rules)))
+    val resolved = FileRules.Resolved(
+      Vector(FileRules.Line(FileRules.Word.ReadOnly, ".vscode")), Vector("tmp/bare"), Vector.empty,
     )
+    assertEquals(runningMountOf(described + resolved.text), Some(RunningMount(sessions, rules, Some(resolved))))
     assertEquals(runningMountOf(""), None)
 
   test("a launch under other rules joins a running mount only when the start prompt asks, and says so on one line"):
@@ -256,6 +263,18 @@ class KoAgentFsTest extends munit.FunSuite:
     assertEquals(joinUnderOtherRules(Some(running), "host-view /\n", prompted = true), Right(Some(running)))
     val refusal = joinUnderOtherRules(Some(running), "host-view /\n", prompted = false).swap.getOrElse(fail("joined"))
     assert(refusal.contains("run-a, run-b") && refusal.contains("without --session-start=immediate"), refusal)
+    // The launches of one tree can find other repositories, which is no difference in the rules.
+    val found = FileRules.withRepositories(running.rules, Vector("apps/web"))
+    assertEquals(joinUnderOtherRules(Some(running), found, prompted = false), Right(None))
+    assertEquals(joinUnderOtherRules(Some(running.copy(rules = found)), running.rules, prompted = false), Right(None))
+    // A mount with another Git setting is refused in either order, also with a prompt.
+    val gitWrite = running.copy(rules = "host-view /\ngit-write\nread-only .vscode\n")
+    for (mounted, wanted, option) <- Vector(
+        (running, gitWrite.rules, "no-git-write"), (gitWrite, running.rules, "git-write"),
+      )
+    do
+      val refused = joinUnderOtherRules(Some(mounted), wanted, prompted = true).swap.getOrElse(fail("joined"))
+      assert(refused.contains("run-a, run-b") && refused.contains(s"or with $option among"), refused)
     val warning = joinWarning(running)
     assert(!warning.contains("\n"), warning)
     assert(warning.indexOf("do not take effect") < warning.indexOf("until"), warning)
@@ -280,11 +299,42 @@ class KoAgentFsTest extends munit.FunSuite:
     do assert(FileRules.parseResolved(s"$line\n").isLeft, line)
 
   test("--resolve runs the build check before ko-agent-fs, and removes its rule file either way"):
-    val script = koAgentFsResolveScript("/Users/u/proj", "app-abc123def456", "d" * 64, "host-view /\n")
+    val script = koAgentFsResolveScript("/Users/u/proj", "d" * 64, "host-view /\n")
     val check = script.indexOf(s"""*" source ${"d" * 64}") ;;""")
     assert(check >= 0 && check < script.indexOf("--resolve"), script)
     assert(script.contains("--source \"$backing\" --resolve --file-rules \"$rules\" || status=$?"), script)
     assert(script.indexOf("rm -f \"$rules\"\nexit $status") > script.indexOf("--resolve"), script)
+
+  test("--resolve passes the rules and the root, prints the answer after the marker, and leaves no file"):
+    assume(!isWindows, "the script runs under /bin/sh")
+    val home = Files.createTempDirectory("ko-agent-fs-resolve-run")
+    try
+      val binary = home.resolve(KoAgentFsBinary)
+      Files.createDirectories(binary.getParent)
+      // `--source ROOT --resolve --file-rules FILE`: the answer names the root and repeats the rule line.
+      Files.writeString(
+        binary,
+        "#!/bin/sh\n[ \"$1\" = --version ] && { echo 'ko-agent-fs 0.1.0 source abc'; exit; }\n" +
+          "grep read-only \"$5\"; echo \"read-only-path ${2#/}\"\n",
+      )
+      binary.toFile.setExecutable(true)
+      val scratch = Files.createDirectories(home.resolve("scratch"))
+      val process = ProcessBuilder(
+        "/bin/sh", "-c", koAgentFsResolveScript("/w", "abc", "host-view /\nread-only .vscode\n"),
+      )
+      process.environment.put("HOME", home.toString)
+      process.environment.put("TMPDIR", scratch.toString)
+      val started = process.start()
+      val out = started.getInputStream.readAllBytes()
+      val exit = started.waitFor()
+      assertEquals(
+        resolvedBy(Os.Linux, HostCommands.Run(exit, out, "")),
+        FileRules.Resolved(
+          Vector(FileRules.Line(FileRules.Word.ReadOnly, ".vscode")), Vector("w"), Vector.empty,
+        ),
+      )
+      assertEquals(Files.list(scratch).count(), 0L)
+    finally deleteRecursively(home)
 
   test("--resolve reports a ko-agent-fs --version that failed as failed, not as another build"):
     assume(!isWindows, "the script runs under /bin/sh")
@@ -295,7 +345,7 @@ class KoAgentFsTest extends munit.FunSuite:
       Files.createDirectories(binary.getParent)
       Files.writeString(binary, "#!/bin/sh\necho 'ko-agent-fs 0.1.0 source abc'\n")
       val process = ProcessBuilder(
-        "/bin/sh", "-c", koAgentFsResolveScript("/w", "app-abc123def456", "abc", "host-view /\n"),
+        "/bin/sh", "-c", koAgentFsResolveScript("/w", "abc", "host-view /\n"),
       )
       process.environment.put("HOME", home.toString)
       val started = process.start()
@@ -395,6 +445,16 @@ class KoAgentFsTest extends munit.FunSuite:
     assertEquals(cold, Vector("second"))
     // Without a podman machine, the scripts run on the host, as koAgentFsScriptCommand runs them.
     assertEquals(MachineShell.start("podman", Os.Linux).run("echo here").text, "here")
+
+  test("a script too long for a command-line argument runs through stdin"):
+    assume(!isWindows, "the script runs under /bin/sh here")
+    // Linux allows an argument of 128 KiB and macOS 1 MiB in all.
+    val ran = runScript("podman", Os.Linux, s"wc -c <<'END'\n${"x" * (2 << 20)}\nEND\nexit 3")
+    assertEquals((ran.exit, ran.text.trim, ran.err), (3, ((2 << 20) + 1).toString, ""))
+    // An ssh that passes no input leaves only the argument.
+    for (os, length) <- Vector(Os.Windows -> 30_000, Os.Mac -> 120_000) do
+      val refused = runAsArgument("/nonexistent/podman", os, "x" * length)
+      assert(refused.exit == 1 && refused.err.contains("`StdinNull yes`"), refused.err)
 
   test("a podman machine shell started ahead gives way to the cold run once it has ended or been closed"):
     assume(!isWindows, "the podman machine side runs under /bin/sh here")

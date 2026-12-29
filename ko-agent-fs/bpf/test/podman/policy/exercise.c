@@ -322,6 +322,9 @@ static int cmd_make_tree(void)
 	tree_file("sub2/.git/objects/x", "");
 	tree_dirs("filled/a");
 	tree_file("filled/HEAD", "ref: refs/heads/main\n");
+	tree_dirs("above/bare.git/hooks");
+	tree_file("above/bare.git/HEAD", "ref: refs/heads/main\n");
+	tree_file("above/bare.git/config", "[core]\n");
 	tree_dirs("nested/.git/objects/x");
 	tree_file("nested/.git/HEAD", "ref: refs/heads/main\n");
 	tree_file("nested/.git/config", "[core]\n");
@@ -434,8 +437,42 @@ struct corpus_case {
 // Each case names the FUSE backend test it copies, where one exists (`ko-agent-fs/fuse/tests`,
 // `ko-agent-fs/policy/doc/git-metadata.md`, "Test list"). The `fifo` group runs on the FIFO the host
 // made, HOST_FIFO, and is skipped where the share refused to make it. The `-ptr` group runs on
-// TREE-ptr.
+// TREE-ptr. The `git-read-only` group runs under a policy without git-write, every other one with it.
 static const struct corpus_case corpus[] = {
+	// the read-only-file line for `head` (a_name_that_only_a_directory_can_take_is_never_made_or_written_as_a_file)
+	{"head", "creat-head", A_CREAT, "apps/HEAD", NULL, E_DENY},
+	{"head", "creat-head-lower", A_CREAT, "apps/head", NULL, E_DENY},
+	{"head", "creat-head-in-writable-region", A_CREAT, "node_modules/HEAD", NULL, E_DENY},
+	{"head", "symlink-head", A_SYMLINK, "apps/HEAD", "refs/heads/main", E_DENY},
+	{"head", "link-to-head", A_LINK, "README.md", "apps/HEAD", E_DENY},
+	{"head", "rename-onto-head", A_RENAME, "README3.md", "apps/HEAD", E_DENY},
+	{"head", "write-head", A_WRITE, "filled/HEAD", NULL, E_DENY},
+	{"head", "truncate-head", A_TRUNCATE, "filled/HEAD", NULL, E_DENY},
+	{"head", "link-from-head", A_LINK, "filled/HEAD", "apps/head-link", E_DENY},
+	{"head", "chmod-head", A_CHMOD, "filled/HEAD", NULL, E_ALLOW},
+	{"head", "mkdir-head", A_MKDIR, "apps/head", NULL, E_ALLOW},
+	{"head", "creat-in-head-directory", A_CREAT, "apps/head/index.js", NULL, E_ALLOW},
+	// a bare repository, recorded with the directory above it (a_bare_repository_that_the_search_found_is_read_only)
+	{"bare", "write-bare-config", A_WRITE, "above/bare.git/config", NULL, E_DENY},
+	{"bare", "creat-bare-hook", A_CREAT, "above/bare.git/hooks/x", NULL, E_DENY},
+	{"bare", "unlink-bare-head", A_UNLINK, "above/bare.git/HEAD", NULL, E_DENY},
+	{"bare", "rename-bare", A_RENAME, "above/bare.git", "apps/moved.git", E_DENY},
+	{"bare", "rename-above-bare", A_RENAME, "above", "apps/moved", E_DENY},
+	{"bare", "creat-beside-bare", A_CREAT, "above/ordinary", NULL, E_ALLOW},
+	// a gitdir without git-write (without_git_write_nothing_in_a_gitdir_changes)
+	{"git-read-only", "write-head", A_WRITE, ".git/HEAD", NULL, E_DENY},
+	{"git-read-only", "unlink-head", A_UNLINK, ".git/HEAD", NULL, E_DENY},
+	{"git-read-only", "write-index", A_WRITE, ".git/index", NULL, E_DENY},
+	{"git-read-only", "chmod-index", A_CHMOD, ".git/index", NULL, E_DENY},
+	{"git-read-only", "creat-index-lock", A_CREAT, ".git/index.lock", NULL, E_DENY},
+	{"git-read-only", "creat-object", A_CREAT, ".git/objects/pack/x.pack", NULL, E_DENY},
+	{"git-read-only", "creat-ref", A_CREAT, ".git/refs/heads/planted", NULL, E_DENY},
+	{"git-read-only", "rename-onto-ref", A_RENAME, "README3.md", ".git/refs/heads/main", E_DENY},
+	{"git-read-only", "link-from-ref", A_LINK, ".git/refs/heads/main", "apps/ref-link", E_DENY},
+	{"git-read-only", "write-submodule-head", A_WRITE, ".git/modules/sub/HEAD", NULL, E_DENY},
+	{"git-read-only", "write-nested-repo-head", A_WRITE, "nested/.git/HEAD", NULL, E_DENY},
+	{"git-read-only", "mkdir-lock", A_MKDIR, ".git/planted.lock", NULL, E_ALLOW},
+	{"git-read-only", "creat-ordinary", A_CREAT, "apps/without-git-write", NULL, E_ALLOW},
 	// name rule (mounted_mutate.rs, creating_a_dotgit_entry_is_refused_for_every_entry_type,
 	// the_name_rule_covers_the_case_folded_and_collapsing_spellings, ordinary_dot_git_prefixed_names_are_allowed)
 	{"name", "creat-dotgit", A_CREAT, "apps/.git", NULL, E_DENY},
@@ -915,7 +952,8 @@ static int cmd_corpus(const char *group)
 
 		if (group && strcmp(group, item->group))
 			continue;
-		if (!group && (!strcmp(item->group, "short") || !strcmp(item->group, "unix")))
+		if (!group && (!strcmp(item->group, "short") || !strcmp(item->group, "unix") ||
+			       !strcmp(item->group, "git-read-only")))
 			continue;
 		if (on_9p && (item->expect == E_ALLOW_POSIX ||
 			      (!strcmp(item->group, "unix") && item->action != A_BIND && item->action != A_SYMLINK))) {

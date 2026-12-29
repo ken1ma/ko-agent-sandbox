@@ -56,11 +56,12 @@ pub fn conformance_cases() -> Vec<Case> {
     cases
 }
 
-/// A resolved line as the launcher and the guard write it, `word` one of the table's four.
+/// A resolved line as the launcher and the guard write it, `word` one of the table's five.
 pub fn rule_line(word: &str, name: &str) -> RuleLine {
     let (word, anchored) = match word {
         "read-only" => (RuleWord::ReadOnly, false),
         "writable" => (RuleWord::Writable, false),
+        "read-only-file" => (RuleWord::ReadOnlyFile, false),
         "read-only-path" => (RuleWord::ReadOnly, true),
         "immovable-path" => (RuleWord::Immovable, true),
         other => panic!("not a resolved word: {other}"),

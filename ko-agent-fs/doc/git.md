@@ -89,7 +89,7 @@ For example, after `git worktree add ../feature` in the repository `/work/main/`
 
 Its `config` and `hooks/` can contain commands that git runs (`../policy/doc/git-metadata.md`, "How
 a repository makes `git` run a program or open a path"), and a rule that protects `.git` does not
-cover them.
+cover them. The same document has the rules that do ("Nested and bare repositories").
 
 `git status` fails in a bare repository, which has no worktree. A `config` with `core.worktree = .`
 gives it one, once the line `core.bare = true`, which `git init --bare` writes, is gone. With such a

@@ -575,9 +575,14 @@ class OptionsFileTest extends munit.FunSuite:
     val overridden = settings("--workspace=unix-socket", "--workspace=bpf,no-unix-socket", "claude")
     val replacing = "--workspace=[a-z-]+(,[a-z-]+)*".r.findFirstIn(KoAgentBpf.fuseRemedy(overridden))
       .getOrElse(fail("no remedy"))
-    assertEquals(replacing, "--workspace=live,fuse,no-unix-socket")
+    assertEquals(replacing, "--workspace=live,fuse,no-unix-socket,no-git-write")
     assertEquals(settings("--workspace=unix-socket", replacing).spelled, "live,fuse")
     assertEquals(settings("--workspace=bpf,unix-socket", "--workspace=fuse,no-unix-socket").spelled, "live,fuse")
+    // The same for the file's git-write that the command line turned off.
+    val withoutGit = settings("--workspace=git-write", "--workspace=no-git-write", "claude")
+    val keeping = "--workspace=[a-z-]+(,[a-z-]+)*".r.findFirstIn(KoAgentBpf.fuseRemedy(withoutGit))
+      .getOrElse(fail("no remedy"))
+    assertEquals(settings("--workspace=git-write", keeping).spelled, "live,fuse")
 
   test("a workspace part and the egress profile each have a source: the command line, the file or the default"):
     val path = Some(Path.of("/home/me/.config/ko-agent-sandbox/options"))

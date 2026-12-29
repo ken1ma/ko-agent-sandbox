@@ -335,6 +335,8 @@ object SeatbeltProfile:
             case Protection.Writable  => lines += s"(allow file-write* $filter)"
             case Protection.ReadOnly  => lines += s"(deny file-write* file-link $filter)"
             case Protection.Immovable => lines += s"(deny file-write-create file-write-unlink file-link $filter)"
+            case Protection.ReadOnlyFile =>
+              lines += s"(deny file-write-create file-write-data file-link (require-all $filter $NoDirectory))"
         lines += ""
         lines += ";; The guard, last: repository state a later host git command would execute,"
         lines += ";; and the boundary configuration a later launch would read. Scoped to the workspace:"
@@ -445,17 +447,21 @@ object SeatbeltProfile:
    *
    *   - ReadOnly denies writes to the entry and everything below it;
    *   - Immovable denies creating and removing the entry itself, not writes below it;
-   *   - Writable allows writes again to the entry and everything below it.
+   *   - Writable allows writes again to the entry and everything below it;
+   *   - ReadOnlyFile denies making, writing and linking the entry itself, unless it is a directory.
    */
   enum Protection:
-    case ReadOnly, Immovable, Writable
+    case ReadOnly, Immovable, Writable, ReadOnlyFile
+
+  private val NoDirectory = "(require-not (vnode-type DIRECTORY))"
 
   /**
    * The file rules as SBPL filters in the order they render, each with what it does, or the reason they cannot be
    * written. SBPL's last matching filter decides, as the workspace policy's last matching line does.
    *
    *   - Each line becomes a regex anchored after the workspace root's own path, with `*` as any run within one
-   *     component. A `read-only` line becomes a deny, and a `writable` line an allow. The anchor keeps a directory
+   *     component. A `read-only` line becomes a deny, a `writable` line an allow, and a `read-only-file` line a deny
+   *     only on the entry itself. The anchor keeps a directory
    *     above the workspace root that has a listed name, such as a directory named `mise`, from matching.
    *   - Before the line, each interior component of the line becomes a deny only on the entry itself. A later line that
    *     matches the entry or an ancestor overrides that deny, as the workspace policy's pruning does.
@@ -479,15 +485,18 @@ object SeatbeltProfile:
     else
       val prefix = "^" + escapeRegex(root) + "/(.*/)?"
       val lineFilters = resolved.lines.flatMap: line =>
-        val components = line.name.split("/").toVector.map(globToRegex)
+        // Git reads only the uppercase HEAD, which a lowercase pattern does not match on a case-sensitive volume.
+        val spelled = if line.word == FileRules.Word.ReadOnlyFile then eitherCase else identity[String]
+        val components = line.name.split("/").toVector.map(component => spelled(globToRegex(component)))
         val interiors = (1 until components.size).map: count =>
           Protection.Immovable -> s"""(regex #"$prefix${components.take(count).mkString("/")}$$")"""
         // After its interiors, so that the line decides an entry that it names whole at one alignment and as an
         // interior at another, such as `ax/ab` under `a*/a*`, as in the workspace policy.
-        val protection = line.word match
-          case FileRules.Word.ReadOnly => Protection.ReadOnly
-          case FileRules.Word.Writable => Protection.Writable
-        interiors :+ (protection -> s"""(regex #"$prefix${components.mkString("/")}(/|$$)")""")
+        val (protection, end) = line.word match
+          case FileRules.Word.ReadOnly     => (Protection.ReadOnly, "(/|$)")
+          case FileRules.Word.Writable     => (Protection.Writable, "(/|$)")
+          case FileRules.Word.ReadOnlyFile => (Protection.ReadOnlyFile, "$")
+        interiors :+ (protection -> s"""(regex #"$prefix${components.mkString("/")}$end")""")
       // An anchored path's interior components are immovable, as the workspace policy makes an anchored line's
       // components immovable.
       val interiors = (resolved.readOnlyPaths ++ resolved.immovablePaths).flatMap: path =>
@@ -527,6 +536,9 @@ object SeatbeltProfile:
 
   private def escapeRegex(text: String): String =
     text.flatMap(ch => if "\\^$.|?*+()[]{}".contains(ch) then s"\\$ch" else ch.toString)
+
+  private def eitherCase(regex: String): String =
+    regex.flatMap(ch => if ch.isLetter then s"[${ch.toUpper}$ch]" else ch.toString)
 
   /** A rule component, whose characters are a-z, 0-9, `.`, `_`, `-` and `*` (FileRules.parse). */
   private def globToRegex(component: String): String =

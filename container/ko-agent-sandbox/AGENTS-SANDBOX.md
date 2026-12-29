@@ -97,7 +97,8 @@ findings with you.
 
 ## git
 
-Read history freely. `add`, `commit`, `checkout`, `switch`, `fetch` and `merge` work.
+Read history freely. `add`, `commit`, `checkout`, `switch`, `fetch` and `merge` work only if
+`$KO_AGENT_SANDBOX_GIT` is `available`. Otherwise leave the changes uncommitted for the user.
 
 The workspace's protections refuse these operations. Report refusals; do not work around them.
 
@@ -106,10 +107,13 @@ The workspace's protections refuse these operations. Report refusals; do not wor
   files, `commondir`, `gitdir`, rebase or rerere state, `objects/info/alternates`.
   - `git remote add`, `branch -m` and `--set-upstream-to` write `config`; `branch -m` renames the
     branch, then fails.
-- `git init` and `git clone` under the workspace. Clone under `~`; the unblocked bare forms
-  (`--bare`, `--mirror`) belong there too.
-- `git rebase` in any form, `git am`, and a ranged or conflicted `cherry-pick`/`revert`. One
-  clean `cherry-pick` or `revert` works. Do rebases on the host, or on a clone under `~`.
+- `git init` and `git clone` under the workspace. Clone under `~`, including with `--bare` or
+  `--mirror`.
+- Making or writing a file named `HEAD` outside a `.git`. When a tool clones Git dependencies into
+  the workspace, point it at a directory under `~`, as with `swift build --scratch-path`.
+- `git rebase` in any form, `git am`, and a ranged or conflicted `cherry-pick`/`revert`. With
+  `$KO_AGENT_SANDBOX_GIT` at `available`, one clean `cherry-pick` or `revert` works. Do rebases on
+  the host, or on a clone under `~`.
 - `git worktree add` under the workspace.
 - `git submodule update --init` on a submodule not yet checked out, even a public one.
   Host-initialized submodules work normally.

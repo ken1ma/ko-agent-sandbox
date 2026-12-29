@@ -20,6 +20,8 @@ fn answer(lines: &[(String, String)], path: &str) -> String {
         "read-only"
     } else if context.immovable() {
         "immovable"
+    } else if context.read_only_file() {
+        "read-only-file"
     } else {
         "free"
     }

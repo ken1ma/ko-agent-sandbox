@@ -41,12 +41,12 @@ object BpfSelfTest:
   /** The scratch: the corpus's trees and rule file. A failed run's scratch stays until the next run. */
   def scratchDir(stateRoot: Path): Path = stateRoot.resolve("bpf").resolve("self-test")
 
-  /** What `exercise corpus TREE` runs without a GROUP operand: every group but `short` and `unix`. */
+  /** What `exercise corpus TREE` runs without a GROUP operand: every group but `short`, `unix` and `git-read-only`. */
   val DefaultGroups = "default"
 
   /** One policy load and the corpus groups run under it. */
-  final case class PolicySet(unixSocket: Boolean, groups: Vector[String]):
-    def settings: WorkspaceSettings = WorkspaceSettings("live", "bpf", unixSocket)
+  final case class PolicySet(unixSocket: Boolean, groups: Vector[String], gitWrite: Boolean = true):
+    def settings: WorkspaceSettings = WorkspaceSettings("live", "bpf", unixSocket, gitWrite)
 
   /**
    * The policies that launches on `os` load, each with the groups whose answers it was measured under:
@@ -54,11 +54,14 @@ object BpfSelfTest:
    *   and on;
    * - the `short` group expects the short-name flag, and `unix` expects `unix-socket`;
    * - the default groups run in the first load only, since their socket cases expect the refusal that `unix-socket`
-   *   lifts.
+   *   lifts;
+   * - every group but `git-read-only` expects `git-write`, since its cases ask which entries of a gitdir stay
+   *   protected even then.
    */
   def policySets(os: Os): Vector[PolicySet] = Vector(
     PolicySet(unixSocket = false, DefaultGroups +: Option.when(os == Os.Windows)("short").toVector),
     PolicySet(unixSocket = true, Vector("unix")),
+    PolicySet(unixSocket = false, Vector("git-read-only"), gitWrite = false),
   )
 
   def flagsLabel(set: PolicySet, os: Os): String =

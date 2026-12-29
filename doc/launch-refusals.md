@@ -20,7 +20,8 @@ a failure of the host or of a step has no reason beyond its message.
   its text.
 - A message that offers the FUSE backend spells the whole `--workspace` option, the socket setting
   included: the option replaces the command line's `--workspace`, and a part it left out would come
-  from the options file.
+  from the options file. For a live session it also states the Git setting, which the quotes leave
+  out.
 - The FUSE backend's mount refusals and the workspace policy's
   `<program>: refusing to serve "<path>"` refusals (`<program>` is `ko-agent-fs` or
   `ko-agent-fs-fuse`) are in
@@ -35,6 +36,7 @@ a failure of the host or of a step has no reason beyond its message.
     - `  mode            read-only, live (default)`
     - `  backend         bpf (default), fuse`
     - `  socket setting  unix-socket, no-unix-socket (default)`
+    - `  Git setting     git-write, no-git-write (default)`
   - `--egress=<value>; the value is one of deny-all, deny-unless-selected or deny-unless-allowed
     (default)`
   - `--clipboard=<value>; the value is one of off (default), paste or bidirectional`
@@ -65,6 +67,8 @@ a failure of the host or of a step has no reason beyond its message.
   - `the options file's --workspace=<value> and the command line's --workspace=<value> merge to
     <value>; unix-socket needs the BPF backend, because the FUSE backend cannot allow Unix sockets
     in the workspace`
+- `--workspace=<value>; git-write needs the live mode, because a read-only session writes nothing in
+  the workspace`: select the live mode, or drop `git-write`.
 - `--accept-any-login reads no <option> option; drop it`: launch with the options that `--help`
   lists under `--accept-any-login` (`login-brokering-internals.md`, "Brokered agent logins").
 - `--accept-any-login asks whether the session's login is yours, and this launch has no terminal to
@@ -319,6 +323,14 @@ a failure of the host or of a step has no reason beyond its message.
   - `preparing the FUSE backend's mountpoint with ko-agent-fs <where> failed:`
   - `the FUSE backend's mount with ko-agent-fs <where> failed:`
   - `resolving the file rules with ko-agent-fs <where> failed:`
+- `this workspace's concurrent sessions (<names>) run without git-write, and sessions under the FUSE
+  backend share one mount`, or the same `with git-write`: launch once they end, or with the setting
+  that the message names ([file-rules.md](file-rules.md#one-mount-per-workspace)).
+- `cannot search <directory> for Git repositories: <exception>`: make the directory readable and
+  searchable by your user, as with `chmod u+rx <directory>`. A session can change that mode to hide
+  a repository from the launch.
+- `cannot spell the path of the repository <path> below the workspace root`: rename the directory on
+  the host. Its name holds bytes that are not UTF-8 text.
 - `--workspace=<value> cannot run on this podman machine:`, followed by the failed requirements:
   fix the requirements the lines name, or launch with
   `--workspace=<mode>,fuse,no-unix-socket` ([bpf-lsm-cgroup.md](bpf-lsm-cgroup.md#launches)).

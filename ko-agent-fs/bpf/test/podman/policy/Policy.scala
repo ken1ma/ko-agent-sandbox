@@ -46,6 +46,7 @@
 // - a second host share;
 // - the walk's cost in pairs beside a bare container, and the jited barrier;
 // - the NTFS short-name form under its flag, and on Windows the short name NTFS serves;
+// - without `git-write`: git reads, and nothing in a gitdir changes;
 // - under `unix-socket`, the socket corpus, and descriptors passed between four sandboxes: a live
 //   session, a second session of the workspace under a later rule file, a session of another
 //   workspace and a read-only session;
@@ -310,6 +311,7 @@ object Policy:
         yield
           corpusGitRaceStormSocketsWalk(fixture)
           shortNames(fixture)
+          withoutGitWrite(fixture)
           unixSockets(fixture)
           seccompProfile(fixture)
           if transcript.failed == 0 then 0 else 1
@@ -530,10 +532,10 @@ object Policy:
       attach(fixture, 1, "a", Some(fixture.recordsA), flags, hooks)
 
     def attachLiveSession(fixture: Fixture): Either[Int, Unit] =
-      val attached = attachA(fixture, None, Hooks8)
+      val attached = attachA(fixture, Some("git-write"), Hooks8)
       gate(
-        "the live session's policy attached and read back, with 128 rules, one alias and eleven roots",
-        attachedAs(attached, 8, 128, 0) && field("roots", attached.text) == "11",
+        "the live session's policy attached and read back, with 128 rules, one alias and thirteen roots",
+        attachedAs(attached, 8, 128, 4) && field("roots", attached.text) == "13",
       )
 
     private def statsOf(pin: String): Output = vm(s"sudo -n $Inspect stats $pin")
@@ -744,11 +746,31 @@ object Policy:
           Seq("ldaddal", "dmb_ish", "lock_xadd").exists(key => field(key, jited) != "0"),
       )
 
+    def withoutGitWrite(fixture: Fixture): Unit =
+      step("the policy without git-write: git reads, and nothing in a gitdir changes")
+      check(
+        "the policy attached again without a flag, and read back",
+        attachedAs(attachA(fixture, None, Hooks8), 8, 128, 0),
+      )
+      corpusOfProgram(fixture, "the corpus without git-write", "git-read-only")
+      val index = s"${fixture.repoClone}/.git/index"
+      val before = vm.line(s"sha256sum ${quoted(index)}")
+      val reads = inSession(fixture, 1,
+        s"cd ${fixture.repoClone} && touch Containerfile README.md; " +
+          "git status --short > /dev/null && git diff > /dev/null && git log -1 --oneline > /dev/null && echo READS_OK")
+      check("git status, diff and log work, and leave the index as it was",
+        reads.has("READS_OK") && vm.line(s"sha256sum ${quoted(index)}") == before)
+      val writes = inSession(fixture, 1,
+        s"cd ${fixture.repoClone} && (git add -A 2>&1 || echo ADD_REFUSED) && " +
+          "(git -c user.name=suite -c user.email=suite@example.invalid commit --allow-empty -m x 2>&1 || " +
+          "echo COMMIT_REFUSED)")
+      check("git add and git commit are refused", writes.has("ADD_REFUSED") && writes.has("COMMIT_REFUSED"))
+
     def shortNames(fixture: Fixture): Unit =
       step("the NTFS short-name form, under its flag, and the generated short name of .vscode")
       check(
         "the policy attached again with the short-names flag, and read back",
-        attachedAs(attachA(fixture, Some("short-names"), Hooks8), 8, 128, 1),
+        attachedAs(attachA(fixture, Some("short-names,git-write"), Hooks8), 8, 128, 5),
       )
       corpusOfProgram(fixture, "the short-name corpus", "short")
       // The short name NTFS serves for `.vscode`, read by `dir /x` on the Windows host. Under the flag, a
@@ -785,7 +807,7 @@ object Policy:
       val tree = fixture.tree
       check(
         "A attached with nine hooks under unix-socket, and read back",
-        attachedAs(attachA(fixture, Some("unix-socket"), Hooks9), 9, 128, 2),
+        attachedAs(attachA(fixture, Some("unix-socket,git-write"), Hooks9), 9, 128, 6),
       )
       // What the runtime passes into a starting container reaches file_receive first. So start a
       // container that does nothing, then read the hook's last decision and counts.
@@ -800,18 +822,18 @@ object Policy:
         s"the container's first process holds no descriptor of the runtime's: ${lastLine(fds.text)}",
         field("beyond_standard", fds.text) == "0",
       )
-      val unixSocket = Some("unix-socket")
+      val unixSocket = Some("unix-socket,git-write")
       check(
         "B attached with nine hooks and the later rule file, and read back",
-        attachedAs(attach(fixture, 2, "b", Some(fixture.recordsB), unixSocket, Hooks9), 9, 128, 2),
+        attachedAs(attach(fixture, 2, "b", Some(fixture.recordsB), unixSocket, Hooks9), 9, 128, 6),
       )
       check(
         "C, another workspace's session, attached and read back",
-        attachedAs(attach(fixture, 3, "c", Some(fixture.recordsC), unixSocket, Hooks9), 9, 128, 2),
+        attachedAs(attach(fixture, 3, "c", Some(fixture.recordsC), unixSocket, Hooks9), 9, 128, 6),
       )
       check(
         "D, a read-only session's policy with no root, attached and read back",
-        attachedAs(attach(fixture, 4, "d", None, unixSocket, Hooks9), 9, 0, 2),
+        attachedAs(attach(fixture, 4, "d", None, unixSocket, Hooks9), 9, 0, 6),
       )
       val query = vm(s"sudo -n $Controller query ${fixture.cgroups(1).path}")
       info(lines(query.text, "^slots ".r).mkString(" "))

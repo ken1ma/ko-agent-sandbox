@@ -502,7 +502,7 @@ static int cmd_verify(int argc, char **argv)
 	__u32 ids[64], count;
 	int prog_fds[64];
 	struct expectation exp;
-	struct policy policy;
+	static struct policy policy; // megabytes, for ROOTS paths
 	struct tags tags;
 	int cgroup_fd, result;
 	double start = now_ms();
@@ -529,7 +529,7 @@ static int cmd_check_pins(int argc, char **argv)
 {
 	int prog_fds[POLICY_HOOKS];
 	struct expectation exp;
-	struct policy policy;
+	static struct policy policy; // megabytes, for ROOTS paths
 	struct tags tags;
 	double start = now_ms();
 
@@ -560,7 +560,7 @@ static int cmd_check_preloaded(int argc, char **argv)
 {
 	int prog_fds[POLICY_HOOKS];
 	struct expectation exp;
-	struct policy policy;
+	static struct policy policy; // megabytes, for ROOTS paths
 	struct tags tags;
 	double start = now_ms();
 

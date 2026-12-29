@@ -103,6 +103,8 @@ The filesystem rules define what a host command can access:
   (`doc/file-rules.md`). The profile renders:
   - each `read-only` line as a deny and each `writable` line as an allow, as a regex anchored
     after the workspace root's path;
+  - the `read-only-file` line for `HEAD` as a deny on making, writing and linking the entry, unless
+    it is a directory ([seatbelt.md](seatbelt.md), "Paths");
   - each directory a line passes through as a deny on the entry itself, at the line's position;
   - what the workspace policy's guard added by path, after the lines;
   - below a directory that a symlink makes part of a listed name, the rest of each `read-only`

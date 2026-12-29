@@ -33,6 +33,8 @@
 // - `podman exec` of a `unix-socket` session, and its launcher ending it at a `podman restart`;
 // - a linked worktree's socket symlink under the main worktree's `.git/objects`;
 // - a linked worktree's read-only git, under each backend, through the pointer `git worktree add` wrote;
+// - git with and without `git-write`, under each backend, beside the host's git, and the refusal of two FUSE
+//   backend sessions with different settings;
 // - on macOS, a FIFO the host made;
 // - the refusals beside a live session of the other backend or socket setting, in each pairing and
 //   both orders;
@@ -200,6 +202,7 @@ object Launcher:
     def pinDir: String = s"$PinRoot/${container.replace('.', '_')}"
     def bpf: Boolean = settings.contains("bpf")
     def unixSocket: Boolean = settings.contains("unix-socket")
+    def gitWrite: Boolean = settings.split(",").contains("git-write")
 
   /** A launch in progress: its process and output, until `await` tells what it became. */
   case class Pending(workspace: Path, settings: String, process: Process, log: Path)
@@ -388,6 +391,7 @@ object Launcher:
         worktreeSocketSymlink()
         linkedWorktreeGit()
         hostFifo()
+        gitSettings()
         if alone("before the refusals") then refusals()
         if alone("before the memory row") then memory()
         step("alone on the podman machine at the end")
@@ -515,7 +519,7 @@ object Launcher:
         val volume = podman(transcript, Seq("inspect", "--format",
           s"{{with .Config.Labels}}{{index . `$VolumeLabel`}}{{end}}", session.container)).text.trim
         val flags = Seq(Option.when(platform == Platform.Windows)("short-names"),
-          Option.when(session.unixSocket)("unix-socket")).flatten
+          Option.when(session.unixSocket)("unix-socket"), Option.when(session.gitWrite)("git-write")).flatten
         val flagOption = if flags.isEmpty then "" else s"--flags ${flags.mkString(",")}"
         val hooks = (if session.unixSocket then Hooks9 else Hooks8).mkString(" ")
         val sess = s"$dir/sessions/${session.container}"
@@ -831,6 +835,60 @@ object Launcher:
                   status != 0 && output.toLowerCase.contains("end that session first")
                 case Outcome.Started(_) => false)
             end(live)
+
+      /** What git does in a session with and without `git-write`, under each backend, while the host uses the same
+        * repository. Two FUSE backend sessions with different settings would share one mount, so the second is
+        * refused. */
+      def gitSettings(): Unit =
+        step("git with and without git-write, and the two settings beside each other")
+        for backend <- Seq("bpf", "fuse"); gitWrite <- Seq(false, true) do
+          val settings = s"live,$backend" + (if gitWrite then ",git-write" else "")
+          val workspace = repository(s"git-$backend-$gitWrite")
+          Files.writeString(workspace / "staged.txt", "staged\n")
+          git(workspace, "add", "staged.txt")
+          Files.writeString(workspace / "staged.txt", "staged\nnot staged\n")
+          val launched = launch(workspace, settings)
+          check(s"$settings: the launch ran: ${launched.describe}", launched.started.nonEmpty)
+          launched.started.foreach: session =>
+            def inside(arguments: String*): Output =
+              exec(session, Seq("git", "-C", seen(workspace)) ++ arguments*)
+            val status = inside("status", "--porcelain")
+            check(s"$settings: git status shows the host's partly staged file: ${status.text.trim}",
+              status.ok && status.has("AM staged.txt"))
+            check(s"$settings: git diff and log work", inside("diff").ok && inside("log", "-1").ok)
+            check(s"$settings: the session left the host's index as it was",
+              git(workspace, "status", "--porcelain").has("AM staged.txt"))
+            val commit = git(workspace, "-c", "user.name=suite", "-c", "user.email=suite@invalid", "commit", "-q", "-m",
+              "host")
+            check(s"$settings: the host commits beside the session: ${commit.text.trim}", commit.ok)
+            val add = inside("add", "-A")
+            check(s"$settings: git add ${if gitWrite then "works" else "is refused"}: ${add.text.trim}",
+              add.ok == gitWrite)
+            val committed =
+              inside("-c", "user.name=suite", "-c", "user.email=suite@invalid", "commit", "-q", "-m", "session")
+            check(s"$settings: git commit ${if gitWrite then "works" else "is refused"}: ${committed.text.trim}",
+              committed.ok == gitWrite)
+            val head = exec(session, "sh", "-c", s"echo x > ${quoted(s"${seen(workspace)}/HEAD")}")
+            check(s"$settings: a file named HEAD is refused: ${head.text.trim}", !head.ok)
+            end(session)
+        for (first, second) <- Seq(("live,fuse", "live,fuse,git-write"), ("live,fuse,git-write", "live,fuse")) do
+          val workspace = repository(s"git-beside-${first.split(",").length}")
+          val one = launch(workspace, first)
+          val two = launch(workspace, second)
+          check(s"$second beside a live $first session of the workspace is refused: ${two.describe}",
+            one.started.nonEmpty && (two match
+              case Outcome.Ended(status, output) => status > 0 && output.contains("share one mount")
+              case Outcome.Started(_) => false))
+          (two.started ++ one.started).foreach(end)
+        val racing = repository("git-racing")
+        val outcomes = Seq(begin(racing, "live,fuse"), begin(racing, "live,fuse,git-write")).map(await)
+        val refused = outcomes.count:
+          case Outcome.Ended(status, output) =>
+            status > 0 && (output.contains("share one mount") || output.contains("under other file rules"))
+          case Outcome.Started(_) => false
+        check("of the two FUSE backend launches racing, one runs and one is refused: " +
+          outcomes.map(_.describe).mkString("; "), outcomes.count(_.started.nonEmpty) == 1 && refused == 1)
+        outcomes.flatMap(_.started).foreach(end)
 
       def refusals(): Unit =
         step("the refusals beside a live session of the other backend or socket setting")

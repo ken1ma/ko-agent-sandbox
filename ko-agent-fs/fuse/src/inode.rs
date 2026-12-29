@@ -27,8 +27,8 @@ pub struct Inode {
     /// Outstanding kernel references (sum of `lookup`/`entry` replies minus `forget`s).
     pub nlookup: u64,
     pub git: GitContext,
-    /// The file rules' position; the root's for any entry the rules do not decide, one whose
-    /// `git` is not [`GitContext::NotGit`].
+    /// The file rules' position. An entry whose `git` is not [`GitContext::NotGit`] has only what a
+    /// `read-only` line above the `.git` gives it ([`RuleContext::in_git`]).
     pub rule: RuleContext,
     /// The backing object this position named when the entry was allocated, as `(st_dev, st_ino)`.
     /// `lookup` compares it with a fresh `stat`, so a host replacement (a different object at the
@@ -99,7 +99,7 @@ impl InodeTable {
                 policy_name.as_bytes(),
             )
         } else {
-            RuleContext::root()
+            parent_rule.in_git(&self.rules)
         };
         (git, rule)
     }
@@ -147,7 +147,7 @@ impl InodeTable {
     /// - So a name that becomes an alias after its first lookup, such as a host hard link, does not
     ///   keep its ordinary contexts.
     /// - A name whose alias goes away does not keep the alias's contexts either. A `writable` line
-    ///   can make the alias's rule the laxer one, and a gitdir's context leaves file rules out.
+    ///   can make the alias's rule the laxer one, and in a gitdir's context no line matches a name.
     ///
     /// `(dev, ino_id)` is the backing identity, freshly stat'd, of what the name resolves to now.
     /// - An existing entry is reused only when it matches. A host replacement can leave size and
@@ -266,7 +266,7 @@ impl Default for InodeTable {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ko_agent_fs::policy::{GitPathClass, classify};
+    use ko_agent_fs::policy::{GitAccess, GitPathClass, RuleLine, RuleWord, classify};
 
     fn os(s: &str) -> &OsStr {
         OsStr::new(s)
@@ -397,7 +397,7 @@ mod tests {
 
         let config = look(&mut table, alias, "config");
         assert_eq!(
-            classify(&table.get(config).unwrap().git),
+            classify(GitAccess::Write, &table.get(config).unwrap().git),
             GitPathClass::Protected,
         );
 
@@ -422,14 +422,14 @@ mod tests {
         let mut table = InodeTable::new();
         let dotgit = look(&mut table, ROOT_INO, ".git");
         assert_eq!(
-            classify(&table.get(dotgit).unwrap().git),
+            classify(GitAccess::Write, &table.get(dotgit).unwrap().git),
             GitPathClass::Protected
         );
 
         let hooks = look(&mut table, dotgit, "hooks");
         let hook = look(&mut table, hooks, "pre-commit");
         assert_eq!(
-            classify(&table.get(hook).unwrap().git),
+            classify(GitAccess::Write, &table.get(hook).unwrap().git),
             GitPathClass::Protected
         );
 
@@ -437,9 +437,36 @@ mod tests {
         let head = look(&mut table, refs, "heads");
         let main = look(&mut table, head, "main");
         assert_eq!(
-            classify(&table.get(main).unwrap().git),
+            classify(GitAccess::Write, &table.get(main).unwrap().git),
             GitPathClass::Operational
         );
+    }
+
+    #[test]
+    fn a_read_only_line_above_a_dotgit_applies_in_it() {
+        let line = |word, name: &str| RuleLine {
+            word,
+            components: name.split('/').map(|name| name.into()).collect(),
+            anchored: false,
+        };
+        let rules = FileRules::new(vec![
+            line(RuleWord::ReadOnly, ".repo"),
+            line(RuleWord::ReadOnly, ".vscode"),
+            line(RuleWord::Writable, "vendor"),
+        ]);
+        let mut table = InodeTable::with_rules(rules.clone());
+        let mut read_only = |path: &str| {
+            let ino = path
+                .split('/')
+                .fold(ROOT_INO, |parent, name| look(&mut table, parent, name));
+            table.get(ino).unwrap().rule.read_only(&rules)
+        };
+        assert!(read_only(".repo/repo/.git"));
+        assert!(read_only(".repo/repo/.git/objects/ab/cdef"));
+        assert!(read_only(".repo/repo/.git/refs/heads/vendor/x"));
+        // A branch may have a listed name.
+        assert!(!read_only(".git/refs/heads/.vscode"));
+        assert!(!read_only("vendor/lib/.git/objects/ab"));
     }
 
     #[test]
@@ -456,16 +483,16 @@ mod tests {
         let objects = look(&mut table, foo, "objects");
         let pack = look(&mut table, objects, "pack");
         assert_eq!(
-            classify(&table.get(pack).unwrap().git),
+            classify(GitAccess::Write, &table.get(pack).unwrap().git),
             GitPathClass::Operational
         );
         let hooks = look(&mut table, foo, "hooks");
         assert_eq!(
-            classify(&table.get(hooks).unwrap().git),
+            classify(GitAccess::Write, &table.get(hooks).unwrap().git),
             GitPathClass::Protected
         );
         assert_eq!(
-            classify(&table.get(libs).unwrap().git),
+            classify(GitAccess::Write, &table.get(libs).unwrap().git),
             GitPathClass::Protected
         );
     }
@@ -481,7 +508,7 @@ mod tests {
         let foo = look(&mut table, libs, "foo");
         let objects = look(&mut table, foo, "objects");
         assert_eq!(
-            classify(&table.get(objects).unwrap().git),
+            classify(GitAccess::Write, &table.get(objects).unwrap().git),
             GitPathClass::Protected
         );
     }

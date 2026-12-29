@@ -611,6 +611,15 @@ class SeatbeltProfileTest extends UnixHostSuite:
     assert(fileRuleFilters(workspace, fileRules.copy(immovablePaths = Vector(""))).isLeft)
     assert(render(inputs(fileRules = fileRules.copy(readOnlyPaths = Vector("a/../../b")))).isLeft)
 
+  test("a read-only-file line denies making, writing and linking anything but a directory, and leaves removal"):
+    val head = FileRules.Resolved(
+      Vector(FileRules.Line(FileRules.Word.ReadOnlyFile, "head")), Vector.empty, Vector.empty,
+    )
+    val profile = render(inputs(fileRules = head)).fold(reason => fail(reason), identity)
+    val denied = "(deny file-write-create file-write-data file-link (require-all " +
+      s"""(regex #"^${workspace}/(.*/)?[Hh][Ee][Aa][Dd]$$") """ + "(require-not (vnode-type DIRECTORY))))"
+    assert(profile.linesIterator.contains(denied), profile)
+
   test("regex metacharacters in the workspace root's own path are literal"):
     val odd = Paths.get("/Users/u/c++ (work)/p.1")
     val filters = fileRuleFilters(odd, fileRules).fold(reason => fail(reason), identity)
@@ -637,6 +646,7 @@ class SeatbeltProfileTest extends UnixHostSuite:
       case other            => fail(s"no conformance reading of $other")
     val matching = filters.filter((_, filter) => matches(filter)).map(_(0))
     matching.lastOption match
+      case Some(Protection.ReadOnlyFile) => "read-only-file"
       case None | Some(Protection.Writable) => "free"
       case _ if matching.filterNot(_ == Protection.Immovable).lastOption.contains(Protection.ReadOnly) => "read-only"
       case _ => "immovable"
@@ -661,6 +671,7 @@ class SeatbeltProfileTest extends UnixHostSuite:
       val ruleLines = testCase.lines.collect:
         case ("read-only", name) => FileRules.Line(FileRules.Word.ReadOnly, name)
         case ("writable", name) => FileRules.Line(FileRules.Word.Writable, name)
+        case ("read-only-file", name) => FileRules.Line(FileRules.Word.ReadOnlyFile, name)
       val resolved = FileRules.Resolved(
         ruleLines,
         testCase.lines.collect { case ("read-only-path", path) => path },

@@ -23,8 +23,8 @@
 /// - Everything that *creates* a name goes through [`authorize_create`] instead, because the `.git`
 ///   name rule has to see the new name: `create`, `mkdir`, `mknod`, `symlink`, and the destination
 ///   of a rename or a link.
-/// - A truncate arrives as `open(O_TRUNC)` or as a `setattr` with a size, so it is `Write` or
-///   `SetAttr` by the time it reaches here.
+/// - A truncate arrives as `open(O_TRUNC)` or as a `setattr` with a size. The FUSE layer passes both
+///   as `Write`, and every other `setattr` as `SetAttr`.
 /// - Xattr variants belong here once `setxattr` and `removexattr` are implemented at all
 ///   (`ko-agent-fs/fuse/doc/TODO.md`, "Non-TODOs"), and not before.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +45,16 @@ pub enum Mutation {
 pub enum Decision {
     Allow,
     Deny(&'static str),
+}
+
+/// What the session may do in a gitdir (`--workspace`'s `git-write` and `no-git-write`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GitAccess {
+    /// Nothing in a gitdir changes.
+    #[default]
+    ReadOnly,
+    /// The entries that [`classify_within_gitdir`] lists as operational are writable.
+    Write,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -294,11 +304,12 @@ pub fn child_context(parent: &GitContext, child_name: &[u8]) -> GitContext {
     }
 }
 
-pub fn classify(context: &GitContext) -> GitPathClass {
+pub fn classify(access: GitAccess, context: &GitContext) -> GitPathClass {
     match context {
         GitContext::NotGit => GitPathClass::Operational,
         GitContext::SandboxConfig => GitPathClass::Protected,
         GitContext::ModuleNamespace => GitPathClass::Protected,
+        GitContext::InGit(_) if access == GitAccess::ReadOnly => GitPathClass::Protected,
         GitContext::InGit(rel) => {
             let refs: Vec<&[u8]> = rel.iter().map(Vec::as_slice).collect();
             classify_within_gitdir(&refs)
@@ -314,8 +325,12 @@ pub fn classify(context: &GitContext) -> GitPathClass {
 /// `gitdir_roots` supplies the workspace-relative paths of the submodule gitdirs
 /// ([`GitContext::ModuleNamespace`]). When it is empty, every directory under `modules/`
 /// reads as a namespace — protected, the stricter answer.
-pub fn classify_relative_path(rel: &[u8], gitdir_roots: &[&[u8]]) -> GitPathClass {
-    classify(&context_of_relative_path(rel, gitdir_roots))
+pub fn classify_relative_path(
+    access: GitAccess,
+    rel: &[u8],
+    gitdir_roots: &[&[u8]],
+) -> GitPathClass {
+    classify(access, &context_of_relative_path(rel, gitdir_roots))
 }
 
 /// [`classify_relative_path`]'s walk, returning the context itself.
@@ -523,8 +538,8 @@ pub fn classify_within_gitdir(components: &[&[u8]]) -> GitPathClass {
 /// - `alternates` names further object directories, and host git opens each one: also a network
 ///   path, on a host where a path can name one, such as a Windows UNC path. Git writes it only when
 ///   it creates a repository (`git clone --shared` or `--reference`), which the session cannot do
-///   behind a `.git` in the workspace. A bare repository that it makes there has ordinary names,
-///   outside this rule (`SECURITY.md`).
+///   behind a `.git` in the workspace. Where a `writable` line lifts the `HEAD` rule, a bare
+///   repository that the session makes has ordinary names, outside this rule.
 /// - `http-alternates` names object stores by URL for a client fetching this repository over dumb
 ///   HTTP; git never writes it.
 ///
@@ -588,7 +603,12 @@ fn is_operational_scratch_name(name: &[u8]) -> bool {
 /// Both the `.git` name rule (a new gitdir the host would discover) and the destination
 /// classification (creating inside a protected tree) apply, and an immovable directory
 /// ([`is_immovable_within_gitdir`]) is created only by `mkdir`.
-pub fn authorize_create(parent_ctx: &GitContext, new_name: &[u8], is_mkdir: bool) -> Decision {
+pub fn authorize_create(
+    access: GitAccess,
+    parent_ctx: &GitContext,
+    new_name: &[u8],
+    is_mkdir: bool,
+) -> Decision {
     if is_dotgit_name(new_name) {
         return Decision::Deny("protected-git-entry: refusing to create a .git entry");
     }
@@ -599,11 +619,12 @@ pub fn authorize_create(parent_ctx: &GitContext, new_name: &[u8], is_mkdir: bool
             "protected-sandbox-config: refusing to create a .ko-agent-sandbox entry",
         );
     }
-    if classify(&child_context(parent_ctx, new_name)) == GitPathClass::Protected {
+    if classify(access, &child_context(parent_ctx, new_name)) == GitPathClass::Protected {
         return Decision::Deny(match parent_ctx {
             GitContext::SandboxConfig => {
                 "protected-sandbox-config: refusing to create inside .ko-agent-sandbox"
             }
+            _ if access == GitAccess::ReadOnly => READ_ONLY_GIT,
             _ => "protected-git-control: refusing to create a protected Git entry",
         });
     }
@@ -615,10 +636,13 @@ pub fn authorize_create(parent_ctx: &GitContext, new_name: &[u8], is_mkdir: bool
     Decision::Allow
 }
 
+/// The refusal of every change in a gitdir under [`GitAccess::ReadOnly`].
+const READ_ONLY_GIT: &str = "read-only-git: refusing to change a Git directory without git-write";
+
 /// Creation — a rename's destination included — goes through [`authorize_create`] so the name rule
 /// fires.
-pub fn authorize(ctx: &GitContext, op: Mutation) -> Decision {
-    if classify(ctx) != GitPathClass::Protected {
+pub fn authorize(access: GitAccess, ctx: &GitContext, op: Mutation) -> Decision {
+    if classify(access, ctx) != GitPathClass::Protected {
         if is_immovable_within_gitdir(ctx) && matches!(op, Mutation::Unlink | Mutation::RenameFrom)
         {
             return Decision::Deny(
@@ -637,6 +661,7 @@ pub fn authorize(ctx: &GitContext, op: Mutation) -> Decision {
         (GitContext::SandboxConfig, _) => {
             "protected-sandbox-config: refusing to mutate the launcher's configuration"
         }
+        (_, _) if access == GitAccess::ReadOnly => READ_ONLY_GIT,
         (_, Mutation::Unlink | Mutation::Rmdir) => {
             "protected-git-control: refusing to remove a protected Git entry"
         }
@@ -651,7 +676,8 @@ pub fn authorize(ctx: &GitContext, op: Mutation) -> Decision {
 //
 // The workspace files a host program executes on an event, not when the user builds or runs the
 // workspace (`.ko-agent-sandbox/file/rule` over the launcher's defaults). These rules decide for
-// ordinary entries only: under a `.git` or `.ko-agent-sandbox` entry, only the rules above decide.
+// ordinary entries. Under a `.ko-agent-sandbox` entry, only the rules above decide. Under a `.git`, a
+// `read-only` line that names an entry above it decides too ([`RuleContext::in_git`]).
 
 /// What a line does to the entry it names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -662,10 +688,14 @@ pub enum RuleWord {
     Writable,
     /// The entry itself is immovable ([`RuleContext::immovable`]): a component the guard traversed.
     Immovable,
+    /// The entry itself, unless it is a directory: it cannot be made or written, only removed. The
+    /// defaults name `head` with it, since git takes a directory for a repository only if it holds
+    /// a valid `HEAD` (`../../doc/git.md`, "What git accepts as a gitdir").
+    ReadOnlyFile,
 }
 
-/// One resolved line. The launcher writes the rule lines, `read-only` and `writable`; the guard adds
-/// the anchored ones, `read-only-path` and `immovable-path`.
+/// One resolved line. The launcher writes the rule lines, `read-only`, `writable` and
+/// `read-only-file`; the guard adds the anchored ones, `read-only-path` and `immovable-path`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuleLine {
     pub word: RuleWord,
@@ -685,6 +715,7 @@ pub struct FileRules {
     /// followed, and the symlink's context, which that end and every entry below it get as well
     /// (`RuleContext::also`).
     aliases: Vec<(u32, RuleContext)>,
+    git_access: GitAccess,
 }
 
 impl FileRules {
@@ -692,7 +723,16 @@ impl FileRules {
         FileRules {
             lines,
             aliases: Vec::new(),
+            git_access: GitAccess::ReadOnly,
         }
+    }
+
+    pub fn with_git_access(self, git_access: GitAccess) -> FileRules {
+        FileRules { git_access, ..self }
+    }
+
+    pub fn git_access(&self) -> GitAccess {
+        self.git_access
     }
 
     /// Add an anchored `immovable-path` line for `path`, and give `path` and every entry below it
@@ -745,6 +785,8 @@ pub struct RuleContext {
     deciding: Option<u32>,
     /// An `immovable-path` line names this entry.
     immovable_path: bool,
+    /// A `read-only-file` line names this entry, and no later line decides it.
+    read_only_file: bool,
     /// The contexts of the other names a symlink gives the entry ([`FileRules::push_alias`]):
     /// `shared/claude/settings.json` is also `.claude/settings.json`. The entry is read-only or
     /// immovable when it is under any of its names.
@@ -772,6 +814,13 @@ impl RuleContext {
 
     pub fn also(&self) -> &[RuleContext] {
         &self.also
+    }
+
+    /// Whether the entry can be made or written only as a directory ([`RuleWord::ReadOnlyFile`]).
+    /// The other names in `also` add nothing: a `read-only-file` line matches at any depth, so it
+    /// matches the entry's own name wherever it matches one of those.
+    pub fn read_only_file(&self) -> bool {
+        self.read_only_file
     }
 
     /// Whether the deciding line is `read-only` or a guard's `read-only-path`, under any of the
@@ -805,6 +854,24 @@ impl RuleContext {
     /// Whether the context can still make the entry or one below it read-only or immovable.
     fn decides_anything(&self, rules: &FileRules) -> bool {
         self.read_only(rules) || self.immovable()
+    }
+
+    /// What the file rules decide for an entry in a `.git` below this one: a `read-only` line above
+    /// the `.git` applies in it too, or `git-write` would lift `read-only .repo` for
+    /// `.repo/repo/.git/objects`. No line matches a name in the `.git`, where git gives the names.
+    pub fn in_git(&self, rules: &FileRules) -> RuleContext {
+        RuleContext {
+            deciding: self
+                .deciding
+                .filter(|&line| rules.word(line) == RuleWord::ReadOnly),
+            also: self
+                .also
+                .iter()
+                .filter(|name| name.read_only(rules))
+                .map(|name| name.in_git(rules))
+                .collect(),
+            ..RuleContext::default()
+        }
     }
 
     /// The rests of the `read-only` lines the entry is an interior component of, under any of its
@@ -870,6 +937,7 @@ pub fn child_rule_context(
         partial: Vec::new(),
         deciding: parent.deciding,
         immovable_path: false,
+        read_only_file: false,
         also: Vec::new(),
     };
     if rules.lines.is_empty() {
@@ -901,6 +969,7 @@ pub fn child_rule_context(
             reached.push((index as u32, 1));
         }
     }
+    let mut file_line: Option<u32> = None;
     for (line, matched) in reached {
         let rule = &rules.lines[line as usize];
         if matched as usize == rule.components.len() {
@@ -916,6 +985,7 @@ pub fn child_rule_context(
                 RuleWord::ReadOnly | RuleWord::Writable => {
                     child.deciding = child.deciding.max(Some(line));
                 }
+                RuleWord::ReadOnlyFile => file_line = file_line.max(Some(line)),
             }
         } else {
             child.partial.push((line, matched));
@@ -924,6 +994,7 @@ pub fn child_rule_context(
     // A line earlier than the deciding one decides nothing below it; an `immovable-path` line makes
     // the entry immovable regardless of what decides.
     let deciding = child.deciding;
+    child.read_only_file = file_line > deciding;
     child.partial.retain(|&(line, _)| {
         rules.word(line) == RuleWord::Immovable || deciding.is_none_or(|decided| line > decided)
     });
@@ -963,6 +1034,11 @@ pub fn authorize_rule(rules: &FileRules, ctx: &RuleContext, op: Mutation) -> Dec
             }
         });
     }
+    if ctx.read_only_file() && matches!(op, Mutation::Write | Mutation::Link) {
+        return Decision::Deny(
+            "protected-file-rule: refusing to write or link a file that a read-only-file rule names",
+        );
+    }
     // `rmdir` stays allowed: it removes only an empty directory, and a later `mkdir` restores
     // the name with nothing below it.
     if ctx.immovable() && matches!(op, Mutation::Unlink | Mutation::RenameFrom) {
@@ -977,10 +1053,18 @@ pub fn authorize_rule(rules: &FileRules, ctx: &RuleContext, op: Mutation) -> Dec
 /// - A read-only name is refused whatever creates it, since the host program would next read a
 ///   symlink or directory planted at the name.
 /// - An immovable name may be created only by `mkdir`, which starts it empty.
+/// - So may a name that a `read-only-file` line names. A directory moved to it is refused too, since
+///   the caller cannot tell what the source is by the time the kernel moves it.
 pub fn authorize_rule_create(rules: &FileRules, child: &RuleContext, is_mkdir: bool) -> Decision {
     if child.read_only(rules) {
         return Decision::Deny(
             "protected-file-rule: refusing to create an entry that a file rule makes read-only",
+        );
+    }
+    if child.read_only_file() && !is_mkdir {
+        return Decision::Deny(
+            "protected-file-rule: refusing to create a name that a read-only-file rule names, \
+             except by mkdir",
         );
     }
     if child.immovable() && !is_mkdir {
@@ -997,7 +1081,7 @@ pub fn authorize_rule_create(rules: &FileRules, child: &RuleContext, is_mkdir: b
 /// - A writable region holds names the other lines protect. So what leaves it would carry them to
 ///   where those lines decide. Example: moving `node_modules/x`, whose `.vscode/tasks.json` the
 ///   session wrote, to `apps/x`.
-/// - A gitdir's operational state, where no line decides, holds such names too: `.git/objects/x`
+/// - A gitdir's operational state, where no line matches a name, holds such names too: `.git/objects/x`
 ///   moved to `apps/x` would carry the same file. Git itself never moves an entry out of a gitdir
 ///   into the worktree.
 pub fn authorize_region_move(
@@ -1308,12 +1392,21 @@ mod tests {
         ] {
             assert!(is_sandbox_config_name(name.as_bytes()), "{name:?}");
             assert_eq!(
-                classify_relative_path(format!("apps/{name}/egress/rule").as_bytes(), &[]),
+                classify_relative_path(
+                    GitAccess::Write,
+                    format!("apps/{name}/egress/rule").as_bytes(),
+                    &[]
+                ),
                 GitPathClass::Protected,
                 "{name:?}"
             );
             assert!(matches!(
-                authorize_create(&GitContext::NotGit, name.as_bytes(), false),
+                authorize_create(
+                    GitAccess::Write,
+                    &GitContext::NotGit,
+                    name.as_bytes(),
+                    false
+                ),
                 Decision::Deny(_)
             ));
         }
@@ -1342,30 +1435,38 @@ mod tests {
     fn the_launcher_configuration_is_protected_at_every_depth() {
         // Unlike a gitdir it has no operational half, so depth changes nothing.
         assert_eq!(
-            classify_relative_path(b".ko-agent-sandbox", &[]),
+            classify_relative_path(GitAccess::Write, b".ko-agent-sandbox", &[]),
             GitPathClass::Protected
         );
         assert_eq!(
-            classify_relative_path(b".ko-agent-sandbox/egress", &[]),
+            classify_relative_path(GitAccess::Write, b".ko-agent-sandbox/egress", &[]),
             GitPathClass::Protected
         );
         assert_eq!(
-            classify_relative_path(b".ko-agent-sandbox/egress/rule", &[]),
+            classify_relative_path(GitAccess::Write, b".ko-agent-sandbox/egress/rule", &[]),
             GitPathClass::Protected
         );
         assert_eq!(
-            classify_relative_path(b"apps/web/.ko-agent-sandbox/egress/rule", &[]),
+            classify_relative_path(
+                GitAccess::Write,
+                b"apps/web/.ko-agent-sandbox/egress/rule",
+                &[]
+            ),
             GitPathClass::Protected
         );
         // A repository below it is the launcher's own business, not a candidate to re-root into a
         // gitdir with a writable objects/.
         assert_eq!(
-            classify_relative_path(b".ko-agent-sandbox/.git/objects/ab/cdef", &[]),
+            classify_relative_path(
+                GitAccess::Write,
+                b".ko-agent-sandbox/.git/objects/ab/cdef",
+                &[]
+            ),
             GitPathClass::Protected
         );
         // Without the leading dot, the name is ordinary, writable workspace data.
         assert_eq!(
-            classify_relative_path(b"docs/ko-agent-sandbox/notes.md", &[]),
+            classify_relative_path(GitAccess::Write, b"docs/ko-agent-sandbox/notes.md", &[]),
             GitPathClass::Operational
         );
     }
@@ -1374,23 +1475,36 @@ mod tests {
     fn creating_or_mutating_the_launcher_configuration_is_refused_by_its_own_reason() {
         let root = GitContext::root();
         assert_eq!(
-            authorize_create(&root, b".ko-agent-sandbox", false),
+            authorize_create(GitAccess::Write, &root, b".ko-agent-sandbox", false),
             Decision::Deny(
                 "protected-sandbox-config: refusing to create a .ko-agent-sandbox entry"
             )
         );
         assert_eq!(
-            authorize_create(&GitContext::SandboxConfig, b"egress", false),
+            authorize_create(
+                GitAccess::Write,
+                &GitContext::SandboxConfig,
+                b"egress",
+                false
+            ),
             Decision::Deny("protected-sandbox-config: refusing to create inside .ko-agent-sandbox")
         );
         assert_eq!(
-            authorize(&GitContext::SandboxConfig, Mutation::Write),
+            authorize(
+                GitAccess::Write,
+                &GitContext::SandboxConfig,
+                Mutation::Write
+            ),
             Decision::Deny(
                 "protected-sandbox-config: refusing to mutate the launcher's configuration"
             )
         );
         assert_eq!(
-            authorize(&GitContext::SandboxConfig, Mutation::Unlink),
+            authorize(
+                GitAccess::Write,
+                &GitContext::SandboxConfig,
+                Mutation::Unlink
+            ),
             Decision::Deny(
                 "protected-sandbox-config: refusing to remove the launcher's configuration"
             )
@@ -1407,7 +1521,10 @@ mod tests {
             Mutation::Link,
         ] {
             assert!(
-                matches!(authorize(&GitContext::SandboxConfig, op), Decision::Deny(_)),
+                matches!(
+                    authorize(GitAccess::Write, &GitContext::SandboxConfig, op),
+                    Decision::Deny(_)
+                ),
                 "{op:?}"
             );
         }
@@ -1455,17 +1572,22 @@ mod tests {
             GitContext::ModuleNamespace
         );
         assert_eq!(
-            classify(&GitContext::ModuleNamespace),
+            classify(GitAccess::Write, &GitContext::ModuleNamespace),
             GitPathClass::Protected
         );
         assert!(matches!(
-            authorize_create(&GitContext::ModuleNamespace, b"HEAD", false),
+            authorize_create(
+                GitAccess::Write,
+                &GitContext::ModuleNamespace,
+                b"HEAD",
+                false
+            ),
             Decision::Deny(_)
         ));
         for op in [Mutation::Write, Mutation::Unlink, Mutation::RenameFrom] {
             assert!(
                 matches!(
-                    authorize(&GitContext::ModuleNamespace, op),
+                    authorize(GitAccess::Write, &GitContext::ModuleNamespace, op),
                     Decision::Deny(_)
                 ),
                 "{op:?}"
@@ -1490,7 +1612,7 @@ mod tests {
             (b"hooks", GitPathClass::Protected),
         ] {
             assert_eq!(
-                classify(&child_context(&foo, name)),
+                classify(GitAccess::Write, &child_context(&foo, name)),
                 expected,
                 "{}",
                 String::from_utf8_lossy(name)
@@ -1508,15 +1630,15 @@ mod tests {
         assert_eq!(foo, ingit(&[]));
         let objects = child_context(&foo, b"objects");
         assert_eq!(
-            classify(&child_context(&objects, b"ab")),
+            classify(GitAccess::Write, &child_context(&objects, b"ab")),
             GitPathClass::Operational
         );
         assert_eq!(
-            classify(&child_context(&foo, b"config")),
+            classify(GitAccess::Write, &child_context(&foo, b"config")),
             GitPathClass::Protected
         );
         assert_eq!(
-            classify(&child_context(&foo, b"hooks")),
+            classify(GitAccess::Write, &child_context(&foo, b"hooks")),
             GitPathClass::Protected
         );
     }
@@ -1527,19 +1649,19 @@ mod tests {
         let wt = child_context(&worktrees, b"feature"); // .git/worktrees/feature
         assert_eq!(wt, ingit(&[]));
         assert_eq!(
-            classify(&child_context(&wt, b"HEAD")),
+            classify(GitAccess::Write, &child_context(&wt, b"HEAD")),
             GitPathClass::Operational
         );
         assert_eq!(
-            classify(&child_context(&wt, b"gitdir")),
+            classify(GitAccess::Write, &child_context(&wt, b"gitdir")),
             GitPathClass::Protected
         );
         assert_eq!(
-            classify(&child_context(&wt, b"commondir")),
+            classify(GitAccess::Write, &child_context(&wt, b"commondir")),
             GitPathClass::Protected
         );
         assert_eq!(
-            classify(&child_context(&wt, b"config.worktree")),
+            classify(GitAccess::Write, &child_context(&wt, b"config.worktree")),
             GitPathClass::Protected
         );
     }
@@ -1548,29 +1670,44 @@ mod tests {
 
     #[test]
     fn outside_a_gitdir_everything_is_operational() {
-        assert_eq!(classify(&GitContext::NotGit), GitPathClass::Operational);
+        assert_eq!(
+            classify(GitAccess::Write, &GitContext::NotGit),
+            GitPathClass::Operational
+        );
     }
 
     #[test]
     fn the_gitdir_entry_and_protected_files_are_protected() {
-        assert_eq!(classify(&ingit(&[])), GitPathClass::Protected);
-        assert_eq!(classify(&ingit(&[b"config"])), GitPathClass::Protected);
         assert_eq!(
-            classify(&ingit(&[b"config.worktree"])),
+            classify(GitAccess::Write, &ingit(&[])),
             GitPathClass::Protected
         );
-        assert_eq!(classify(&ingit(&[b"commondir"])), GitPathClass::Protected);
+        assert_eq!(
+            classify(GitAccess::Write, &ingit(&[b"config"])),
+            GitPathClass::Protected
+        );
+        assert_eq!(
+            classify(GitAccess::Write, &ingit(&[b"config.worktree"])),
+            GitPathClass::Protected
+        );
+        assert_eq!(
+            classify(GitAccess::Write, &ingit(&[b"commondir"])),
+            GitPathClass::Protected
+        );
     }
 
     #[test]
     fn hooks_are_protected_at_every_depth() {
-        assert_eq!(classify(&ingit(&[b"hooks"])), GitPathClass::Protected);
         assert_eq!(
-            classify(&ingit(&[b"hooks", b"pre-commit"])),
+            classify(GitAccess::Write, &ingit(&[b"hooks"])),
             GitPathClass::Protected
         );
         assert_eq!(
-            classify(&ingit(&[b"hooks", b"nested", b"x"])),
+            classify(GitAccess::Write, &ingit(&[b"hooks", b"pre-commit"])),
+            GitPathClass::Protected
+        );
+        assert_eq!(
+            classify(GitAccess::Write, &ingit(&[b"hooks", b"nested", b"x"])),
             GitPathClass::Protected
         );
     }
@@ -1579,33 +1716,36 @@ mod tests {
     fn a_lock_inherits_the_class_of_what_it_locks() {
         // Why inheritance rather than an enumeration: `classify_within_gitdir`, at the rule.
         assert_eq!(
-            classify(&ingit(&[b"AUTO_MERGE.lock"])),
+            classify(GitAccess::Write, &ingit(&[b"AUTO_MERGE.lock"])),
             GitPathClass::Operational
         );
         assert_eq!(
-            classify(&ingit(&[b"REBASE_HEAD.lock"])),
+            classify(GitAccess::Write, &ingit(&[b"REBASE_HEAD.lock"])),
             GitPathClass::Operational
         );
         assert_eq!(
-            classify(&ingit(&[b"MERGE_HEAD.lock"])),
+            classify(GitAccess::Write, &ingit(&[b"MERGE_HEAD.lock"])),
             GitPathClass::Operational
         );
         assert_eq!(
-            classify(&ingit(&[b"packed-refs.lock"])),
+            classify(GitAccess::Write, &ingit(&[b"packed-refs.lock"])),
             GitPathClass::Operational
         );
         assert_eq!(
-            classify(&ingit(&[b"shallow.lock"])),
+            classify(GitAccess::Write, &ingit(&[b"shallow.lock"])),
             GitPathClass::Operational
         );
         // A protected entry's lock is protected, and a lock on an unknown name stays fail-closed.
-        assert_eq!(classify(&ingit(&[b"config.lock"])), GitPathClass::Protected);
         assert_eq!(
-            classify(&ingit(&[b"config.worktree.lock"])),
+            classify(GitAccess::Write, &ingit(&[b"config.lock"])),
             GitPathClass::Protected
         );
         assert_eq!(
-            classify(&ingit(&[b"unknown-thing.lock"])),
+            classify(GitAccess::Write, &ingit(&[b"config.worktree.lock"])),
+            GitPathClass::Protected
+        );
+        assert_eq!(
+            classify(GitAccess::Write, &ingit(&[b"unknown-thing.lock"])),
             GitPathClass::Protected
         );
     }
@@ -1613,23 +1753,29 @@ mod tests {
     #[test]
     fn operational_trees_and_files_are_writable() {
         assert_eq!(
-            classify(&ingit(&[b"objects", b"ab", b"cd"])),
+            classify(GitAccess::Write, &ingit(&[b"objects", b"ab", b"cd"])),
             GitPathClass::Operational
         );
         assert_eq!(
-            classify(&ingit(&[b"refs", b"heads", b"main"])),
+            classify(GitAccess::Write, &ingit(&[b"refs", b"heads", b"main"])),
             GitPathClass::Operational
         );
         assert_eq!(
-            classify(&ingit(&[b"logs", b"HEAD"])),
+            classify(GitAccess::Write, &ingit(&[b"logs", b"HEAD"])),
             GitPathClass::Operational
         );
-        assert_eq!(classify(&ingit(&[b"HEAD"])), GitPathClass::Operational);
         assert_eq!(
-            classify(&ingit(&[b"index.lock"])),
+            classify(GitAccess::Write, &ingit(&[b"HEAD"])),
             GitPathClass::Operational
         );
-        assert_eq!(classify(&ingit(&[b"HEAD.lock"])), GitPathClass::Operational);
+        assert_eq!(
+            classify(GitAccess::Write, &ingit(&[b"index.lock"])),
+            GitPathClass::Operational
+        );
+        assert_eq!(
+            classify(GitAccess::Write, &ingit(&[b"HEAD.lock"])),
+            GitPathClass::Operational
+        );
     }
 
     #[test]
@@ -1637,7 +1783,7 @@ mod tests {
         let info = |rest: &[&[u8]]| {
             let mut components: Vec<&[u8]> = vec![b"objects", b"info"];
             components.extend_from_slice(rest);
-            classify(&ingit(&components))
+            classify(GitAccess::Write, &ingit(&components))
         };
         assert_eq!(info(&[]), GitPathClass::Operational);
         for name in [
@@ -1675,25 +1821,37 @@ mod tests {
         }
         // A case-insensitive backing reaches `info` as `INFO` too.
         assert_eq!(
-            classify(&ingit(&[b"objects", b"INFO", b"alternates"])),
+            classify(
+                GitAccess::Write,
+                &ingit(&[b"objects", b"INFO", b"alternates"])
+            ),
             GitPathClass::Protected
         );
         assert_eq!(
-            classify(&ingit(&[b"objects", b"ab", b"alternates"])),
+            classify(
+                GitAccess::Write,
+                &ingit(&[b"objects", b"ab", b"alternates"])
+            ),
             GitPathClass::Operational
         );
     }
 
     #[test]
     fn unknown_gitdir_paths_are_protected_fail_closed() {
-        assert_eq!(classify(&ingit(&[b"description"])), GitPathClass::Protected);
         assert_eq!(
-            classify(&ingit(&[b"some-future-exec-file"])),
+            classify(GitAccess::Write, &ingit(&[b"description"])),
             GitPathClass::Protected
         );
-        assert_eq!(classify(&ingit(&[b"config.lock"])), GitPathClass::Protected);
         assert_eq!(
-            classify(&ingit(&[b"HEAD", b"child"])),
+            classify(GitAccess::Write, &ingit(&[b"some-future-exec-file"])),
+            GitPathClass::Protected
+        );
+        assert_eq!(
+            classify(GitAccess::Write, &ingit(&[b"config.lock"])),
+            GitPathClass::Protected
+        );
+        assert_eq!(
+            classify(GitAccess::Write, &ingit(&[b"HEAD", b"child"])),
             GitPathClass::Protected
         );
     }
@@ -1703,15 +1861,18 @@ mod tests {
         // Why they are not operational: the "Deliberately NOT operational" note in
         // `classify_within_gitdir`, at the rule this tests.
         assert_eq!(
-            classify(&ingit(&[b"rebase-merge", b"git-rebase-todo"])),
+            classify(
+                GitAccess::Write,
+                &ingit(&[b"rebase-merge", b"git-rebase-todo"])
+            ),
             GitPathClass::Protected
         );
         assert_eq!(
-            classify(&ingit(&[b"rebase-apply", b"0001"])),
+            classify(GitAccess::Write, &ingit(&[b"rebase-apply", b"0001"])),
             GitPathClass::Protected
         );
         assert_eq!(
-            classify(&ingit(&[b"sequencer", b"todo"])),
+            classify(GitAccess::Write, &ingit(&[b"sequencer", b"todo"])),
             GitPathClass::Protected
         );
     }
@@ -1721,15 +1882,15 @@ mod tests {
     #[test]
     fn creating_dotgit_is_denied_anywhere() {
         assert!(matches!(
-            authorize_create(&GitContext::NotGit, b".git", false),
+            authorize_create(GitAccess::Write, &GitContext::NotGit, b".git", false),
             Decision::Deny(_)
         ));
         assert!(matches!(
-            authorize_create(&GitContext::NotGit, b".GIT", false),
+            authorize_create(GitAccess::Write, &GitContext::NotGit, b".GIT", false),
             Decision::Deny(_)
         ));
         assert!(matches!(
-            authorize_create(&ingit(&[b"refs"]), b".git", false),
+            authorize_create(GitAccess::Write, &ingit(&[b"refs"]), b".git", false),
             Decision::Deny(_)
         ));
     }
@@ -1737,15 +1898,20 @@ mod tests {
     #[test]
     fn creating_ordinary_files_is_allowed() {
         assert_eq!(
-            authorize_create(&GitContext::NotGit, b"main.rs", false),
+            authorize_create(GitAccess::Write, &GitContext::NotGit, b"main.rs", false),
             Decision::Allow
         );
         assert_eq!(
-            authorize_create(&GitContext::NotGit, b".gitignore", false),
+            authorize_create(GitAccess::Write, &GitContext::NotGit, b".gitignore", false),
             Decision::Allow
         );
         assert_eq!(
-            authorize_create(&ingit(&[b"refs", b"heads"]), b"feature", false),
+            authorize_create(
+                GitAccess::Write,
+                &ingit(&[b"refs", b"heads"]),
+                b"feature",
+                false
+            ),
             Decision::Allow
         );
     }
@@ -1753,15 +1919,15 @@ mod tests {
     #[test]
     fn creating_protected_entries_inside_a_gitdir_is_denied() {
         assert!(matches!(
-            authorize_create(&ingit(&[]), b"config", false),
+            authorize_create(GitAccess::Write, &ingit(&[]), b"config", false),
             Decision::Deny(_)
         ));
         assert!(matches!(
-            authorize_create(&ingit(&[]), b"hooks", false),
+            authorize_create(GitAccess::Write, &ingit(&[]), b"hooks", false),
             Decision::Deny(_)
         ));
         assert!(matches!(
-            authorize_create(&ingit(&[b"hooks"]), b"pre-commit", false),
+            authorize_create(GitAccess::Write, &ingit(&[b"hooks"]), b"pre-commit", false),
             Decision::Deny(_)
         ));
     }
@@ -1773,34 +1939,53 @@ mod tests {
             (ingit(&[]), b"objects".as_slice()),
             (objects.clone(), b"info"),
         ] {
-            assert_eq!(authorize_create(&parent, name, true), Decision::Allow);
+            assert_eq!(
+                authorize_create(GitAccess::Write, &parent, name, true),
+                Decision::Allow
+            );
             assert!(matches!(
-                authorize_create(&parent, name, false),
+                authorize_create(GitAccess::Write, &parent, name, false),
                 Decision::Deny(_)
             ));
         }
         assert!(matches!(
-            authorize_create(&objects, b"INFO", false),
+            authorize_create(GitAccess::Write, &objects, b"INFO", false),
             Decision::Deny(_)
         ));
         for immovable in [objects.clone(), ingit(&[b"objects", b"info"])] {
             for op in [Mutation::Unlink, Mutation::RenameFrom] {
                 assert!(
-                    matches!(authorize(&immovable, op), Decision::Deny(_)),
+                    matches!(
+                        authorize(GitAccess::Write, &immovable, op),
+                        Decision::Deny(_)
+                    ),
                     "{op:?}"
                 );
             }
             for op in [Mutation::Rmdir, Mutation::SetAttr] {
-                assert_eq!(authorize(&immovable, op), Decision::Allow, "{op:?}");
+                assert_eq!(
+                    authorize(GitAccess::Write, &immovable, op),
+                    Decision::Allow,
+                    "{op:?}"
+                );
             }
         }
         // Below them, and beside them, entries move as other operational state does.
         assert_eq!(
-            authorize(&ingit(&[b"objects", b"pack"]), Mutation::RenameFrom),
+            authorize(
+                GitAccess::Write,
+                &ingit(&[b"objects", b"pack"]),
+                Mutation::RenameFrom
+            ),
             Decision::Allow
         );
         assert_eq!(
-            authorize_create(&ingit(&[b"objects", b"info"]), b"commit-graph", false),
+            authorize_create(
+                GitAccess::Write,
+                &ingit(&[b"objects", b"info"]),
+                b"commit-graph",
+                false
+            ),
             Decision::Allow
         );
     }
@@ -1818,18 +2003,21 @@ mod tests {
             Mutation::RenameFrom,
             Mutation::Link,
         ] {
-            assert!(matches!(authorize(&hooks, op), Decision::Deny(_)), "{op:?}");
+            assert!(
+                matches!(authorize(GitAccess::Write, &hooks, op), Decision::Deny(_)),
+                "{op:?}"
+            );
         }
     }
 
     #[test]
     fn mutating_the_gitdir_pointer_entry_is_denied() {
         assert!(matches!(
-            authorize(&ingit(&[]), Mutation::Write),
+            authorize(GitAccess::Write, &ingit(&[]), Mutation::Write),
             Decision::Deny(_)
         ));
         assert!(matches!(
-            authorize(&ingit(&[]), Mutation::RenameFrom),
+            authorize(GitAccess::Write, &ingit(&[]), Mutation::RenameFrom),
             Decision::Deny(_)
         ));
     }
@@ -1837,19 +2025,23 @@ mod tests {
     #[test]
     fn mutating_operational_or_ordinary_state_is_allowed() {
         assert_eq!(
-            authorize(&ingit(&[b"index"]), Mutation::Write),
+            authorize(GitAccess::Write, &ingit(&[b"index"]), Mutation::Write),
             Decision::Allow
         );
         assert_eq!(
-            authorize(&ingit(&[b"objects", b"x"]), Mutation::Write),
+            authorize(
+                GitAccess::Write,
+                &ingit(&[b"objects", b"x"]),
+                Mutation::Write
+            ),
             Decision::Allow
         );
         assert_eq!(
-            authorize(&GitContext::NotGit, Mutation::Write),
+            authorize(GitAccess::Write, &GitContext::NotGit, Mutation::Write),
             Decision::Allow
         );
         assert_eq!(
-            authorize(&GitContext::NotGit, Mutation::Unlink),
+            authorize(GitAccess::Write, &GitContext::NotGit, Mutation::Unlink),
             Decision::Allow
         );
     }

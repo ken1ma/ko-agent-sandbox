@@ -13,8 +13,10 @@ The programs in this sandbox, by default
 1. reach no host files outside the workspace
     1. except the main worktree's `.git` directory, read-only, when the workspace is a linked
        worktree
-1. cannot change Git files that can hold arbitrary commands, such as hooks and rebase
-   instructions, so `git rebase` fails in the workspace
+1. cannot change anything in a `.git`, so you commit on the host
+    1. except with `--workspace=git-write`, which lets `git commit` work. Files that can hold
+       arbitrary commands, such as hooks and rebase instructions, stay read-only, so `git rebase`
+       fails
 
 The containers run rootless, and the programs run as the `nonroot` user.
 
@@ -282,11 +284,18 @@ project's instructions, hold agents to a line width, and find the links that a r
       --workspace=read-only|live
                          read-only makes the workspace read-only to the
                          sandbox's processes; live (default) lets the agent
-                         edit the shared workspace files and the Git state the
-                         workspace policy lists (refs, objects, the index, HEAD
-                         and the like); every other Git entry, such as config
-                         and hooks, .ko-agent-sandbox and what the file rules
-                         protect are read-only at any depth (SECURITY.md)
+                         edit the shared workspace files; every .git,
+                         .ko-agent-sandbox and what the file rules protect are
+                         read-only at any depth (SECURITY.md)
+      --workspace=git-write|no-git-write
+                         git-write lets the session write the Git state that
+                         commits need (refs, objects, the index, HEAD and the
+                         like), but not config, hooks or the other Git entries.
+                         With git-write, a session can make git on your host
+                         run its commands, also after the session ends. Use it
+                         only if you trust what runs in the session.
+                         no-git-write (default) allows no change: the agent
+                         reads the repository, and you commit on the host
       --workspace=bpf|fuse
                          the backend enforcing those protections: bpf (default),
                          which mounts the workspace directory itself and has
@@ -581,7 +590,8 @@ project's instructions, hold agents to a line width, and find the links that a r
     1. `--update` rebuilds without cache, while `--build` may reuse cached versions.
     1. Agents cannot update themselves inside the sandbox.
 
-1. For FUSE backend failures, see [troubleshooting.md](ko-agent-fs/fuse/doc/troubleshooting.md).
+1. For FUSE backend failures, and for a refused file named `HEAD` under either backend, see
+   [troubleshooting.md](ko-agent-fs/fuse/doc/troubleshooting.md).
 1. `--build`, `--update` and `--self-test` all end by removing the container images they
    superseded, never a pulled image.
 

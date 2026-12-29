@@ -1,10 +1,12 @@
-# The launcher's default file rules. The rules list two kinds of workspace file:
+# The launcher's default file rules. The rules list three kinds of workspace file:
 # - files from which a program on your host runs a command when you start an agent in the
 #   workspace, commit, run hg or Google's repo, open the workspace in an editor, enter its
 #   directory, or reopen it in a Dev Container;
-# - the file from which git-lfs on your host reads its server's URL when you check out or push.
+# - the file from which git-lfs on your host reads its server's URL when you check out or push;
+# - a file named HEAD, which would let its directory become a Git repository (the last line).
 #
-# A session cannot change these files at any depth, except inside node_modules (the last line).
+# A session cannot change these files at any depth, except inside node_modules (the last `writable` line), where
+# only HEAD is protected.
 # Build files, scripts and package.json stay writable, because you run those yourself.
 #
 # - A file is listed unless a command you run for another purpose rewrites it, the way
@@ -51,9 +53,14 @@ read-only .lefthook.*
 read-only lefthook-local.*
 read-only .lefthook-local.*
 
-# Google's repo, which checks out many Git repositories: the program that the repo command runs.
-# Listed although `repo sync` updates it, since every repo command runs it: update it on the host.
-read-only .repo/repo
+# Google's repo, which checks out many Git repositories: the program that the repo command runs, and
+# every project's Git directory. Listed although `repo sync` writes there, since every repo command
+# runs that program: run the commands that write there on the host.
+read-only .repo
+writable .repo/trace_file               # repo status, diff and forall write it
+
+# Jujutsu: the path of the Git directory whose configuration jj reads.
+read-only .jj/repo/store/git_target
 
 # Mercurial: the hooks and aliases that each hg command reads.
 read-only .hg/hgrc
@@ -92,6 +99,12 @@ read-only miserc.toml                   # .config/miserc.toml, without making ev
 # Git LFS: the server a checkout downloads from and a push uploads to.
 read-only .lfsconfig
 
-# This line comes last, so it decides inside node_modules: the packages that npm installs there
+# This line comes after the lines above, so it decides inside node_modules: the packages that npm installs there
 # contain files with listed names.
 writable node_modules
+
+# Git: only a directory with a file or symlink named HEAD can be a repository, and host git runs the
+# commands in a repository's configuration. A session can neither make nor write a HEAD, in
+# node_modules too, but it can remove one and make a directory of that name. This line does not
+# apply in a .git, where git writes HEAD with --workspace=git-write.
+read-only-file head

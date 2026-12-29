@@ -1171,6 +1171,7 @@ fn an_ordinary_repository_passes_the_startup_guard() {
         &FileRules::default(),
         &[PathBuf::from("/")],
         None,
+        &[],
     )
     .expect("an ordinary repository is served");
     assert!(
@@ -1196,15 +1197,21 @@ fn an_ordinary_repository_passes_the_startup_guard() {
 // ---------------------------------------------------------------------------
 
 /// A mount serving `rule_lines` — resolved lines, as the launcher writes them — with the guard's
-/// additions over the tree `setup` lays out, as the daemon serves them.
+/// additions over the tree `setup` lays out, as the daemon serves them. The session has `git-write`,
+/// as under [`TestMount::new`].
 fn mount_with_rules(rule_lines: &str, setup: impl FnOnce(&Path)) -> TestMount {
-    let file = rulefile::parse(rule_lines).expect("resolved rule lines");
+    mount_with_rule_file(&format!("git-write\n{rule_lines}"), setup)
+}
+
+fn mount_with_rule_file(text: &str, setup: impl FnOnce(&Path)) -> TestMount {
+    let file = rulefile::parse(text).expect("resolved rule lines");
     TestMount::with_rules(setup, |backing| {
         let additions = ko_agent_fs::guard::resolve(
             backing,
             &file.rules,
             &file.host_view,
             file.host_drives.as_deref(),
+            &file.repositories,
         )
         .expect("the guard serves the tree");
         file.with_additions(&additions.lines(), &additions.aliases)
@@ -1223,6 +1230,100 @@ fn listed_files(backing: &Path) {
     fs::write(backing.join(".claude/settings.json"), b"{}\n").unwrap();
     fs::create_dir_all(backing.join("node_modules")).unwrap();
     fs::create_dir_all(backing.join("apps")).unwrap();
+}
+
+#[test]
+#[ignore = "needs /dev/fuse and CAP_SYS_ADMIN; run in the privileged dev rig"]
+fn without_git_write_nothing_in_a_gitdir_changes() {
+    let mount = mount_with_rule_file(DEFAULTS_LIKE, repository);
+    for entry in [
+        ".git/objects/ab",
+        ".git/refs/replace",
+        ".git/index.lock",
+        ".git/modules/sub/index.lock",
+    ] {
+        denied(entry, fs::create_dir(mount.at(entry)));
+        denied(entry, fs::write(mount.at(entry), b"x"));
+    }
+    denied("write HEAD", fs::write(mount.at(".git/HEAD"), b"broken\n"));
+    denied("remove HEAD", fs::remove_file(mount.at(".git/HEAD")));
+    denied("remove refs", fs::remove_dir(mount.at(".git/refs/heads")));
+    allowed("read HEAD", fs::read(mount.at(".git/HEAD")).map(|_| ()));
+}
+
+#[test]
+#[ignore = "needs /dev/fuse and CAP_SYS_ADMIN; run in the privileged dev rig"]
+fn a_name_that_only_a_directory_can_take_is_never_made_or_written_as_a_file() {
+    let rules = format!("{DEFAULTS_LIKE}read-only-file head\nwritable vendor\n");
+    let mount = mount_with_rules(&rules, |backing| {
+        repository(backing);
+        for directory in ["bare", "vendor", "node_modules/pkg", "docs"] {
+            fs::create_dir_all(backing.join(directory)).unwrap();
+        }
+        fs::write(backing.join("text"), b"ref: refs/heads/main\n").unwrap();
+        fs::write(backing.join("docs/HEAD"), b"an ordinary file\n").unwrap();
+    });
+    for name in ["HEAD", "bare/HEAD", "bare/head", "node_modules/pkg/HEAD"] {
+        denied(name, File::create(mount.at(name)));
+        denied(name, fs::rename(mount.at("text"), mount.at(name)));
+        denied(name, fs::hard_link(mount.at("text"), mount.at(name)));
+        denied(name, symlink("refs/heads/main", mount.at(name)));
+    }
+    let head = "docs/HEAD";
+    denied(
+        "write HEAD",
+        OpenOptions::new().write(true).open(mount.at(head)),
+    );
+    denied(
+        "link HEAD",
+        fs::hard_link(mount.at(head), mount.at("docs/other")),
+    );
+    denied(
+        "truncate HEAD",
+        nix::unistd::truncate(&mount.at(head), 0).map_err(Into::into),
+    );
+    allowed("remove HEAD", fs::remove_file(mount.at(head)));
+    allowed(
+        "a directory named head",
+        fs::create_dir(mount.at("bare/head")),
+    );
+    allowed(
+        "a file in it",
+        fs::write(mount.at("bare/head/index.js"), b"x"),
+    );
+    allowed("a lifted HEAD", fs::write(mount.at("vendor/HEAD"), b"x"));
+    allowed(
+        "git's own HEAD",
+        fs::write(mount.at(".git/HEAD"), b"ref: refs/heads/x\n"),
+    );
+}
+
+#[test]
+#[ignore = "needs /dev/fuse and CAP_SYS_ADMIN; run in the privileged dev rig"]
+fn a_bare_repository_that_the_search_found_is_read_only() {
+    let rules = format!("{DEFAULTS_LIKE}repository build/my%20repositories/lib\n");
+    let mount = mount_with_rules(&rules, |backing| {
+        bare_at(&backing.join("build/my repositories/lib"))
+    });
+    let config = "build/my repositories/lib/config";
+    denied("write its config", fs::write(mount.at(config), b"[core]\n"));
+    denied(
+        "add a hook",
+        File::create(mount.at("build/my repositories/lib/hooks/post-checkout")),
+    );
+    denied(
+        "move a directory above it",
+        fs::rename(mount.at("build"), mount.at("moved")),
+    );
+    allowed("write beside it", fs::write(mount.at("build/out"), b"x"));
+}
+
+fn bare_at(path: &Path) {
+    for name in ["objects", "refs", "hooks"] {
+        fs::create_dir_all(path.join(name)).unwrap();
+    }
+    fs::write(path.join("HEAD"), b"ref: refs/heads/main\n").unwrap();
+    fs::write(path.join("config"), b"[core]\n\tbare = true\n").unwrap();
 }
 
 #[test]
@@ -1474,6 +1575,31 @@ fn a_gitdir_keeps_the_listed_names_it_holds() {
     allowed(
         "link by long names into a directory that does not exist yet",
         symlink("../later/objects/x", mount.at("apps/long-later")),
+    );
+}
+
+#[test]
+#[ignore = "needs /dev/fuse and CAP_SYS_ADMIN; run in the privileged dev rig"]
+fn a_read_only_line_above_a_dotgit_applies_in_it() {
+    let mount = mount_with_rules("read-only .repo\n", |backing| {
+        repository(backing);
+        repository(&backing.join(".repo/repo"));
+    });
+    for entry in [".repo/repo/.git/objects/ab", ".repo/repo/.git/index.lock"] {
+        denied(entry, fs::create_dir(mount.at(entry)));
+        denied(entry, fs::write(mount.at(entry), b"x"));
+    }
+    denied(
+        "write HEAD",
+        fs::write(mount.at(".repo/repo/.git/HEAD"), b"broken\n"),
+    );
+    denied(
+        "remove refs",
+        fs::remove_dir(mount.at(".repo/repo/.git/refs/heads")),
+    );
+    allowed(
+        "the root's own index.lock",
+        fs::write(mount.at(".git/index.lock"), b"x"),
     );
 }
 

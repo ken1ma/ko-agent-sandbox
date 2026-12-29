@@ -464,19 +464,9 @@ The FUSE backend is native Linux's only backend ahead of that verification (`SEC
 defended"). That leaves:
 
 - [ ] After Linux verification, remove the unverified-platform qualification from `SECURITY.md`.
-  - Keep the mount-time guard's scope and snapshot limits. Platform evidence does not resolve those
+  - Keep the launch-time guard's scope and snapshot limits. Platform evidence does not resolve those
     separate limits.
   - Move the explanation of build trust beside the verified guarantee.
-- [ ] The guard's scope gap (`SECURITY.md`, "Not defended"): a nested repository's relocated hooks
-  or redirected gitdir stay writable. The default `read-only .husky` covers husky's `.husky/`.
-  `../../../doc/TODO.md`, "Nested and bare repositories below the workspace root", plans a search at
-  launch for both backends. The two ways to close it in the FUSE backend by itself:
-  - a walk of the whole tree at every mount, `node_modules` and `target/` included, checking each
-    repository and bare layout it finds. It costs mount time on large workspaces, and still misses
-    a repository the host creates mid-session;
-  - a check when a lookup first meets a `.git`. No walk, but a hook directory can be looked up and
-    written before its repository's `.git` is. So every directory lookup needs a `stat` for `.git`,
-    and read-only roots added mid-session invalidate cached contexts.
 - [ ] A symlink the session makes that later resolves outside the workspace on the host
   (`SECURITY.md`, "The workspace"; `fs.rs`, `target_has_portable_syntax`).
   - Three routes:
@@ -537,7 +527,7 @@ main worktree's FUSE mount at the gitdir's target, so the FUSE backend governs t
 
 - The linked session joins the daemon of the main worktree's mount as one of that daemon's
   sessions. The session's marker goes under that mount's directory, so that the reap counts the
-  session, and the mount-time guard runs on the main root (`KoAgentFs`).
+  session, and the launch-time guard runs on the main root (`KoAgentFs`).
 - `--reset` in the main worktree unmounts that FUSE mount, and every linked session's git then fails
   with `ENOTCONN`. Either record that failure beside the volume's behavior (`SECURITY.md`, "What
   the persistent volume holds"), or refuse the reset while a linked session uses that mount, as

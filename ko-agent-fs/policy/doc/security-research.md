@@ -155,7 +155,7 @@ short names", has the run). The check rests on these findings:
   - So before a mutation, the resolver checks the siblings again (`../../fuse/src/fs.rs`,
     `confirm_contexts`).
   - A directory under a short name's shape is checked at every open, also one recorded as a
-    gitdir root, whose children get no file rule.
+    gitdir root, where no line matches a name.
   - `../../fuse/doc/verification-log.md`, "A second name under a reused inode number", has the
     Windows runs of the `create` test with and without the check.
 - In a gitdir no name needs the check. Outside one, the two guarded names do, and the names in the

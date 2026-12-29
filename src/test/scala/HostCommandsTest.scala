@@ -613,11 +613,12 @@ class HostCommandsTest extends munit.FunSuite:
   test("the FUSE backend's mount, resolve, reap and unmount scripts, and the reaper, set PATH before anything else"):
     val scripts = Vector(
       "mount" -> koAgentFsMountScript("/tmp/backing", "app-abc123def456", "d" * 64, "run-1", "host-view /\n"),
-      "resolve" -> koAgentFsResolveScript("/tmp/backing", "app-abc123def456", "d" * 64, "host-view /\n"),
+      "resolve" -> koAgentFsResolveScript("/tmp/backing", "d" * 64, "host-view /\n"),
       "reap" -> koAgentFsReapScript("/usr/bin/podman", "app-abc123def456", "run-1"),
       "unmount" -> koAgentFsUnmountScript("app-abc123def456"),
       "unmount-all" -> koAgentFsUnmountAllScript,
       "in podman's namespaces" -> inPodmanNamespaces("/usr/bin/podman", "echo it's \"quoted\"", WhereFuseStateExists),
+      "through stdin" -> stdinScriptCommand("/usr/bin/podman", Os.Linux).last,
       "reaper" -> ReaperScript,
     )
     scripts.foreach: (name, script) =>

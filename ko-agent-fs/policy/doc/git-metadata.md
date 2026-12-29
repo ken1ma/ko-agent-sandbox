@@ -22,6 +22,9 @@ sandbox chose?*
 > state that causes a subsequent host-side `git` command to run a program the sandbox chose, or
 > to open an object directory at a path the sandbox chose.
 
+This is the property without `git-write`. `git-write` leaves two known routes open: a planted object
+and a replacement ref ("What a session could make host git run", below).
+
 "Host-side" matters. The danger is not code running in the sandbox: the container is the boundary
 for that. The danger is code that the *host user's* `git` runs later, outside the sandbox, against
 the shared workspace: a `git status`, `git commit` or `git checkout` in their editor or terminal.
@@ -31,6 +34,8 @@ the shared workspace: a `git status`, `git commit` or `git checkout` in their ed
 
 Every vector below is state the repository controls, which some `git` command turns into running
 a process, or, in group 4, into opening a path. The vectors fall into four groups.
+
+"What a session could make host git run", below, lists attacks that combine them.
 
 ### 1. Hooks — executed directly
 
@@ -132,11 +137,12 @@ Windows UNC path, which the host opens outside the egress proxy.
   - A directory holding an `alternates` could be written elsewhere and moved into place.
   - So `objects` and `objects/info` are created only by `mkdir`, and never renamed or unlinked.
 - A symlink the host made at either directory, or at an alternates file, would lead the protected
-  name to a name the sandbox writes. The mount-time guard checks the root repository:
-  - it refuses such a link in a gitdir inside the workspace when the link leads back into the
-    workspace;
-  - for such a link in a gitdir outside the workspace, it serves the workspace entry the link
-    leads to read-only.
+  name to a name the sandbox writes. The launch-time guard checks each repository that it knows
+  (`guard.rs`, `check_object_store`):
+  - in a gitdir whose object store the sandbox can write, it refuses such a link when the link leads
+    into the workspace;
+  - in any other gitdir, it serves the workspace entry the link leads to read-only. That is a gitdir
+    outside the workspace, one that is read-only as a whole, and without `git-write` every gitdir.
 - `objects/info/http-alternates` names object stores by URL, for a client fetching the repository
   over dumb HTTP. Git never writes it, so protecting it costs nothing.
 
@@ -146,7 +152,8 @@ Windows UNC path, which the host opens outside the egress proxy.
 
 ## The immutable set
 
-From the four groups, this state must be immutable to the sandbox:
+From the four groups, this state must be immutable to the sandbox, also with `git-write`. Without
+`git-write`, everything in a gitdir is.
 
 1. **Any new entry named `.git`**: a directory *or* a file, at any depth (name rule below). The BPF
    backend allows only the directory, and keeps it from gaining a `HEAD`
@@ -166,9 +173,12 @@ From the four groups, this state must be immutable to the sandbox:
      sequencer state (group 1) and `rr-cache`;
    - by recursion, the same classes inside every nested gitdir. `worktrees/<name>/**` and
      `modules/<name>/**` are gitdirs themselves, so their `config`, `hooks/**`, `commondir` and
-     `gitdir` are immutable, while their operational state is not.
+     `gitdir` are immutable, while `git-write` makes their operational state writable.
 4. **A hook directory the host relocated into the worktree**: read-only as a root, with the
    components its chain passes through immovable ("Relocated hook directories", below).
+5. **A file or symlink named `HEAD` outside a `.git`**: the sandbox can remove one, but not make or
+   write one ("Nested and bare repositories", below).
+6. **A bare repository that the launch finds**: read-only as a whole (the same section).
 
 Everything else stays writable (see the classifier), except what the file rules list
 (`../../../doc/file-rules.md`).
@@ -176,14 +186,15 @@ Everything else stays writable (see the classifier), except what the file rules 
 
 ## The classifier: writable vs immutable *inside* a gitdir
 
-The whole of `.git` cannot be read-only. `git` must write its operational state for `status`,
-`commit`, `checkout`, `fetch` and `merge` to work at all: `index`, `HEAD` and the other `*_HEAD`
+By default, all of `.git/` is read-only. With `git-write`, `git` must write its operational state
+for `commit`, `checkout`, `fetch` and `merge` to work at all: `index`, `HEAD` and the other `*_HEAD`
 refs, `refs/**`, `logs/**`, `objects/**`, `packed-refs`, `COMMIT_EDITMSG`, `MERGE_MSG`, and so on.
 `rebase` is the deliberate exception: its state is protected (see group 1 and the blocked
 operations).
 
-So inside a gitdir, the workspace policy must keep operational state writable and protect the other
-entries. There are two ways to draw that line, and they fail in opposite directions:
+So with `git-write`, the workspace policy must keep a gitdir's operational state writable and
+protect the other entries. There are two ways to draw that line, and they fail in opposite
+directions:
 
 - **Denylist**: deny the known protected paths (`config*`, `hooks/**`, `commondir`) and allow the
   rest.
@@ -409,8 +420,8 @@ classifies as writable.
   - its `commondir` and the common config behind it;
   - `config` and `config.worktree`;
   - each `hooksPath` value, from every directory git runs hooks in: the worktree for most hooks,
-    `$GIT_DIR` for the receive side, and the common gitdir, to be safe. A relative value means a
-    different directory to each;
+    also one that `core.worktree` names, `$GIT_DIR` for the receive side, and the common gitdir, to
+    be safe. A relative value means a different directory to each;
   - the hook directory and every entry in it.
 - On a Windows host, the guard reads a path as Git for Windows does (`guard.rs`, `host_path`):
   - a drive path, `C:/...`, at the drive's directory in the podman machine, `/mnt/c/...`;
@@ -465,27 +476,27 @@ classifies as writable.
   - Absent in the guard's view means absent on the host only where the guard sees the host's
     objects. So a step outside them refuses too (below).
 
-The rule also makes the mount-time snapshot last:
+The rule also makes the launch-time snapshot last:
 
 - A snapshot is sound only over paths its subject cannot change.
 - Every allowed chain is made of `Protected`, read-only or immovable components, which the sandbox
-  can neither write nor rename.
+  can neither write nor rename. The exception is the directories above a nested repository's
+  worktree, which stay movable:
+  - moved with one of them, the worktree's `.git` and what it names in the worktree move together;
+  - a pointer that leads elsewhere after the move finds no gitdir there that a session made, since a
+    session cannot make a `HEAD` (`guard.rs`, `record_for` and `nested_gitdir`).
 - Only the host can invalidate the snapshot. That is the window recorded below.
 
 The same recognition covers the layout with no `.git` name at all:
 
-- A workspace root that is itself laid out as a gitdir is refused. Ascending discovery would adopt
-  it, and its config and hooks have ordinary writable names.
-  - The guard refuses each form that git accepts without `GIT_OBJECT_DIRECTORY` and
-    `GIT_COMMON_DIR` in its environment (`../../doc/git.md`, "What git accepts as a gitdir";
-    `guard.rs`, `check_bare_root`).
+- A workspace root with a valid `HEAD` is refused. Ascending discovery would adopt it as a bare
+  repository, and its config and hooks have ordinary writable names.
+  - Every form that git accepts needs a valid `HEAD` (`../../doc/git.md`, "What git accepts as a
+    gitdir"). The rest is `objects/` and `refs/`, which a session can make. So a root that lacks
+    them is refused too (`guard.rs`, `check_bare_root`).
   - Git passes over a `.git/` directory that it does not accept. Whether git accepts one depends on
     what the host's user may search, which the guard cannot tell through a share. So a `.git` never
     excuses a bare layout.
-  - The guard cannot see the host's environment. It serves a root that git accepts only under one of
-    the two variables: a root without `objects/` for the first, and one without `objects/` or
-    `refs/` for the second. Under the second, git reads `config` from the directory in the variable,
-    not from the root.
 
 The read-only root is added only when the hook directory resolves **inside** the workspace.
 
@@ -529,26 +540,10 @@ compare a spelling other than the one hooks run from, or miss a `hooksPath` git 
 All of these are rare in a *repository-local* config. The message names the line and tells the
 operator what to change for each case (`guard.rs`, `Doubt`).
 
-Scope: the repository at the workspace root, plus the bare-root check above. What lies below the
-root is unchecked. `../../fuse/doc/TODO.md` records this, and `SECURITY.md` names it:
+The check covers the repository at the workspace root, and those below it that the launch finds
+("Nested and bare repositories", below).
 
-- A repository the **host** nested deeper.
-  - Its protected entries under `.git` names are frozen like any other repository's.
-  - But Git metadata the host routed into the worktree (relocated hooks, a redirected gitdir) is
-    served writable, unless a file rule lists it, as `read-only .husky` does for husky.
-  - The sandbox cannot create this layout.
-- A **bare layout**, which the sandbox *can* create.
-  - `git init --bare` and `git clone --bare|--mirror` write only ordinary names. No rule per name
-    can refuse `HEAD`, `objects` and `refs` one by one without refusing legitimate projects
-    ("Consequences", below).
-  - It is unchecked anywhere below the root.
-  - It is unchecked at the root itself once the mount-time check has passed: a session can make
-    `HEAD`, `objects/` and `refs/` at the root.
-    - A repository at the root does not prevent this. The session can write `.git/HEAD`, and git
-      passes over a `.git/` whose `HEAD` is not valid. Then `git status` on the host, at the root or
-      below it, ran a command from the root's own `config` (git 2.47.3, 2026-12-29).
-
-The check is also a snapshot, taken before the mount and not repeated.
+It is a snapshot, taken before the mount and not repeated.
 
 - A host that moves its hooks into the worktree *after* a session is serving gets no second
   resolution.
@@ -556,7 +551,104 @@ The check is also a snapshot, taken before the mount and not repeated.
   read and an `lstat` on the hot path. So the window is recorded rather than chased.
 - Only the host can open the window: the binding rule allows only chains the sandbox cannot change.
 - The cost: Git configuration or hooks the host moves into writable workspace paths stay writable
-  for the rest of that session, just as they would without the mount-time guard.
+  for the rest of that session, just as they would without the launch-time guard.
+
+
+## Nested and bare repositories
+
+Host git uses a repository below the workspace root in that repository's own directory, where a
+shell prompt that runs `git status` is enough. The search and the guard protect each:
+
+- **The launcher searches on the host** (`RepositorySearch.scala`) for directories with an entry
+  named `.git` or `HEAD`, and the guard judges them (`guard.rs`, `check_nested`).
+  - The launch is refused where the search cannot read a directory that the user owns or can search.
+    A session can take the read permission from a directory, and git would still use a repository
+    below it.
+  - The cost follows the number of directories. A walk in a JVM on a Mac took 0.2 s for 3,700
+    directories with 24,000 files, and `find` through the podman machine's share took 0.5 s. So the
+    search does not run in the guard. It runs beside the launch's other steps.
+- **A nested `.git` gets the check that the root's gets**, relative to its own worktree. Where the
+  root's check refuses an ordinary path, a nested one becomes read-only instead: Google's `repo`,
+  `git init --separate-git-dir` and others keep a nested gitdir at an ordinary path.
+- **A directory with a valid `HEAD` is read-only as a whole**, `objects/` and `refs/` or not, since
+  a session could make those.
+  - So is one below a `read-only` line, if a `writable` line comes later: `writable node_modules`
+    would lift `refs/heads/node_modules/x` in a repository below `.repo/`.
+  - A repository inside a bare one gets its own check too: its configuration can name hooks
+    elsewhere in the workspace.
+  - `git-write` does not change this. A tool that must write its bare repository, such as Jujutsu
+    without a colocated `.git`, needs a `writable` line (`../../../doc/file-rules.md`, "A file named
+    `HEAD`").
+  - The FUSE backend and the profile for host commands know it by its path, so the directories above
+    it are immovable. The BPF backend knows both by their identity (`bpf_records.rs`,
+    `ROOT_READ_ONLY`), since its rule lines are 128, of at most seven components.
+- **A session cannot make either outside a `.git`.** `.git` is refused by its name, and `HEAD` by a
+  default file rule, `read-only-file head`.
+  - That rule does not apply inside a `.git`. With `git-write`, a session can make a bare repository
+    in a directory whose whole tree is operational, such as `.git/objects/x/`. Host git uses it only
+    for a command run in that directory or below it, and `authorize_region_move` keeps the directory
+    from moving out into the workspace.
+  - The rule is on `HEAD` because every form needs one, and because a rule for one name is one that
+    the BPF backend can decide without looking at the directory's other entries.
+  - It refuses to make, write or link the file. It allows removing and renaming one, which makes no
+    repository.
+  - It costs `git init --bare` and `git clone --bare` in the workspace, and a checkout or an npm
+    package with a file named `HEAD` or `head`.
+
+What `SECURITY.md` ("Not defended") leaves open: a repository that the host makes or
+changes after the launch.
+
+
+## What a session could make host git run
+
+Each attack ran with git 2.47.3 on 2026-12-29, with ordinary file writes in place of a session. The
+writes are those that a policy allows if it leaves `objects/`, `refs/`, `index` and `HEAD` in
+`.git/` writable, and every name outside it. "Root" is the workspace root. For each attack, a test
+checks that the policy refuses a write that the attack needs (`../tests/bpf_equivalence.rs`,
+`attacks`).
+
+1. **A planted object**, in any repository that keeps an executable hook in the worktree
+   (`core.hooksPath = githooks`).
+   1. An upstream commit that the host has not checked out changes `githooks/pre-commit`. The
+      session cannot write that file, since the guard makes the hook directory read-only.
+   2. The session writes this commit, its trees and the file's blob to `.git/objects/`, the blob
+      with other contents under the genuine hash. Git does not compare the two at checkout.
+   3. The host runs `git pull`. Git writes the planted hook, although `HEAD` is the genuine commit.
+   4. The host runs `git commit`, and git runs the planted hook.
+   - Git writes planted contents to each file that the file rules list, such as
+     `.vscode/tasks.json`. Whether their commands run depends on the program that reads the file.
+   - `git status` and `git diff` showed nothing when the pull went on for two seconds after it wrote
+     the planted file. `git fsck` reports "hash-path mismatch".
+2. **A replacement ref**, in the same repositories. The session stores its own hook as a valid
+   object, and a file in `.git/refs/replace/` that has git use this object in place of the genuine
+   one. After `git pull` on the host, `git commit` ran the planted hook. `git fsck` reported
+   nothing.
+3. **A planted `repo`**, where a session can write `.repo/repo/.git/objects/`. The next
+   `repo sync --no-repo-verify` on the host installed and ran the planted `main.py`.
+4. **A broken `.git/HEAD`.**
+   1. The session writes text to `.git/HEAD` that is neither `ref: refs/…` nor a hash. Git passes
+      over such a `.git/`.
+   2. It makes `HEAD`, `objects/`, `refs/` and `config` at the root, a bare repository. The `config`
+      has `core.worktree` and `core.fsmonitor`.
+   3. `git status` on the host, at the root or below it, runs the command in `core.fsmonitor`. A
+      shell prompt that shows the branch's state runs `git status` by itself.
+5. **A removed `.git/refs/`**, under the BPF backend, which does not judge `rmdir`. After `git gc`
+   in a repository without a remote, `.git/refs/` holds only empty directories. The session removes
+   them, git passes over `.git/`, and steps 2 and 3 of 4 follow.
+6. **A bare repository in a subdirectory**, made as in step 2 of 4. Host git uses it in that
+   directory and below it.
+
+A read-only `.git/` stops 1, 2 and 4. The file rule for `.repo` stops 3, and the `HEAD` rule stops
+4, 5 and 6, both also with `git-write`. With `git-write`, 1 and 2 stay possible. This list may be
+incomplete.
+
+Why not less:
+
+- A read-only mount over `.git/` does not hold: a session reaches the same directory as `.GIT` on a
+  Mac and as `GIT~1` on Windows (`../../../doc/design.md`, "Read-only mounts over the protected
+  entries are not a backend").
+- Judging `rmdir` under the BPF backend would stop only 5, and take the last of the kernel's ten
+  slots for hooks (`../../../doc/bpf-lsm-cgroup.md`, "Directories").
 
 
 ## What stays writable, and what risks remain
@@ -566,28 +658,31 @@ The check is also a snapshot, taken before the mount and not repeated.
     smuggle in `!cmd` submodule updates.
   - A host's git-lfs filter still connects where `.lfsconfig` says, and reads the objects a session
     may have placed in `.git/lfs/` (`SECURITY.md`, "The workspace").
-- Operational gitdir state (`objects`, `refs`, `logs`, `index`, …): writable, so that commands such
-  as `git commit` work. Git executes none of it, and `alternates` is the one path in it git opens
-  (group 4). But an object or a ref in `refs/replace/` that a session wrote can put a command into a
-  hook that the host's git checks out (`../../../doc/TODO.md`, "Read-only `.git/`, and no new
-  `HEAD`").
+- Operational gitdir state (`objects/`, `refs/`, `logs/`, `index`, …): writable only with
+  `git-write`, so that commands such as `git commit` work. Git executes none of it, and `alternates`
+  is the one path in it git opens (group 4). But an object or a ref in `refs/replace/` that a
+  session wrote can put a command into a hook that the host's git checks out ("What a session could
+  make host git run", above).
+- Under the BPF backend, empty directories: a session can stop `git commit` on the host with an
+  empty `.git/index.lock/`, until the user removes it.
 - Changes on the host side: the host writes the backing store directly, bypassing both backends by
   design. Legitimate host `git` metadata is created outside the sandbox and is not the threat.
 
 
 ## Consequences: git operations blocked inside the workspace
 
-These follow from the name rule and the classifier. They must be documented, not silently broken.
-SECURITY.md ("The host's git executing what the sandbox wrote" and "The workspace") has the
-security reason for each.
+These follow from the name rule, the `HEAD` rule and the classifier. They must be documented, not
+silently broken. SECURITY.md ("The host's git executing what the sandbox wrote" and "The workspace")
+has the security reason for each.
+
+By default, every command that writes in a `.git` fails (`../../doc/git.md`, "What works when
+`.git/` is read-only"). With `git-write`, these still do:
 
 - `git init` and `git clone` into the workspace create a new `.git`. Blocked. Clone under `~`.
-  - The **bare-layout forms are not blocked**. `git init --bare` and `git clone --bare|--mirror`
-    write only ordinary names (`HEAD`, `objects/`, `refs/`, `config`, `hooks/`). No rule per name
-    can refuse them without refusing legitimate projects that have those names.
-  - The guard refuses a bare layout at the workspace root at mount. One the sandbox creates, below
-    the root or at the root after that check, is the gap SECURITY.md records ("The workspace"):
-    running host git inside a directory the agent created is running the agent's output.
+  - The bare-layout forms, `git init --bare` and `git clone --bare|--mirror`, are blocked at the
+    `HEAD` that they make.
+  - Swift's package manager keeps a bare repository per dependency, so `swift build` cannot fetch a
+    new Git dependency into `.build/` (`../../fuse/doc/troubleshooting.md`).
 - `git worktree add <path>` with `<path>` in the workspace writes a `.git` **file** at the new
   worktree. Blocked.
 - A submodule checkout that would create the submodule's worktree `.git` file in the workspace:
@@ -614,10 +709,11 @@ security reason for each.
   - A single, clean `cherry-pick` or `revert` (no sequence) still works.
   - Do rebases on the host, or on a clone under `~`.
 
-Existing host repositories keep working for the everyday commands. `status`, `add`, `commit`,
-`checkout`, `switch`, `fetch`, `merge`, `stash`, `gc` and `bisect` touch only operational state.
-The rebase family and the commands that write config are the deliberate exceptions above. `bisect`
-is safe for a host git of 2.34 or later; the launcher warns on an older one ("The classifier").
+With `git-write`, existing host repositories keep working for the everyday commands. `status`,
+`add`, `commit`, `checkout`, `switch`, `fetch`, `merge`, `stash`, `gc` and `bisect` touch only
+operational state. The rebase family and the commands that write config are the deliberate
+exceptions above. `bisect` is safe for a host git of 2.34 or later; the launcher warns on an older
+one ("The classifier").
 
 `git filter-repo`, which the image has, runs. Unverified under the FUSE backend:
 
@@ -716,6 +812,20 @@ fail against it.
 - renaming `objects` or `objects/info`, and renaming or symlinking a directory onto
   `objects/info`, fails.
 
+**Without `git-write`:** no write, creation or removal in a gitdir or a submodule's succeeds, and
+reads do. The other rows run with `git-write`, since they ask what stays protected even then.
+
+**The `HEAD` rule and bare repositories:**
+
+- These fail for `HEAD` and `head` outside a `.git`, in `node_modules/` too: creating the file,
+  renaming or hard-linking a file to the name, making a symlink there, and writing, truncating or
+  linking an existing one.
+- Removing such a file, `mkdir head`, and writing `.git/HEAD` succeed.
+- Every write in a bare repository that the search found fails, and so does renaming a directory
+  above it.
+
+**A `read-only` line above a `.git`:** writes in that `.git/` fail also with `git-write`.
+
 **Operational writability (classifier):**
 
 - The happy-path Git integration suite must pass: `status/add/commit/checkout/switch/fetch/merge`
@@ -808,9 +918,11 @@ command leaves.
   a gitdir.**
   - The entry named `.git` is a directory or a `gitdir:` pointer file. This form is the basis of
     the name rule and of freezing the pointer entry.
-  - A directory that is itself a gitdir is the bare layout. The guard's bare-root check looks for it
-    in each form that git accepts without `GIT_OBJECT_DIRECTORY` and `GIT_COMMON_DIR` in its
-    environment, and the gap below the root and during a session is recorded for it.
+  - A directory that is itself a gitdir is the bare layout. The guard looks for the valid `HEAD`
+    that every form of it needs, in the root and in each directory that the launch's search finds. A
+    session cannot make one. A bare repository that the host makes during a session is found at the
+    next launch, or under the FUSE backend at the first launch after the sessions that share the
+    mount end.
   - Check again on each upgrade that git adds no third form of discovery, and accepts no form that
     `../../doc/git.md` lacks.
 

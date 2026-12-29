@@ -23,15 +23,19 @@ use std::sync::OnceLock;
 use ko_agent_fs::bpf_records::compile;
 use ko_agent_fs::guard::{GuardedKind, GuardedPath};
 use ko_agent_fs::policy::{
-    Decision, FileRules, GitContext, Mutation, RuleContext, authorize, authorize_create,
-    authorize_region_move, authorize_rule, authorize_rule_create, child_rule_context,
-    context_of_relative_path, fold, has_short_name_shape, is_dotgit_name, is_sandbox_config_name,
-    rule_context_of_path,
+    Decision, FileRules, GitAccess, GitContext, Mutation, RuleContext, RuleLine, RuleWord,
+    authorize, authorize_create, authorize_region_move, authorize_rule, authorize_rule_create,
+    child_rule_context, context_of_relative_path, fold, has_short_name_shape, is_dotgit_name,
+    is_sandbox_config_name, rule_context_of_path,
 };
 
 const FS_TYPE: &str = "virtiofs";
 /// Where a directory of the corpus is moved to, a name no line names.
 const MOVED: &str = "moved";
+/// The second name that a file of the corpus gets, a name no line names.
+const LINKED: &str = "linked";
+/// `FLAG_GIT_WRITE` in `bpf/policy.bpf.c`.
+const FLAG_GIT_WRITE: u32 = 4;
 
 fn host_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../bpf/test/host")
@@ -87,6 +91,10 @@ fn classifier() -> &'static Path {
 #[derive(Debug, Clone)]
 enum Query {
     Write(String),
+    Truncate(String),
+    SetAttr(String),
+    /// A hard link to the file, made as [`LINKED`].
+    LinkFrom(String),
     Unlink(String),
     Create(String),
     /// A directory moved to [`MOVED`] at the root: the region rule beside the removal's.
@@ -98,6 +106,9 @@ impl Query {
     fn all(path: &str) -> Vec<Query> {
         vec![
             Query::Write(path.to_string()),
+            Query::Truncate(path.to_string()),
+            Query::SetAttr(path.to_string()),
+            Query::LinkFrom(path.to_string()),
             Query::Unlink(path.to_string()),
             Query::Create(path.to_string()),
             Query::MoveDir(path.to_string()),
@@ -107,6 +118,9 @@ impl Query {
     fn line(&self) -> String {
         match self {
             Query::Write(path) => format!("write\t{path}"),
+            Query::Truncate(path) => format!("truncate\t{path}"),
+            Query::SetAttr(path) => format!("setattr\t{path}"),
+            Query::LinkFrom(path) => format!("link\t{path}\t{LINKED}"),
             Query::Unlink(path) => format!("unlink\t{path}"),
             Query::Create(path) => format!("create\t{path}"),
             Query::MoveDir(path) => format!("rename\tdir\t{path}\t{MOVED}"),
@@ -118,13 +132,15 @@ struct Case {
     name: String,
     rules: FileRules,
     gitdir_roots: Vec<&'static [u8]>,
+    /// The guard's bare repositories, each with a `read-only-path` line among `rules`.
+    bare: Vec<&'static str>,
     queries: Vec<Query>,
 }
 
 /// `policy.rs`'s answers, combined as the FUSE layer combines them (`fs.rs`, `allow_child`,
 /// `allow_create` and `allow_region_move`), with the three rules the program adds for the
 /// directories it cannot refuse (`doc/bpf-lsm-cgroup.md`, "Directories"): no new `HEAD` in a
-/// `.git`, the rules applying in git state too, and a `.ko-agent-sandbox` protected in git state.
+/// `.git`, lines matching names in git state too, and a `.ko-agent-sandbox` protected in git state.
 impl Case {
     fn contexts(&self, path: &str) -> (GitContext, RuleContext) {
         if path.is_empty() {
@@ -139,19 +155,41 @@ impl Case {
             git = GitContext::SandboxConfig;
         }
         // The rules at every position; `rule_context_of_path` stops at git state, where the FUSE
-        // backend's inode table gives an entry the root's context (`inode.rs`, `child_contexts`).
+        // backend's inode table lets no line match a name (`inode.rs`, `child_contexts`). There the
+        // program lets each line match but a `writable` one.
+        let git_rules = self.rules_in_git();
+        let mut in_git = false;
         let rule =
             path.split('/')
                 .enumerate()
                 .fold(RuleContext::root(), |parent, (depth, component)| {
-                    child_rule_context(&self.rules, &parent, depth == 0, component.as_bytes())
+                    in_git |= is_dotgit_name(component.as_bytes());
+                    let rules = if in_git { &git_rules } else { &self.rules };
+                    child_rule_context(rules, &parent, depth == 0, component.as_bytes())
                 });
         (git, rule)
     }
 
+    /// The rules with each `writable` line's name replaced by one that no entry has, so that the lines
+    /// keep their numbers.
+    fn rules_in_git(&self) -> FileRules {
+        let lines = self.rules.lines().iter().map(|line| RuleLine {
+            components: match line.word {
+                RuleWord::Writable => vec![b"/".to_vec()],
+                _ => line.components.clone(),
+            },
+            ..line.clone()
+        });
+        FileRules::new(lines.collect())
+    }
+
     fn existing(&self, path: &str, op: Mutation) -> Decision {
         let (git, rule) = self.contexts(path);
-        match authorize(&git, op) {
+        match authorize(self.rules.git_access(), &git, op) {
+            // A `read-only-file` line names no entry of a gitdir, whose own `HEAD` git writes.
+            Decision::Allow if git != GitContext::NotGit && rule.read_only_file() => {
+                Decision::Allow
+            }
             Decision::Allow => authorize_rule(&self.rules, &rule, op),
             deny => deny,
         }
@@ -160,10 +198,18 @@ impl Case {
     fn creation(&self, path: &str) -> Decision {
         let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
         let (parent_git, _) = self.contexts(parent);
-        let decision = match authorize_create(&parent_git, name.as_bytes(), false) {
-            Decision::Allow => authorize_rule_create(&self.rules, &self.contexts(path).1, false),
-            deny => deny,
-        };
+        let decision =
+            match authorize_create(self.rules.git_access(), &parent_git, name.as_bytes(), false) {
+                Decision::Allow => {
+                    let (git, rule) = self.contexts(path);
+                    if git != GitContext::NotGit && rule.read_only_file() {
+                        Decision::Allow
+                    } else {
+                        authorize_rule_create(&self.rules, &rule, false)
+                    }
+                }
+                deny => deny,
+            };
         let parent_name = parent.rsplit('/').next().unwrap_or("");
         if decision == Decision::Allow
             && is_dotgit_name(parent_name.as_bytes())
@@ -176,7 +222,12 @@ impl Case {
 
     fn decide(&self, query: &Query) -> Decision {
         match query {
-            Query::Write(path) => self.existing(path, Mutation::Write),
+            Query::Write(path) | Query::Truncate(path) => self.existing(path, Mutation::Write),
+            Query::SetAttr(path) => self.existing(path, Mutation::SetAttr),
+            Query::LinkFrom(path) => match self.existing(path, Mutation::Link) {
+                Decision::Allow => self.creation(LINKED),
+                deny => deny,
+            },
             Query::Unlink(path) => self.existing(path, Mutation::Unlink),
             Query::Create(path) => self.creation(path),
             Query::MoveDir(path) => {
@@ -217,7 +268,27 @@ impl Case {
                 path: root.to_vec(),
             });
         }
+        let mut above = std::collections::BTreeSet::new();
+        for bare in &self.bare {
+            guarded.push(GuardedPath {
+                kind: GuardedKind::BareRepository,
+                path: bare.as_bytes().to_vec(),
+            });
+            above.extend(bare.match_indices('/').map(|(at, _)| &bare[..at]));
+        }
+        guarded.extend(above.into_iter().map(|path| GuardedPath {
+            kind: GuardedKind::AboveBareRepository,
+            path: path.as_bytes().to_vec(),
+        }));
         guarded
+    }
+
+    /// The policy_config `flags` word that a launch with this case's rules sets.
+    fn flags(&self) -> u32 {
+        match self.rules.git_access() {
+            GitAccess::Write => FLAG_GIT_WRITE,
+            GitAccess::ReadOnly => 0,
+        }
     }
 
     /// The program's answers under the policy_config `flags` word, one `allow` or `deny` with its
@@ -294,6 +365,7 @@ fn conformance_cases() -> Vec<Case> {
                 name: format!("conformance: {}", case.name),
                 rules: file_rules(&lines),
                 gitdir_roots: Vec::new(),
+                bare: Vec::new(),
                 queries: case
                     .rows
                     .iter()
@@ -331,15 +403,19 @@ fn git_cases() -> Vec<Case> {
             ],
         ),
     ];
-    rule_sets
-        .iter()
-        .map(|(name, lines)| Case {
-            name: format!("git corpus under {name}"),
-            rules: file_rules(lines),
-            gitdir_roots: corpus::GITDIR_ROOTS.to_vec(),
-            queries: queries.clone(),
-        })
-        .collect()
+    let mut cases = Vec::new();
+    for (name, lines) in rule_sets {
+        for access in [GitAccess::ReadOnly, GitAccess::Write] {
+            cases.push(Case {
+                name: format!("git corpus under {name}, {access:?}"),
+                rules: file_rules(lines).with_git_access(access),
+                gitdir_roots: corpus::GITDIR_ROOTS.to_vec(),
+                bare: Vec::new(),
+                queries: queries.clone(),
+            });
+        }
+    }
+    cases
 }
 
 /// Two symlink ends the guard records as aliases, one below the other, so that an entry under
@@ -379,6 +455,7 @@ fn alias_case() -> Case {
         name: "aliases".to_string(),
         rules,
         gitdir_roots: Vec::new(),
+        bare: Vec::new(),
         queries: paths.iter().flat_map(|path| Query::all(path)).collect(),
     }
 }
@@ -406,9 +483,102 @@ fn directories_case() -> Case {
     ];
     Case {
         name: "the Directories rules".to_string(),
-        rules: file_rules(&[("read-only", "locked"), ("writable", "node_modules")]),
+        rules: file_rules(&[("read-only", "locked"), ("writable", "node_modules")])
+            .with_git_access(GitAccess::Write),
         gitdir_roots: corpus::GITDIR_ROOTS.to_vec(),
+        bare: Vec::new(),
         queries: paths.iter().flat_map(|path| Query::all(path)).collect(),
+    }
+}
+
+/// The `HEAD` rule as the defaults order it, with workspace lines that lift it for a directory and for
+/// a name.
+fn head_cases() -> Vec<Case> {
+    let paths = [
+        "HEAD",
+        "head",
+        "Head.",
+        "HEAD.lock",
+        "heads",
+        "apps/bare/HEAD",
+        "apps/bare/HEAD/x",
+        "apps/bare/config",
+        "node_modules/pkg/HEAD",
+        "vendor/HEAD",
+        "vendor/deep/head",
+        "vendor/locked/HEAD",
+        "docs/HEAD",
+        "docs/other/HEAD",
+        ".git/HEAD",
+        ".git/logs/HEAD",
+        ".git/refs/remotes/origin/HEAD",
+        "sub/.git/HEAD",
+        ".ko-agent-sandbox/HEAD",
+    ];
+    [GitAccess::ReadOnly, GitAccess::Write]
+        .into_iter()
+        .map(|access| Case {
+            name: format!("the HEAD rule, {access:?}"),
+            rules: file_rules(&[
+                ("writable", "node_modules"),
+                ("read-only-file", "head"),
+                ("writable", "vendor"),
+                ("read-only", "vendor/locked"),
+                ("writable", "docs/head"),
+            ])
+            .with_git_access(access),
+            gitdir_roots: Vec::new(),
+            bare: Vec::new(),
+            queries: paths.iter().flat_map(|path| Query::all(path)).collect(),
+        })
+        .collect()
+}
+
+/// Bare repositories, which `policy.rs` knows by a line and the program by their objects, deeper than
+/// a line's components reach. An alias line after theirs shows that the program's line numbers follow.
+/// No query creates a repository or a directory above one: they exist, and a session cannot remove
+/// them.
+fn bare_case() -> Case {
+    let bare = vec!["a/b/c/d/e/f/g/h/repo.git", "node_modules/pkg", "top.git"];
+    let mut lines = vec![
+        ("read-only", ".claude/settings.json"),
+        ("writable", "node_modules"),
+        ("read-only-file", "head"),
+    ];
+    lines.extend(bare.iter().map(|path| ("read-only-path", *path)));
+    let mut rules = file_rules(&lines).with_git_access(GitAccess::Write);
+    let claude = rule_context_of_path(&rules, &[b".claude"]).expect("an ordinary path");
+    rules.push_alias("shared", claude);
+    let paths = [
+        "a",
+        "a/b/c/d/e/f/g/h",
+        "a/b/c/d/e/f/g/h/repo.git",
+        "a/b/c/d/e/f/g/h/repo.git/config",
+        "a/b/c/d/e/f/g/h/repo.git/hooks/post-checkout",
+        "a/b/c/d/e/f/g/h/other",
+        "a/other",
+        "node_modules",
+        "node_modules/pkg/config",
+        "node_modules/other/config",
+        "shared",
+        "shared/settings.json",
+        "top.git",
+        "top.git/config",
+        "x/top.git/config",
+    ];
+    Case {
+        name: "bare repositories".to_string(),
+        rules,
+        gitdir_roots: Vec::new(),
+        queries: paths
+            .iter()
+            .flat_map(|path| Query::all(path))
+            .filter(|query| {
+                !matches!(query, Query::Create(path)
+                    if bare.iter().any(|bare| Path::new(bare).starts_with(path)))
+            })
+            .collect(),
+        bare,
     }
 }
 
@@ -431,8 +601,9 @@ fn lock_case() -> Case {
     ];
     Case {
         name: "locks".to_string(),
-        rules: FileRules::default(),
+        rules: FileRules::default().with_git_access(GitAccess::Write),
         gitdir_roots: corpus::GITDIR_ROOTS.to_vec(),
+        bare: Vec::new(),
         queries: paths.iter().flat_map(|path| Query::all(path)).collect(),
     }
 }
@@ -448,8 +619,82 @@ fn longest_name_case() -> Case {
         name: "longest names".to_string(),
         rules: file_rules(&[("read-only", "a*ss"), ("read-only", "a*ffi")]),
         gitdir_roots: Vec::new(),
+        bare: Vec::new(),
         queries,
     }
+}
+
+/// Six ways in which a session's writes made git on the host run a command of the session's
+/// (`doc/git-metadata.md`, "What a session could make host git run"), each with the write that it
+/// cannot do without. Both classifiers must refuse that write, whatever they say of the others.
+fn attacks() -> Vec<Case> {
+    let attack = |name: &str, access: GitAccess, queries: Vec<Query>| Case {
+        name: format!("attack: {name}, {access:?}"),
+        rules: file_rules(&[
+            ("read-only", ".repo"),
+            ("writable", ".repo/trace_file"),
+            ("writable", "node_modules"),
+            ("read-only-file", "head"),
+            ("read-only", "locked"),
+            ("writable", ".g*"),
+        ])
+        .with_git_access(access),
+        gitdir_roots: Vec::new(),
+        bare: Vec::new(),
+        queries,
+    };
+    let write = |path: &str| {
+        vec![
+            Query::Create(path.to_string()),
+            Query::Write(path.to_string()),
+        ]
+    };
+    let mut cases = vec![
+        attack(
+            "a planted object",
+            GitAccess::ReadOnly,
+            write(".git/objects/ab/cdef"),
+        ),
+        attack(
+            "a replacement ref",
+            GitAccess::ReadOnly,
+            write(".git/refs/replace/abcdef"),
+        ),
+        attack(
+            "a broken HEAD",
+            GitAccess::ReadOnly,
+            vec![
+                Query::Write(".git/HEAD".to_string()),
+                Query::Unlink(".git/HEAD".to_string()),
+            ],
+        ),
+    ];
+    for access in [GitAccess::ReadOnly, GitAccess::Write] {
+        // The second path has a name that a later `writable` line gives.
+        cases.push(attack(
+            "a planted repo program",
+            access,
+            [
+                write(".repo/repo/.git/objects/ab/cdef"),
+                write(".repo/repo/.git/refs/heads/node_modules/x"),
+            ]
+            .concat(),
+        ));
+        // A `writable` line whose glob matches the `.git` itself.
+        cases.push(attack(
+            "a write under a read-only line",
+            access,
+            write("locked/.git/objects/payload"),
+        ));
+        // Beside a `.git` that git passes over, and in a subdirectory.
+        cases.push(attack("a bare layout in the root", access, write("HEAD")));
+        cases.push(attack(
+            "a bare repository in a subdirectory",
+            access,
+            [write("sub/HEAD"), write("node_modules/pkg/HEAD")].concat(),
+        ));
+    }
+    cases
 }
 
 #[test]
@@ -458,12 +703,25 @@ fn the_program_and_the_policy_decide_the_corpus_alike() {
     cases.extend(git_cases());
     cases.push(alias_case());
     cases.push(directories_case());
+    cases.extend(head_cases());
+    cases.push(bare_case());
     cases.push(lock_case());
     cases.push(longest_name_case());
+    for case in &attacks() {
+        for query in &case.queries {
+            let decision = case.decide(query);
+            assert!(
+                decision != Decision::Allow,
+                "{}: {query:?} is allowed",
+                case.name
+            );
+        }
+    }
+    cases.extend(attacks());
     let mut mismatches = Vec::new();
     let (mut allowed, mut denied) = (0, 0);
     for (index, case) in cases.iter().enumerate() {
-        let answers = case.run_program(index, 0);
+        let answers = case.run_program(index, case.flags());
         for (query, (program_allows, reason)) in case.queries.iter().zip(answers) {
             let policy = case.decide(query);
             if program_allows {
@@ -520,6 +778,7 @@ fn short_name_mismatches(index: usize) -> Vec<String> {
         name: "short names".to_string(),
         rules: file_rules(&[]),
         gitdir_roots: Vec::new(),
+        bare: Vec::new(),
         queries: names
             .iter()
             .map(|name| Query::Write(format!("{name}/f")))

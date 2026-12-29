@@ -7,20 +7,21 @@
 #define KO_AGENT_FS_RECORDS_H
 
 #define RECORDS_MAGIC "KOFSBPF1"
-#define RECORDS_LAYOUT 0xa15b03b2u
+#define RECORDS_LAYOUT 0xf4a94063u
 
 #define RULE_LINES 128
 #define RULE_COMPS 7      /* bit k of a partial byte: the line's first k components matched */
 #define COMP_BYTES 64
 #define ALIASES 16
-#define ROOTS 64
-#define GUARDED_PATHS 62   /* the rest of ROOTS is the controller's: fixture and volume */
+#define ROOTS 4096
+#define GUARDED_PATHS 4094   /* the rest of ROOTS is the controller's: fixture and volume */
 #define PATH_BYTES 4096
 
 enum rule_word {
 	WORD_READ_ONLY = 1,
 	WORD_WRITABLE = 2,
 	WORD_IMMOVABLE = 3,
+	WORD_READ_ONLY_FILE = 4,   /* the entry itself, unless it is a directory */
 };
 
 enum root_kind {
@@ -34,6 +35,10 @@ enum root_kind {
 	ROOT_GUARDED_GIT = 4,
 	/* the root's .ko-agent-sandbox object: any name is the launcher's directory */
 	ROOT_GUARDED_SANDBOX = 5,
+	/* a bare repository: the object and all below it are read-only */
+	ROOT_READ_ONLY = 6,
+	/* a directory above one: the object itself is immovable, and nothing below it is marked */
+	ROOT_IMMOVABLE = 7,
 };
 
 struct records_header {

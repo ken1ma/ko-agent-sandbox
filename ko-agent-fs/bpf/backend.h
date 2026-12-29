@@ -70,6 +70,7 @@ void eu_search_tree_fini(struct eu_search_tree *tree, void (*free_fn)(void *))
 #define FS_TYPE_BYTES 16
 #define FLAG_SHORT_NAMES 1u
 #define FLAG_UNIX_SOCKETS 2u
+#define FLAG_GIT_WRITE 4u
 #define SCRATCH_SLOTS 4
 #define PIN_FS "/sys/fs/bpf"
 
@@ -100,7 +101,8 @@ static const char *const policy_hooks[] = {
 };
 #define POLICY_HOOKS (sizeof(policy_hooks) / sizeof(policy_hooks[0]))
 
-static const char *const root_kinds[] = {"none", "workspace", "gitdir", "volume", "guarded-git", "guarded-sandbox"};
+static const char *const root_kinds[] = {"none", "workspace", "gitdir", "volume", "guarded-git", "guarded-sandbox",
+					 "read-only", "immovable"};
 #define ROOT_KINDS (sizeof(root_kinds) / sizeof(root_kinds[0]))
 
 // The program's maps: name, type, key and value sizes, entries, and whether the map holds the
@@ -616,6 +618,8 @@ static inline __u32 parse_flags(const char *text)
 			flags |= FLAG_SHORT_NAMES;
 		else if (!strcmp(token, "unix-socket"))
 			flags |= FLAG_UNIX_SOCKETS;
+		else if (!strcmp(token, "git-write"))
+			flags |= FLAG_GIT_WRITE;
 		else
 			die("--flags: unknown flag %s", token);
 	}

@@ -9,8 +9,11 @@
 //! ```text
 //! host-view /Users /private /var/folders   directories whose objects the guard sees as the host does
 //! host-drives /mnt                          on a Windows host: where the guard finds drive `X:` (`/mnt/x`)
+//! git-write                                 the session may write a gitdir's operational entries
+//! repository apps/my%20tool                 a directory with a `.git` or `HEAD` entry, for the guard to judge
 //! read-only .vscode                         a rule line: a name at any depth, `*` within a component
 //! writable node_modules
+//! read-only-file head                       a name that only a directory can take
 //! ```
 //!
 //! What the FUSE backend's daemon writes back when mounting, and what `--resolve` prints: the rule
@@ -19,19 +22,31 @@
 //! ```text
 //! read-only .vscode
 //! writable node_modules
+//! read-only-file head
 //! read-only-path .husky/_
 //! immovable-path tools
 //! read-only-under shared/claude settings.json
+//! source .husky/_ .git/config sets%20core.hooksPath
+//! source shared/claude .claude leads%20there
 //! ```
+//!
+//! In a `repository` line and in the guard's lines, each byte of a word but `A`–`Z`, `a`–`z`, `0`–`9`,
+//! `.`, `_`, `-` and `/` is `%` and two hex digits, so that a path holds no separator. The `<rest>` of a
+//! `read-only-under` line is a rule name, written as it is.
 //!
 //! `read-only-under <dir> <rest>` makes `<rest>` below `<dir>` read-only. It is written where a
 //! symlink makes `<dir>` an interior component of a line: `.claude -> shared/claude` under
 //! `read-only .claude/settings.json`.
+//!
+//! `source <path> <file> <does>` is no rule. The file led the guard to `<path>`, and the launch prints it
+//! with what it does ([`Additions::sources`]).
 
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
-use crate::guard::{self, GuardedPath};
-use crate::policy::{FileRules, RuleContext, RuleLine, RuleWord, fold};
+use crate::guard::{self, Additions, GuardedPath};
+use crate::policy::{FileRules, GitAccess, RuleContext, RuleLine, RuleWord, fold};
 
 /// A parsed file: the rules, and where the guard may follow a chain out of the workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +58,9 @@ pub struct RuleFile {
     /// On a Windows host, the directory holding each drive under its lowercase letter, where the
     /// guard reads a drive path in the host's Git files (`guard.rs`, `host_path`).
     pub host_drives: Option<PathBuf>,
+    /// The directories below the root that the launcher's search found with a `.git` or `HEAD`
+    /// entry, relative to the root.
+    pub repositories: Vec<PathBuf>,
     /// The rule lines as written, for the resolved output.
     rule_text: Vec<String>,
 }
@@ -55,6 +73,7 @@ impl RuleFile {
             rules: FileRules::default(),
             host_view: vec![PathBuf::from("/")],
             host_drives: None,
+            repositories: Vec::new(),
             rule_text: Vec::new(),
         }
     }
@@ -75,19 +94,23 @@ impl RuleFile {
         let (mut read_only, mut immovable, mut under) = (Vec::new(), Vec::new(), Vec::new());
         for (word, path) in additions {
             lines.push(anchored_line(*word, path));
+            let path = encoded(path);
             match word {
                 RuleWord::Immovable => immovable.push(format!("immovable-path {path}")),
                 RuleWord::ReadOnly => read_only.push(format!("read-only-path {path}")),
-                RuleWord::Writable => unreachable!("the guard adds no writable path"),
+                RuleWord::Writable | RuleWord::ReadOnlyFile => {
+                    unreachable!("the guard adds only read-only and immovable paths")
+                }
             }
         }
-        let mut rules = FileRules::new(lines);
+        let mut rules = FileRules::new(lines).with_git_access(self.rules.git_access());
         for (path, context) in aliases {
+            let written = encoded(path);
             if context.read_only(&self.rules) {
-                read_only.push(format!("read-only-path {path}"));
+                read_only.push(format!("read-only-path {written}"));
             } else {
                 for rest in context.read_only_rests(&self.rules) {
-                    under.push(format!("read-only-under {path} {rest}"));
+                    under.push(format!("read-only-under {written} {rest}"));
                 }
             }
             rules.push_alias(path, context.clone());
@@ -114,13 +137,14 @@ fn anchored_line(word: RuleWord, path: &str) -> RuleLine {
     }
 }
 
-/// Parse the launcher's file. Every line is a rule, the `host-view` line, the `host-drives` line or
-/// blank.
+/// Parse the launcher's file, whose lines the module's comment lists. A blank line is skipped.
 pub fn parse(text: &str) -> Result<RuleFile, String> {
     let mut lines = Vec::new();
     let mut rule_text = Vec::new();
     let mut host_view: Option<Vec<PathBuf>> = None;
     let mut host_drives: Option<PathBuf> = None;
+    let mut git_access = GitAccess::ReadOnly;
+    let mut repositories = Vec::new();
     for (number, line) in text.lines().enumerate() {
         let words: Vec<&str> = line.split(' ').collect();
         let at = || format!("file rules line {}: {line:?}", number + 1);
@@ -147,15 +171,20 @@ pub fn parse(text: &str) -> Result<RuleFile, String> {
                 }
                 host_drives = Some(PathBuf::from(drives));
             }
-            [word @ ("read-only" | "writable"), name] => {
+            ["git-write"] => git_access = GitAccess::Write,
+            ["repository", path] => match relative_path(path) {
+                Some(path) => repositories.push(path),
+                None => return Err(format!("{}: not an encoded relative path", at())),
+            },
+            [word @ ("read-only" | "writable" | "read-only-file"), name] => {
                 if !valid_name(name) {
                     return Err(format!("{}: not a resolved rule name", at()));
                 }
                 lines.push(RuleLine {
-                    word: if *word == "read-only" {
-                        RuleWord::ReadOnly
-                    } else {
-                        RuleWord::Writable
+                    word: match *word {
+                        "read-only" => RuleWord::ReadOnly,
+                        "writable" => RuleWord::Writable,
+                        _ => RuleWord::ReadOnlyFile,
                     },
                     components: name.split('/').map(|c| c.as_bytes().to_vec()).collect(),
                     anchored: false,
@@ -166,9 +195,10 @@ pub fn parse(text: &str) -> Result<RuleFile, String> {
         }
     }
     Ok(RuleFile {
-        rules: FileRules::new(lines),
+        rules: FileRules::new(lines).with_git_access(git_access),
         host_view: host_view.unwrap_or_else(|| vec![PathBuf::from("/")]),
         host_drives,
+        repositories,
         rule_text,
     })
 }
@@ -193,10 +223,71 @@ pub fn resolve(
         &rule_file.rules,
         &rule_file.host_view,
         rule_file.host_drives.as_deref(),
+        &rule_file.repositories,
     )
     .map_err(|refusal| format!("refusing to serve {source:?}\n{refusal}"))?;
     let (rules, text) = rule_file.with_additions(&additions.lines(), &additions.aliases);
+    let text = text + &source_lines(&additions);
     Ok((rules, text, additions.guarded))
+}
+
+fn source_lines(additions: &Additions) -> String {
+    additions
+        .sources
+        .iter()
+        .map(|(path, (file, does))| {
+            format!(
+                "source {} {} {}\n",
+                encoded(path),
+                encoded(file),
+                encoded(does)
+            )
+        })
+        .collect()
+}
+
+/// Whether a path's byte stands for itself in a line (the module's comment).
+fn is_plain(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || b"._-/".contains(&byte)
+}
+
+fn encoded(path: &str) -> String {
+    path.bytes()
+        .map(|byte| {
+            if is_plain(byte) {
+                char::from(byte).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect()
+}
+
+/// The path that [`encoded`] wrote, as the launcher writes one too. `None` for any other text, and
+/// for a path that is not made of plain names.
+fn relative_path(encoded: &str) -> Option<PathBuf> {
+    let mut decoded = Vec::with_capacity(encoded.len());
+    let mut rest = encoded.as_bytes();
+    while let Some((&byte, after)) = rest.split_first() {
+        rest = after;
+        if byte == b'%' {
+            let digits = std::str::from_utf8(rest.get(..2)?).ok()?;
+            if !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+                return None;
+            }
+            decoded.push(u8::from_str_radix(digits, 16).ok()?);
+            rest = &rest[2..];
+        } else if is_plain(byte) {
+            decoded.push(byte);
+        } else {
+            return None;
+        }
+    }
+    let plain = !decoded.contains(&0)
+        && decoded
+            .split(|&byte| byte == b'/')
+            .all(|name| !name.is_empty() && name != b"." && name != b"..");
+    plain.then(|| PathBuf::from(OsString::from_vec(decoded)))
 }
 
 /// A rule name as the launcher resolves it: `/`-separated components of `a`–`z`, `0`–`9`, `.`,
@@ -291,9 +382,51 @@ mod tests {
             "host-drives /mnt /media\n",
             "host-drives /mnt\nhost-drives /mnt\n",
             "read-only .vs code\n",
+            "git-write yes\n",
+            "read-only-file HEAD\n",
+            "repository /apps\n",
+            "repository apps/../x\n",
+            "repository apps//x\n",
+            "repository a%2\n",
+            "repository a%zz\n",
+            "repository a%00\n",
+            "repository caf\u{e9}\n",
         ] {
             assert!(parse(text).is_err(), "{text:?} was accepted");
         }
+    }
+
+    #[test]
+    fn a_path_of_the_guard_s_is_written_without_a_separator() {
+        let path = "My \u{65e5}/100%\tlib".to_string();
+        let (rules, text) = parse("read-only .vscode\n")
+            .unwrap()
+            .with_additions(&[(RuleWord::ReadOnly, path.clone())], &[]);
+        let written = "My%20%E6%97%A5/100%25%09lib";
+        assert_eq!(
+            text,
+            format!("read-only .vscode\nread-only-path {written}\n")
+        );
+        assert_eq!(relative_path(written), Some(PathBuf::from(path)));
+        assert_eq!(rules.lines()[1].components[1], b"100%\tlib");
+    }
+
+    #[test]
+    fn the_git_access_and_the_repositories_are_read_and_not_echoed() {
+        let file = parse(
+            "git-write\nrepository apps/my%20tool\nrepository caf%C3%A9\nread-only-file head\n",
+        )
+        .unwrap();
+        assert_eq!(file.rules.git_access(), GitAccess::Write);
+        assert_eq!(
+            file.repositories,
+            vec![PathBuf::from("apps/my tool"), PathBuf::from("caf\u{e9}")]
+        );
+        let (rules, text) = file.with_additions(&[], &[]);
+        assert_eq!(text, "read-only-file head\n");
+        assert_eq!(rules.git_access(), GitAccess::Write);
+        let default = parse("read-only-file head\n").unwrap().rules;
+        assert_eq!(default.git_access(), GitAccess::ReadOnly);
     }
 
     #[test]

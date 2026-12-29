@@ -43,6 +43,16 @@ Measured with `src/probe/seatbelt-semantics.sh` on macOS 26.4.1:
   - SBPL checks the rename's destination as `file-write-create`, as it checks `mkdir`.
   - SBPL checks a `RENAME_SWAP` exchange as both, on either operand.
 
+`(require-not (vnode-type DIRECTORY))` tells a file from a directory, also where the entry does not
+exist yet. Measured under the profile's deny for `HEAD`, from a child of the sbt server (macOS 27.3,
+2026-12-29):
+
+- refused: creating a file of that name, renaming or hard-linking one to it, and a symlink there;
+- allowed: making a directory `head`, renaming one to it, and writing in it.
+
+That measurement was on a case-insensitive volume, with the pattern `head`. The profile's pattern
+spells each letter in both cases, since git reads only `HEAD` on a case-sensitive volume.
+
 Seatbelt answers an existence test for a path it denies reading: `Files.exists` is true and the
 open is denied. No row of that probe measures this. The runner met it with Mill's classpath file
 ([run-on-host-internals.md](run-on-host-internals.md), "`mill`").

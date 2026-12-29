@@ -437,7 +437,7 @@ object SandboxWorkspace:
    *
    * A linked worktree is the one form the launch can serve. The launch binds the main worktree's Git
    * directory read-only beside the workspace (linkedGitdirBind). Lack of Git access does not by itself
-   * require refusal; the mount-time guard still checks whether the host's configuration or hooks
+   * require refusal; the launch-time guard still checks whether the host's configuration or hooks
    * are exposed.
    *
    * The launcher says this at launch and in the agent's instructions, as a warning and never a

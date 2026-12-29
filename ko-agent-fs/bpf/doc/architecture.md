@@ -443,10 +443,10 @@ The program classifies by object and position, never by a path string:
   - The program walks `d_parent` up from the target dentry, with a bound, folding each name as
     `policy.rs` folds (`../../policy/doc/git-metadata.md`, "The name rule"). It stops when it meets
     a recorded workspace or volume root, or the filesystem root.
-  - A recorded gitdir root or guarded object met on the way is marked, and the walk goes on, so
-    that the file rules and a symlink target's depth keep the workspace's ancestry above it. Such
-    an object is the walk's root only when the walk reached the filesystem root with no workspace
-    root above it. A walk that reaches the bound denies whatever it marked.
+  - A recorded gitdir root, bare repository or guarded object met on the way is marked, and the walk
+    goes on, so that the file rules and a symlink target's depth keep the workspace's ancestry above
+    it. Such an object is the walk's root only when the walk reached the filesystem root with no
+    workspace root above it. A walk that reaches the bound denies whatever it marked.
   - An object on a superblock of another type, such as `~`, the volumes and the container's own
     filesystems, is outside before any walk, and allowed.
   - On a superblock of the root's type, a mutation is allowed only beneath a recorded root. A walk
@@ -557,15 +557,16 @@ The program classifies by object and position, never by a path string:
     text from the workspace.
   - The records are bounded, and the guard refuses a launch that exceeds a bound of the first three:
     - 128 lines of at most 7 components of 63 bytes;
-    - 62 guarded objects: the workspace root, its `.git` and `.ko-agent-sandbox`, and each
-      submodule's gitdir and `.git` pointer file;
+    - 4094 guarded objects: the workspace root, its `.git` and `.ko-agent-sandbox`, each submodule's
+      gitdir and `.git` pointer file, and each bare repository with the directories above it. The
+      program looks up each inode of a walk in the hash map of these objects (`roots`);
     - 16 alias contexts. An alias context is the context of a symlink whose end an anchored
       `immovable-path` line names; every entry below the end has it too (`RuleContext::also`);
     - at most 2 alias contexts live at one position; a third denies the mutation.
   - The program keeps the alias contexts as the FUSE backend does: activated at the line's end,
     advanced with each name below it, and dropped once they can decide nothing.
-- The gitdir allowlist (`../../policy/doc/git-metadata.md`, "The classifier") is the policy here
-  too.
+- Without `git-write` among the session's flags, everything in a gitdir is protected. With it, the
+  gitdir allowlist (`../../policy/doc/git-metadata.md`, "The classifier") is the policy here too.
   - The FUSE backend finds a nested gitdir's root by the `HEAD` it holds, a lookup a program cannot
     make. So the controller records the roots under `modules/` at launch.
   - A namespace without a recorded root stays wholly protected, the FUSE backend's own strict
@@ -574,8 +575,12 @@ The program classifies by object and position, never by a path string:
     the rebase, sequencer and `rr-cache` state) would be smaller, but would fail open on a future
     git file that executes. The allowlist loads within the verifier's budget on both kernels
     ("Suites", policy).
-- "Directories" adds three rules to the classifier: no new `HEAD` in a `.git`, a `read-only` line
-  applying below a `.git`, and a `.ko-agent-sandbox` protected in git state too. The socket rules
+- A bare repository that the guard found is recorded by its identity, not by a rule line, since a
+  line holds at most 7 components. Everything at or below it is read-only. The directories above it
+  are recorded too, and none can be renamed: the FUSE backend and the profile for host commands know
+  the repository by its path.
+- "Directories" adds three rules to the classifier: no new `HEAD` in a `.git`, the file rules
+  matching names in a `.git`, and a `.ko-agent-sandbox` protected in git state too. The socket rules
   are above and in "The hooks", `file_receive`.
 - A second name of a guarded entry, such as a hard link to a `.git` pointer file or an NTFS short
   name, is the same object. The FUSE backend recognizes it by comparing every ordinary entry with
@@ -604,9 +609,9 @@ The program classifies by object and position, never by a path string:
     ordinary data, and a rewrite of the pointer through it is a change that the property forbids.
     - The session cannot make such a link, since `inode_link` refuses a guarded source.
     - The FUSE backend catches only a link beside its target, by comparing siblings.
-    - A scan of the whole tree at launch would cover the launch-time half, at the cost of a walk of
-      the tree per launch, the cost the backend removes. Nothing a program can do covers the
-      mid-session half.
+    - The launch's search finds each nested repository (`RepositorySearch.scala`), so recording the
+      identity of its `.git` pointer file or `config` would cover the launch-time half. No launch
+      does. Nothing a program can do covers the mid-session half.
     - The residual narrows the property, and trusting the host does not restore it. A host program
       that hard-links such a file for its own reasons, a backup or `cp -al`, gives the session a
       write path to the pointer that the host did not intend. So the statement of the property
@@ -739,9 +744,9 @@ preloaded set is ready at its attach:
   - That would give up the per-sandbox programs that "The policy" relies on, the rule that no record
     changes under a running program, and the read-back as proof that a cgroup's programs read that
     cgroup's records.
-  - The preloaded set costs one idle program set per podman machine, 1.5 MiB of kernel memory
-    ("Launcher on macOS", "Launcher on WSL podman", the kernel's memory), and a background
-    preparation.
+  - The preloaded set costs one idle program set per podman machine, and a background preparation. A
+    set took 1.5 MiB of kernel memory when `roots` could hold 64 entries ("Launcher on macOS",
+    "Launcher on WSL podman", the kernel's memory). With 4096 it is not measured.
 
 The pins outlive the controller, and a pin in `bpffs` does not survive a podman machine restart. For
 each session:

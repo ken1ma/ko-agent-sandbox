@@ -11,15 +11,19 @@ package agentsandbox.launcher
 
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.Path
+import scala.collection.immutable.VectorMap
 import agentsandbox.egress.RepositoryDocument
 
-import HostCommands.Os
+import HostCommands.{Os, shown}
 
 object FileRules:
 
   enum Word(val keyword: String):
     case ReadOnly extends Word("read-only")
     case Writable extends Word("writable")
+    /** The entry itself, unless it is a directory: a session cannot make or write it. Only the defaults have such a
+      * line; a workspace's rule file cannot (parse). */
+    case ReadOnlyFile extends Word("read-only-file")
 
   /** One rule line: a word and a name matching at any depth, `*` within one component. */
   case class Line(word: Word, name: String):
@@ -33,18 +37,24 @@ object FileRules:
    *   (doc/file-rules.md, "What is read-only"). The host command's profile also refuses their `mkdir` and `rmdir`.
    * - `readOnlyUnder` holds `(directory, rest)` pairs. The directory is one that a symlink makes an
    *   interior component of a `read-only` line, and the line's rest is the pattern below it.
+   * - `sources` gives, for a path of the first list or a directory of the third, the file or symlink that led the
+   *   guard to it, and what that file does, such as `sets core.hooksPath`. It is no rule: only guardLines reads it.
    */
   case class Resolved(
       lines: Vector[Line],
       readOnlyPaths: Vector[String],
       immovablePaths: Vector[String],
       readOnlyUnder: Vector[(String, String)] = Vector.empty,
+      sources: Map[String, (String, String)] = Map.empty,
   ):
     /** The resolved text: the form the FUSE backend's mount writes back and `--resolve` prints. */
     def text: String =
-      (lines.map(_.text) ++ readOnlyPaths.map(path => s"read-only-path $path") ++
-        immovablePaths.map(path => s"immovable-path $path") ++
-        readOnlyUnder.map((path, rest) => s"read-only-under $path $rest")).map(_ + "\n").mkString
+      (lines.map(_.text) ++ readOnlyPaths.map(path => s"read-only-path ${encoded(path)}") ++
+        immovablePaths.map(path => s"immovable-path ${encoded(path)}") ++
+        readOnlyUnder.map((path, rest) => s"read-only-under ${encoded(path)} $rest") ++
+        sources.toVector.sorted.map { case (path, (file, does)) =>
+          s"source ${encoded(path)} ${encoded(file)} ${encoded(does)}"
+        }).map(_ + "\n").mkString
 
   object Resolved:
     val Empty: Resolved = Resolved(Vector.empty, Vector.empty, Vector.empty)
@@ -77,18 +87,21 @@ object FileRules:
    * - a character outside `a`–`z`, `0`–`9`, `.`, `_`, `-` and `*`;
    * - a `.git` or `.ko-agent-sandbox` component.
    */
-  def parse(text: String, origin: String): Either[String, Vector[Line]] =
+  def parse(text: String, origin: String, words: Vector[Word] = WorkspaceWords): Either[String, Vector[Line]] =
     val lines = EgressRules.normalizeRuleText(text).linesIterator.toVector
     val parsed = lines.map: line =>
       line.split(" ").toVector match
         case Vector(word, name) =>
-          Word.values.find(_.keyword == word) match
+          words.find(_.keyword == word) match
             case None =>
               Left(s"'$word' is neither read-only nor writable; a line is `read-only <name>` or `writable <name>`")
             case Some(known) => nameRefusal(name).toLeft(Line(known, name))
         case _ => Left("a line is one word and one name: `read-only <name>` or `writable <name>`")
     parsed.zip(lines).collectFirst { case (Left(why), line) => s"error: $origin: $line: $why" }
       .toLeft(parsed.collect { case Right(line) => line })
+
+  /** The words of a workspace's rule file. */
+  private val WorkspaceWords = Vector(Word.ReadOnly, Word.Writable)
 
   private def nameRefusal(name: String): Option[String] =
     val components = name.split("/", -1).toVector
@@ -112,7 +125,8 @@ object FileRules:
     val text =
       try String(stream.readAllBytes(), UTF_8)
       finally stream.close()
-    parse(text, "the launcher's file-rule-defaults").fold(why => throw IllegalStateException(why), identity)
+    parse(text, "the launcher's file-rule-defaults", Word.values.toVector)
+      .fold(why => throw IllegalStateException(why), identity)
 
   /**
    * The workspace's `.ko-agent-sandbox/file/rule`, as (normalized text, lines), or None when the file
@@ -133,7 +147,8 @@ object FileRules:
 
   /**
    * Whether the last of `lines` that names the entry at `relative` (its components below the workspace root) or an
-   * ancestor of it is a `read-only` line. A line's name matches at any depth, `*` within one component, against each
+   * ancestor of it is a `read-only` line. A `read-only-file` line decides no directory, which is what the callers ask
+   * about. A line's name matches at any depth, `*` within one component, against each
    * component as `fold` spells it. The guard's additions, such as a hook directory or a symlink's target, are
    * readOnlyByGuard's.
    */
@@ -143,7 +158,8 @@ object FileRules:
     def names(line: Line, entry: Vector[String]): Boolean =
       val pattern = line.name.split("/").toVector
       entry.size >= pattern.size && entry.takeRight(pattern.size).zip(pattern).forall(globMatches)
-    lines.findLast(line => entries.exists(names(line, _))).exists(_.word == Word.ReadOnly)
+    lines.findLast(line => line.word != Word.ReadOnlyFile && entries.exists(names(line, _)))
+      .exists(_.word == Word.ReadOnly)
 
   /**
    * Whether the guard's additions in `resolved` make the entry at `relative` read-only: a `read-only-path` naming it
@@ -203,10 +219,63 @@ object FileRules:
     * files (`guard.rs`, `host_path`): only on Windows, the directory under which mountPathOf spells them. */
   def hostDrives(os: Os): Option[String] = Option.when(os == Os.Windows)(SandboxWorkspace.MachineDrives)
 
-  /** What the guard reads: the host-view line, the host-drives line if any, then the lines. */
-  def ruleFileText(lines: Vector[Line], hostView: Vector[String], hostDrives: Option[String] = None): String =
+  /** What the guard reads (rulefile.rs): the host-view line, the host-drives line if any, the `git-write` line under
+    * that setting, then the lines. */
+  def ruleFileText(
+    lines: Vector[Line],
+    hostView: Vector[String],
+    hostDrives: Option[String] = None,
+    gitWrite: Boolean = false,
+  ): String =
     (Vector(s"host-view ${hostView.mkString(" ")}") ++ hostDrives.map(drives => s"host-drives $drives")
-      ++ lines.map(_.text)).map(_ + "\n").mkString
+      ++ Option.when(gitWrite)(GitWriteLine) ++ lines.map(_.text)).map(_ + "\n").mkString
+
+  private val GitWriteLine = "git-write"
+
+  /** Whether a text that ruleFileText wrote lets the session write Git directories. */
+  def allowsGitWrite(text: String): Boolean = text.linesIterator.contains(GitWriteLine)
+
+  /** How a line naming a repository begins. */
+  val RepositoryPrefix = "repository "
+
+  /** A text of ruleFileText with a line for each directory that RepositorySearch found, in place of an earlier
+    * launch's. */
+  def withRepositories(text: String, repositories: Vector[String]): String =
+    withoutRepositories(text) + repositories.map(path => s"$RepositoryPrefix${encoded(path)}\n").mkString
+
+  /** The text without those lines. They describe the tree at one launch, so two launches under the same rules can
+    * differ in them. */
+  def withoutRepositories(text: String): String =
+    text.linesIterator.filterNot(_.startsWith(RepositoryPrefix)).map(_ + "\n").mkString
+
+  /** A path as a line of the rule text spells it, without a separator (rulefile.rs, `encoded`). */
+  def encoded(path: String): String =
+    path.getBytes(UTF_8).iterator.map: byte =>
+      val char = (byte & 0xff).toChar
+      if (char < 0x80 && char.isLetterOrDigit) || "._-/".contains(char) then char.toString else f"%%${byte & 0xff}%02X"
+    .mkString
+
+  /** The path that `encoded` wrote, or None for any other text. */
+  def decoded(text: String): Option[String] =
+    val bytes = java.io.ByteArrayOutputStream()
+    @scala.annotation.tailrec
+    def from(at: Int): Boolean =
+      if at == text.length then true
+      else if text(at) != '%' then
+        bytes.write(text(at))
+        from(at + 1)
+      else
+        text.slice(at + 1, at + 3).toIntOption(16) match
+          case Some(byte) if at + 3 <= text.length =>
+            bytes.write(byte)
+            from(at + 3)
+          case _ => false
+    Option.when(from(0))(bytes.toString(UTF_8)).filter(path => encoded(path) == text)
+
+  extension (digits: String)
+    private def toIntOption(radix: Int): Option[Int] =
+      try Some(Integer.parseInt(digits, radix))
+      catch case _: NumberFormatException => None
 
   /**
    * The resolved set parsed from the workspace policy's output: `--resolve`'s output, or the mount
@@ -218,13 +287,20 @@ object FileRules:
     val lines = text.linesIterator.filter(_.nonEmpty).toVector
     def named(name: String, entry: => ResolvedEntry, line: String) =
       if nameRefusal(name).isEmpty then Right(entry) else Left(line)
+    def anchored(path: String, entry: String => ResolvedEntry, line: String) = decoded(path).map(entry).toRight(line)
     val parsed = lines.map: line =>
       line.split(" ").toVector match
+        case Vector("read-only-file", name) =>
+          named(name, ResolvedEntry.Rule(Line(Word.ReadOnlyFile, name)), line)
         case Vector("read-only", name)             => named(name, ResolvedEntry.Rule(Line(Word.ReadOnly, name)), line)
         case Vector("writable", name)              => named(name, ResolvedEntry.Rule(Line(Word.Writable, name)), line)
-        case Vector("read-only-path", path)        => Right(ResolvedEntry.ReadOnlyPath(path))
-        case Vector("immovable-path", path)           => Right(ResolvedEntry.ImmovablePath(path))
-        case Vector("read-only-under", path, rest) => named(rest, ResolvedEntry.ReadOnlyUnder(path, rest), line)
+        case Vector("read-only-path", path) => anchored(path, ResolvedEntry.ReadOnlyPath(_), line)
+        case Vector("immovable-path", path) => anchored(path, ResolvedEntry.ImmovablePath(_), line)
+        case Vector("read-only-under", path, rest) =>
+          anchored(path, ResolvedEntry.ReadOnlyUnder(_, rest), line).flatMap(named(rest, _, line))
+        case Vector("source", path, file, does) =>
+          decoded(path).zip(decoded(file)).zip(decoded(does))
+            .map { case ((path, file), does) => ResolvedEntry.Source(path, file, does) }.toRight(line)
         case _                                     => Left(line)
     parsed.collectFirst { case Left(line) => line } match
       case Some(line) =>
@@ -240,6 +316,7 @@ object FileRules:
             entries.collect { case ResolvedEntry.ReadOnlyPath(path) => path },
             entries.collect { case ResolvedEntry.ImmovablePath(path) => path },
             entries.collect { case ResolvedEntry.ReadOnlyUnder(path, rest) => (path, rest) },
+            entries.collect { case ResolvedEntry.Source(path, file, does) => path -> (file, does) }.toMap,
           ),
         )
 
@@ -248,6 +325,7 @@ object FileRules:
     case ReadOnlyPath(path: String)
     case ImmovablePath(path: String)
     case ReadOnlyUnder(path: String, rest: String)
+    case Source(path: String, file: String, does: String)
 
   /** The line the mount script prints before the resolved set. */
   val ResolvedMarker = "file rules resolved:"
@@ -283,12 +361,45 @@ object FileRules:
   /** The rule lines of a text ruleFileText wrote, as a running mount serves them. */
   def parseRuleFileText(text: String): Either[String, Vector[Line]] =
     parseResolved(
-      text.linesIterator.filterNot(line => line.startsWith("host-view ") || line.startsWith("host-drives "))
+      withoutRepositories(text).linesIterator
+        .filterNot(line => line.startsWith("host-view ") || line.startsWith("host-drives ") || line == GitWriteLine)
         .mkString("\n"),
     ).map(_.lines)
 
-  /** What the workspace policy's guard added, once the guard has answered. */
-  def guardLines(resolved: Resolved): Vector[String] =
-    val paths = resolved.readOnlyPaths ++ resolved.readOnlyUnder.map((path, rest) => s"$path/$rest")
-    Option.when(paths.nonEmpty)(s"file rules: read-only by the workspace policy's guard: ${paths.mkString(", ")}")
-      .toVector
+  /** What the workspace policy's guard added, once the guard has answered: a line for each file or symlink that led
+    * the guard to a path. Swift's package manager keeps a bare repository per dependency. So when there are more than
+    * GuardPathsListed paths, the repositories in one directory share a line, which gives their count. The lines, and
+    * the paths in one, are cut at the same number. */
+  def guardLines(resolved: Resolved, color: Boolean = HostCommands.colorStderr): Vector[String] =
+    val found = resolved.readOnlyPaths.map(path => (path, path)) ++
+      resolved.readOnlyUnder.map((path, rest) => (path, s"$path/$rest"))
+    def shared(path: String) = resolved.sources.get(path).map: (file, does) =>
+      if found.size > GuardPathsListed && file.startsWith(s"$path/")
+      then (s"${directory(path)}*${file.drop(path.length)}", does)
+      else (file, does)
+    val groups = inOrder(found)((path, _) => shared(path))
+    val lines = groups.take(GuardPathsListed).map: (source, led) =>
+      val named = if led.map(_(0)).distinct.size == 1 then resolved.sources.get(led.head(0)) else source
+      val reason = named.fold("")((file, does) => " " + HostCommands.lookedUp(s"(${shown(file)} $does)", color))
+      s"file rules: ${listed(led.map(_(1)))} ${if led.size == 1 then "is" else "are"} read-only$reason"
+    val left = groups.drop(GuardPathsListed).map(_(1).size).sum
+    lines ++ Option.when(left > 0)(s"file rules: more read-only paths: $left")
+
+  /** `groupBy`, with the groups and the members of each in the order of `items`. */
+  private def inOrder[A, K](items: Vector[A])(key: A => K): Vector[(K, Vector[A])] =
+    items.foldLeft(VectorMap.empty[K, Vector[A]])((groups, item) =>
+      groups.updatedWith(key(item))(members => Some(members.getOrElse(Vector.empty) :+ item)),
+    ).toVector
+
+  private def directory(path: String): String = path.take(path.lastIndexOf('/') + 1)
+
+  private def listed(paths: Vector[String]): String =
+    val grouped = if paths.size <= GuardPathsListed then paths.map(shown) else
+      inOrder(paths)(directory).flatMap: (parent, entries) =>
+        if parent.isEmpty || entries.size == 1 then entries.map(shown)
+        else Vector(s"${entries.size} entries of ${shown(parent)}")
+    val cut = if grouped.size <= GuardPathsListed then grouped else
+      grouped.take(GuardPathsListed) :+ s"${grouped.size - GuardPathsListed} more"
+    if cut.size == 1 then cut.head else s"${cut.init.mkString(", ")} and ${cut.last}"
+
+  private val GuardPathsListed = 8

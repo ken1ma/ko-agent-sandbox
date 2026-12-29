@@ -220,7 +220,7 @@ static int cmd_attach(int argc, char **argv)
 	int cgroup_fd;
 	struct bpf_object *obj = NULL;
 	struct bpf_program *prog;
-	struct policy policy;
+	static struct policy policy; // megabytes, for ROOTS paths
 	struct fill_maps maps;
 	double start, loaded, filled, attached;
 	bool from_preloaded = false;

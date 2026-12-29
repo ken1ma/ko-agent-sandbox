@@ -13,7 +13,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use fuser::BackgroundSession;
-use ko_agent_fs::policy::FileRules;
+use ko_agent_fs::policy::{FileRules, GitAccess};
 use ko_agent_fs_fuse::fs::{KoAgentFs, mount_config};
 use nix::fcntl::{OFlag, open};
 use nix::sys::stat::Mode;
@@ -33,9 +33,12 @@ pub struct TestMount {
 impl TestMount {
     /// Lay out a backing tree with `setup` — the host's side, written directly, bypassing the
     /// FUSE backend, exactly as the host does — then mount the FUSE backend over it and wait until
-    /// it serves.
+    /// it serves. The mount allows `git-write`, since most tests ask which gitdir entries stay
+    /// protected even then.
     pub fn new(setup: impl FnOnce(&Path)) -> TestMount {
-        Self::with_rules(setup, |_| FileRules::default())
+        Self::with_rules(setup, |_| {
+            FileRules::default().with_git_access(GitAccess::Write)
+        })
     }
 
     /// [`Self::new`] serving the file rules `rules_of` gives for the tree `setup` laid out, as the

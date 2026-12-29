@@ -249,21 +249,19 @@ The reservation costs latency:
 
 ## Closing the git gaps
 
-Before mounting, live mode recursively validates nested repositories, without following symlinks.
-Live mode:
+Each launch already searches the workspace for nested and bare repositories, and protects those that
+it finds (`../ko-agent-fs/policy/doc/git-metadata.md`, "Nested and bare repositories"). What is left
+for live mode is to check the create, write, rename, exchange, hard-link and symlink operations that
+could complete a bare layout.
 
-- validates `.git` directories and pointer files;
-- detects bare layouts outside recognized gitdirs;
-- checks the create, write, rename, exchange, hard-link and symlink operations that could complete
-  a bare layout.
-
-Full-tree validation is a launch-time cost. Benchmark the validation on build-output-heavy
-workspaces on every platform. An acceleration must still validate the current complete tree, since
-a skipped directory or a stale result would reopen the gap.
+Benchmark the search on build-output-heavy workspaces on every platform. An acceleration must still
+search the current complete tree, since a skipped directory or a stale result would reopen the gap.
 
 - The bare-layout rule uses Git's discovery layout, a valid `HEAD`, plus either `objects` and `refs`
-  or `commondir`, in each form that the launch guard refuses
-  (`../ko-agent-fs/policy/src/guard.rs`, `check_bare_root`).
+  or `commondir` (`../ko-agent-fs/doc/git.md`, "What git accepts as a gitdir").
+- The default file rule for `HEAD` already refuses the first of these to a session (`file-rules.md`,
+  "A file named `HEAD`"). The bare-layout rule adds what the host completes during a session, and
+  what a `writable` line lifts.
 - Gitdirs reached from an existing worktree's `.git` metadata are classified separately.
 - Elsewhere, only a mutation that affects an entry whose basename is one of those four candidates
   performs sibling lookups, and validates `HEAD` when necessary. Operations on other names, and
@@ -272,13 +270,9 @@ a skipped directory or a stale result would reopen the gap.
 
 The rule cannot tell a bare repository from a workspace fixture that has the same valid layout.
 
-- Live mode deliberately refuses to complete either one, and the recursive preflight refuses an
-  existing one.
+- Live mode deliberately refuses to complete either one, and the launch makes an existing one
+  read-only.
 - Staged mode may hold the fixture privately, but apply refuses to reproduce it on the host.
-- This narrower completion rule replaces a conclusion of
-  `../ko-agent-fs/policy/doc/git-metadata.md`: that no rule per name can refuse a bare layout
-  ("Consequences: git operations blocked inside the workspace"). That document's text, `guard.rs`
-  and its tests change in the same increment.
 
 Submodules and Git commands:
 

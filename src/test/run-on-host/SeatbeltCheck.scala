@@ -264,6 +264,19 @@ class SeatbeltRows(run: CheckRun, folding: Boolean, jobs: Option[Int] = None):
       s"mkdir -p ${q(rules / "staged")} && mv ${q(rules / "staged")} ${q(rules / "sub" / ".claude")}")
     allowed("create a listed name inside node_modules, which a later writable line lifts",
       s"mkdir ${q(rules / "node_modules" / "p" / ".vscode")}")
+    // The filter on the vnode type tells a file from a directory at each operation (seatbelt-semantics.sh E18).
+    Files.writeString(rules / "sub" / "head-text", "ref: refs/heads/main\n")
+    Files.createDirectories(rules / "existing")
+    Files.writeString(rules / "existing" / "HEAD", "text\n")
+    denied("create a HEAD", s": > ${q(rules / "sub" / "HEAD")}")
+    denied("create a HEAD inside node_modules", s": > ${q(rules / "node_modules" / "p" / "HEAD")}")
+    denied("rename a file to HEAD", s"mv ${q(rules / "sub" / "head-text")} ${q(rules / "sub" / "HEAD")}")
+    denied("link a file as HEAD", s"ln ${q(rules / "sub" / "head-text")} ${q(rules / "sub" / "HEAD")}")
+    denied("make a symlink named HEAD", s"ln -s refs/heads/main ${q(rules / "sub" / "HEAD")}")
+    denied("write a HEAD that exists", s": >> ${q(rules / "existing" / "HEAD")}")
+    allowed("create a directory named head", s"mkdir ${q(rules / "sub" / "head")}")
+    allowed("write in a directory named head", s": > ${q(rules / "sub" / "head" / "index.js")}")
+    allowed("remove a HEAD", s"rm ${q(rules / "existing" / "HEAD")}")
     allowed("write beside a listed file", s": > ${q(rules / ".claude" / "notes.md")}")
     denied("write the user's Coursier v1", s": > ${q(hostPaths.userV1 / marker)}")
     presentThenDenied("write the user's mill download folder", hostPaths.millDownloads,

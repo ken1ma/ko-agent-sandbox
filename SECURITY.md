@@ -180,9 +180,16 @@ What the FUSE backend does:
 - The FUSE backend refuses a new entry named `.git` at any depth, under any spelling that a
   case-insensitive host filesystem treats as that name. The BPF backend refuses such an entry that
   is not a directory, and a directory that the backend allows there never gets a `HEAD`.
-- The FUSE backend prevents changes to the protected Git entries of every repository rooted at a
-  `.git` entry. Operational state stays writable, so the agent's own git keeps working. The
-  protected entries:
+- By default, the FUSE backend refuses every change in a `.git`, at any depth. The agent's git reads
+  the repository, and you commit on the host.
+- With `git-write` among the `--workspace` values, the FUSE backend prevents changes only to the
+  protected Git entries of every repository rooted at a `.git` entry. Operational state is writable,
+  so the agent's git can commit.
+
+  **With `git-write`, a session can make git on your host run its commands, also after the session
+  ends. Use it only if you trust what runs in the session.** The launch shows the value in red.
+
+  The protected entries under `git-write`:
   - `config` and `hooks/`;
   - files that redirect Git to another directory;
   - rebase instructions;
@@ -193,6 +200,10 @@ What the FUSE backend does:
 
   The bisect state is operational. A host git older than 2.34 evaluates `BISECT_NAMES` as shell
   code, and the launcher warns when the host's git is that old.
+- Outside a `.git`, the FUSE backend refuses to make or write a file or symlink named `HEAD`, since
+  git takes a directory for a repository only if it holds one (`ko-agent-fs/doc/git.md`, "What git
+  accepts as a gitdir"). A `writable` line in `.ko-agent-sandbox/file/rule` lifts this for a
+  directory (`doc/file-rules.md`, "A file named `HEAD`").
 - The FUSE backend serves the tree live. A repository created on the host mid-session appears at
   once, with the same Git entries protected against modification.
 - The FUSE backend treats a second name of a host-created `.git` or `.ko-agent-sandbox` in the same
@@ -219,32 +230,35 @@ it.
   mid-session and of `.ko-agent-sandbox` (`ko-agent-fs/policy/doc/security-research.md`, "Windows
   8.3 short names"). `ko-agent-fs/fuse/doc/TODO.md` keeps the exception open.
 
-Two routes remain open under both backends, since `git commit` needs `.git/objects/` and
-`.git/refs/` writable. `doc/TODO.md`, "Read-only `.git/`, and no new `HEAD`", plans to close them:
+With `git-write`, the session writes `.git/objects/` and `.git/refs/`, which `git commit` needs.
+That is how it can make the host's git run a command:
 
-- A session can store other contents under the hash of a file in a commit that the host has not
-  checked out.
-- A session can have a ref in `.git/refs/replace/` name another object for that file.
+- It can store other contents under the hash of a file in a commit that the host has not checked
+  out.
+- It can have a ref in `.git/refs/replace/` name another object for that file.
 
 A later `git pull` on the host then writes the session's contents. That includes a hook kept in the
-worktree, which git runs, and a file that the file rules make read-only.
+worktree, which git runs, and a file that the file rules make read-only. `git fsck` does not report
+the second route. If a session with `git-write` may have been malicious, make a fresh clone, and
+bring over only the local changes that you have reviewed. The two routes may not be the only ones.
 
-Every path through which host git reaches these entries must also be protected. The mount-time guard
-checks the repository that host git discovers from the workspace root. The guard refuses what it
-cannot read or decide (`ko-agent-fs/fuse/doc/troubleshooting.md`, "The launch refuses to start"),
-and these layouts:
+Every path through which host git reaches these entries must also be protected. The launch-time
+guard checks the repository that host git discovers from the workspace root, and the repositories
+below it that the launch finds. For the root's repository, the guard refuses what it cannot read or
+decide (`ko-agent-fs/fuse/doc/troubleshooting.md`, "The launch refuses to start"), and these
+layouts:
 
 - a symlink as the workspace root's `.git`;
 - a repository at the workspace root that keeps its gitdir, or part of it such as `config`,
   at an ordinary path in the workspace, as `git init --separate-git-dir` can. The FUSE backend
   protects Git entries under a `.git` name, so the session could write that path;
-- a workspace root that is laid out as a gitdir itself, a bare repository, as `git init --bare`
-  makes it. Its `config` and `hooks` have ordinary names, so the session could write them. A `.git`
-  beside that layout makes no difference, since git passes over a `.git` directory that it cannot
-  use;
-- in a gitdir inside the workspace, a symlink at `objects`, `objects/info` or either
-  alternates file below it that leads back into the workspace. Through that link the session would
-  write `alternates` under another name;
+- a workspace root with a valid `HEAD`, such as a bare repository, as `git init --bare` makes it.
+  Its `config` and `hooks/` have ordinary names, so the session could write them, and it could make
+  the directories that a root with only the `HEAD` lacks. A `.git` beside the `HEAD` makes no
+  difference, since git passes over a `.git` directory that it cannot use;
+- with `git-write`, in a gitdir inside the workspace, a symlink at `objects`, `objects/info` or
+  either alternates file below it that leads back into the workspace. Through that link the session
+  would write `alternates` under another name;
 - a `core.hooksPath` that names the workspace root itself. No read-only directory short of the
   whole tree could hold its hooks, such as `<workspace>/pre-commit`;
 - through a podman machine, a chain to any of these, hooks included, that leaves the directories the
@@ -259,7 +273,7 @@ These entries are served read-only instead of refused:
   symlinked `.git/hooks`. The components that the hooks' chain passes through are immovable: the
   session cannot rename them ("A host program executing a workspace file on an event", below);
 - the workspace entry that a symlink at `objects`, `objects/info` or an alternates file leads to
-  from a gitdir outside the workspace. Such a link that leads out of the workspace, to
+  from a gitdir that the session cannot write. Such a link that leads out of the workspace, to
   objects kept on another disk, is served as it is.
 
 A workspace file that a command in `.git/config` names or runs stays writable:
@@ -273,8 +287,15 @@ A workspace file that a command in `.git/config` names or runs stays writable:
 - A `read-only tools/clean.sh` line in `.ko-agent-sandbox/file/rule` protects such a file outside
   `node_modules` (`doc/file-rules.md`, "The rule file").
 
-A directory laid out as a gitdir *without* a `.git` name, elsewhere in the tree, is a gap that "The
-workspace" describes.
+The launch also searches the workspace for repositories below the root, and the guard protects each:
+
+- A nested repository's hooks that lie in a worktree are read-only, as the root's are. So is a
+  gitdir with an ordinary name that its `.git` leads to. The launch refuses a nested repository
+  whose configuration the guard cannot read, with the same messages as for the root's.
+- A bare repository, such as those that Swift's package manager keeps in `.build/repositories/`, is
+  read-only as a whole. So is a directory that holds a valid `HEAD` and nothing else of a
+  repository.
+- A `writable` line that covers a bare repository's `HEAD` leaves the whole repository writable.
 
 A repository whose gitdir is outside the workspace can pass the guard if its configuration
 and hooks are also unreachable through writable workspace paths:
@@ -303,9 +324,8 @@ A launch from a linked worktree is the exception:
   `git clean` and a plain `git apply` write only the working tree, so they run where the workspace
   is writable.
 - The session reads that directory's configuration and hooks as a launch from the main worktree
-  does, and can change nothing in that directory.
-- The writable form is in `doc/TODO.md` for the BPF backend and in `ko-agent-fs/fuse/doc/TODO.md`
-  for the FUSE backend ("writable git from a linked worktree").
+  does, and can change nothing in that directory. `git-write` does not change this, and the launch
+  says so: launch from the main worktree for a session that commits.
 - Git does not work in a worktree made with `git worktree add --relative-paths`, because the image's
   git refuses the extension that option sets (`doc/TODO.md`, "a linked worktree made with
   `--relative-paths`").
@@ -343,14 +363,14 @@ writable because their program asks again after a change, such as `.codex/hooks.
     directory itself;
   - a hard link of a symlink out of the writable directory;
   - a symlink into the writable directory from outside.
-- The FUSE backend refuses the same moves out of a gitdir's operational state, where no line
-  applies. The FUSE backend also refuses any new symlink whose target names a `.git` entry or spells
-  an NTFS 8.3 short name such as `GIT~1`, whatever that name holds when the link is made.
+- The FUSE backend refuses the same moves out of a gitdir's operational state, where a listed name
+  is not protected. The FUSE backend also refuses any new symlink whose target names a `.git` entry
+  or spells an NTFS 8.3 short name such as `GIT~1`, whatever that name holds when the link is made.
   - The check reads the target's names when the link is made. So a symlink that the session did not
     make, into a gitdir or through a short name, still lets a later link reach that
     directory. Such a symlink is the host's, or was made before the session.
-- The mount-time guard protects what a rule about names cannot express. The guard reads the tree as
-  the tree is at the mount, a snapshot like the Git check above:
+- The launch-time guard protects what a rule about names cannot express. The guard reads the tree as
+  the tree is at the launch, a snapshot like the Git check above:
   - A hook directory kept in the worktree is read-only. So is the target of a symlink inside a
     listed entry at the workspace root, also when that entry links to a directory outside the
     workspace. The directories and links that each such chain passes through cannot be renamed or
@@ -381,7 +401,7 @@ A session can still change what the selected command then runs. Review the comma
   - Making the whole of `node_modules` read-only would stop `npm install` in the session.
 - an editor extension that evaluates a workspace file on open or save;
 - a dependency directory that you open in an editor or enter, as `npm explore` does;
-- a symlink or relocated hook deeper than the workspace root's entries, as for nested repositories.
+- the target of a symlink at or inside a listed entry deeper than the workspace root's entries.
 
 **Silent changes to what you own.** The launcher never silently modifies configuration or files it
 does not own. Unannounced changes to host configuration or metadata can invalidate the user's
@@ -659,11 +679,11 @@ encode information. The proxy does not detect or bound these covert channels.
   the server that `.lfsconfig` names when a host checkout writes an LFS file, and uploads to that
   server at push.
   - The default file rules keep the worktree's `.lfsconfig` read-only. Without a `.lfsconfig` in
-    the worktree, git-lfs reads the file from the index, then from `HEAD`, and the session writes
-    both.
-  - In a repository whose worktree has no `.lfsconfig`, read `git show :.lfsconfig` and
-    `git show HEAD:.lfsconfig` before a host checkout, merge or pull. `git status` can hide the
-    first, because the session can mark the entry skip-worktree.
+    the worktree, git-lfs reads the file from the index, then from `HEAD`, and a session with
+    `git-write` writes both.
+  - After such a session, in a repository whose worktree has no `.lfsconfig`, read
+    `git show :.lfsconfig` and `git show HEAD:.lfsconfig` before a host checkout, merge or pull.
+    `git status` can hide the first, because the session can mark the entry skip-worktree.
   - A `.lfsconfig` that includes another workspace file protects nothing unless
     `.ko-agent-sandbox/file/rule` lists that file too. git-lfs reads the file together with its
     includes.
@@ -671,9 +691,9 @@ encode information. The proxy does not detect or bound these covert channels.
     filters. git-lfs ignores every key that names a command (git-lfs 3.7.0,
     `config/git_fetcher.go`, `safeKeys`). The commands that git-lfs runs come from your Git
     configuration and the hooks, which the FUSE backend protects.
-  - The object store, `.git/lfs/`, is writable. A session can place bytes under an object's hash
-    that do not have that hash. A host checkout or `git lfs checkout` then writes those bytes to the
-    worktree without a download.
+  - With `git-write`, the object store, `.git/lfs/`, is writable. A session can place bytes under an
+    object's hash that do not have that hash. A host checkout or `git lfs checkout` then writes
+    those bytes to the worktree without a download.
     - Those bytes are content that a session could write to the worktree anyway, not a command.
     - The pointer names the true hash. `git lfs fsck` reports the object, git sees the file as
       modified once git reads it, and a server verifying uploads refuses the object at push.
@@ -686,14 +706,16 @@ host will do. Review the diff first, exactly as for a contribution from a strang
 
 That includes a repository the agent created deeper in the tree:
 
-- The FUSE backend refuses creating a `.git` entry, but cannot refuse a *bare layout* built from
-  ordinary names (`git init --bare`, `git clone --bare|--mirror`, or by hand).
-- A bare layout's config and hooks are served as writable data anywhere in the writable workspace.
-  Git's ascending discovery adopts the layout for a host command run at or beneath it.
-- `ko-agent-fs/doc/git.md` says which directories git accepts as a repository, and what the setting
-  `safe.bareRepository` stops on your host.
-
-Running host git *inside* a directory the agent created is running the agent's output.
+- Neither backend lets a session make a `.git` that git uses, or a *bare layout* (`git init --bare`,
+  `git clone --bare|--mirror`, or by hand) outside a `.git`, since a session cannot make a `HEAD`
+  there.
+- With `git-write`, a session can make a bare layout inside a `.git`, such as in `.git/objects/x/`,
+  with its own `config`. Git on the host uses it only for a command run in that directory or below
+  it. Both backends refuse to move the directory out into the workspace.
+- Where a `writable` line of the workspace's rule file lifts the `HEAD` rule, a session can make a
+  bare layout with its own `config` and `hooks/`. Git's ascending discovery adopts it for a host
+  command run at or beneath it. Running host git there is running the agent's output.
+- `ko-agent-fs/doc/git.md` says which directories git accepts as a repository.
 
 A symlink can expose files outside the workspace, because the reader's filesystem namespace
 resolves the symlink's target:
@@ -743,25 +765,20 @@ The tree is also shared live with the host:
   one reason for FUSE over the alternatives (`ko-agent-fs/fuse/doc/architecture.md`, "Mediation
   mechanism").
 
-The mount-time guard has two scope limits (`ko-agent-fs/policy/doc/git-metadata.md`, "Relocated
-hook directories"):
+The launch-time guard has two scope limits (`ko-agent-fs/policy/doc/git-metadata.md`, "Relocated
+hook directories" and "Nested and bare repositories"):
 
-- The guard checks the repository discovered from the workspace root, not every nested repository.
-  - The protected entries under a nested repository's `.git` cannot be modified. But pre-existing
-    redirections into writable worktree files, such as relocated hooks or a redirected gitdir,
-    remain writable (`ko-agent-fs/fuse/doc/TODO.md`).
-  - The targets of symlinks at or inside listed entries deeper than the root's entries remain
-    writable too.
-  - Bare layouts below the workspace root are also outside that check. A bare layout present at the
-    root at launch is refused ("The host's git executing what the sandbox wrote").
-- The check is a snapshot. The check does not revalidate protected Git entries that the host
-  relocates during a session.
-  - The resolution chains that the check accepts consist of components that the sandbox cannot
-    write or rename. So the sandbox cannot redirect those chains itself.
-  - The snapshot does not prevent the sandbox from constructing a new bare layout from ordinary
-    writable files, as described above. The sandbox can also do so at the workspace root, even
-    beside a working `.git/`. It can make `.git/HEAD` invalid, and git then passes over that
-    `.git/`.
+- The targets of symlinks at or inside listed entries deeper than the root's entries remain
+  writable.
+- The check is a snapshot. A repository that the host makes or changes during a session is protected
+  by its `.git` name and by the `HEAD` rule, but not checked until the next launch. Under the FUSE
+  backend, a launch that joins the mount of a running session has that session's check. Until then:
+  - hooks that it keeps in its worktree stay writable;
+  - so do the `config` and `hooks/` of a new bare repository.
+
+  The resolution chains that the check accepts consist of components that the sandbox cannot
+  write or rename, except the directories above a nested repository's worktree, whose `.git` moves
+  with them. So the sandbox cannot redirect those chains itself.
 
 What an auditor trusts, and how each link is checked:
 

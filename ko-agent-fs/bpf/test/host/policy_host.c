@@ -8,11 +8,11 @@
 //
 // loads the guard's records file. It then reads queries on stdin, one per line, tab-separated:
 //
-//   write PATH | setattr PATH | unlink PATH | create PATH | symlink PATH TARGET |
+//   write PATH | setattr PATH | truncate PATH | unlink PATH | create PATH | symlink PATH TARGET |
 //   rename KIND FROM TO [replace] | link FROM TO            KIND: file, dir or symlink
 //
 // It answers each with `allow` or `deny`, the reason's number and its name. Every directory on a
-// path exists. The entry a query names exists for write, setattr, unlink and a rename's source. It
+// path exists. The entry a query names exists for write, setattr, truncate, unlink and a rename's source. It
 // does not exist for create, symlink, link's new name and a rename's destination, unless the query
 // says `replace`. FLAGS is the policy_config flags word.
 
@@ -312,7 +312,8 @@ static int run_query(char **f, int n)
 	struct dentry *a, *b;
 	__u32 mode;
 
-	if (n == 2 && (!strcmp(f[0], "write") || !strcmp(f[0], "setattr") || !strcmp(f[0], "unlink"))) {
+	if (n == 2 && (!strcmp(f[0], "write") || !strcmp(f[0], "setattr") || !strcmp(f[0], "truncate") ||
+		       !strcmp(f[0], "unlink"))) {
 		a = chain_for(&chain_a, f[1], 1, HOST_S_IFREG);
 		if (!a)
 			return -1;
@@ -323,6 +324,8 @@ static int run_query(char **f, int n)
 		}
 		if (!strcmp(f[0], "setattr"))
 			return inode_setattr(NULL, a, NULL);
+		if (!strcmp(f[0], "truncate"))
+			return inode_setattr(NULL, a, &(struct iattr){.ia_valid = ATTR_SIZE});
 		return inode_unlink(parent_inode(a), a);
 	}
 	if (n == 2 && !strcmp(f[0], "create")) {

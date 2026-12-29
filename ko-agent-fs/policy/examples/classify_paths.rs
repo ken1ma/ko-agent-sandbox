@@ -13,7 +13,7 @@
 use std::io::{self, Read};
 use std::os::unix::ffi::OsStringExt;
 
-use ko_agent_fs::policy::{GitPathClass, classify_relative_path};
+use ko_agent_fs::policy::{GitAccess, GitPathClass, classify_relative_path};
 
 fn main() {
     // Submodule gitdir roots, as workspace-relative paths (`policy::GitContext::ModuleNamespace`).
@@ -31,7 +31,7 @@ fn main() {
         if line.is_empty() {
             continue;
         }
-        let verdict = match classify_relative_path(line, &roots) {
+        let verdict = match classify_relative_path(GitAccess::Write, line, &roots) {
             GitPathClass::Operational => "OPERATIONAL",
             GitPathClass::Protected => "CONTROL",
         };

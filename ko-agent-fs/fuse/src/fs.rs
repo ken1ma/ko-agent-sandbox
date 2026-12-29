@@ -40,9 +40,10 @@ use nix::unistd::{
 
 use crate::inode::{InodeTable, ROOT_INO};
 use ko_agent_fs::policy::{
-    Decision, FileRules, GUARDED_NAMES, GitContext, Mutation, authorize, authorize_create,
-    authorize_region_move, authorize_rule, authorize_rule_create, authorize_symlink_target,
-    child_context, enters_gitdir, has_short_name_shape, rule_context_of_path, symlink_target_paths,
+    Decision, FileRules, GUARDED_NAMES, GitAccess, GitContext, Mutation, authorize,
+    authorize_create, authorize_region_move, authorize_rule, authorize_rule_create,
+    authorize_symlink_target, child_context, enters_gitdir, has_short_name_shape,
+    rule_context_of_path, symlink_target_paths,
 };
 
 /// Entry/attribute TTL. Zero, always: the host writes the backing tree concurrently, so the kernel
@@ -331,7 +332,7 @@ impl KoAgentFs {
     ///   `fstat`.
     /// - A directory is checked for every open of a name shaped like an 8.3 short name, since a
     ///   lookup gives the directory's children contexts from its own. That includes a directory
-    ///   recorded as a gitdir root, whose children get no file rule. A directory has no hard link.
+    ///   recorded as a gitdir root, where no line matches a name. A directory has no hard link.
     ///   A bind mount under an ordinary name is left out, which keeps the check off other lookups.
     /// - A rule recorded from a listed sibling that is gone is refused too: a `writable` line can
     ///   make it the laxer one. `lookup` gives the name a new node then (`inode.rs`, `lookup`).
@@ -530,21 +531,29 @@ impl KoAgentFs {
         }
     }
 
+    fn git_access(&self) -> GitAccess {
+        self.inner.lock().unwrap().table.rules().git_access()
+    }
+
     /// `op` is also how the policy recognizes `mkdir`, the only way to create a name that a file
     /// rule or a gitdir's layout makes immovable.
     fn allow_create(&self, parent: u64, name: &OsStr, op: &str) -> Result<(), Errno> {
         let is_mkdir = op == "mkdir";
         // An existing entry too: `rename` replaces one.
         let policy_name = self.existing_policy_name(parent, name)?;
-        let decision =
-            match authorize_create(&self.context(parent), policy_name.as_bytes(), is_mkdir) {
-                Decision::Allow => {
-                    let inner = self.inner.lock().unwrap();
-                    let (_, rule) = inner.table.child_contexts(parent, &policy_name);
-                    authorize_rule_create(inner.table.rules(), &rule, is_mkdir)
-                }
-                deny => deny,
-            };
+        let decision = match authorize_create(
+            self.git_access(),
+            &self.context(parent),
+            policy_name.as_bytes(),
+            is_mkdir,
+        ) {
+            Decision::Allow => {
+                let inner = self.inner.lock().unwrap();
+                let (_, rule) = inner.table.child_contexts(parent, &policy_name);
+                authorize_rule_create(inner.table.rules(), &rule, is_mkdir)
+            }
+            deny => deny,
+        };
         match decision {
             Decision::Allow => Ok(()),
             Decision::Deny(reason) => Err(deny(op, &format!("{name:?}"), reason)),
@@ -561,7 +570,7 @@ impl KoAgentFs {
         let policy_name = self.existing_policy_name(parent, name)?;
         let inner = self.inner.lock().unwrap();
         let (git, rule) = inner.table.child_contexts(parent, &policy_name);
-        let decision = match authorize(&git, mutation) {
+        let decision = match authorize(inner.table.rules().git_access(), &git, mutation) {
             Decision::Allow => authorize_rule(inner.table.rules(), &rule, mutation),
             deny => deny,
         };
@@ -574,8 +583,12 @@ impl KoAgentFs {
     fn allow_ino(&self, ino: u64, mutation: Mutation, op: &str) -> Result<(), Errno> {
         let inner = self.inner.lock().unwrap();
         let decision = match inner.table.get(ino) {
-            None => authorize(&GitContext::NotGit, mutation),
-            Some(node) => match authorize(&node.git, mutation) {
+            None => authorize(
+                inner.table.rules().git_access(),
+                &GitContext::NotGit,
+                mutation,
+            ),
+            Some(node) => match authorize(inner.table.rules().git_access(), &node.git, mutation) {
                 Decision::Allow => authorize_rule(inner.table.rules(), &node.rule, mutation),
                 deny => deny,
             },
@@ -634,7 +647,7 @@ impl KoAgentFs {
     ///
     /// Without file rules every target is allowed. A link into a gitdir is refused only because of
     /// a rule: the host would read, under a name a rule makes read-only, what the session wrote in
-    /// the gitdir, where no rule applies.
+    /// the gitdir, where no line matches a name.
     fn allow_symlink_target(
         &self,
         parent: u64,
@@ -1936,7 +1949,12 @@ impl Filesystem for KoAgentFs {
         // whether or not a handle accompanies this call. A write handle was already authorized at
         // `open`; this covers the rest — a `chmod`/`chown`/`touch` on a read handle, and every
         // path-based change.
-        if let Err(err) = self.allow_ino(ino.0, Mutation::SetAttr, "setattr") {
+        let mutation = if size.is_some() {
+            Mutation::Write
+        } else {
+            Mutation::SetAttr
+        };
+        if let Err(err) = self.allow_ino(ino.0, mutation, "setattr") {
             return reply.error(err);
         }
         // A FIFO's times never reach the backing share (`mknod` above explains why). `touch` sends them

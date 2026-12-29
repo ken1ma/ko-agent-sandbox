@@ -14,10 +14,19 @@ class BpfSelfTestTest extends munit.FunSuite:
   test("the policies are a launch's: short-names only on Windows, unix-socket off then on, each with its groups"):
     def described(os: Os): Vector[(String, Vector[String])] =
       policySets(os).map(set => flagsLabel(set, os) -> set.groups)
-    assertEquals(described(Os.Mac), Vector("no flags" -> Vector(DefaultGroups), "unix-socket" -> Vector("unix")))
+    assertEquals(
+      described(Os.Mac),
+      Vector(
+        "git-write" -> Vector(DefaultGroups), "unix-socket,git-write" -> Vector("unix"),
+        "no flags" -> Vector("git-read-only"),
+      ),
+    )
     assertEquals(
       described(Os.Windows),
-      Vector("short-names" -> Vector(DefaultGroups, "short"), "short-names,unix-socket" -> Vector("unix")),
+      Vector(
+        "short-names,git-write" -> Vector(DefaultGroups, "short"),
+        "short-names,unix-socket,git-write" -> Vector("unix"), "short-names" -> Vector("git-read-only"),
+      ),
     )
     assertEquals(corpusArguments("/t/tree", DefaultGroups), Vector(Exercise, "corpus", "/t/tree"))
     assertEquals(corpusArguments("/t/tree", "unix"), Vector(Exercise, "corpus", "/t/tree", "unix"))
@@ -67,8 +76,9 @@ class BpfSelfTestTest extends munit.FunSuite:
     assert(!first.contains("My State") && first.contains("base64 -d"), "the scratch path must be passed encoded")
     assert(first.linesIterator.filter(_.contains("sudo")).forall(_.contains("sudo -n")), first)
     BpfCorpus.Roots.foreach((kind, path) => assert(first.contains(s"--guarded $kind=$path"), s"$kind=$path"))
-    assert(first.contains("--flags short-names ") && !first.contains("unix-socket"), first)
-    assert(later.contains("--flags short-names,unix-socket ") && later.contains(KoAgentBpf.hooks(true).mkString(" ")))
+    assert(first.contains("--flags short-names,git-write ") && !first.contains("unix-socket"), first)
+    assert(later.contains("--flags short-names,unix-socket,git-write "), later)
+    assert(later.contains(KoAgentBpf.hooks(true).mkString(" ")), later)
     assert(first.contains(s"--slice=${KoAgentBpf.slice(Session)}"), first)
 
   test("the attach script runs in order against stub binaries, and the later attach reads the first's cgroup"):

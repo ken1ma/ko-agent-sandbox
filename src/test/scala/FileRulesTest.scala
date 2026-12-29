@@ -40,19 +40,25 @@ class FileRulesTest extends munit.FunSuite:
     refused("read-only .vs#code\n", "only a-z")
     refused("read-only naïve\n", "only a-z")
     refused("read-only [ab]\n", "only a-z")
+    refused("read-only-file head\n", "neither read-only nor writable")
     refused("writable .git/hooks\n", "`.git` is protected by the workspace policy itself")
     refused("read-only apps/.ko-agent-sandbox\n", "`.ko-agent-sandbox` is protected by the workspace policy itself")
 
-  test("the defaults parse, protect the agents' and editors' files, and end with the dependency directory"):
+  test("the defaults parse, protect the agents' and editors' files, and let the HEAD rule decide in node_modules"):
     val names = Defaults.map(_.name)
     Vector(
       ".claude/settings.json", ".mcp.json", ".codex/config.toml", ".gemini/settings.json", ".agents/hooks.json",
-      ".kiro/hooks", ".github/hooks", ".opencode", ".husky", ".pre-commit-config.yaml", ".repo/repo", ".vscode",
+      ".kiro/hooks", ".github/hooks", ".opencode", ".husky", ".pre-commit-config.yaml", ".repo", ".vscode",
       ".hg/hgrc", ".hg/hgrc-not-shared", ".hg/sharedpath", ".idea", ".devcontainer", "mise.toml", ".tool-versions",
-      ".miserc.toml", ".lfsconfig",
+      ".miserc.toml", ".lfsconfig", ".jj/repo/store/git_target",
     ).foreach(name => assert(names.contains(name), name))
-    assertEquals(Defaults.last, Line(Word.Writable, "node_modules"))
-    assertEquals(Defaults.count(_.word == Word.Writable), 1)
+    assertEquals(
+      Defaults.takeRight(2),
+      Vector(Line(Word.Writable, "node_modules"), Line(Word.ReadOnlyFile, "head")),
+    )
+    assertEquals(
+      Defaults.filter(_.word == Word.Writable).map(_.name), Vector(".repo/trace_file", "node_modules"),
+    )
     // A file that a model reads and no host program runs stays writable, and so does direnv's
     // .envrc, which direnv blocks once it changes.
     Vector("CLAUDE.md", "AGENTS.md", ".cursor/rules", ".agents/skills", ".envrc")
@@ -148,12 +154,85 @@ class FileRulesTest extends munit.FunSuite:
       Vector(".husky/_"),
       Vector("tools"),
       Vector("shared/claude" -> "settings.json"),
+      Map(
+        ".husky/_" -> (".git/config", "sets core.hooksPath"),
+        "shared/claude" -> (".claude", "leads there"),
+      ),
     )
     assertEquals(parseResolved(resolved.text), Right(resolved))
     assertEquals(
-      guardLines(resolved),
-      Vector("file rules: read-only by the workspace policy's guard: .husky/_, shared/claude/settings.json"),
+      guardLines(resolved, color = false),
+      Vector(
+        "file rules: .husky/_ is read-only (.git/config sets core.hooksPath)",
+        "file rules: shared/claude/settings.json is read-only (.claude leads there)",
+      ),
     )
+    assertEquals(
+      guardLines(resolved, color = true).head,
+      "file rules: .husky/_ is read-only " +
+        HostCommands.lookedUp("(.git/config sets core.hooksPath)", color = true),
+    )
+
+  test("the Git setting and the found repositories go to the guard, and only the setting tells two mounts apart"):
+    val text = ruleFileText(Vector(Line(Word.ReadOnlyFile, "head")), Vector("/"), gitWrite = true)
+    assertEquals(text, "host-view /\ngit-write\nread-only-file head\n")
+    assert(allowsGitWrite(text) && !allowsGitWrite(ruleFileText(Defaults, Vector("/"))))
+    // A launch that joins a mount gives the mount's rules its own repositories.
+    val found = withRepositories(withRepositories(text, Vector("gone")), Vector("apps/my tool", "日本"))
+    assertEquals(found, s"${text}repository apps/my%20tool\nrepository %E6%97%A5%E6%9C%AC\n")
+    assertEquals(withoutRepositories(found), text)
+    assertEquals(parseRuleFileText(found), Right(Vector(Line(Word.ReadOnlyFile, "head"))))
+
+  test("a guard's path reads back with any character, and other text is refused"):
+    val resolved = Resolved(
+      Vector.empty,
+      Vector("My 日本/100%\tlib"),
+      Vector("a b"),
+      Vector("c d" -> "x"),
+      Map("c d" -> ("/日 本", "leads there")),
+    )
+    // The text is rulefile.rs's, a_path_of_the_guard_s_is_written_without_a_separator.
+    assert(resolved.text.startsWith("read-only-path My%20%E6%97%A5%E6%9C%AC/100%25%09lib\n"), resolved.text)
+    assertEquals(parseResolved(resolved.text), Right(resolved))
+    Vector("a%2", "a%zz", "a%+1", "a%2f", "a%41", "日").foreach: path =>
+      assert(parseResolved(s"read-only-path $path\n").isLeft, path)
+
+  test("many guard paths share a line per source, count the entries of one directory, and are cut if still long"):
+    def lines(sources: Vector[(String, (String, String))]) =
+      guardLines(Resolved.Empty.copy(readOnlyPaths = sources.map(_(0)), sources = sources.toMap), color = false)
+        .map(_.stripPrefix("file rules: "))
+    def bare(path: String) = path -> (s"$path/HEAD", "exists")
+    def hooks(path: String, config: String) = path -> (config, "sets core.hooksPath")
+    val dependencies = (1 to 100).map(n => bare(s".build/repositories/dep-$n")).toVector
+    assertEquals(
+      lines(dependencies.take(2)),
+      Vector(1, 2).map(n => s".build/repositories/dep-$n is read-only (.build/repositories/dep-$n/HEAD exists)"),
+    )
+    assertEquals(
+      lines(bare("top.git") +: dependencies :+ hooks("web/githooks", "web/.git/config")),
+      Vector(
+        "top.git is read-only (top.git/HEAD exists)",
+        "100 entries of .build/repositories/ are read-only (.build/repositories/*/HEAD exists)",
+        "web/githooks is read-only (web/.git/config sets core.hooksPath)",
+      ),
+    )
+    val apps = (1 to 10).toVector
+    assertEquals(
+      lines(apps.map(n => hooks(s"apps/$n/githooks", s"apps/$n/.git/config"))).takeRight(2),
+      Vector("apps/8/githooks is read-only (apps/8/.git/config sets core.hooksPath)", "more read-only paths: 2"),
+    )
+    assertEquals(
+      lines(apps.map(n => hooks(s"apps/$n/githooks", ".git/config"))),
+      Vector(
+        (1 to 8).map(n => s"apps/$n/githooks").mkString(", ") +
+          " and 2 more are read-only (.git/config sets core.hooksPath)",
+      ),
+    )
+
+  test("the build walk's question passes over a line that decides no directory"):
+    val rules = Vector(Line(Word.ReadOnly, "locked"), Line(Word.ReadOnlyFile, "head"))
+    assert(readOnlyByLines(Vector("locked", "head"), rules))
+    assert(!readOnlyByLines(Vector("head", "project"), rules))
 
   test("every file rule example is a complete rule file the launcher accepts"):
     val root = java.nio.file.Paths.get("doc/file-rule-example")

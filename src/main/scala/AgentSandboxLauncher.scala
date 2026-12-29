@@ -1800,6 +1800,15 @@ object AgentSandboxLauncher:
     import settings.{workspaceRoot, runOnHost, sessionStartMode}
     import workspace.{mountPath, workspaceId}
     val workspaceSettings = parsed.workspaceSettings
+    // The repositories below the workspace root, for the guard (RepositorySearch). The search runs beside every step
+    // up to the guard's own, and only for a launch whose session or host commands write the workspace.
+    val searching = Option.when(workspaceSettings.live || runOnHost.nonEmpty):
+      inBackground("repository search"):
+        timings.timed("searched the workspace for repositories")(RepositorySearch.find(workspaceRoot))
+    lazy val foundRepositories =
+      searching.fold(Vector.empty[String]): await =>
+        timings.timed("waited for the repository search")(await()).fold(fail(_), identity)
+    val repositories = () => foundRepositories
     // The images' inspects and the backends' checks run beside `podman info` (LaunchReads). The launch reads each
     // answer at the step that uses it, so the lines and refusals come in step order.
     val koAgentFsSourceId = Option.when(workspaceSettings.fuseMounted)(bundledKoAgentFsSourceId())
@@ -1819,6 +1828,9 @@ object AgentSandboxLauncher:
     PersistentVolume.podmanRefusal(podmanVersionNumber).foreach(fail(_))
     // The reconcile's shell connects once the podman machine runs, and the reconcile starts about 0.7s later.
     val reconcileShell = Option.when(workspaceSettings.bpf)(MachineShell.start(podman, os))
+    // The shell for the guard's answer that the start prompt shows. It connects this early for the same reason.
+    val prompted = startPrompt(sessionStartMode, terminalReader).nonEmpty
+    val guardShell = Option.when(prompted && workspaceSettings.live)(MachineShell.start(podman, os))
     val cacheOverlays = timings.timed("resolved the cache overlays"):
       resolveCacheOverlays(parsed, settings, workspace, os)
 
@@ -1847,7 +1859,7 @@ object AgentSandboxLauncher:
     val awaitVolume = () =>
       timings.timed("waited for the persistent volume's layout")(settlingVolume()).fold(fail(_), identity)
     val rules = timings.timed("resolved the egress and file rules"):
-      launchRules(parsed, settings, workspace, images, os)
+      launchRules(parsed, settings, workspace, images, repositories, os)
     import rules.{fileRuleLines, fileRulesText, sessionCredentials}
 
     // -----------------------------------------------------------------------
@@ -1998,11 +2010,29 @@ object AgentSandboxLauncher:
     val joinedRules = joinUnderOtherRules(
       fuseWorkspace.flatMap(_.running),
       fileRulesText,
-      prompted = startPrompt(sessionStartMode, terminalReader).nonEmpty,
+      prompted,
     ).fold(fail(_), identity)
-    val (sessionRuleLines, sessionRulesText) = joinedRules match
+    val (sessionRuleLines, acceptedRulesText) = joinedRules match
+      // With this launch's repositories: when the sessions on that mount end while the prompt waits, the mount script
+      // makes a new mount from this text.
       case Some(running) => (FileRules.parseRuleFileText(running.rules).fold(fail(_), identity), running.rules)
       case None          => (fileRuleLines, fileRulesText)
+    val sessionRulesText = FileRules.withRepositories(acceptedRulesText, repositories())
+    // What the guard protects, for the lines before the start prompt (doc/design.md, "What may move across the start
+    // prompt"). The backend's step after the prompt resolves again, and enforces that answer.
+    // - A launch that joins a mount runs under what the mount's guard resolved.
+    // - The run takes no image-build lock, which a `--build` can hold for minutes. A binary that the build replaces
+    //   meanwhile gives a wrong preview at worst, since the later step repeats the build check under the lock.
+    val runningMount = fuseWorkspace.flatMap(_.running)
+    val previewing = guardShell.filter(_ => runningMount.isEmpty).map: shell =>
+      val script = koAgentFsResolveScript(mountPath, bundledKoAgentFsSourceId(), sessionRulesText)
+      inBackground("file rules preview"):
+        timings.timed("resolved the file rules for the start prompt")(shell.run(script))
+    if previewing.isEmpty then guardShell.foreach(_.close())
+    val previewed = () =>
+      previewing.map(await => resolvedBy(os, timings.timed("waited for the file rules preview")(await())))
+        .orElse(runningMount.filter(_ => prompted).flatMap(_.resolved))
+        .orElse(rules.readOnlyFileRules)
 
     // -----------------------------------------------------------------------
     // Networks
@@ -2078,7 +2108,10 @@ object AgentSandboxLauncher:
         () => timings.timed("waited for the egress proxy's transport line")(startingProxy()).map(_.log),
         settings.proxyImageOverridden,
       ).fold(reason => fail(s"error: $reason"), identity)
-    printLaunchLines(parsed, settings, workspace, rules, mount, git, cacheOverlays, transportLine, startupLines, os)
+    val shownRules = previewed()
+    printLaunchLines(
+      parsed, settings, workspace, rules, mount, git, shownRules, cacheOverlays, transportLine, startupLines, os,
+    )
     sbtVolumes.flatMap(planned => SbtBuildVolumes.skippedWarning(planned.skipped, os)).foreach(warn)
     val createCommand = sandboxCreateCommand(
       parsed, settings, workspace, images, rules, names, mount, git, cacheOverlays, sandboxFiles, machineMemory,
@@ -2176,7 +2209,8 @@ object AgentSandboxLauncher:
 
     startSandbox(
       parsed, settings, workspace, rules, names, mount, git, createWithLimit, sbtVolumeMounts, proxyArguments,
-      () => brokered, confirmLogin, fuseReap, runFiles, channelLogFile, micLogFile, backendLogFile, launchLogFile,
+      () => brokered, confirmLogin, fuseReap, shownRules, runFiles, channelLogFile, micLogFile,
+      backendLogFile, launchLogFile,
       afterHoldShell, timings, cleanup, os,
     )
 
@@ -2270,12 +2304,16 @@ object AgentSandboxLauncher:
     * variables: a script cannot read a fact out of the section's text. */
   def sessionFactArguments(
     workspace: Option[WorkspaceSettings],
-    gitReadOnly: Boolean,
+    // Whether the main worktree's gitdir is mounted, which a linked worktree's git reads.
+    linkedGitdir: Boolean,
     gitUnavailable: Boolean,
     brokered: Vector[CredentialBinding],
     os: Os,
   ): Vector[String] =
-    val git = if gitReadOnly then "read-only" else if gitUnavailable then "unavailable" else "available"
+    val git =
+      if gitUnavailable && !linkedGitdir then "unavailable"
+      else if !linkedGitdir && workspace.forall(_.gitWrite) then "available"
+      else "read-only"
     val hostOs = os match
       case Os.Linux   => "linux"
       case Os.Mac     => "macos"
@@ -2722,6 +2760,7 @@ object AgentSandboxLauncher:
     settings: LaunchSettings,
     workspace: LaunchWorkspace,
     images: LaunchImages,
+    repositories: () => Vector[String],
     os: Os,
   ): LaunchRules =
     import parsed.{command, egressProfile, workspaceMode}
@@ -2746,9 +2785,11 @@ object AgentSandboxLauncher:
     val fileRuleLines = FileRules.resolve(workspaceFileRules.fold(Vector.empty[FileRules.Line])(_(1)))
     val fileRulesInForce = workspaceMode == "live" || runOnHost.nonEmpty
     val fileRulesText =
-      FileRules.ruleFileText(fileRuleLines, FileRules.hostView(os, mountPath), FileRules.hostDrives(os))
+      FileRules.ruleFileText(
+        fileRuleLines, FileRules.hostView(os, mountPath), FileRules.hostDrives(os), parsed.workspaceSettings.gitWrite,
+      )
     val readOnlyFileRules = Option.when(workspaceMode == "read-only" && runOnHost.nonEmpty)(
-      resolveFileRules(podman, os, workspaceId, mountPath, fileRulesText),
+      resolveFileRules(podman, os, mountPath, FileRules.withRepositories(fileRulesText, repositories())),
     )
 
     // The presets that the launch selects (EgressRules.launchPresets), and the one warning that the launcher
@@ -3026,6 +3067,7 @@ object AgentSandboxLauncher:
             allowed = allowedLogins,
             backend = workspaceSettings.backend,
             unixSocket = workspaceSettings.unixSocket,
+            gitWrite = workspaceSettings.gitWrite,
             windowsShare = os == Os.Windows,
             acceptAnyLogin = parsed.acceptAnyLogin,
           ).stripPrefix("\n"),
@@ -3143,22 +3185,25 @@ object AgentSandboxLauncher:
    * The warning for a host git older than 2.34, whose `git bisect` is a shell script that runs `eval` over
    * `.git/BISECT_NAMES`. The workspace policy lets a session write that file, since git 2.34 and later read the file
    * as data (`ko-agent-fs/policy/src/policy.rs`, `classify_within_gitdir`).
-   * - The warning applies to every live workspace. A session writes the gitdir of any repository below the root,
-   *   whether or not the root's own git works, and whether or not the root's main gitdir is mounted read-only.
-   * - `versionLine` is read only for a live workspace.
+   * - The warning applies to every launch with `git-write`. Its session writes the gitdir of any repository below
+   *   the root, whether or not the root's own git works.
    */
-  def oldGitBisectWarning(workspaceMode: String, versionLine: => Option[String]): Option[String] =
-    if workspaceMode != "live" then None
-    else
-      versionLine.flatMap: line =>
-        raw"git version (\d+)\.(\d+)".r
-          .findFirstMatchIn(line)
-          .map(found => (found.group(1).toInt, found.group(2).toInt))
-          .collect:
-            case (major, minor) if major < 2 || (major == 2 && minor < 34) =>
-              s"host git $major.$minor is older than 2.34: its `git bisect` evaluates .git/BISECT_NAMES as " +
-                "shell code, a file a session may write. Do not run git bisect on the host in this workspace, " +
-                "or upgrade git."
+  def oldGitBisectWarning(versionLine: Option[String]): Option[String] =
+    versionLine.flatMap: line =>
+      raw"git version (\d+)\.(\d+)".r
+        .findFirstMatchIn(line)
+        .map(found => (found.group(1).toInt, found.group(2).toInt))
+        .collect:
+          case (major, minor) if major < 2 || (major == 2 && minor < 34) =>
+            s"host git $major.$minor is older than 2.34: its `git bisect` evaluates .git/BISECT_NAMES as " +
+              "shell code, a file a session may write. Do not run git bisect on the host in this workspace, " +
+              "or upgrade git."
+
+  /** The warning for `git-write` in a workspace whose own repository a session cannot write: a linked worktree's main
+    * gitdir is mounted read-only, and any other gitdir outside the workspace is not mounted. */
+  val gitWriteElsewhereWarning: String =
+    s"${CommandLine.GitWriteValue} has no effect on this directory's own repository, whose Git directory lies " +
+      "outside the workspace. For git commands that write in a session, launch from the main worktree."
 
   private def printLaunchLines(
     parsed: ParsedCommandLine,
@@ -3167,6 +3212,7 @@ object AgentSandboxLauncher:
     rules: LaunchRules,
     mount: LaunchMount,
     git: GitAccess,
+    shownRules: Option[FileRules.Resolved],
     cacheOverlays: Vector[CacheOverlay.Resolved],
     transportLine: Option[String],
     startupLines: OptionsFile.StartupLines,
@@ -3194,12 +3240,15 @@ object AgentSandboxLauncher:
       case None       => noGit.foreach(cause => warn(noGitWarning(cause, os)))
     gitdirBindRefusal.foreach: reason =>
       System.err.println(s"note: the main worktree's gitdir is not mounted; $reason")
-    oldGitBisectWarning(parsed.workspaceMode, hostGitVersionLine()).foreach(warn)
+    if parsed.workspaceSettings.gitWrite then
+      if mountedGitdir.nonEmpty || noGit.nonEmpty then warn(gitWriteElsewhereWarning)
+      oldGitBisectWarning(hostGitVersionLine()).foreach(warn)
     joinedRules match
       case Some(running) =>
         warn(joinWarning(running))
         FileRules.runningLaunchLines(sessionRuleLines).foreach(System.err.println)
       case None => if fileRulesInForce then FileRules.launchLines(workspaceFileRules).foreach(System.err.println)
+    shownRules.map(FileRules.guardLines(_)).getOrElse(Vector.empty).foreach(System.err.println)
     startupLines.println(egressLine)
     EgressRules.launchLines(ruleFiles, rulesetText).foreach(System.err.println)
     // The transport, when this launch passed HTTPS_PROXY. The line is the proxy's own line, from the proxy's own parse,
@@ -3647,6 +3696,8 @@ object AgentSandboxLauncher:
     brokered: () => Vector[BrokeredCredential],
     confirmLogin: () => Unit,
     fuseReap: Option[String],
+    // The guard's answer that the lines before the start prompt showed.
+    shownRules: Option[FileRules.Resolved],
     runFiles: Path,
     channelLogFile: Path,
     micLogFile: Path,
@@ -3812,7 +3863,9 @@ object AgentSandboxLauncher:
       resolved
     val resolvedFileRules = mountedFileRules.orElse(launched.filter(_ => workspaceSettings.live).map(_.resolved))
       .orElse(readOnlyFileRules)
-    resolvedFileRules.map(FileRules.guardLines).getOrElse(Vector.empty).foreach(System.err.println)
+    // Printed again only where the prompt showed another answer, or no prompt showed one.
+    resolvedFileRules.filterNot(shownRules.contains).map(FileRules.guardLines(_)).getOrElse(Vector.empty)
+      .foreach(System.err.println)
 
     // The command runner starts detached like the reaper, because the runner must outlive the exec below. The runner
     // ends itself when the sandbox stops. A session that asked for the channel and cannot have it is a failed launch,

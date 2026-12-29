@@ -20,6 +20,8 @@ This runs:
 - the static Git-corpus and file-rule conformance suites;
 - the same corpus through the BPF backend's classifier built for the host
   (`policy/tests/bpf_equivalence.rs`, which compiles `bpf/policy.bpf.c` with `$CC` or `cc`);
+- the launch's proof expects of a write in `.git/` what the rules give it
+  (`policy/tests/proof_fixture.rs`, which compiles `bpf/fixture.c`);
 - both binaries' tests for argument handling and startup refusal.
 
 It needs no mount privileges. It runs in CI or inside a `ko-agent-sandbox` session, where the musl

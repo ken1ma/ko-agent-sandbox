@@ -68,7 +68,9 @@ object LaunchMessages:
 
   /** What the workspace line says after the root: the workspace mode, and on Windows the mount path. The mount
     * path is not the root's spelling but the /mnt/<drive> spelling that the agent will print. Each part takes the
-    * shade of its source (`sourceOf`, OptionsInForce.workspacePartSource). */
+    * shade of its source (`sourceOf`, OptionsInForce.workspacePartSource), except `git-write`, which is red whichever
+    * source gave it: with it, a session can make the host's git run its commands (SECURITY.md, "The host's git
+    * executing what the sandbox wrote"). */
   def workspaceModeClause(
     mode: String,
     source: String,
@@ -78,7 +80,9 @@ object LaunchMessages:
     sourceOf: String => ValueSource,
   ): String =
     val mountedAt = if os == Os.Windows then s" at $mountPath" else ""
-    val parts = mode.split(",").map(part => stated(part, sourceOf(part), color)).mkString(",")
+    val parts = mode.split(",").map: part =>
+      if part == CommandLine.GitWriteValue then dangerous(part, color) else stated(part, sourceOf(part), color)
+    .mkString(",")
     s" ($parts$mountedAt)$source"
 
   /** The variables that `--env` forwards or sets, by name, each tinted as what the user chose. `source` follows each
@@ -265,6 +269,8 @@ object LaunchMessages:
     // The `unix-socket` value of --workspace (CommandLine.WorkspaceSettings). Under bpf the text tells the agent where
     // a Unix socket can be bound, because the policy answers a bind with a bare EPERM.
     unixSocket: Boolean = false,
+    // The `git-write` value of --workspace. The agent reads which git commands work before it plans a commit.
+    gitWrite: Boolean = false,
     // Whether the host is Windows. The Windows 9p share itself refuses every socket bind with ENOTSUP
     // (doc/bpf-lsm-cgroup.md, "What is gained and what is lost"), so `unixSocket` applies only to the agent-state
     // volume there.
@@ -282,6 +288,22 @@ object LaunchMessages:
       else
         "Unix sockets can be bound wherever a file can be made in the workspace, and beneath " +
           "`~/persistent-volume`."
+    val protectedEntries =
+      if gitWrite then
+        """The Git state the workspace policy lists (refs, objects, the index, HEAD and the like)
+          |is writable; every other `.git` entry is read-only at any depth, among them config, hooks, `.git`
+          |pointer files, `commondir`, `gitdir`, rebase and rerere state and alternates, as are
+          |`.ko-agent-sandbox` and what `$KO_AGENT_SANDBOX_FILE_RULES` makes read-only; in those rules
+          |the last line naming an entry or an ancestor decides.""".stripMargin
+      else
+        """Everything in a `.git` is read-only at any depth, as are `.ko-agent-sandbox` and what
+          |`$KO_AGENT_SANDBOX_FILE_RULES` makes read-only; in those rules the last line naming an entry or
+          |an ancestor decides. `git status`, `diff`, `log`, `blame` and `apply` work; `add`, `commit`,
+          |`restore`, `switch`, `stash` and `fetch` fail. Leave the work as uncommitted changes and tell the
+          |user, who commits on the host or relaunches with `--workspace=git-write`.""".stripMargin
+    val headSentence =
+      """A `read-only-file` line stops you from making or writing a file or symlink of its name. You can
+        |still make a directory of that name. Git needs a `HEAD` file to recognize a repository.""".stripMargin
     val profileLine = resolved.linesIterator.next()
     val workspace = workspaceMode match
       case _ if acceptAnyLogin =>
@@ -304,22 +326,16 @@ object LaunchMessages:
       case "live" if backend == "bpf" =>
         s"""`$mountPath` is writable and shared live with the same directory on the host, under the BPF
           |backend: a policy the kernel enforces on this container, which refuses what the FUSE backend
-          |refuses. The Git state the workspace policy lists (refs, objects, the index, HEAD and the like)
-          |is writable; every other `.git` entry is read-only at any depth, among them config, hooks, `.git`
-          |pointer files, `commondir`, `gitdir`, rebase and rerere state and alternates, as are
-          |`.ko-agent-sandbox` and what `$$KO_AGENT_SANDBOX_FILE_RULES` makes read-only; in those rules
-          |the last line naming an entry or an ancestor decides. Symlink targets must be relative and
+          |refuses. $protectedEntries
+          |$headSentence Symlink targets must be relative and
           |remain inside the workspace. An empty directory can be made and removed at any name, `.git`
           |included, and the workspace policy still determines which files you can put inside it.
           |No FIFO can be made or opened in the workspace, nor can its times be set.
           |$socketSentence""".stripMargin
       case "live" =>
         s"""`$mountPath` is writable and shared live with the same directory on the host through the
-          |FUSE backend. The Git state the workspace policy lists (refs, objects, the index, HEAD and the
-          |like) is writable; every other `.git` entry is read-only at any depth, among them config, hooks, `.git`
-          |pointer files, `commondir`, `gitdir`, rebase and rerere state and alternates, as are
-          |`.ko-agent-sandbox` and what `$$KO_AGENT_SANDBOX_FILE_RULES` makes read-only; in those rules
-          |the last line naming an entry or an ancestor decides. Symlink targets must be relative and
+          |FUSE backend. $protectedEntries
+          |$headSentence Symlink targets must be relative and
           |remain inside the workspace.""".stripMargin
       case _ =>
         throw IllegalArgumentException(s"unknown workspace mode: $workspaceMode")

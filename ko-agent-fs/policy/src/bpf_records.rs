@@ -22,7 +22,8 @@
 //! refuses the file before it reads a record.
 
 use crate::guard::{GuardedKind, GuardedPath};
-use crate::policy::{FileRules, RuleContext, RuleLine, RuleWord};
+use crate::policy::{FileRules, RuleContext, RuleLine, RuleWord, fold};
+use std::collections::HashMap;
 
 /// Rule lines the policy holds; the rules map's size.
 pub const RULE_LINES: usize = 128;
@@ -33,7 +34,7 @@ pub const COMP_BYTES: usize = 64;
 /// Alias contexts the policy holds; the aliases map's size.
 pub const ALIASES: usize = 16;
 /// Roots the policy holds; the roots map's size.
-pub const ROOTS: usize = 64;
+pub const ROOTS: usize = 4096;
 /// Guarded paths the guard writes: two of the root entries stay for the controller's own roots,
 /// the proof fixture's and the persistent volume's.
 pub const GUARDED_PATHS: usize = ROOTS - 2;
@@ -50,6 +51,7 @@ const MAGIC: &[u8; 8] = b"KOFSBPF1";
 pub const WORD_READ_ONLY: u8 = 1;
 pub const WORD_WRITABLE: u8 = 2;
 pub const WORD_IMMOVABLE: u8 = 3;
+pub const WORD_READ_ONLY_FILE: u8 = 4;
 
 pub const ROOT_WORKSPACE: u32 = 1;
 pub const ROOT_GITDIR: u32 = 2;
@@ -57,6 +59,8 @@ pub const ROOT_GITDIR: u32 = 2;
 pub const ROOT_VOLUME: u32 = 3;
 pub const ROOT_GUARDED_GIT: u32 = 4;
 pub const ROOT_GUARDED_SANDBOX: u32 = 5;
+pub const ROOT_READ_ONLY: u32 = 6;
+pub const ROOT_IMMOVABLE: u32 = 7;
 
 /// What a rule line's record holds; the components as [`FileRules`] holds them, folded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,8 +103,9 @@ pub fn layout() -> u32 {
          alias_context {ALIAS_CONTEXT_BYTES} partial@0:{RULE_LINES} deciding@{RULE_LINES} \
          immovable_path@{}; guarded_path {GUARDED_PATH_BYTES} kind@0 len@4 path@8:{PATH_BYTES}; \
          bounds {RULE_LINES} {ALIASES} {ROOTS} {GUARDED_PATHS}; \
-         words {WORD_READ_ONLY} {WORD_WRITABLE} {WORD_IMMOVABLE}; \
-         kinds {ROOT_WORKSPACE} {ROOT_GITDIR} {ROOT_VOLUME} {ROOT_GUARDED_GIT} {ROOT_GUARDED_SANDBOX}",
+         words {WORD_READ_ONLY} {WORD_WRITABLE} {WORD_IMMOVABLE} {WORD_READ_ONLY_FILE}; \
+         kinds {ROOT_WORKSPACE} {ROOT_GITDIR} {ROOT_VOLUME} {ROOT_GUARDED_GIT} {ROOT_GUARDED_SANDBOX} \
+         {ROOT_READ_ONLY} {ROOT_IMMOVABLE}",
         RULE_LINES + 4,
     );
     let mut hash: u32 = 0x811c_9dc5;
@@ -112,9 +117,39 @@ pub fn layout() -> u32 {
 }
 
 /// The records of the resolved `rules`, aliases included, and of the guard's `guarded` objects, or
-/// why they exceed a bound the policy holds.
+/// why they exceed a bound the policy holds. A bare repository is recorded only as an object, so its
+/// line is left out.
 pub fn compile(rules: &FileRules, guarded: &[GuardedPath]) -> Result<Records, String> {
-    let lines = rules.lines();
+    // How many repositories have each folded path. Each takes one line away, so a hook directory whose
+    // path differs only in case, on a case-sensitive filesystem, keeps one: the folded lines are equal.
+    let mut bare: HashMap<Vec<Vec<u8>>, usize> = HashMap::new();
+    for object in guarded {
+        if object.kind == GuardedKind::BareRepository {
+            let components = object.path.split(|&byte| byte == b'/').map(fold).collect();
+            *bare.entry(components).or_default() += 1;
+        }
+    }
+    let mut is_bare = |line: &RuleLine| {
+        line.anchored
+            && line.word == RuleWord::ReadOnly
+            && bare.get_mut(&line.components).is_some_and(|count| {
+                let found = *count > 0;
+                *count = count.saturating_sub(1);
+                found
+            })
+    };
+    let kept: Vec<usize> = (0..rules.lines().len())
+        .filter(|&index| !is_bare(&rules.lines()[index]))
+        .collect();
+    let lines: Vec<&RuleLine> = kept.iter().map(|&index| &rules.lines()[index]).collect();
+    let aliased: Vec<(usize, &RuleContext)> = rules
+        .aliases()
+        .iter()
+        .filter_map(|(line, context)| {
+            let index = kept.binary_search(&(*line as usize)).ok()?;
+            Some((index, context))
+        })
+        .collect();
     if lines.len() > RULE_LINES {
         // The guard's lines are the anchored ones, after the launcher's.
         let added = lines.iter().filter(|line| line.anchored).count();
@@ -137,12 +172,11 @@ pub fn compile(rules: &FileRules, guarded: &[GuardedPath]) -> Result<Records, St
     }
     let mut alias_of_line = vec![0u8; lines.len()];
     let mut aliases = Vec::new();
-    for (line, context) in rules.aliases() {
+    for &(line, context) in &aliased {
         if aliases.len() >= ALIASES {
-            let ends: Vec<String> = rules
-                .aliases()
+            let ends: Vec<String> = aliased
                 .iter()
-                .map(|(line, _)| spelled(&lines[*line as usize]))
+                .map(|&(line, _)| spelled(lines[line]))
                 .collect();
             return Err(format!(
                 "the file rules reach more than {ALIASES} places in the workspace through symlinks, and the BPF \
@@ -152,7 +186,7 @@ pub fn compile(rules: &FileRules, guarded: &[GuardedPath]) -> Result<Records, St
             ));
         }
         aliases.push(alias_record(context, lines.len())?);
-        alias_of_line[*line as usize] = aliases.len() as u8;
+        alias_of_line[line] = aliases.len() as u8;
     }
     let mut records = Vec::with_capacity(lines.len());
     for (index, line) in lines.iter().enumerate() {
@@ -187,6 +221,7 @@ pub fn compile(rules: &FileRules, guarded: &[GuardedPath]) -> Result<Records, St
                 RuleWord::ReadOnly => WORD_READ_ONLY,
                 RuleWord::Writable => WORD_WRITABLE,
                 RuleWord::Immovable => WORD_IMMOVABLE,
+                RuleWord::ReadOnlyFile => WORD_READ_ONLY_FILE,
             },
             anchored: line.anchored,
             alias: alias_of_line[index],
@@ -196,11 +231,12 @@ pub fn compile(rules: &FileRules, guarded: &[GuardedPath]) -> Result<Records, St
     if guarded.len() > GUARDED_PATHS {
         return Err(format!(
             "the workspace holds {} guarded objects, and the BPF backend records at most \
-             {GUARDED_PATHS}. They are the root, its .git and .ko-agent-sandbox entries, and each \
-             submodule's gitdir under .git/modules with its worktree's .git file; the FUSE backend \
-             has no such bound. On the host, run `git submodule deinit` on submodules you do not \
-             work on, which removes their worktrees' .git files, or launch from a checkout with \
-             fewer initialized submodules, then relaunch.",
+             {GUARDED_PATHS}. They are the root, its .git and .ko-agent-sandbox entries, each \
+             submodule's gitdir under .git/modules with its worktree's .git file, and each bare \
+             repository with the directories above it; the FUSE backend has no such bound. On the \
+             host, run `git submodule deinit` on submodules you do not work on, which removes their \
+             worktrees' .git files, or add a `read-only` line for a directory that holds many bare \
+             repositories to .ko-agent-sandbox/file/rule, then relaunch.",
             guarded.len(),
         ));
     }
@@ -210,8 +246,8 @@ pub fn compile(rules: &FileRules, guarded: &[GuardedPath]) -> Result<Records, St
             if object.path.len() >= PATH_BYTES || object.path.contains(&0) {
                 return Err(format!(
                     "the guarded object {:?} has a path of {} bytes and the BPF backend records at \
-                     most {}. On the host, give the submodule it belongs to a shorter path or name, \
-                     then relaunch.",
+                     most {}. On the host, give the submodule or the directories it belongs to \
+                     shorter names, then relaunch.",
                     String::from_utf8_lossy(&object.path),
                     object.path.len(),
                     PATH_BYTES - 1,
@@ -223,6 +259,8 @@ pub fn compile(rules: &FileRules, guarded: &[GuardedPath]) -> Result<Records, St
                     GuardedKind::Gitdir => ROOT_GITDIR,
                     GuardedKind::GitEntry => ROOT_GUARDED_GIT,
                     GuardedKind::SandboxEntry => ROOT_GUARDED_SANDBOX,
+                    GuardedKind::BareRepository => ROOT_READ_ONLY,
+                    GuardedKind::AboveBareRepository => ROOT_IMMOVABLE,
                 },
                 path: object.path.clone(),
             })
@@ -365,7 +403,10 @@ impl Records {
                     components.push(zero_terminated(component)?);
                 }
             }
-            if ncomp as usize > RULE_COMPS || !(1..=3).contains(&word) || anchored > 1 {
+            if ncomp as usize > RULE_COMPS
+                || !(WORD_READ_ONLY..=WORD_READ_ONLY_FILE).contains(&word)
+                || anchored > 1
+            {
                 return Err("a rule line record outside the layout's codes".to_string());
             }
             records.rules.push(RuleLineRecord {
@@ -472,6 +513,7 @@ pub fn c_header() -> String {
          \tWORD_READ_ONLY = {WORD_READ_ONLY},\n\
          \tWORD_WRITABLE = {WORD_WRITABLE},\n\
          \tWORD_IMMOVABLE = {WORD_IMMOVABLE},\n\
+         \tWORD_READ_ONLY_FILE = {WORD_READ_ONLY_FILE},   /* the entry itself, unless it is a directory */\n\
          }};\n\
          \n\
          enum root_kind {{\n\
@@ -485,6 +527,10 @@ pub fn c_header() -> String {
          \tROOT_GUARDED_GIT = {ROOT_GUARDED_GIT},\n\
          \t/* the root's .ko-agent-sandbox object: any name is the launcher's directory */\n\
          \tROOT_GUARDED_SANDBOX = {ROOT_GUARDED_SANDBOX},\n\
+         \t/* a bare repository: the object and all below it are read-only */\n\
+         \tROOT_READ_ONLY = {ROOT_READ_ONLY},\n\
+         \t/* a directory above one: the object itself is immovable, and nothing below it is marked */\n\
+         \tROOT_IMMOVABLE = {ROOT_IMMOVABLE},\n\
          }};\n\
          \n\
          struct records_header {{\n\
@@ -601,6 +647,22 @@ mod tests {
         assert_eq!(records.rules[0].word, WORD_READ_ONLY);
         assert!(records.rules[0].anchored);
         assert_eq!(records.rules[8].word, WORD_WRITABLE);
+    }
+
+    #[test]
+    fn a_bare_repository_takes_only_its_own_line_away() {
+        let bare = |path: &str| GuardedPath {
+            kind: GuardedKind::BareRepository,
+            path: path.as_bytes().to_vec(),
+        };
+        // The guard's lines for `Store/`, a hook directory, and `store/`, a bare repository.
+        let rules = FileRules::new(vec![
+            anchored(RuleWord::ReadOnly, "store"),
+            anchored(RuleWord::ReadOnly, "store"),
+        ]);
+        assert_eq!(compile(&rules, &[bare("store")]).unwrap().rules.len(), 1);
+        let both = [bare("Store"), bare("store")];
+        assert!(compile(&rules, &both).unwrap().rules.is_empty());
     }
 
     #[test]
@@ -734,7 +796,7 @@ mod tests {
             })
             .collect();
         let err = compile(&FileRules::default(), &guarded).unwrap_err();
-        assert!(err.contains("63 guarded objects"), "{err}");
+        assert!(err.contains("4095 guarded objects"), "{err}");
         // Deleting a submodule's gitdir could lose hooks and config kept only there.
         assert!(
             err.contains("FUSE backend") && !err.contains("remove their gitdirs"),

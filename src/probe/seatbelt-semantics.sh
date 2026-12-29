@@ -8,6 +8,7 @@
 # - The same holds for the first answer of E13 and of E14, and for both answers of E17's row "the narrowed rule". The
 #   deny on the file rules' immovable directories depends on them (run-on-host-internals.md, "The host command's
 #   filesystem rules").
+# - The same holds for each answer of E18's first row, on which the rule for HEAD depends.
 # - A row of E13-E16 that reads DENIED / ALLOWED / ALLOWED / ALLOWED / ALLOWED is a rule that would let a
 #   --run-on-host session keep node_modules writable.
 #
@@ -291,6 +292,32 @@ else
         "DENIED / DENIED: the immovable deny refuses the exchange. An ALLOWED: it does not."
     rm -rf "$workspace/immovable" "$workspace/other"
 fi
+
+# ---------------------------------------------------------------------------
+# E18 asks whether a rule can refuse making and writing a file of one name and still allow a directory of that name, as
+# the profile does for HEAD (SeatbeltProfile.Protection.ReadOnlyFile). A rename's destination must count as what moves
+# there, not as the directory that receives it.
+profile <<'SB'
+(version 1)
+(allow default)
+(deny file-write-create file-write-data file-link
+  (require-all (regex #"/head$") (require-not (vnode-type DIRECTORY))))
+SB
+fresh() { rm -rf "$workspace/e18"; mkdir -p "$workspace/e18/dir" "$workspace/e18/old"
+    echo original > "$workspace/e18/text"; echo original > "$workspace/e18/old/head"; }
+fresh; create=$(attempt "" ": > '$workspace/e18/head'")
+fresh; move=$(attempt "" "mv '$workspace/e18/text' '$workspace/e18/head'")
+fresh; link=$(attempt "" "ln '$workspace/e18/text' '$workspace/e18/head'")
+fresh; symlink=$(attempt "" "ln -s refs/heads/main '$workspace/e18/head'")
+fresh; write=$(attempt "" ": >> '$workspace/e18/old/head'")
+report "E18 a deny on anything but a directory" "create / rename a file to it / hard link / symlink / write" \
+    "$create / $move / $link / $symlink / $write" "each must be DENIED."
+fresh; mk=$(attempt "" "mkdir '$workspace/e18/head'")
+fresh; mvdir=$(attempt "" "mv '$workspace/e18/dir' '$workspace/e18/head'")
+fresh; remove=$(attempt "" "rm '$workspace/e18/old/head'")
+report "E18 what the deny leaves" "mkdir / rename a directory to it / rm" "$mk / $mvdir / $remove" \
+    "DENIED: a build that makes a directory of that name fails under the profile."
+rm -rf "$workspace/e18"
 
 printf '\n=== host ===\n'
 printf '%-20s %s\n' "macOS" "$(sw_vers -productVersion)"

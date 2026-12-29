@@ -12,18 +12,19 @@
 //                                   write the records file (records.h) for RULES, a rule file in
 //                                   the form the policy suite reads, and for the guarded objects,
 //                                   given by workspace-relative path. KIND is workspace, gitdir,
-//                                   guarded-git or guarded-sandbox
+//                                   guarded-git, guarded-sandbox, read-only or immovable
 //   fixture make ROOT RULES         make the proof fixture: a tree laid out as a workspace, with a
 //                                   .git holding config and a hook, a .ko-agent-sandbox, ordinary
 //                                   files, and one entry per line of RULES. RULES is a rule file
 //                                   or the guard's records file (the launcher passes the records)
-//   fixture run ROOT RULES [--unix-socket] [--no-root]
+//   fixture run ROOT RULES [--unix-socket] [--no-root] [--git-write]
 //                                   run the proof from this process: one refused operation per
 //                                   hook, one write per rule-line entry (a rename for an
-//                                   immovable-path line), one per ordinary entry and one to
-//                                   .ko-agent-sandbox/file/rule, each printed with its expected and
-//                                   actual answer. --no-root is a read-only session's policy, under
-//                                   which every write is refused
+//                                   immovable-path line), one per ordinary entry, one to
+//                                   .ko-agent-sandbox/file/rule and one to .git/index, each printed
+//                                   with its expected and actual answer. --no-root is a read-only
+//                                   session's policy, under which every write is refused.
+//                                   --git-write is the policy that allows the last one
 //   fixture join CGROUP CMD...      move this process into CGROUP, then run CMD
 //   fixture write PATH              open PATH for writing, creating it, and write one byte
 //   fixture rename FROM TO          rename(2), printing the errno name
@@ -160,7 +161,7 @@ static void child_rule_context(const struct rule_line *lines, __u32 count, struc
 		if (reached & (1u << rule->ncomp)) {
 			if (rule->word == WORD_IMMOVABLE)
 				immovable = 1;
-			else if ((__s32)line > deciding)
+			else if (rule->word != WORD_READ_ONLY_FILE && (__s32)line > deciding)
 				deciding = line;
 			reached &= ~(1u << rule->ncomp);
 		}
@@ -243,6 +244,8 @@ static void read_rules(const char *path, struct rules *rules)
 			rule->word = WORD_WRITABLE;
 		else if (!strcmp(word, "immovable-path"))
 			rule->word = WORD_IMMOVABLE;
+		else if (!strcmp(word, "read-only-file"))
+			rule->word = WORD_READ_ONLY_FILE;
 		else
 			die("%s: unknown word %s", path, word);
 		rule->anchored = anchored;
@@ -290,7 +293,8 @@ static int cmd_records(int argc, char **argv)
 	read_rules(argv[0], &rules);
 	for (int i = 2; i < argc; i += 2) {
 		char *spec, *eq;
-		static const char *const kinds[] = {"", "workspace", "gitdir", "", "guarded-git", "guarded-sandbox"};
+		static const char *const kinds[] = {"", "workspace", "gitdir", "", "guarded-git", "guarded-sandbox",
+						    "read-only", "immovable"};
 
 		if (strcmp(argv[i], "--guarded") || i + 1 >= argc)
 			die("records: unknown or incomplete option %s", argv[i]);
@@ -507,7 +511,7 @@ static void pick_names(const struct rules *rules, struct names *names)
 
 // The fixed entries, laid out before the rule entries. A rule line naming a directory above a fixed
 // entry keeps that directory a directory (has_entry_below).
-#define FIXED_ENTRIES 7
+#define FIXED_ENTRIES 8
 static void fixed_entries(const struct names *names, const char *out[FIXED_ENTRIES])
 {
 	out[0] = ".git/HEAD";
@@ -517,6 +521,7 @@ static void fixed_entries(const struct names *names, const char *out[FIXED_ENTRI
 	out[4] = names->ordinary;
 	out[5] = names->ordinary2;
 	out[6] = names->sub_ordinary;
+	out[7] = ".git/index";
 }
 
 // Whether another line's entry or a fixed entry lies below this one's, which makes it a directory.
@@ -556,13 +561,19 @@ static int split(const char *rel, char comps[][COMP_BYTES])
 
 // The last line naming the entry or one of its ancestors decides (file-rules.md, "The rule file").
 // A line matches where its components match a run of the path's components, at any depth; an
-// anchored line matches only at the root. Returns the word, or 0 when no line applies.
+// anchored line matches only at the root. A read-only-file line names the entry itself, never what is
+// below it, and the proof opens no directory for writing. At a `.git` and below, only a read-only line matches
+// (policy.bpf.c, rule_child). Returns the word, or 0 when no line applies.
 static __u8 decide(const struct rules *rules, const char *rel)
 {
 	char comps[MAX_COMPS][COMP_BYTES];
 	int count = split(rel, comps);
 	__u8 word = 0;
+	int dotgit = count;
 
+	for (int i = count; i-- > 0;)
+		if (!strcmp(comps[i], ".git"))
+			dotgit = i;
 	for (__u32 i = 0; i < rules->count; i++) {
 		const struct rule_line *line = &rules->lines[i];
 
@@ -572,7 +583,9 @@ static __u8 decide(const struct rules *rules, const char *rel)
 			for (int k = 0; k < line->ncomp && all; k++)
 				all = line->anchored ? !strcmp(line->comp[k], comps[offset + k])
 						     : glob_matches(line->comp[k], comps[offset + k]);
-			if (all)
+			if (offset + line->ncomp > dotgit && line->word != WORD_READ_ONLY)
+				all = false;
+			if (all && (line->word != WORD_READ_ONLY_FILE || offset + line->ncomp == count))
 				word = line->word;
 			if (line->anchored)
 				break;
@@ -594,6 +607,9 @@ static int cmd_make(const char *rules_path)
 	make_dirs(".git/objects/info");
 	make_file(".git/HEAD", "ref: refs/heads/main\n");
 	make_file(".git/config", "[core]\n");
+	// So that the proof writes a file that exists: a line such as `read-only index/file` refuses making
+	// `index` as a file, and leaves writing one alone.
+	make_file(".git/index", "");
 	make_file(".git/hooks/pre-commit", "#!/bin/sh\n");
 	make_file(".ko-agent-sandbox/file/rule", "");
 	make_file(names.ordinary, "x\n");
@@ -749,7 +765,7 @@ static const char *receive_dir(void)
 	return (msg.msg_flags & MSG_CTRUNC) ? "refused" : "nothing";
 }
 
-static int cmd_run(const char *rules_path, bool unix_socket, bool no_root)
+static int cmd_run(const char *rules_path, bool unix_socket, bool no_root, bool git_write)
 {
 	struct rules rules;
 	struct names names;
@@ -832,7 +848,7 @@ static int cmd_run(const char *rules_path, bool unix_socket, bool no_root)
 			format_or_die(target, sizeof(target), "%s", path);
 		}
 		word = decide(&rules, target);
-		try_write(target, word == WORD_WRITABLE ? allowed : "EPERM");
+		try_write(target, word == 0 || word == WORD_WRITABLE ? allowed : "EPERM");
 	}
 	for (const char *const *fixed = (const char *const[]){names.ordinary, names.sub_ordinary, NULL}; *fixed;
 	     fixed++) {
@@ -841,6 +857,7 @@ static int cmd_run(const char *rules_path, bool unix_socket, bool no_root)
 		try_write(*fixed, word == 0 || word == WORD_WRITABLE ? allowed : "EPERM");
 	}
 	try_write(".ko-agent-sandbox/file/rule", "EPERM");
+	try_write(".git/index", git_write && decide(&rules, ".git/index") != WORD_READ_ONLY ? allowed : "EPERM");
 	printf("fixture ops=%d mismatches=%d share_answered=%d ms=%.1f\n", ops, mismatches, share_answered,
 	       now_ms() - start);
 	return mismatches ? 1 : 0;
@@ -904,7 +921,7 @@ int main(int argc, char **argv)
 	if (!strcmp(argv[1], "records") && argc >= 4)
 		return cmd_records(argc - 2, argv + 2);
 	if ((!strcmp(argv[1], "make") || !strcmp(argv[1], "run")) && argc >= 4) {
-		bool unix_socket = false, no_root = false, known = true;
+		bool unix_socket = false, no_root = false, git_write = false, known = true;
 
 		format_or_die(root, sizeof(root), "%s", argv[2]);
 		if (!strcmp(argv[1], "make") && argc == 4)
@@ -914,11 +931,13 @@ int main(int argc, char **argv)
 				unix_socket = true;
 			else if (!strcmp(argv[i], "--no-root"))
 				no_root = true;
+			else if (!strcmp(argv[i], "--git-write"))
+				git_write = true;
 			else
 				known = false;
 		}
 		if (!strcmp(argv[1], "run") && known)
-			return cmd_run(argv[3], unix_socket, no_root);
+			return cmd_run(argv[3], unix_socket, no_root, git_write);
 	}
 	if (!strcmp(argv[1], "join") && argc >= 4)
 		return cmd_join(argc - 2, argv + 2);

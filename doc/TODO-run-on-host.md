@@ -115,19 +115,27 @@ on host".
     (`RunOnHostSandbox.scala`, `PATH`), the profile grants nothing under `/opt/homebrew`, and only
     some Macs have Homebrew, under `/usr/local` on Intel ones.
 
+## The profile's rule for a file named `HEAD`
+
+- [ ] Run `src/probe/seatbelt-semantics.sh` and `SeatbeltCheck` on macOS, and add their answers for
+  `HEAD` to `seatbelt.md`, "Paths". No run has measured a write to a `HEAD` that exists.
+- [ ] Run the `HEAD` rows on a case-sensitive APFS volume too. Check there whether a file rule's
+  lowercase pattern, such as `makefile`, protects `Makefile`. If not, spell every file rule's
+  pattern in both cases, as the pattern for `HEAD` is (`SeatbeltProfile.fileRuleFilters`).
+
 ## Writable Git state under `--run-on-host`
 
-In the container, the agent writes the Git state that the workspace policy lists: refs, objects,
-the index, HEAD and the like. A host command's profile denies every write under `.git`, so a build
-or test that commits, tags or stages in the workspace's repository fails on the host and works in
-the container.
+With `git-write`, the agent writes the Git state that the workspace policy lists: refs, objects, the
+index, HEAD and the like. A host command's profile denies every write under `.git`, so a build or
+test that commits, tags or stages in the workspace's repository fails on the host and works in the
+container.
 
-- [ ] Grant a host command the writes that the workspace policy allows under `.git`, and keep
-  config, hooks and the other frozen entries denied. Take the entries from the policy, not from a
-  copy, and handle the same cases as the policy, such as a symlink at `objects` that leads back into
-  the workspace (`SECURITY.md`, "The host's git executing what the sandbox wrote";
-  `ko-agent-fs/policy/doc/git-metadata.md`). Add SeatbeltCheck rows for a granted write and a
-  frozen one.
+- [ ] With `git-write`, grant a host command the writes that the workspace policy allows under
+  `.git`, and keep config, hooks and the other frozen entries denied. Take the entries from the
+  policy, not from a copy, and handle the same cases as the policy, such as a symlink at `objects`
+  that leads back into the workspace (`SECURITY.md`, "The host's git executing what the sandbox
+  wrote"; `ko-agent-fs/policy/doc/git-metadata.md`). Add SeatbeltCheck rows for a granted write and
+  a frozen one.
 
 ## Symlinks that host commands create
 

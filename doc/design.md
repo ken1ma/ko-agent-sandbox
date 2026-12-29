@@ -258,7 +258,7 @@ decides. The lines carry no path pattern beyond `*` within a component:
   lookup, from its parent's context and its own name. A richer language would need a path, which no
   inode stores.
 - An outermost-wins or most-specific-wins order would be a second precedence. The ordered form
-  already makes `node_modules` the exception with its last line.
+  already makes `node_modules/` the exception with a later line.
 - The file rules differ from `egress/rule` in two ways (SECURITY.md, "Adding hosts, not patterns"):
   - Each line sets one bit instead of listing grant words.
   - `read-only` may name a path, since the workspace policy, not an origin, decides how a name
@@ -1597,10 +1597,10 @@ Every launch prints each grant and each option the file supplies.
   - Four of them state facts that the "What this session may do" section gives in words, for a
     script, which cannot read a fact out of that text:
     - `KO_AGENT_SANDBOX_WORKSPACE` holds the `--workspace` settings in force, such as `live,bpf`.
-    - `KO_AGENT_SANDBOX_GIT` is `read-only` where the launch mounts the main worktree's gitdir
-      read-only, and `unavailable` where the repository's gitdir is outside what the sandbox has.
-      `available` states neither limit: git writes what the workspace mode lets it write, and a
-      workspace without a repository reads `available` too.
+    - `KO_AGENT_SANDBOX_GIT` is `available` with `git-write`, `read-only` without it and in a linked
+      worktree, whose main gitdir the launch mounts read-only, and `unavailable` where the
+      repository's gitdir is outside what the sandbox has. In a workspace without a
+      repository, the value follows `git-write` in the same way.
     - `KO_AGENT_SANDBOX_HOST_OS` is `linux`, `macos` or `windows`.
     - `KO_AGENT_SANDBOX_EGRESS_CRED` holds the brokered credentials' targets, one per line as
       `--egress-cred` spells a binding, without their values: a preset credential gives a line per
@@ -1687,6 +1687,11 @@ prompt only on these conditions, with the moves measured on Windows (2026-11-21)
     under the launch lock, and each launch prints the saved notes right before its prompt, under
     either backend (`printReconcileNotes`). A reconcile that ends after the prompt appears reaches
     the screen at the next launch; a refused session recurs in each reconcile anyway.
+  - The paths that the workspace policy's guard protects print before the prompt. For that, a live
+    launch with a prompt runs the guard once more in the podman machine, beside its other steps, and
+    refuses there what the guard refuses. The backend's step after the prompt runs the guard again,
+    since the files can change while the prompt waits, and only that answer is enforced
+    (`KoAgentFs.koAgentFsResolveScript`).
   - The run's files stay before the prompt, since their listing prints "could not list this
     workspace's containers".
   - In two Windows launches, the prompt appears 0.1 to 0.2s after the run's files are ready, and

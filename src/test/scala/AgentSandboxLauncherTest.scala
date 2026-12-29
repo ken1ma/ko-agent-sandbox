@@ -481,22 +481,20 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     assertEquals(shown("6.12.0-1-arm64"), Some(s"$linux kernel 6.12.0-1$gray-arm64$off"))
     assertEquals(shown("6.12.0"), Some(s"$linux kernel 6.12.0"))
 
-  test("a host git older than 2.34 gets the bisect warning in every live workspace, and a later one gets none"):
+  test("a host git older than 2.34 gets the bisect warning, and a later one gets none"):
     assertEquals(
-      oldGitBisectWarning("live", Some("git version 2.33.1")),
+      oldGitBisectWarning(Some("git version 2.33.1")),
       Some(
         "host git 2.33 is older than 2.34: its `git bisect` evaluates .git/BISECT_NAMES as shell code, a file a " +
           "session may write. Do not run git bisect on the host in this workspace, or upgrade git.",
       ),
     )
-    assertEquals(oldGitBisectWarning("live", Some("git version 2.34.0")), None)
-    assertEquals(oldGitBisectWarning("live", Some("git version 2.51.0.windows.1")), None)
-    assert(oldGitBisectWarning("live", Some("git version 1.9.5")).isDefined)
-    assertEquals(oldGitBisectWarning("live", Some("xcrun: error: invalid active developer path")), None)
+    assertEquals(oldGitBisectWarning(Some("git version 2.34.0")), None)
+    assertEquals(oldGitBisectWarning(Some("git version 2.51.0.windows.1")), None)
+    assert(oldGitBisectWarning(Some("git version 1.9.5")).isDefined)
+    assertEquals(oldGitBisectWarning(Some("xcrun: error: invalid active developer path")), None)
     // With no git on the host, nothing evaluates the state there.
-    assertEquals(oldGitBisectWarning("live", None), None)
-    // A session cannot write a read-only workspace's gitdir, so the launcher does not even read the version.
-    assertEquals(oldGitBisectWarning("read-only", fail("git --version ran for a read-only workspace")), None)
+    assertEquals(oldGitBisectWarning(None), None)
 
   test("a run-on-host line names each program whose terminal client in the root build runs on the agent's runtime"):
     val lines = runOnHostTerminalClientLines(
@@ -639,6 +637,11 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     assertEquals(
       workspaceModeClause("read-only,fuse", source, "/w", Os.Mac, color = true, sourceOf = sources),
       s" (${on}read-only$off,${file}fuse$off)$source",
+    )
+    // Red, whichever source gave it.
+    assertEquals(
+      workspaceModeClause("live,git-write", "", "/w", Os.Mac, color = true, sourceOf = commandLine),
+      s" (${on}live$off,${HostCommands.dangerous("git-write", color = true)})",
     )
     assertEquals(
       workspaceModeClause("read-only,bpf", source, "/w", Os.Mac, color = true, sourceOf = sources),
@@ -2457,6 +2460,19 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     assert(noGit.contains(s"\n\n$paragraph\n"), noGit)
     assert(!liveFuse.contains("Git does not work"), liveFuse)
 
+  test("a live session is told which git commands work, per backend and Git setting"):
+    for backend <- Vector("bpf", "fuse") do
+      def section(gitWrite: Boolean) =
+        appendedSection(Mount, "live", "egress profile: deny-all", backend = backend, gitWrite = gitWrite)
+          .replace('\n', ' ')
+      val (readOnly, writable) = (section(gitWrite = false), section(gitWrite = true))
+      assert(readOnly.contains("Everything in a `.git` is read-only at any depth"), readOnly)
+      assert(readOnly.contains("relaunches with `--workspace=git-write`"), readOnly)
+      assert(!readOnly.contains("HEAD and the like"), readOnly)
+      assert(writable.contains("(refs, objects, the index, HEAD and the like) is writable"), writable)
+      assert(!writable.contains("--workspace=git-write"), writable)
+      Vector(readOnly, writable).foreach(text => assert(text.contains("Git needs a `HEAD` file"), text))
+
   test("a bpf session is told where a Unix socket can be bound, per socket setting and share"):
     val resolution = "egress profile: deny-all"
     val bpf = appendedSection(Mount, "live", resolution, backend = "bpf")
@@ -2658,8 +2674,8 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     assertEquals(
       parseCommandLine(List("--workspace=live", "--workspace=read-only")),
       Left(
-        "error: --workspace=read-only; an earlier --workspace already states live; state the mode, the backend and " +
-          "the socket setting each in one --workspace only",
+        "error: --workspace=read-only; an earlier --workspace already states live; state the mode, the backend, " +
+          "the socket setting and the Git setting each in one --workspace only",
       ),
     )
     assertEquals(
@@ -2726,6 +2742,12 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     // The FUSE backend cannot honor the socket setting, so the setting is a fatal error, not a silent downgrade.
     assert(settings("live,fuse,unix-socket").swap.exists(_.contains("needs the BPF backend")))
     assertEquals(settings("fuse,no-unix-socket").map(_.spelled), Right("live,fuse"))
+    assertEquals(settings("git-write").map(_.spelled), Right("live,bpf,git-write"))
+    assertEquals(settings("fuse,git-write,live").map(_.gitWrite), Right(true))
+    assertEquals(settings("no-git-write"), Right(WorkspaceSettings.Default))
+    assert(settings("read-only,git-write").swap.exists(_.contains("git-write needs the live mode")))
+    assertEquals(settings("read-only,no-git-write").map(_.spelled), Right("read-only,bpf"))
+    assert(settings("git-write,no-git-write").isLeft)
     // Each part appears once, nothing unknown and nothing empty.
     assert(settings("live,live").isLeft)
     assert(settings("live,read-only").isLeft)
@@ -2738,7 +2760,8 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       """the parts are these, separated by commas, at most one of each kind:
         |  mode            read-only, live (default)
         |  backend         bpf (default), fuse
-        |  socket setting  unix-socket, no-unix-socket (default)""".stripMargin
+        |  socket setting  unix-socket, no-unix-socket (default)
+        |  Git setting     git-write, no-git-write (default)""".stripMargin
     assertEquals(settings("live,sockets"), Left(s"error: --workspace=live,sockets; $grammar"))
     assertEquals(settings("live,read-only"), Left(s"error: --workspace=live,read-only; $grammar"))
     assertEquals(
@@ -2900,10 +2923,19 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
   test("the sandbox gets the session's facts as variables, each as the section's text states it"):
     val bpf = WorkspaceSettings("live", "bpf", unixSocket = true)
     assertEquals(
-      sessionFactArguments(Some(bpf), gitReadOnly = false, gitUnavailable = false, Vector.empty, Os.Mac),
+      sessionFactArguments(
+        Some(bpf.copy(gitWrite = true)), linkedGitdir = false, gitUnavailable = false, Vector.empty, Os.Mac,
+      ).take(2),
+      Vector(
+        "--env=KO_AGENT_SANDBOX_WORKSPACE=live,bpf,unix-socket,git-write",
+        "--env=KO_AGENT_SANDBOX_GIT=available",
+      ),
+    )
+    assertEquals(
+      sessionFactArguments(Some(bpf), linkedGitdir = false, gitUnavailable = false, Vector.empty, Os.Mac),
       Vector(
         "--env=KO_AGENT_SANDBOX_WORKSPACE=live,bpf,unix-socket",
-        "--env=KO_AGENT_SANDBOX_GIT=available",
+        "--env=KO_AGENT_SANDBOX_GIT=read-only",
         "--env=KO_AGENT_SANDBOX_HOST_OS=macos",
       ),
     )
@@ -2912,7 +2944,7 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       agentsandbox.egress.CredentialGrammar.parseBinding(spelled).fold(reason => fail(reason), identity)
     // A linked worktree's gitdir is outside the workspace, and the read-only mount is what the session then has.
     assertEquals(
-      sessionFactArguments(Some(readOnly), gitReadOnly = true, gitUnavailable = true, bindings, Os.Windows),
+      sessionFactArguments(Some(readOnly), linkedGitdir = true, gitUnavailable = true, bindings, Os.Windows),
       Vector(
         "--env=KO_AGENT_SANDBOX_WORKSPACE=read-only,fuse",
         "--env=KO_AGENT_SANDBOX_GIT=read-only",
@@ -2921,12 +2953,12 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       ),
     )
     assertEquals(
-      sessionFactArguments(Some(readOnly), gitReadOnly = false, gitUnavailable = true, Vector.empty, Os.Linux)
+      sessionFactArguments(Some(readOnly), linkedGitdir = false, gitUnavailable = true, Vector.empty, Os.Linux)
         .slice(1, 3),
       Vector("--env=KO_AGENT_SANDBOX_GIT=unavailable", "--env=KO_AGENT_SANDBOX_HOST_OS=linux"),
     )
     assertEquals(
-      sessionFactArguments(None, gitReadOnly = false, gitUnavailable = false, Vector.empty, Os.Linux).head,
+      sessionFactArguments(None, linkedGitdir = false, gitUnavailable = false, Vector.empty, Os.Linux).head,
       "--env=KO_AGENT_SANDBOX_WORKSPACE=none",
     )
 
