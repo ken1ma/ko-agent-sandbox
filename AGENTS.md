@@ -121,9 +121,9 @@ Persisted text cites only evidence its readers can reach, never a review id, ses
 they cannot open.
 Delete completed TODO rows once the document or code their facts belong in records them.
 
-Replies lead with the result and include only details affecting the reader's next action; narrate
-the process only when necessary, and report a check only when it fails. Open a reply to a proposal
-or claim with how far you agree, even when you only act on it.
+Replies lead with how far you agree with each proposal, choice or claim you reply to, even when you
+only act on it, then with the result. Include only details affecting the reader's next action;
+narrate the process only when necessary, and report a check only when it fails.
 
 Do not assume the writer speaks English natively. Report unnatural English and suggest a
 correction; do not explain the grammar unless asked.
@@ -150,14 +150,14 @@ Do not use one-letter names, except for
 # What helps other agents
 
 Record what helps other agents, as a rule for a class of cases, in a project document,
-`container/ko-agent-sandbox/AGENTS-SANDBOX.md` or this file. When the user tells you how to work,
+`AGENTS-PROJECT.md` or, if every project needs it, this file. When the user tells you how to work,
 record the instruction there even if you also save a memory.
 
-1. Both prompt files are in every prompt: add a sentence only when most agents reading it act
+1. Add a sentence to `AGENTS-PROJECT.md` or this file only when most agents reading it act
    differently because of it.
     1. A sentence only some of them act on belongs in the document those readers open.
-2. Make each sentence you add or revise as general as it can be, and defend every word before you
-   show it.
+2. Make each sentence you add or revise as general as it can be. Show it with a table of its
+   phrases and what an agent would do wrong without each, and cut each phrase that prevents nothing.
 3. When a rule was not followed, identify what was missing, ambiguous or conflicting, or what
    prevented following it, and revise it; add a rule only when none covers the case.
 4. Record in `agents-prompt-rationale.md` why each sentence you add to this file or revise in it
@@ -167,5 +167,10 @@ record the instruction there even if you also save a memory.
 # git
 
 Run only read-only git commands unless explicitly asked.
-The user stages and commits on the host while you work: leave the index as you find it, and report
-its changes only when one looks like a mistake.
+The user stages and commits on the host while you work: leave the index as you find it. Do not tell
+the user what is staged or what to stage, unless a change to the index looks like a mistake.
+
+
+# More rules
+
+Follow @AGENTS-PROJECT.md too, if it exists; open it when its text is not already shown to you.

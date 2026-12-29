@@ -45,8 +45,7 @@ policy on the operations the kernel forwards. Three other mechanisms were consid
 
 The deciding requirement is the **host/container asymmetry**: the workspace policy governs the
 container's view, and not the host's direct writes to the same files
-(`../../policy/doc/git-metadata.md`, "What this intentionally does *not* protect, and why that is
-safe").
+(`../../policy/doc/git-metadata.md`, "What stays writable, and what risks remain").
 
 - FUSE gives this natively. The FUSE view is a *separate mount that only the container binds*.
   The host reaches the backing tree by another path, which the FUSE backend never sees.

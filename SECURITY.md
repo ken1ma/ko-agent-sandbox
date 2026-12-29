@@ -219,6 +219,16 @@ it.
   mid-session and of `.ko-agent-sandbox` (`ko-agent-fs/policy/doc/security-research.md`, "Windows
   8.3 short names"). `ko-agent-fs/fuse/doc/TODO.md` keeps the exception open.
 
+Two routes remain open under both backends, since `git commit` needs `.git/objects/` and
+`.git/refs/` writable. `doc/TODO.md`, "Read-only `.git/`, and no new `HEAD`", plans to close them:
+
+- A session can store other contents under the hash of a file in a commit that the host has not
+  checked out.
+- A session can have a ref in `.git/refs/replace/` name another object for that file.
+
+A later `git pull` on the host then writes the session's contents. That includes a hook kept in the
+worktree, which git runs, and a file that the file rules make read-only.
+
 Every path through which host git reaches these entries must also be protected. The mount-time guard
 checks the repository that host git discovers from the workspace root. The guard refuses what it
 cannot read or decide (`ko-agent-fs/fuse/doc/troubleshooting.md`, "The launch refuses to start"),
@@ -318,8 +328,9 @@ Some host programs run commands that the workspace's files name, on an event:
 - a Dev Container's `initializeCommand`, when you reopen the Dev Container.
 
 A session cannot change the files that the launcher's defaults or the workspace's rule file make
-read-only. `doc/file-rules.md` has the list and the rule file. It also names the files left writable
-because their program asks again after a change, such as `.codex/hooks.json` and `.envrc`.
+read-only, except through your own git, as a planted object does ("The host's git executing what the
+sandbox wrote"). `doc/file-rules.md` has the list and the rule file. It also names the files left
+writable because their program asks again after a change, such as `.codex/hooks.json` and `.envrc`.
 
 - The FUSE backend keeps the entries that the defaults and `.ko-agent-sandbox/file/rule` name
   read-only at any depth, under the same name-matching rules as `.git`. The FUSE backend refuses to
@@ -679,6 +690,8 @@ That includes a repository the agent created deeper in the tree:
   ordinary names (`git init --bare`, `git clone --bare|--mirror`, or by hand).
 - A bare layout's config and hooks are served as writable data anywhere in the writable workspace.
   Git's ascending discovery adopts the layout for a host command run at or beneath it.
+- `ko-agent-fs/doc/git.md` says which directories git accepts as a repository, and what the setting
+  `safe.bareRepository` stops on your host.
 
 Running host git *inside* a directory the agent created is running the agent's output.
 
@@ -746,7 +759,9 @@ hook directories"):
   - The resolution chains that the check accepts consist of components that the sandbox cannot
     write or rename. So the sandbox cannot redirect those chains itself.
   - The snapshot does not prevent the sandbox from constructing a new bare layout from ordinary
-    writable files, as described above.
+    writable files, as described above. The sandbox can also do so at the workspace root, even
+    beside a working `.git/`. It can make `.git/HEAD` invalid, and git then passes over that
+    `.git/`.
 
 What an auditor trusts, and how each link is checked:
 
@@ -785,7 +800,8 @@ A version mismatch, a failed self-test or a failed mount aborts the launch. None
 to a plain bind mount.
 
 `ko-agent-fs/fuse/doc/`, `ko-agent-fs/policy/doc/` and `ko-agent-fs/doc/testing.md` hold the
-implementation, the policy derivation and the test evidence.
+implementation, the policy derivation and the test evidence. `ko-agent-fs/doc/git.md` describes
+how git finds a repository.
 
 **The BPF backend.** `--workspace=live,bpf` mounts the workspace directory itself, writable. BPF
 programs of type `BPF_LSM_CGROUP` enforce the workspace policy's rules. The programs attach to the

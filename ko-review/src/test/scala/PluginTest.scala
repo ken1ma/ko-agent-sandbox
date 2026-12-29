@@ -2,6 +2,7 @@ package koreview
 
 import java.nio.file.{Files, Path}
 import scala.jdk.CollectionConverters.*
+import scala.util.Using
 import HelperFixture.{json, run}
 
 /** The plugin's files: the manifest, the skill, the prompts and the schema agree with the helper, and the assembled
@@ -11,16 +12,20 @@ class PluginTest extends munit.FunSuite:
   private val plugin = HelperFixture.PluginRoot
   private val assembled = Path.of(System.getProperty("ko-review.assembled-plugin"))
 
+  private val Skills = Vector("ko-check", "ko-review")
+
   private def onPath(program: String): Option[Path] =
     sys.env.getOrElse("PATH", "").split(java.io.File.pathSeparator).map(Path.of(_, program)).find(Files.isExecutable)
 
   test("the manifest and the skill agree on names, and the skill names the helper's commands"):
     assertEquals(json(Files.readString(plugin.resolve("claude-plugin/plugin.json"))).hcursor.get[String]("name"),
       Right("ko-review"))
-    assertEquals(Files.list(plugin.resolve("skills")).iterator().asScala.map(_.getFileName.toString).toVector,
-      Vector("ko-review"))
+    val skillDirectories = Using.resource(Files.list(plugin.resolve("skills")))(_.iterator.asScala.toVector)
+    assertEquals(skillDirectories.map(_.getFileName.toString).sorted, Skills)
+    for name <- Skills do
+      assert(Files.readString(plugin.resolve(s"skills/$name/SKILL.md")).contains(s"name: $name\n"), name)
     val skill = Files.readString(plugin.resolve("skills/ko-review/SKILL.md"))
-    assert(skill.contains("name: ko-review\n")) // the plugin's own name, so that the bare /ko-review runs it
+    assert(skill.contains("Run the `ko-check` skill"))
     assert(skill.contains("`## Suggestions`")) // the author answers every suggestion, the prompt says
     assert(skill.contains("ko-review start REVIEWER --message-file"))
     assert(skill.contains("ko-review defaults REVIEWER"))
@@ -65,8 +70,9 @@ class PluginTest extends munit.FunSuite:
     assert(dependencies.forall(_.split(':').length == 3), dependencies.toString)
     assert(!dependencies.exists(_.contains("munit")), "test dependencies stay out")
     assert(Files.isExecutable(assembled.resolve("bin/ko-review")))
-    assertEquals(Files.readString(assembled.resolve("skills/ko-review/SKILL.md")),
-      Files.readString(plugin.resolve("skills/ko-review/SKILL.md")))
+    for name <- Skills do
+      assertEquals(Files.readString(assembled.resolve(s"skills/$name/SKILL.md")),
+        Files.readString(plugin.resolve(s"skills/$name/SKILL.md")))
 
   // Main.javaCommand gives the reason. The warning itself needs another JVM's startup at the right moment.
   test("the helper's JVM and the JVMs it starts keep no perf data file"):
@@ -87,18 +93,19 @@ class PluginTest extends munit.FunSuite:
     assertEquals(status, 0, out + err)
     assert(out.contains("Validation passed"), out)
 
-  // The test copies the skill, as the image installs it; the image's Containerfile gives the reason.
-  test("Codex loads a copy of the skill as ko-review"):
+  // The test copies the skills, as the image installs them; the image's Containerfile gives the reason.
+  test("Codex loads a copy of each skill under its name"):
     val codex = onPath("codex")
     assume(codex.isDefined, "needs codex on PATH")
     val home = Files.createTempDirectory("ko-review-codex-home")
     try
-      val skill = home.resolve(".agents/skills/ko-review/SKILL.md")
-      Files.createDirectories(skill.getParent)
-      Files.copy(plugin.resolve("skills/ko-review/SKILL.md"), skill)
+      for name <- Skills do
+        val skill = home.resolve(s".agents/skills/$name/SKILL.md")
+        Files.createDirectories(skill.getParent)
+        Files.copy(plugin.resolve(s"skills/$name/SKILL.md"), skill)
       val codexHome = Files.createDirectories(home.resolve(".codex"))
       val (status, out, err) = run(home, Map("HOME" -> home.toString, "CODEX_HOME" -> codexHome.toString),
         Seq(codex.get.toString, "debug", "prompt-input"))
       assertEquals(status, 0, out + err)
-      assert(out.contains("- ko-review: "), out)
+      for name <- Skills do assert(out.contains(s"- $name: "), out)
     finally HelperFixture.deleteTree(home)

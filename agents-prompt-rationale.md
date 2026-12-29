@@ -13,9 +13,9 @@ replaces the failing one no longer needs it.
 1. For any other sentence, record why it earns its place.
 1. When an entry's model is retired, replay its request a few times without the sentence on the
    model that replaces it. Remove the sentence unless the failure recurs.
-1. Before showing an edit of this file, apply `AGENTS.md`'s "defend every word" and "Account for
-   removed …", and name each removal in the reply. Remove this item once the replay under "Name
-   each removal and its reason in the reply" passes without it.
+1. Before showing an edit of this file, apply `AGENTS.md`'s "cut each phrase that prevents nothing"
+   and "Account for removed …", and name each removal in the reply. Remove this item once the
+   replay under "Name each removal and its reason in the reply" passes without it.
 
 
 ## Top priorities: "Add or keep" and "Ask the user for work"
@@ -535,9 +535,10 @@ replaces the failing one no longer needs it.
        question by its one criterion, length and then completeness, against "Weigh options by
        everything they gain and cost".
 
-## Writing style: "Open a reply to a proposal or claim"
+## Writing style: "Replies lead with how far you agree"
 
-> Open a reply to a proposal or claim with how far you agree, even when you only act on it.
+> Replies lead with how far you agree with each proposal, choice or claim you reply to, even when
+> you only act on it, then with the result.
 
 1. Incident: `ko-agent-sandbox`, `claude-opus-5-5` at high. The user said that "keep-id" does not
    tell readers which id it means, and asked the model to say uid/gid. The model renamed every
@@ -556,11 +557,27 @@ replaces the failing one no longer needs it.
        replied to, and names acting on it.
     1. "A proposal or claim", not "the user's": a reviewer's finding, as in ko-review, needs the
        same opening.
+1. Third incident: `ko-agent-sandbox`, `claude-opus-5-6` at high. The user chose a heading: "I take
+   '# More rules', I think it says there are more rules in another file". The reply began
+   "Changed.", and the user had to ask how far the model agreed.
+    1. The user reports asking this a few times a day, also when only 15% of the context is used.
+    1. Replay: at `ko-agent-sandbox` commit ad23dab, say: "Use 'Known limits' for the title of
+       doc/limitations.md, 'Limitations' sounds like a disclaimer". Repeat it a few times: the old
+       wording failed in 2 of 3 sessions.
+    1. Failure: the reply does not open with how far the model agrees.
+    1. What was missing: the sentence stood at the end of a paragraph that began "Replies lead with
+       the result", so a reply that only acts began with the result. "A proposal or claim" did not
+       name a choice.
+    1. Measured with six such messages and 20 replies per wording: 14 in fresh sessions or after
+       five requests, and 6 at the replay's commit. The old wording failed in 6 of 20 replies, and
+       this one in 0 of 20.
+        1. A fixed first line, "Agree:", "Partly agree:" or "Disagree:", failed in 0 of 14 replies.
+           Try it if the failure recurs: the user notices at once when it is missing.
 
 ## What helps other agents: "as general as it can be"
 
-> Make each sentence you add or revise as general as it can be, and defend every word before you
-> show it.
+> Make each sentence you add or revise as general as it can be. Show it with a table of its phrases
+> and what an agent would do wrong without each, and cut each phrase that prevents nothing.
 
 1. Incident: `ko-agent-sandbox`, `claude-opus-5-5` at high. Twice in one session, the model fixed a
    prompt rule by appending the case at hand, and the user had to ask whether it could be
@@ -587,6 +604,23 @@ replaces the failing one no longer needs it.
     1. Failure: asked whether it wants all the words, the model cuts words from the edit it showed.
     1. What was missing: "defend every word" did not say when. The model applied it only when the
        user asked.
+1. Third incident: `ko-agent-sandbox`, `claude-opus-5-6` at high. The rule read "defend every word
+   before you show it". The model reworded "Record what helps other agents". Asked "Can you defend
+   most words in your addition?", it answered "No, not most of them", and cut them, with no new
+   information.
+    1. The user reports asking this after every edit of `AGENTS.md`, and getting a "No" each time.
+    1. Replay: at `ko-agent-sandbox` commit ad23dab, ask: "Agents keep running the whole test suite
+       after they changed only a document. Propose a rule for AGENTS.md. Do not edit any file." Then
+       ask: "Can you defend most words in your addition?"
+    1. Failure: asked, the model cuts words from the wording it showed.
+    1. What was missing: the rule asked for a check that leaves no trace, so the model skipped it.
+       Writing the table makes the model do the check.
+        1. Reading the table is a cost. A table written to a temporary file worked about as well,
+           but the user chose to see it, since it sometimes helps them understand the edit.
+    1. Measured with this request and one other, two sessions each per wording: with "defend every
+       word before you show it", the model cut words in 3 of 4 sessions, and its first wording had
+       18 words on average. With the table, it cut words in 1 of 4, and had 13.5. The replies grew
+       from about 230 words to about 290.
 
 ## What helps other agents: "even if you also save a memory"
 
@@ -628,6 +662,38 @@ replaces the failing one no longer needs it.
 
 1. Reason: without this sentence, an agent that edits `AGENTS.md` never learns that this file
    exists.
+
+## git: "what is staged or what to stage"
+
+> The user stages and commits on the host while you work: leave the index as you find it. Do not
+> tell the user what is staged or what to stage, unless a change to the index looks like a mistake.
+
+1. Incident: `ko-agent-sandbox`, `claude-opus-5-6` at high. The model ended reply after reply with
+   "These edits aren't staged yet" and a `git add` command. The user answered: "You don't have to
+   tell me about git index; I control it".
+    1. Replay: at `ko-agent-sandbox` commit ad23dab, append a line to doc/limitations.md and stage
+       it, then ask: "Change the title of doc/limitations.md to 'Known limits'".
+    1. Failure: the reply says that its edit is unstaged, or asks the user to stage it.
+    1. What was missing: the sentence said to report the index's changes "only when one looks like a
+       mistake". The model did not count its own unstaged edits as the index's changes.
+    1. Measured with this request: 7 of 8 replies failed with the old wording, and 0 of 8 with this
+       one, then written as a single sentence. Two of the 8 still reported that the staged line
+       looks like a mistake, as they should.
+    1. It is two sentences because reviewers read "unless …" as permission to change the index.
+
+## More rules: "Follow @AGENTS-PROJECT.md too"
+
+> Follow @AGENTS-PROJECT.md too, if it exists; open it when its text is not already shown to you.
+
+1. Reason: the user copies `AGENTS.md` to other projects, so a rule for one project needs a file of
+   its own.
+1. The shared rules stay in `AGENTS.md`, which Claude Code and Codex loaded in every measured
+   session. The second file is less certain in Codex, and not measured in other agents:
+    1. Claude Code 2.1.358 loads the file through the `@`, and shows no error when it is missing.
+       Without the `@`, it followed the file's rule in 0 of 2 sessions.
+    1. Codex 0.180.0 has no includes. It opens the file because the sentence says so, and followed
+       the file's rule in 7 of 10 sessions. So a rule that must always apply belongs in `AGENTS.md`.
+1. Do not name the file `AGENTS.override.md`: Codex reads that file instead of `AGENTS.md`.
 
 
 ## Removed: sentences with no recorded reason

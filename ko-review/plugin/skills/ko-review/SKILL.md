@@ -67,10 +67,10 @@ questions and their numbered options.
      When the model's `efforts` lack the chosen effort, ask again only for the effort, from those
      efforts, `defaultEffort` first.
    - Where you cannot ask, take `codex` and `recommended`, and say so.
-3. Re-read every changed hunk with the unchanged lines around it against `AGENTS.md`, as the
-   reviewer will, and fix what you find, so that the reviewer does not spend a turn on what you
-   could catch yourself. Then write a Markdown brief outside the repository, so that the review does
-   not include it: in your scratchpad, else in a `mktemp -d` directory.
+3. Run the `ko-check` skill, with the argument's base if it has one, so that the reviewer does
+   not spend a turn on what a second reader can catch. Then write a Markdown brief outside the
+   repository, so that the review does not include it: in your scratchpad, else in a `mktemp -d`
+   directory.
    - Sections: `## Task`, `## Changes`, `## Verification` and `## Notes` (ambiguities and known
      tradeoffs).
    - For a review continued from step 1, describe the work since its approval.

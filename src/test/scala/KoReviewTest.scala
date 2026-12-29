@@ -34,11 +34,12 @@ class KoReviewTest extends munit.FunSuite:
       (Files.isDirectory(path) && !Files.isExecutable(path))).map(_.toString).toList
     assertEquals(unreadable, java.util.List.of[String](), "paths the plugin loader cannot read")
     assert(Files.isExecutable(installed.resolve("bin/ko-review")), "bin/ko-review is not executable")
-    assertEquals(
-      Files.readString(Path.of("/etc/codex/skills/ko-review/SKILL.md")),
-      Files.readString(installed.resolve("skills/ko-review/SKILL.md")),
-      "Codex's copy of the skill differs from the plugin's",
-    )
+    for skill <- Vector("ko-check", "ko-review") do
+      assertEquals(
+        Files.readString(Path.of(s"/etc/codex/skills/$skill/SKILL.md")),
+        Files.readString(installed.resolve(s"skills/$skill/SKILL.md")),
+        s"Codex's copy of $skill differs from the plugin's",
+      )
     assertEquals(Path.of("/usr/local/bin/ko-review").toRealPath(), installed.resolve("bin/ko-review").toRealPath())
 
   // The image fetches the helper's dependencies at build time (the Containerfile), so a jar missing from lib/ shows

@@ -718,12 +718,12 @@ Under the BPF backend, two things refuse a write to the gitdir today: the bind i
 the policy refuses every mutation on the share's filesystem type outside a recorded root
 (`../ko-agent-fs/bpf/doc/architecture.md`, "The policy").
 
-- [ ] In a `--workspace=live,bpf` session, bind the main gitdir read-write, and record it in the
-  policy as a `.git` object (`ROOT_GUARDED_GIT`), so that the policy classifies beneath it as
-  beneath a workspace's `.git`.
-  - A `--workspace=read-only` session keeps the read-only bind, and its policy keeps recording no
-    root (`../ko-agent-fs/bpf/doc/architecture.md`, "The policy"). Both modes build the bind at one
-    site (`AgentSandboxLauncher`, `mountedGitdir`).
+- [ ] In a `--workspace=live,bpf,git-write` session ("Read-only `.git/`, and no new `HEAD`", below),
+  bind the main gitdir read-write, and record it in the policy as a `.git` object
+  (`ROOT_GUARDED_GIT`), so that the policy classifies beneath it as beneath a workspace's `.git`.
+  - Every other session keeps the read-only bind. Its policy records no root for the main gitdir
+    (`../ko-agent-fs/bpf/doc/architecture.md`, "The policy"). Both modes build the bind at one site
+    (`AgentSandboxLauncher`, `mountedGitdir`).
   - The walk takes a recorded `.git` object as its root where no workspace root lies above it
     (`policy.bpf.c`, `walk_once`). No suite measures that for a gitdir bound from outside the
     workspace.
@@ -737,17 +737,118 @@ the policy refuses every mutation on the share's filesystem type outside a recor
   `KO_AGENT_SANDBOX_GIT` from the bind's access, not from the bind's presence
   (`SandboxWorkspace.readOnlyGitWarning`, `SandboxWorkspace.readOnlyGitInstruction`,
   `AgentSandboxLauncher.sessionFactArguments`).
-  - In a live session with the writable bind, the variable is `available` (`design.md`,
+  - In a session with the writable bind, the variable is `available` (`design.md`,
     `KO_AGENT_SANDBOX_GIT`).
 - [ ] Add rows to the Launcher suite (`../ko-agent-fs/bpf/test/podman/launcher/Launcher.scala`):
-  - a linked worktree's live session updates its index, and its read-only session's update is
-    refused;
+  - a linked worktree's session updates its index with `git-write`, and is refused without it;
   - under `unix-socket`, the linked session's bind of a socket in the main gitdir is refused (the
     socket rule, `../ko-agent-fs/bpf/doc/architecture.md`, "The hooks", `file_receive`). The WSL
     share answers a socket bind with `ENOTSUP`, so the row is measured on macOS.
   - Rerun its rows that pair a linked worktree with its main worktree: `worktreeRow` and the
     refusals beside a session under the other backend or `unix-socket` setting.
 - [ ] Update `SECURITY.md`'s linked worktree list for the BPF backend.
+
+## Read-only `.git/`, and no new `HEAD`
+
+A session can write the objects, refs, index and `HEAD` in `.git/`, so that `git commit` works
+there. That lets it choose a command that the host runs. Each scenario was run with git 2.47.3 on
+2026-12-29, with ordinary file writes in place of a session. "Root" is the workspace root.
+
+1. **A planted object.** Both backends, any repository that keeps an executable hook in the
+   worktree (`core.hooksPath = githooks`).
+   1. An upstream commit that the host has not checked out changes `githooks/pre-commit`. The
+      session cannot write that file, since the guard makes the hook directory read-only.
+   2. The session writes this commit, its trees and the file's blob to `.git/objects/`, the blob
+      with other contents under the genuine hash. Git does not compare the two at checkout.
+   3. The host runs `git pull`. Git writes the planted hook, although `HEAD` is the genuine commit.
+   4. The host runs `git commit`, and git runs the planted hook.
+   - Git writes planted contents to each file that the file rules list, such as
+     `.vscode/tasks.json`. Whether their commands run depends on the program that reads the file.
+   - `git status` and `git diff` showed nothing when the pull went on for two seconds after it wrote
+     the planted file. `git fsck` reports "hash-path mismatch".
+2. **A replacement ref.** Both backends, the same repositories as 1. The session stores its own
+   hook as a valid object, and a file in `.git/refs/replace/` that has git use this object in place
+   of the genuine one. After `git pull` on the host, `git commit` ran the planted hook. `git fsck`
+   reported nothing.
+3. **A planted `repo`.** The FUSE backend, which leaves `.repo/repo/.git/objects/` writable. The
+   next `repo sync --no-repo-verify` on the host installed and ran the planted `main.py`.
+4. **A broken `.git/HEAD`.** Both backends.
+   1. The session writes text to `.git/HEAD` that is neither `ref: refs/…` nor a hash. Git passes
+      over such a `.git/`.
+   2. It makes `HEAD`, `objects/`, `refs/` and `config` at the root, a bare repository. The `config`
+      has `core.worktree` and `core.fsmonitor`.
+   3. `git status` on the host, at the root or below it, runs the command in `core.fsmonitor`. A
+      shell prompt that shows the branch's state runs `git status` by itself.
+5. **A removed `.git/refs/`.** The BPF backend, which does not judge `rmdir`. After `git gc` in a
+   repository without a remote, `.git/refs/` holds only empty directories. The session removes them,
+   git passes over `.git/`, and steps 2 and 3 of 4 follow.
+6. **A bare repository in a subdirectory.** Both backends. The session makes one as in step 2 of 4.
+   Host git uses it in that directory and below it.
+
+A read-only `.git/` stops 1 to 4. Refusing a new or changed `HEAD` stops 4, 5 and 6. Both belong in
+one change. By default, a session can then neither write a file in `.git/`, nor create or change a
+non-directory named `HEAD` elsewhere, unless the workspace's rule file permits the latter. It can
+still disturb git on the host, for example with an empty `.git/index.lock/`.
+
+Which rule decides, in this order:
+
+1. Inside `.git/`, `git-write` decides about the files that the policy's list of operational entries
+   names (`../ko-agent-fs/policy/src/policy.rs`, `classify_within_gitdir`), such as the objects,
+   refs, index, `HEAD`, `COMMIT_EDITMSG` and lock files. The rest, such as `config` and `hooks/`,
+   stays read-only. A `writable` line never applies there, and the launcher
+   refuses a rule file with one that names `.git`.
+2. Elsewhere, a session makes no new `HEAD`, also with `git-write`. A `writable` line of the
+   workspace's rule file can lift this for a directory. The defaults' `writable node_modules` does
+   not, so npm cannot unpack a package that has a file named `HEAD` or `head`.
+3. The other file rules follow.
+
+- [ ] Make everything in `.git/` read-only to a session, at any depth, submodules included.
+  - `--workspace=git-write` keeps the operational entries writable, and `no-git-write` is the
+    default. The startup message shows `git-write` in red.
+  - Concurrent FUSE sessions of a workspace share the first session's mount, so the mount records
+    the setting. Refuse a launch whose setting differs from the running mount's: a session under the
+    default would otherwise be able to write `.git/` (`KoAgentFs.scala`, the mount script's
+    comparison of file rules). Under the BPF backend, each session has a policy of its own.
+  - The README and `../SECURITY.md` warn: "With `git-write`, a session can make git on your host run
+    its commands, also after the session ends. Use it only if you trust what runs in the session."
+    The warning names no scenario, since the list above may be incomplete.
+  - `../ko-agent-fs/doc/git.md`, "What works when `.git/` is read-only", lists what a session loses.
+    `ko-review` works (a review of two turns, 2026-12-29).
+  - `jj` 0.48 loses nearly every command where its Git data is read-only, since each one first
+    writes the edits as objects. `repo start` and `repo sync` fail, and `repo status`, `diff` and
+    `forall` work if `.repo/TRACE_FILE` stays writable.
+  - What a session wrote to `.git/` before the change stays, and `git fsck` does not find all of it
+    (scenario 2). Tell a user whose earlier session may have been malicious to make a fresh clone
+    and bring over the local changes that they have reviewed.
+  - Do not mount `.git/` read-only instead: a session reaches the same directory as `.GIT` on a Mac,
+    and as `GIT~1` on Windows (`design.md`, "Read-only mounts over the protected entries are not a
+    backend").
+- [ ] Refuse a session a new or changed non-directory named `HEAD`, anywhere: in both backends, and
+  in the run-on-host profile, since a host command writes the workspace too.
+  - Every form that git accepts needs a `HEAD` (`../ko-agent-fs/doc/git.md`, "What git accepts as a
+    gitdir"). The BPF backend has the rule directly inside a `.git/` (`R_HEAD`). It cannot ask
+    whether a directory holds a `HEAD` when a `config` is made there, so the rule is on `HEAD`.
+  - With `git-write`, allow replacing an existing `HEAD`, as git does at `git switch`. By default,
+    refuse that too, since a session could turn a project's own file named `HEAD` into a valid one.
+  - It costs `git init --bare` and `git clone --bare` in the workspace, and a checkout that adds a
+    file named `HEAD` or `head`. Swift cannot fetch a new Git dependency into `.build/`: tell the
+    agent to use `swift build --scratch-path` with a directory under `~`. Let a `writable` line of
+    the workspace's rule file permit it for a directory, and say in `file-rules.md` that a session
+    can then make a repository there that host git uses.
+  - It revises a conclusion of `../ko-agent-fs/policy/doc/git-metadata.md`, that no rule per name
+    can refuse a bare layout ("Consequences: git operations blocked inside the workspace").
+- [ ] Correct `bpf-lsm-cgroup.md`, "Directories", which calls every `rmdir` safe (scenario 5).
+  - Do not judge `mkdir` and `rmdir` for this: two more hooks do not fit beside `unix-socket`, since
+    the kernel has ten slots.
+  - Describe there that a session can stop `git commit` on the host with an empty
+    `.git/index.lock/`, until the user removes it.
+- [ ] Turn each scenario into a test, and rerun the BPF suites. Test what must keep working too:
+  - the host commits while a session runs, and `git status` in the session leaves the host's partly
+    staged changes as they are;
+  - `git status`, `diff` and `log` work in a session, by default and with `git-write`;
+  - `git add` and `git commit` are refused by default, and work with `git-write`;
+  - two FUSE sessions with different settings: the second launch is refused in either order, and one
+    of two launches at the same time is.
 
 ## Nested and bare repositories below the workspace root
 
@@ -763,34 +864,22 @@ gaps let a session choose a command that host git runs:
 
 - [ ] Search the workspace at launch, on the host, and give what it finds to both backends:
   - each nested `.git` gets the check that the root gets;
-  - each bare repository gets the rules of a `.git`: its control files are read-only, and `objects`,
-    `refs` and `HEAD` stay writable. Everyday `jj` 0.48 commands work with `config` and `hooks`
-    unwritable.
+  - each bare repository gets the rules of a `.git/`: all of it is read-only, or with `git-write`
+    only its control files, such as `config` and `hooks/`. Everyday `jj` 0.48 commands work with
+    `config` and `hooks/` unwritable.
   - `.jj/repo/store/git_target` names the Git directory that `jj` uses. Make it read-only too: with
     another path in it, `jj git fetch` 0.48 ran a command from that directory's `config`.
   - The cost follows the number of directories. A walk in a JVM on a Mac took 0.2 s for 3,700
     directories with 24,000 files, and `find` through the podman machine's share 0.5 s.
   - The BPF backend's bound of 62 guarded objects is too small for a workspace with many of them.
-- [ ] Refuse a session a new or changed non-directory named `HEAD` outside a gitdir, in both
-  backends, so that it cannot make a bare repository after the search. The BPF backend has the rule
-  inside a `.git` (`R_HEAD`), and cannot ask whether a directory holds a `HEAD` when a `config` is
-  made there.
-  - It costs `git init --bare` in the workspace, and any file named `HEAD` or `head`, as in a
-    package that npm unpacks. Swift cannot fetch a new Git dependency into `.build`: tell the agent
-    to use `swift build --scratch-path` with a directory under `~`. Let a `writable` line of the
-    workspace's rule file permit it for a directory.
-  - It revises a conclusion of `../ko-agent-fs/policy/doc/git-metadata.md`, that no rule per name
-    can refuse a bare layout ("Consequences: git operations blocked inside the workspace").
-- [ ] Describe `git config --global safe.bareRepository explicit` in SECURITY.md as a further
-  protection on the host. Do not require it: it is global, and it breaks tools that run git inside a
-  bare repository, among them Xcode's package resolution at some versions.
 - [ ] Test with real Swift, `jj` and `repo` workspaces.
 
 ## Workspaces that Google's `repo` manages
 
 `repo` (https://gerrit.googlesource.com/git-repo) checks out many Git repositories together, as for
 Android. It keeps their Git data under `.repo/`, at the top of the checkout. The default file rules
-protect its own program there, `.repo/repo`.
+protect its own program there, `.repo/repo/`, though not fully under the FUSE backend
+(`file-rules.md`, "Why these files").
 Measured with a `repo` built from its main branch (v2.75-1-gc306084) and git 2.47.3 on 2026-12-28:
 
 - Each project's `.git` is a symlink to `.repo/projects/<path>.git`, whose `config` is a file and
@@ -804,7 +893,8 @@ To support it:
 
 - [ ] At a launch at the top, protect the control files of each repository under `.repo/`
   (`projects/`, `project-objects/`, `manifests.git`, and `modules/` and `worktrees/` where they
-  exist) as those of a `.git`. Keep `git commit` and the other everyday commands working.
+  exist) as those of a `.git`. With `git-write`, keep `git commit` and the other everyday commands
+  working.
   - The search of "Nested and bare repositories below the workspace root" (above) finds them. A
     checkout can have hundreds, far over the BPF backend's bound of 62 guarded objects.
 - [ ] Accept a launch in one project, or have the refusal say to launch at the top. Accepting it

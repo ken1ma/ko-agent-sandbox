@@ -323,6 +323,10 @@ Repository tools:
       projects are synced with the old version.
     - The FUSE backend leaves the Git state there writable: the fetch works, and `repo sync` stops
       when there is a new version.
+      - So under the FUSE backend, the rule does not fully protect `repo`. A session can write a
+        changed copy of a file to `.repo/repo/.git/objects/`, under the hash that the file has in a
+        new version of `repo`. The next `repo sync --no-repo-verify` on the host put that copy into
+        `.repo/repo/` and ran it.
     - Under both, `repo sync` stops if none on the host has fetched `repo` since `repo init`, since
       it then has to change `.repo/repo/.git/hooks`.
   - The Git configuration of the projects under `.repo/projects/` stays writable (`TODO.md`,

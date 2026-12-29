@@ -177,7 +177,7 @@ object Claude extends Reviewer:
 object ResultValidation:
   val Dispositions = Set("APPROVED", "CHANGES_REQUESTED", "USER_DECISION_REQUIRED")
   val Severities = Set("critical", "high", "medium", "low")
-  val SuggestionKinds = Set("design", "simplification", "alternative", "question")
+  val SuggestionKinds = Set("design", "simplification", "alternative", "question", "correction")
   val ResultKeys = Set("disposition", "summary", "findings", "suggestions", "userDecision")
   val FindingKeys = Set("id", "severity", "location", "description", "evidence")
   val SuggestionKeys = Set("id", "kind", "location", "description", "reason")

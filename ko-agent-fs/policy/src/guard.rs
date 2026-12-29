@@ -1307,16 +1307,14 @@ impl Workspace {
     /// `git clone --bare|--mirror`, or built by hand.
     /// - Git's upward discovery adopts such a directory. Its config and hooks have ordinary names
     ///   the workspace policy must keep writable.
-    /// - Git asks the question only where the directory's `.git` is absent, or is a directory that
-    ///   git does not take for a gitdir (`setup_git_directory_gently_1`, setup.c). Here a `.git`
-    ///   makes no difference: whether git takes it depends on what the host's user may search,
-    ///   which this side of a share cannot tell.
-    /// - Git wants a valid `HEAD`, and `objects` and `refs`, which it seeks in the directory that a
-    ///   `commondir` file names, where there is one (`is_git_directory`). It asks only whether it
-    ///   may execute them, so a file passes. Here any entry of these names counts, for the same
-    ///   reason.
-    /// - Reftable repositories also keep `HEAD`, `objects` and `refs`, precisely so old gits
-    ///   recognize them.
+    /// - `../doc/git.md` has the forms that git accepts and the order in which it looks. The
+    ///   guard is stricter in two ways, since both depend on what the host's user may search or
+    ///   execute, which this side of a share cannot tell:
+    ///   - a `.git` in the root makes no difference;
+    ///   - any entry named `objects` or `refs` counts, and any `commondir`, wherever it leads.
+    /// - The guard is laxer in one way: it cannot see `GIT_OBJECT_DIRECTORY` and `GIT_COMMON_DIR` in
+    ///   the host's environment, with which git accepts a root that lacks `objects` or, for the second,
+    ///   `refs`.
     fn check_bare_root(&self) -> Result<(), Refusal> {
         let present = |name: &str| match fs::symlink_metadata(self.root.join(name)) {
             Ok(_) => Ok(true),

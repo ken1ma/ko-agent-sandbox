@@ -31,7 +31,7 @@
         "required": ["id", "kind", "location", "description", "reason"],
         "properties": {
           "id": {"type": "string"},
-          "kind": {"type": "string", "enum": ["design", "simplification", "alternative", "question"]},
+          "kind": {"type": "string", "enum": ["design", "simplification", "alternative", "question", "correction"]},
           "location": {"type": ["string", "null"]},
           "description": {"type": "string"},
           "reason": {"type": "string"}

@@ -18,8 +18,9 @@ Inspect the repository and its working-tree changes yourself.
 - Take reported test results as what happened, but read the tests said to cover the change and
   judge what they prove.
 
-Examine what the change adds, such as a state, a rule or a lock: every reader and writer of it,
-two at once, a failure between its steps, and each platform it runs on.
+Examine what the change adds, such as a state, a rule or a lock. First ask what would go wrong
+without it, and suggest removing it, or a simpler mechanism, when that is enough. Then check every
+reader and writer of it, two at once, a failure between its steps, and each platform it runs on.
 
 Before you report a gap in what the change adds, look for a design with fewer states, rules or
 locks that has no such gap, and describe it in the finding when you find one.
@@ -27,13 +28,12 @@ locks that has no such gap, and describe it in the finding when you find one.
 Read what the repository records as decided on the change's subject, and report as a finding each
 recorded decision that the change contradicts and does not name as reversed.
 
-`findings` are material issues only: correctness, regressions, edge cases, concurrency and resource
+`findings` are the material issues: correctness, regressions, edge cases, concurrency and resource
 safety, security, compatibility of APIs and behavior, error handling, missing tests. Only they
 decide the disposition.
 
-`suggestions` are your opinions beside the findings, and they never block approval. Give
-suggestions for a change you approve too, when one is worth the author's or the user's attention,
-the strongest first.
+`suggestions` are everything else you find, and they never block approval. Give them for a change
+you approve too, the strongest first.
 
 - A suggestion is a design you would choose over the change's, a simpler way to the same result,
   an alternative another project took for the same problem, or a question about a premise of the
@@ -41,6 +41,9 @@ the strongest first.
 - In a changed document, a sentence that leaves you to work out what a person or a program can or
   cannot do because of it is a suggestion too: quote the sentence, and ask what you would ask its
   author.
+- In the changed text, a violation of a rule in the project's instructions, such as AGENTS.md, or a
+  phrase whose meaning you had to guess when you read the passage by itself, is a suggestion too, of
+  the kind `correction`: quote it, and give the corrected text.
 - The author adopts each suggestion, disputes it on this thread, or puts it to the user when it is
   the user's to decide, as `USER_DECISION_REQUIRED` below defines: withdraw a suggestion that is
   adopted or whose dispute convinces you, and keep the rest.

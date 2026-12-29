@@ -23,6 +23,7 @@ In Codex, type `$ko-review` in place of `/ko-review`:
 /ko-review HEAD~1             # the last commit and the uncommitted changes
 /ko-review main               # whatever differs from main
 /ko-review codex main Check the error messages against the code.
+/ko-review material issues only   # no suggestions; the check below still runs
 /ko-review REVIEW_ID          # continues that review
 ```
 
@@ -33,6 +34,20 @@ In Codex, type `$ko-review` in place of `/ko-review`:
    now, the agent offers to continue it, unless the argument names another reviewer, model or
    effort.
 
+## Checking without a review
+
+`/ko-check` in `claude`, or `$ko-check` in `codex`, has a subagent that did not write
+the changes check them once against the project's instructions, such as `AGENTS.md`. The agent then
+fixes what it accepts, and tells you what it rejected and why. The check uses the agent's own login.
+
+```text
+/ko-check                 # the uncommitted changes
+/ko-check main            # whatever differs from main
+/ko-check doc/design.md   # the whole file
+```
+
+`/ko-review` runs this check before its first turn.
+
 ## During the review
 
 1. Do not edit the workspace's files while the reviewer runs: a change discards the reviewer's
@@ -41,8 +56,9 @@ In Codex, type `$ko-review` in place of `/ko-review`:
    approved, so check what is staged before you commit.
 1. The agent reports each turn, and asks you about what only you can decide. Codex asks in its
    replies, since it has no question tool outside Plan mode.
-1. The reviewer's suggestions are opinions on the design that do not block approval. The agent
-   adopts or disputes them, and lists the adopted ones that changed the design.
+1. The reviewer's suggestions, such as a simpler design, a broken project rule or an unclear phrase,
+   do not block approval. The agent adopts or disputes them, and lists the adopted ones that changed
+   the design.
 1. A review without an approval ends after the reviewer's twelfth answer.
 
 ## Reading a review afterwards

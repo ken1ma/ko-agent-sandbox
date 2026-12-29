@@ -476,18 +476,16 @@ The same recognition covers the layout with no `.git` name at all:
 
 - A workspace root that is itself laid out as a gitdir is refused. Ascending discovery would adopt
   it, and its config and hooks have ordinary writable names.
-  - The layout is a valid `HEAD` plus `objects` and `refs`, as git's `is_git_directory` decides
-    (`guard.rs`, `check_bare_root`). Reftable repositories keep it precisely so that old gits
-    recognize them.
-  - `HEAD` can be a symlink to `refs/...`, with or without a file there, and text can follow a hash.
-  - `objects` and `refs` can be executable files, and can be in the directory that a `commondir`
-    file names.
-  - Git asks this of a root whose `.git` is a directory that it does not take for a gitdir, too,
-    such as an empty one. Whether git takes it depends on what the host's user may search, which the
-    guard cannot tell through a share. So a `.git` never excuses a bare layout.
-  - `GIT_OBJECT_DIRECTORY` in the host's environment replaces `objects` in git's test. The guard
-    cannot see that environment, and serves a root that has no `objects` of its own.
-- Check these forms against git's discovery rules again on each git upgrade (P5).
+  - The guard refuses each form that git accepts without `GIT_OBJECT_DIRECTORY` and
+    `GIT_COMMON_DIR` in its environment (`../../doc/git.md`, "What git accepts as a gitdir";
+    `guard.rs`, `check_bare_root`).
+  - Git passes over a `.git/` directory that it does not accept. Whether git accepts one depends on
+    what the host's user may search, which the guard cannot tell through a share. So a `.git` never
+    excuses a bare layout.
+  - The guard cannot see the host's environment. It serves a root that git accepts only under one of
+    the two variables: a root without `objects/` for the first, and one without `objects/` or
+    `refs/` for the second. Under the second, git reads `config` from the directory in the variable,
+    not from the root.
 
 The read-only root is added only when the hook directory resolves **inside** the workspace.
 
@@ -544,8 +542,11 @@ root is unchecked. `../../fuse/doc/TODO.md` records this, and `SECURITY.md` name
     can refuse `HEAD`, `objects` and `refs` one by one without refusing legitimate projects
     ("Consequences", below).
   - It is unchecked anywhere below the root.
-  - It is unchecked at the root itself once the mount-time check has passed: a session that starts
-    in a workspace without a repository can lay the triple at the root mid-session.
+  - It is unchecked at the root itself once the mount-time check has passed: a session can make
+    `HEAD`, `objects/` and `refs/` at the root.
+    - A repository at the root does not prevent this. The session can write `.git/HEAD`, and git
+      passes over a `.git/` whose `HEAD` is not valid. Then `git status` on the host, at the root or
+      below it, ran a command from the root's own `config` (git 2.47.3, 2026-12-29).
 
 The check is also a snapshot, taken before the mount and not repeated.
 
@@ -558,15 +559,18 @@ The check is also a snapshot, taken before the mount and not repeated.
   for the rest of that session, just as they would without the mount-time guard.
 
 
-## What this intentionally does *not* protect, and why that is safe
+## What stays writable, and what risks remain
 
 - `.gitattributes`, `.gitmodules`: writable worktree data.
   - They can only activate drivers the host defined. They cannot define commands, and cannot
     smuggle in `!cmd` submodule updates.
   - A host's git-lfs filter still connects where `.lfsconfig` says, and reads the objects a session
     may have placed in `.git/lfs/` (`SECURITY.md`, "The workspace").
-- Operational gitdir state (`objects`, `refs`, `logs`, `index`, …): writable, or `git` cannot work.
-  None of it is executed, and `alternates` is the one path in it git opens (group 4).
+- Operational gitdir state (`objects`, `refs`, `logs`, `index`, …): writable, so that commands such
+  as `git commit` work. Git executes none of it, and `alternates` is the one path in it git opens
+  (group 4). But an object or a ref in `refs/replace/` that a session wrote can put a command into a
+  hook that the host's git checks out (`../../../doc/TODO.md`, "Read-only `.git/`, and no new
+  `HEAD`").
 - Changes on the host side: the host writes the backing store directly, bypassing both backends by
   design. Legitimate host `git` metadata is created outside the sandbox and is not the threat.
 
@@ -804,12 +808,11 @@ command leaves.
   a gitdir.**
   - The entry named `.git` is a directory or a `gitdir:` pointer file. This form is the basis of
     the name rule and of freezing the pointer entry.
-  - A directory that is itself a gitdir is the bare layout: a valid `HEAD`, `objects/` and `refs/`,
-    git's `is_git_directory` triple. Reftable repositories keep it so that old gits recognize them.
-    The guard's bare-root check looks for this layout in each form that git accepts, and the gap
-    below the root and during a session is recorded for it.
-  - Check again on each upgrade that git adds no third form of discovery and does not change the
-    triple.
+  - A directory that is itself a gitdir is the bare layout. The guard's bare-root check looks for it
+    in each form that git accepts without `GIT_OBJECT_DIRECTORY` and `GIT_COMMON_DIR` in its
+    environment, and the gap below the root and during a session is recorded for it.
+  - Check again on each upgrade that git adds no third form of discovery, and accepts no form that
+    `../../doc/git.md` lacks.
 
 Most drift shows up as a broken git command rather than a silent hole, P2 especially. **P0 and P4
 could weaken the boundary if they regressed**, and no script catches either: both need a human to

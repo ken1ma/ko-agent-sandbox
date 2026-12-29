@@ -44,6 +44,8 @@ Who starts a review, and how:
     - A skill named `review` would have the bare name `/review`, which is a built-in alias of
       `/code-review`.
     - Codex lists its copy without a plugin prefix, so a Codex user types `$ko-review`.
+    - The plugin's other skill, `ko-check`, runs by its bare name too (measured with Claude
+      Code 2.1.358).
   - The skill's description tells the coordinator to invoke the skill only on such a request.
     Nothing enforces that rule.
     - Claude Code's `disable-model-invocation` or Codex's `allow_implicit_invocation: false` would
@@ -64,7 +66,7 @@ Where the parts are:
 
 - `ko-review/` at the repository root holds what a repository of the plugin's own would hold:
   - `doc/`: this design and the plugin's `TODO.md`;
-  - `plugin/`: the plugin's files, which `plugin/README.md` describes: the skill, the reviewer
+  - `plugin/`: the plugin's files, which `plugin/README.md` describes: the skills, the reviewer
     prompts, the result schema, the manifest in `claude-plugin/`, and `bin/ko-review`;
   - `src/`: the helper `ko-review`, the sbt subproject of the same name. The helper is a Scala 3
     program with no dependency on the launcher. Its `start` takes the reviewer's name, so that
@@ -89,10 +91,10 @@ Where the parts are:
   jars, which it copies from its own classpath.
 - The image loads the plugin from `/etc/claude-code/plugins` through `CLAUDE_CODE_PLUGIN_DIRS`
   (Claude Code 2.1.280 or later).
-- Codex reads a copy of the skill from `/etc/codex/skills`, its admin scope, and runs the helper
+- Codex reads a copy of each skill from `/etc/codex/skills/`, its admin scope, and runs the helper
   through the helper's link in `/usr/local/bin`. The Containerfile explains why.
-  - On a host, a copy of the skill directory in `~/.agents/skills` and the plugin's `bin/` on PATH
-    do the same.
+  - On a host, copies of the skill directories in `~/.agents/skills/` and the plugin's `bin/` on
+    PATH do the same.
 - The working directory must be inside a Git working tree. Elsewhere, `start` fails with
   `NOT_A_GIT_REPOSITORY` before the reviewer runs.
   - The error message gives the `git init` and the empty `git commit` that make a working tree.
@@ -102,10 +104,9 @@ Where the parts are:
 ## The cycle
 
 1. The coordinator starts the review with the author's summary of the work.
-   - The author first re-reads every changed hunk against `AGENTS.md`, with the unchanged lines
-     around it, and fixes what it finds.
-     - The reviewer prompt limits findings to material issues. So conformance to the project's
-       instructions is the author's to check, and a turn spent on it would cost reviewer quota.
+   - The `ko-check` skill runs first: a second reader checks the changed text once against the
+     project's instructions, and the author fixes what it accepts ("The second reader", below). A
+     problem fixed here can save a turn of the review. The check uses the coordinator's login.
      - Claude Code reads `AGENTS.md` from 2.1.277 on, or through a `CLAUDE.md` import.
    - `ko-review start REVIEWER --message-file FILE` opens a reviewer thread with the reviewer
      prompt and the author's summary. The reviewer reads the repository itself.
@@ -144,11 +145,12 @@ Where the parts are:
    - for a user decision: the issue, the reviewer's position, why evidence cannot decide it, and
      the decision requested.
 
-   A finding is a material issue, and the findings decide the disposition. A suggestion is an
-   opinion beside the findings, with its reason: a design the reviewer prefers, a simpler way, an
-   alternative another project took, or a question about a premise.
-   - Findings and suggestions are separate because a finding blocks approval, and an opinion must
-     not block it. So `APPROVED` may come with suggestions.
+   A finding is a material issue, and the findings decide the disposition. A suggestion is anything
+   else the reviewer finds, with its reason: a design the reviewer prefers, a simpler way, an
+   alternative another project took, a question about a premise, a violation of the project's
+   instructions, or an unclear phrase.
+   - Findings and suggestions are separate because a finding blocks approval, and an opinion or a
+     wording must not block it. So `APPROVED` may come with suggestions.
 3. The author fixes the findings it accepts, disputes the others with evidence, and adopts or
    disputes each suggestion the same way. The author then runs the relevant tests and checks,
    which the reviewer does not run. `ko-review continue REVIEW_ID --message-file FILE` sends all
@@ -161,8 +163,7 @@ Where the parts are:
        The prompt and the skill state the condition in the same words, and the test suite checks
        them, so that neither side escalates what the other side acts on.
    - The author adopts or disputes every other suggestion rather than relaying it to the user.
-     - The reviewer already judges a suggestion worth attention before raising it, and the next
-       turn reviews what the author adopted.
+     - The next turn reviews what the author adopted.
    - The coordinator's turn report lists each adopted suggestion that changes an interface or the
      split into components. So the user learns of a design change made on the reviewer's opinion
      without reading the transcript.
@@ -651,20 +652,28 @@ For Claude:
 
 - asks for skepticism toward the author's claims;
 - tells the reviewer not to run tests or builds, but to read the tests and judge what they prove;
+- tells the reviewer to ask first whether each mechanism that the change adds is needed, and
+  whether a simpler one is enough;
 - asks the reviewer to examine what the change and each fix add: their readers and writers, two at
   once, partial failure and each platform. An outside reviewer caught holes that fixes had opened
   (`agents-prompt-rationale.md`, "Examine what each fix adds");
 - asks the reviewer, before it reports a gap in what the change adds, to look for a design with
-  fewer states, rules or locks. In four reviews of `doc/plan-login-brokering.md`, each finding
-  named a gap in a mechanism, each fix added a rule, and none of the 99 findings and suggestions
-  asked whether a mechanism was needed. One chain widened a response check to every path of the
-  login hosts and then bounded each response's size, which refused the documentation that one of
-  those hosts serves;
+  fewer states, rules or locks.
+  - The reason is the same as for asking whether a mechanism is needed. In four reviews of
+    `doc/plan-login-brokering.md`, each finding named a gap in a mechanism, each fix added a rule,
+    and none of the 99 findings and suggestions asked whether a mechanism was needed. One chain
+    widened a response check to every path of the login hosts and then bounded each response's size,
+    which refused the documentation that one of those hosts serves;
 - asks the reviewer to read the decisions recorded on the change's subject, and to report each
   that the change contradicts without naming it as reversed. That plan rewrote token responses and
   refused paths on a model host while `doc/design.md` recorded both as left out, and none of those
   findings and suggestions compared the two;
-- limits findings to material issues, and asks for suggestions beside them ("The cycle", step 2);
+- limits findings to material issues, and asks for everything else as suggestions ("The cycle",
+  step 2). A user who wants only the findings writes "material issues only" in the argument, since
+  the user's instructions take precedence;
+- asks the reviewer to suggest a correction for each violation of the project's instructions in the
+  changed text, and for each phrase whose meaning it had to guess ("The second reader", below, gives
+  the reason);
 - asks the reviewer to give as a suggestion each sentence of a changed document that leaves the
   reviewer to work out what a person or a program can or cannot do, with the question that the
   reviewer would ask.
@@ -688,6 +697,40 @@ Further rules of the review:
   takes effect.
 - Both reviewers also read the repository's own instructions, AGENTS.md or CLAUDE.md, as any
   session in the repository would.
+
+### The second reader
+
+`ko-check` gives the changed text to a subagent that did not write it, with the session's
+model and effort. The skill holds the subagent's instructions.
+
+- The author does not notice its own unclear wording, since it knows what it meant. It also believes
+  the claims that it wrote.
+- The instructions have the reader read each passage by itself before it opens another file. A
+  reader that knows the code no longer notices what the text leaves out.
+- The reviewer found fewer of the problems, unless the user's instructions asked for them (the table
+  below). The reviewer prompt asks for bugs, recorded decisions and simpler designs too.
+- The user can run the check without a review, so it is a skill of its own.
+- The skill keeps the session's model, since the reader checks claims and rules as well as wording.
+
+Measured on 2026-12-29 with Claude Code 2.1.358 and Opus 5.6 at `high`, on one change of about 290
+lines in documents and prompt files. A first run of the second reader listed 14 problems, wrong
+claims and unclear wording. The table counts how many of these 14 each later run found:
+
+| Who checks | Found, per run | Time per run |
+|---|---|---|
+| The second reader | 8, 9 | 160 to 200 s |
+| The reviewer, when the user's instructions ask for the same check | 9, 9 | 200 to 210 s |
+| The reviewer, with the `correction` item in its prompt | 4, 4 | 130 to 140 s |
+| The reviewer, without that item | 3 | 130 s |
+
+- The list comes from a second reader, so it favors that row. Every run also found problems that the
+  list lacks.
+- Stronger wordings of the item in `prompts/reviewer.md` found 3 to 6 of the 14 in five runs.
+- The author's own check was measured only for wording, in another test. Sessions wrote documents of
+  about 150 words, and another session counted the phrases whose meaning it had to guess:
+  - with the rules in `AGENTS.md`, 3.0 phrases per document, and 1.7 after a subagent that saw only
+    the text had listed its guesses;
+  - in an earlier count, 3.2 with the rules, and 3.0 when the author listed its own unclear words.
 
 ### Codex as it is called
 
@@ -794,9 +837,9 @@ beside another command, starts the helper as a process of its own.
   that a managed `env` block sets, and the sources of its defaults.
 - `PluginTest` runs `claude plugin validate` on the assembled plugin when `claude` is on `PATH`.
   With `codex` on `PATH`, it has `codex debug prompt-input`, which calls no model, list a copy of
-  the skill, and fails unless Codex names the skill `ko-review`.
+  each skill, and fails unless Codex gives each skill the name of its directory.
 - Inside the image, the launcher's `KoReviewTest` checks that the installed copy is readable, that
-  Codex's copy equals the plugin's, that `/usr/local/bin/ko-review` resolves to the helper, and
+  Codex's copies equal the plugin's, that `/usr/local/bin/ko-review` resolves to the helper, and
   that the helper runs with the jars that the image fetched.
 - A regression test for a fix counts only after a run against the helper without the fix shows the
   test failing.
