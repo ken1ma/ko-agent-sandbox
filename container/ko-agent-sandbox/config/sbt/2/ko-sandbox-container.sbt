@@ -8,8 +8,17 @@
 // output.
 // sbt has no system property for rootOutputDirectory. Only a global settings file sets it without a change to the
 // workspace's build.
-rootOutputDirectory := {
-  val buildRoot = (LocalRootProject / baseDirectory).value.getAbsolutePath.stripPrefix("/")
+//
+// - sbt resolves `${OUT}` from `Global / rootOutputDirectory` (`Defaults.rootPaths`). A project-only override leaves
+//   `${OUT}` pointing at `target/out/`. `ActionCacheStore` refuses to restore files there, because `target/out/` lies
+//   outside the project's output directory. sbt reruns the task and reports the cache error in the success summary
+//   (sbt 2.1.2 and 2.1.4, 2026-12-30).
+// - The path comes from the directory that sbt was launched in. `LocalRootProject` would stand for each loaded build in
+//   turn, and sbt keeps one Global value. Two builds that share a source dependency can then write to that
+//   dependency's output directory. If their module output paths coincide, compiling one can delete the other's class
+//   files (sbt 2.1.4, 2026-12-30).
+Global / rootOutputDirectory := {
+  val buildRoot = (Global / appConfiguration).value.baseDirectory.getAbsolutePath.stripPrefix("/")
   (file(sys.props("user.home")) / ".cache" / "sbt-out").toPath.resolve(buildRoot)
 }
 

@@ -23,6 +23,9 @@ import WithPodman.unescapeMountinfo
 
 class SessionBoundaryTest extends munit.FunSuite:
 
+  // munit's default of 30 seconds is too short for the test that starts an sbt server and compiles twice.
+  override val munitTimeout = scala.concurrent.duration.Duration(5, "min")
+
   private val insideSession = env("KO_AGENT_SANDBOX_EGRESS_RULESET").isDefined
 
   private val workspace = Paths.get("").toAbsolutePath
@@ -542,6 +545,45 @@ class SessionBoundaryTest extends munit.FunSuite:
       val jars = scala.util.Using.resource(Files.walk(cache))(_.iterator.asScala.count(_.toString.endsWith(".jar")))
       assert(jars > 0, s"nothing was fetched into $cache")
     finally deleteRecursively(cache)
+
+  test("sbt writes class files under ~/.cache/sbt-out, not in the build, and restores them there from its cache"):
+    inSession()
+    val root = Files.createTempDirectory("sbt-output")
+    val outputs = Paths.get(env("HOME").get, ".cache", "sbt-out").resolve(root.toString.stripPrefix("/"))
+    val build = Files.createDirectory(root.resolve("build"))
+    // The build loads another build from source, whose directory must not become this build's output directory.
+    val shared = Files.createDirectory(root.resolve("shared"))
+    def compile(): String =
+      val (exit, text) = SbtInBuild.runSbt(build, Map.empty, "compile")
+      assertEquals(exit, 0, text)
+      text
+    def named(directory: Path, name: String): Vector[Path] =
+      if !Files.isDirectory(directory) then Vector.empty
+      else scala.util.Using.resource(Files.walk(directory))(_.iterator.asScala.filter(_.endsWith(name)).toVector)
+    try
+      Files.createDirectory(build.resolve("project"))
+      Files.copy(Paths.get("project/build.properties"), build.resolve("project/build.properties"))
+      Files.writeString(build.resolve("build.sbt"),
+        "lazy val probe = (project in file(\".\")).dependsOn(RootProject(file(\"../shared\")))\n")
+      Files.writeString(build.resolve("Probe.scala"), "object Probe { def value = Shared.value }\n")
+      Files.createFile(shared.resolve("build.sbt"))
+      Files.writeString(shared.resolve("Shared.scala"), "object Shared { def value = 1 }\n")
+      try
+        compile()
+        deleteRecursively(outputs)
+        val restored = compile()
+        assert(restored.contains("cache 100%"), s"sbt ran a task whose result it had cached:\n$restored")
+        // A restored class file can be a symlink into sbt's cache, so check that its target is readable.
+        val written = named(outputs.resolve("build"), "Probe.class")
+        assert(written.size == 1 && Files.isRegularFile(written.head) && Files.isReadable(written.head),
+          s"Probe.class under $outputs: ${named(outputs, "Probe.class")}")
+        assertEquals(named(root, "Probe.class"), Vector.empty)
+      finally
+        SbtInBuild.runSbt(build, Map.empty, "shutdown")
+        SbtInBuild.serverEnded(build)
+    finally
+      deleteRecursively(root)
+      deleteRecursively(outputs)
 
   test("the image JDK's trust store holds this run's CA beside every root it shipped"):
     inSession()
