@@ -146,7 +146,7 @@ impl Case {
         if path.is_empty() {
             return (GitContext::root(), RuleContext::root());
         }
-        let mut git = context_of_relative_path(path.as_bytes(), &self.gitdir_roots);
+        let mut git = context_of_relative_path(path.as_bytes());
         if let GitContext::InGit(rel) = &git
             && rel
                 .iter()
@@ -312,19 +312,19 @@ impl Case {
             input.push_str(&query.line());
             input.push('\n');
         }
-        child
-            .stdin
-            .take()
-            .expect("stdin")
-            .write_all(input.as_bytes())
-            .expect("the queries");
+        // The program answers while it reads. Neither side may wait for the other: the kernel gives a user
+        // with many pipes small ones.
+        let mut stdin = child.stdin.take().expect("stdin");
+        let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
         let output = child.wait_with_output().expect("the answers");
+        let written = writer.join().expect("the writer");
         assert!(
             output.status.success(),
             "{}: the program failed: {}",
             self.name,
             String::from_utf8_lossy(&output.stderr)
         );
+        written.expect("the queries");
         let answers: Vec<(bool, String)> = String::from_utf8_lossy(&output.stdout)
             .lines()
             .map(|line| {
@@ -624,7 +624,7 @@ fn longest_name_case() -> Case {
     }
 }
 
-/// Six ways in which a session's writes made git on the host run a command of the session's
+/// Seven ways in which a session's writes made git on the host run a command of the session's
 /// (`doc/git-metadata.md`, "What a session could make host git run"), each with the write that it
 /// cannot do without. Both classifiers must refuse that write, whatever they say of the others.
 fn attacks() -> Vec<Case> {
@@ -670,6 +670,19 @@ fn attacks() -> Vec<Case> {
         ),
     ];
     for access in [GitAccess::ReadOnly, GitAccess::Write] {
+        cases.push(Case {
+            gitdir_roots: vec![b".git/modules/a"],
+            ..attack(
+                "a planted submodule",
+                access,
+                [
+                    write(".git/modules/a/objects/x/HEAD"),
+                    write(".git/modules/a/refs/remotes/origin/config"),
+                    write("lib/.git/modules/a/objects/x/HEAD"),
+                ]
+                .concat(),
+            )
+        });
         // The second path has a name that a later `writable` line gives.
         cases.push(attack(
             "a planted repo program",

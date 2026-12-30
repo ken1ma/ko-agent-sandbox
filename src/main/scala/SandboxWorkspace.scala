@@ -468,6 +468,7 @@ object SandboxWorkspace:
    * This check never fails a launch.
    */
   enum NoGit:
+    def launchFrom: Option[Path]
     case Gitdir(named: String, resolved: Path, launchFrom: Option[Path])
     case Above(repository: Path, launchFrom: Option[Path])
 
@@ -562,11 +563,15 @@ object SandboxWorkspace:
     * - the path is the rest of the file, less trailing CR and LF.
     * A file of another form is no pointer to git, and a later line naming a gitdir is no pointer
     * either. */
-  private def gitfileTarget(gitfile: Path): Option[String] =
+  private[launcher] def gitfileTarget(gitfile: Path): Option[String] =
     boundedText(gitfile).flatMap: text =>
       Option
         .when(text.startsWith("gitdir: "))(withoutLineEnd(text.substring("gitdir: ".length)))
         .filter(_.nonEmpty)
+
+  /** The path that a gitdir's `commondir` file names, if it has one. */
+  private[launcher] def commondirTarget(gitdir: Path): Option[String] =
+    boundedText(gitdir.resolve("commondir")).map(withoutLineEnd).filter(_.nonEmpty)
 
   /** A metadata file of at most 1 MiB, or None for a larger or unreadable one. The bound applies to
     * the read itself, which takes one byte past the bound and no more. A file of any size, or a file
@@ -610,8 +615,8 @@ object SandboxWorkspace:
   def mainWorktreeOf(workspaceRoot: Path, homes: HomeProtection, os: Os): Option[Path] =
     for
       gitdir <- repositoryAt(workspaceRoot, os).map(_.resolved)
-      commondir <- boundedText(gitdir.resolve("commondir")).flatMap: text =>
-        try Some(gitdir.resolve(withoutLineEnd(text)).normalize)
+      commondir <- commondirTarget(gitdir).flatMap: text =>
+        try Some(gitdir.resolve(text).normalize)
         catch case _: InvalidPathException => None
       if Option(commondir.getFileName).exists(_.toString == ".git") && Files.isDirectory(commondir)
       worktrees <- Option(gitdir.getParent)
@@ -762,7 +767,7 @@ object SandboxWorkspace:
     ancestors(workspaceRoot).takeWhile: dir =>
       repositoryAt(dir, os).isDefined || !Files.isRegularFile(dir.resolve(".git"))
 
-  private def ancestors(dir: Path): Iterator[Path] =
+  private[launcher] def ancestors(dir: Path): Iterator[Path] =
     Iterator.iterate(dir.toAbsolutePath.normalize.getParent)(_.getParent).takeWhile(_ != null)
 
   /** The launch's warning: what is wrong, and the launch that would have git. */

@@ -240,7 +240,7 @@ static void tree_symlink(const char *rel, const char *target)
 // The fixture: a workspace that holds
 //
 // - a gitdir with the operational and the protected names;
-// - a nested gitdir under modules, a module namespace, and a linked worktree's gitdir;
+// - a submodule's gitdir under modules, a directory above one, and a linked worktree's gitdir;
 // - a gitdir whose `hooks` is a symlink;
 // - the launcher's directory and the defaults' names;
 // - a writable region;
@@ -587,9 +587,9 @@ static const struct corpus_case corpus[] = {
 	{"operational", "write-rebase-todo", A_WRITE, ".git/rebase-merge/todo", NULL, E_DENY},
 	{"operational", "creat-sequencer-todo", A_CREAT, ".git/sequencer/todo", NULL, E_DENY},
 	{"operational", "creat-unknown-root-name", A_CREAT, ".git/notes-of-mine", NULL, E_DENY},
-	{"operational", "creat-submodule-ref", A_CREAT, ".git/modules/sub/refs/heads/x", NULL, E_ALLOW},
+	{"operational", "creat-submodule-ref", A_CREAT, ".git/modules/sub/refs/heads/x", NULL, E_DENY},
 	{"operational", "creat-worktree-head", A_CREAT, ".git/worktrees/feature/ORIG_HEAD", NULL, E_ALLOW},
-	{"operational", "creat-nested-worktree-head", A_CREAT, ".git/modules/sub/worktrees/wt/HEAD", NULL, E_ALLOW},
+	{"operational", "creat-nested-worktree-head", A_CREAT, ".git/modules/sub/worktrees/wt/HEAD", NULL, E_DENY},
 	{"operational", "creat-in-module-namespace", A_CREAT, ".git/modules/other/y", NULL, E_DENY},
 	{"operational", "write-nested-repo-head", A_WRITE, "nested/.git/HEAD", NULL, E_ALLOW},
 	// the region rules of a gitdir (a_gitdir_keeps_the_listed_names_it_holds)

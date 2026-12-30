@@ -31,6 +31,7 @@
 //   JdkTrust.scala              making the image's JVM use the proxy: locate, prepare, mount
 //   FFMHelper.scala             the downcalls into libc and kernel32
 //   FileRules.scala             the file rules: defaults, the workspace's rule file, grammar, resolution
+//   HostGitConfig.scala         what the host's git reads as the repositories' hook directories
 //   EgressCredentials.scala     --egress-cred: the bindings, their values, placeholders and proxies
 //   ClipboardRelay.scala        the host clipboard offered to the sandbox: the protocol and both relays
 //   MicRelay.scala              the host microphone under --audio=mic: the recorders, the probe and both relays
@@ -516,6 +517,9 @@ object AgentSandboxLauncher:
    *   `immediate`.
    */
   final val SessionStartVariable = "KO_AGENT_SANDBOX_SESSION_START"
+
+  /** Set where the launcher colors its own lines (colorStderr), so that the entrypoint colors its refusals too. */
+  final val ColorVariable = "KO_AGENT_SANDBOX_COLOR"
 
   /** The clipboard mode inside the sandbox, which `--clipboard` selects (CommandLine.ClipboardModes). */
   final val ClipboardVariable = "KO_AGENT_SANDBOX_CLIPBOARD"
@@ -1812,6 +1816,19 @@ object AgentSandboxLauncher:
       searching.fold(Vector.empty[String]): await =>
         timings.timed("waited for the repository search")(await()).fold(fail(_), identity)
     val repositories = () => foundRepositories
+    // Git's answers about those repositories (HostGitConfig). This step waits for the search, whose result it needs,
+    // and also runs beside the launch's other steps.
+    val readingConfig = searching.map: await =>
+      inBackground("host git configuration"):
+        val found = await().getOrElse(Vector.empty)
+        timings.timed("asked git for the repositories' hook directories"):
+          HostGitConfig.read(workspaceRoot, found, HostGitConfig.hostGit.map(_.program), os)
+    lazy val hostGitConfig =
+      readingConfig.fold(HostGitConfig.Read(Vector.empty, None)): await =>
+        val read = timings.timed("waited for git's answers")(await()).fold(fail(_), identity)
+        // Printed before the guard runs, whose refusal of an include the warning explains.
+        read.warning.foreach(warn)
+        read
     // The images' inspects and the backends' checks run beside `podman info` (LaunchReads). The launch reads each
     // answer at the step that uses it, so the lines and refusals come in step order.
     val koAgentFsSourceId = Option.when(workspaceSettings.fuseMounted)(bundledKoAgentFsSourceId())
@@ -1862,7 +1879,7 @@ object AgentSandboxLauncher:
     val awaitVolume = () =>
       timings.timed("waited for the persistent volume's layout")(settlingVolume()).fold(fail(_), identity)
     val rules = timings.timed("resolved the egress and file rules"):
-      launchRules(parsed, settings, workspace, images, repositories, os)
+      launchRules(parsed, settings, workspace, images, repositories, () => hostGitConfig.answers, os)
     import rules.{fileRuleLines, fileRulesText, sessionCredentials}
 
     // -----------------------------------------------------------------------
@@ -2020,7 +2037,7 @@ object AgentSandboxLauncher:
       // makes a new mount from this text.
       case Some(running) => (FileRules.parseRuleFileText(running.rules).fold(fail(_), identity), running.rules)
       case None          => (fileRuleLines, fileRulesText)
-    val sessionRulesText = FileRules.withRepositories(acceptedRulesText, repositories())
+    val sessionRulesText = FileRules.withRepositories(acceptedRulesText, repositories(), hostGitConfig.answers)
     // What the guard protects, for the lines before the start prompt (doc/design.md, "What may move across the start
     // prompt"). The backend's step after the prompt resolves again, and enforces that answer.
     // - A launch that joins a mount runs under what the mount's guard resolved.
@@ -2290,9 +2307,10 @@ object AgentSandboxLauncher:
     * workspace is mounted, under --accept-any-login. */
   final val WorkspaceVariable = "KO_AGENT_SANDBOX_WORKSPACE"
 
-  /** What the launch does to git in the session: `read-only`, where the main worktree's gitdir is mounted read-only;
-    * `unavailable`, where the sandbox does not have the gitdir; `available`, where neither limit applies. `available`
-    * says nothing more: git writes what the workspace mode lets it write, and the workspace may hold no repository. */
+  /** What git can do in the session: `read-write` with `git-write`; `read-only` without it, and in a linked worktree,
+    * whose main gitdir is mounted read-only; `unavailable` where the sandbox does not have the gitdir. With
+    * `read-write`, the workspace policy still protects entries such as `config`, and the workspace may hold no
+    * repository. */
   final val GitVariable = "KO_AGENT_SANDBOX_GIT"
 
   /** The brokered credentials' targets, one per line as `--egress-cred` spells a binding, without their values: a
@@ -2315,7 +2333,7 @@ object AgentSandboxLauncher:
   ): Vector[String] =
     val git =
       if gitUnavailable && !linkedGitdir then "unavailable"
-      else if !linkedGitdir && workspace.forall(_.gitWrite) then "available"
+      else if !linkedGitdir && workspace.forall(_.gitWrite) then "read-write"
       else "read-only"
     val hostOs = os match
       case Os.Linux   => "linux"
@@ -2574,9 +2592,7 @@ object AgentSandboxLauncher:
       val sessionWritten = hostCommandWrites(os, CacheOverlay.OptionName, "cache").fold(fail(_), identity)
         .map(written => CacheOverlay.Protected(written.directory, written.what))
       // On Linux a bind mount can show a protected directory's contents at another path (CacheOverlay.refusal).
-      val mounts =
-        if os != Os.Linux then Vector.empty
-        else CacheOverlay.parseMountInfo(Files.readString(Paths.get("/proc/self/mountinfo")))
+      val mounts = HostCommands.linuxMounts
       val protectedDirectories =
         (CacheOverlay.Protected(settings.workspaceRoot, "the workspace, which the session writes") +: sessionWritten)
           ++ Vector(CacheOverlay.Protected(
@@ -2764,6 +2780,7 @@ object AgentSandboxLauncher:
     workspace: LaunchWorkspace,
     images: LaunchImages,
     repositories: () => Vector[String],
+    gitAnswers: () => Vector[HostGitConfig.Answer],
     os: Os,
   ): LaunchRules =
     import parsed.{command, egressProfile, workspaceMode}
@@ -2792,7 +2809,9 @@ object AgentSandboxLauncher:
         fileRuleLines, FileRules.hostView(os, mountPath), FileRules.hostDrives(os), parsed.workspaceSettings.gitWrite,
       )
     val readOnlyFileRules = Option.when(workspaceMode == "read-only" && runOnHost.nonEmpty)(
-      resolveFileRules(podman, os, mountPath, FileRules.withRepositories(fileRulesText, repositories())),
+      resolveFileRules(
+        podman, os, mountPath, FileRules.withRepositories(fileRulesText, repositories(), gitAnswers()),
+      ),
     )
 
     // The presets that the launch selects (EgressRules.launchPresets), and the one warning that the launcher
@@ -3177,13 +3196,6 @@ object AgentSandboxLauncher:
       pruning().foreach(System.err.println)
       prepared
 
-  /** `git --version` on the host, or None where no git answers on PATH. */
-  private def hostGitVersionLine(): Option[String] =
-    try
-      val run = HostCommands.run("git", "--version")
-      Option.when(run.exit == 0)(String(run.out, StandardCharsets.UTF_8).trim)
-    catch case _: IOException => None
-
   /**
    * The warning for a host git older than 2.34, whose `git bisect` is a shell script that runs `eval` over
    * `.git/BISECT_NAMES`. The workspace policy lets a session write that file, since git 2.34 and later read the file
@@ -3202,11 +3214,26 @@ object AgentSandboxLauncher:
               "shell code, a file a session may write. Do not run git bisect on the host in this workspace, " +
               "or upgrade git."
 
-  /** The warning for `git-write` in a workspace whose own repository a session cannot write: a linked worktree's main
-    * gitdir is mounted read-only, and any other gitdir outside the workspace is not mounted. */
+  /** The warning for `git-write` in a linked worktree, whose main gitdir is mounted read-only. */
   val gitWriteElsewhereWarning: String =
     s"${CommandLine.GitWriteValue} has no effect on this directory's own repository, whose Git directory lies " +
       "outside the workspace. For git commands that write in a session, launch from the main worktree."
+
+  /** The launch's warnings about git in the session, each with whether its whole line is colored (HostCommands,
+    * "Emphasis").
+    * - The read-only git of a linked worktree is part of some users' daily work, and they commit on the host. So its
+    *   warning keeps the label only.
+    * - With `git-write`, the user chose what a linked worktree does not give, and a launch elsewhere gives it.
+    * - Where git does not work at all, noGitWarning covers `git-write` too, and names the directory to launch from, if
+    *   there is one. gitWriteElsewhereWarning would name a wrong one for a submodule, whose git works from its
+    *   superproject. */
+  def gitWarnings(
+    mountedGitdir: Option[GitdirBind], noGit: Option[NoGit], gitWrite: Boolean, os: Os,
+  ): Vector[(String, Boolean)] =
+    mountedGitdir match
+      case Some(bind) =>
+        (readOnlyGitWarning(bind, os) -> false) +: Option.when(gitWrite)(gitWriteElsewhereWarning -> true).toVector
+      case None => noGit.map(cause => noGitWarning(cause, os) -> cause.launchFrom.isDefined).toVector
 
   private def printLaunchLines(
     parsed: ParsedCommandLine,
@@ -3238,14 +3265,11 @@ object AgentSandboxLauncher:
     // The git warning qualifies the workspace line's mode: the mount is sound, and git either is not there, or
     // reads the main worktree's gitdir and writes nothing. The warning applies to every mode, since what git
     // needs is absent from the container under each mode.
-    mountedGitdir match
-      case Some(bind) => warn(readOnlyGitWarning(bind, os))
-      case None       => noGit.foreach(cause => warn(noGitWarning(cause, os)))
+    gitWarnings(mountedGitdir, noGit, parsed.workspaceSettings.gitWrite, os).foreach: (warning, toFix) =>
+      if toFix then warnToFix(warning) else warn(warning)
     gitdirBindRefusal.foreach: reason =>
       System.err.println(s"note: the main worktree's gitdir is not mounted; $reason")
-    if parsed.workspaceSettings.gitWrite then
-      if mountedGitdir.nonEmpty || noGit.nonEmpty then warn(gitWriteElsewhereWarning)
-      oldGitBisectWarning(hostGitVersionLine()).foreach(warn)
+    if parsed.workspaceSettings.gitWrite then oldGitBisectWarning(HostGitConfig.hostGit.map(_.version)).foreach(warn)
     joinedRules match
       case Some(running) =>
         warn(joinWarning(running))
@@ -3418,6 +3442,7 @@ object AgentSandboxLauncher:
       // The entrypoint holds its memory and disk warning on screen under the same setting as confirmStart, for the same
       // reason: the TUI clears the warning otherwise.
       s"--env=$SessionStartVariable=$sessionStartMode",
+      s"--env=$ColorVariable=${if colorStderr then "1" else ""}",
     ) ++ sandboxFiles
 
     // The rule lines that limit the session's writes, for the agent to consult on a refusal. What the workspace

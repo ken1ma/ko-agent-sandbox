@@ -184,7 +184,7 @@ What the FUSE backend does:
   the repository, and you commit on the host.
 - With `git-write` among the `--workspace` values, the FUSE backend prevents changes only to the
   protected Git entries of every repository rooted at a `.git` entry. Operational state is writable,
-  so the agent's git can commit.
+  so the agent's git can commit, except in a submodule (below).
 
   **With `git-write`, a session can make git on your host run its commands, also after the session
   ends. Use it only if you trust what runs in the session.** The launch shows the value in red.
@@ -194,6 +194,7 @@ What the FUSE backend does:
   - files that redirect Git to another directory;
   - rebase instructions;
   - `rr-cache`, whose existence enables rerere in host merges;
+  - `modules/`, which holds the Git directories of submodules;
   - `objects/info/alternates`, whose paths host git opens;
   - every other entry that the workspace policy does not list as operational
     (`ko-agent-fs/policy/src/policy.rs`, `classify_within_gitdir`).
@@ -242,11 +243,19 @@ worktree, which git runs, and a file that the file rules make read-only. `git fs
 the second route. If a session with `git-write` may have been malicious, make a fresh clone, and
 bring over only the local changes that you have reviewed. The two routes may not be the only ones.
 
+A session cannot commit or fetch in a submodule, even with `git-write`: everything below
+`.git/modules/` stays read-only. A host git older than 2.54 takes a directory in there for the Git
+directory of another submodule, with the configuration that a session put into it, when it fetches
+submodules. A commit and a fetch both write where a session could make such a directory
+(`ko-agent-fs/policy/doc/git-metadata.md`, "A submodule is read-only with `git-write` too").
+
 Every path through which host git reaches these entries must also be protected. The launch-time
-guard checks the repository that host git discovers from the workspace root, and the repositories
-below it that the launch finds. For the root's repository, the guard refuses what it cannot read or
-decide (`ko-agent-fs/fuse/doc/troubleshooting.md`, "The launch refuses to start"), and these
-layouts:
+guard checks the repository that host git discovers from the workspace root, in the root or above
+it, and the repositories below the root that the launch finds. For the root's repository, the guard
+refuses what it cannot read or decide (`ko-agent-fs/fuse/doc/troubleshooting.md`, "The launch
+refuses to start").
+
+The guard also refuses these layouts, the last four whether or not the root has a repository:
 
 - a symlink as the workspace root's `.git`;
 - a repository at the workspace root that keeps its gitdir, or part of it such as `config`,
@@ -259,8 +268,13 @@ layouts:
 - with `git-write`, in a gitdir inside the workspace, a symlink at `objects`, `objects/info` or
   either alternates file below it that leads back into the workspace. Through that link the session
   would write `alternates` under another name;
-- a `core.hooksPath` that names the workspace root itself. No read-only directory short of the
-  whole tree could hold its hooks, such as `<workspace>/pre-commit`;
+- a `core.hooksPath` or `init.templateDir` that names the workspace root itself. No read-only
+  directory short of the whole tree could hold its hooks, such as `<workspace>/pre-commit`;
+- a hook directory, template directory or configuration file whose path leaves a missing workspace
+  directory through `..`. A session could make that directory, and git would then follow the path;
+- on Linux, a mount that shows the workspace again below itself, or a hook directory, template
+  directory or configuration file reached through a directory that mounts show at several paths of
+  the workspace. What is read-only at one path would be writable at another;
 - through a podman machine, a chain to any of these, hooks included, that leaves the directories the
   machine shares. The FUSE backend cannot see what the host follows outside them:
   - on macOS the podman machine shares `/Users`, `/private` and `/var/folders`;
@@ -270,22 +284,92 @@ layouts:
 These entries are served read-only instead of refused:
 
 - hooks kept in the worktree, such as husky's `.husky/_`, a `core.hooksPath` of `githooks`, or a
-  symlinked `.git/hooks`. The components that the hooks' chain passes through are immovable: the
-  session cannot rename them ("A host program executing a workspace file on an event", below);
+  symlinked `.git/hooks`, even where the workspace is a subdirectory of the repository. The
+  components that the hooks' chain passes through are immovable: the session cannot rename them ("A
+  host program executing a workspace file on an event", below);
 - the workspace entry that a symlink at `objects`, `objects/info` or an alternates file leads to
   from a gitdir that the session cannot write. Such a link that leads out of the workspace, to
   objects kept on another disk, is served as it is.
 
-A workspace file that a command in `.git/config` names or runs stays writable:
+A file in the workspace that a command in a Git configuration names is read-only too, such as that
+of a hook that the configuration defines (`hook.<name>.command`, git 2.54 and later), a filter,
+`textconv`, a merge driver or `core.fsmonitor`. So is one that a variable of your shell names, such
+as `GIT_EDITOR`.
 
-- A filter, `textconv`, merge driver or `core.fsmonitor` value can name a file, as
-  `./tools/clean.sh` or `node scripts/driver.js` do. The session cannot change the value, but can
-  rewrite the file that the value names.
-- Git passes each of these values to a shell when the value holds a space or another shell
-  character (git 2.51.0). So the guard cannot tell which word names a file, as the guard can for
-  `core.hooksPath`.
-- A `read-only tools/clean.sh` line in `.ko-agent-sandbox/file/rule` protects such a file outside
-  `node_modules` (`doc/file-rules.md`, "The rule file").
+- The launcher reads two forms of a command: a path, as in `./tools/clean.sh`, and an interpreter
+  with a script, as in `node scripts/driver.js`. The interpreter counts too, if it is in the
+  workspace.
+- Where such a program is a symlink out of the workspace, as the `python` of a virtual environment
+  is, the symlink itself is read-only. Make that virtual environment again on the host.
+- People write commands in many ways, and these two forms do not cover them all. A `read-only` line
+  is the sure way to protect a script.
+- What a command runs in any other way stays writable: what `npm run lint`, `deno task lint` or
+  `python -m tools.lint` runs, what a protected script itself runs, and a file below
+  `node_modules/`.
+  - A missing script whose name has no `/` and no `.`, such as `build` in `sh build`, stays writable
+    too: a session can make it.
+  - A `read-only tools/clean.sh` line in `.ko-agent-sandbox/file/rule` protects a file outside
+    `node_modules` (`doc/file-rules.md`, "The rule file").
+- The script of an alias stays writable, since you start it yourself.
+- A program in the directory that `GIT_EXEC_PATH` names stays writable, and so does a file of data
+  that a setting names, such as `gpg.ssh.allowedSignersFile`, whose keys git trusts.
+- The launcher does not read a variable that makes git use another repository or object store, such
+  as `GIT_DIR` or `GIT_OBJECT_DIRECTORY`.
+
+`ko-agent-fs/policy/doc/git-metadata.md`, "Every way to a hook, a configuration file or a program",
+lists what is protected and what is not.
+
+The guard also makes the hooks that the other repositories above the root keep in the workspace
+read-only, whatever repository the root has. The host's user runs git in those too, such as in a
+submodule's superproject. A session can also make host git pass over a `.git/` in the root: under
+the BPF backend by removing an empty `refs/`, and with `git-write` by deleting `HEAD`.
+
+- The launch is refused where such a repository keeps its hooks in the workspace root itself, as
+  when the workspace is a submodule that the superproject's `core.hooksPath` names.
+- Above the repository that git uses from the root, the guard may be unable to read a repository or
+  to tell where its hooks are, as when its `.git` leads to a disk that the podman machine does not
+  share (`ko-agent-fs/policy/doc/git-metadata.md`, "Relocated hook directories").
+  - The launcher sees what the host sees, and reports the paths of that repository that lead into
+    the workspace. The guard protects them, and refuses the launch where it cannot.
+  - On a host without git, the launcher reports no path that a configuration sets. If the guard
+    cannot read such a repository either, its hooks can stay writable. One `include` in its
+    configuration file is enough: the guard then ignores every `core.hooksPath` in that file. The
+    launch prints the warning for a host without git.
+
+The launcher asks the host's git where each repository in, above and below the root keeps its hooks
+(`src/main/scala/HostGitConfig.scala`):
+
+- An included file or the user's own Git configuration can hold `core.hooksPath`. The launcher reads
+  the file of every `includeIf`, whether or not the condition holds.
+- A hook directory in the workspace that the user's configuration names by an absolute path is
+  read-only even when the workspace contains no repository. Git can run those hooks in others.
+- A configuration file that git reads, or would read, is read-only where its path leads into the
+  workspace, even if it does not exist yet: a file that an `include` names, and a `~/.gitconfig`
+  that links into the workspace.
+- What a symlink in a gitdir leads to in the workspace is read-only, whatever the name of the link.
+  The search leaves out the directories that hold only references, logs, objects or another
+  program's data (`ko-agent-fs/policy/doc/git-metadata.md`, "Relocated hook directories").
+- A template directory in the workspace is read-only, with what its links lead to. The user's
+  `init.templateDir` or `GIT_TEMPLATE_DIR` names it. `git clone` and `git init` copy its hooks and
+  its `config` into each repository that they make, and `git clone` runs the copied `post-checkout`.
+  The launcher reads that `config` as it reads an included file.
+- The launcher asks only about the repositories in, above and below the root. If a repository
+  elsewhere on the host names a hook directory in the workspace in its own configuration, that
+  directory can stay writable, and git runs the hooks in it.
+  - A `read-only <directory>` line in `.ko-agent-sandbox/file/rule` protects the directory.
+- Where git cannot read the configuration of one of these repositories, the launch is refused, with
+  git's message for each.
+- Where the host has no git that runs on `PATH`, the launch prints a warning, if there is a
+  repository or the user has a Git configuration. The guard then reads only the repository's own
+  configuration, and no `init.templateDir` there. So hooks that another file names, the other files
+  themselves and template directories can stay writable.
+- The launcher asks the git on its own `PATH`. An editor's own git can read another system
+  configuration.
+- The launcher asks git once, before the start prompt. If the user sets `core.hooksPath` on the host
+  after that, the session can write the directory that it names, and git runs the hooks in it.
+  - The next launch protects the directory under the BPF backend, and the next launch that makes a
+    new mount does under the FUSE backend.
+  - The file rules keep `.githooks/`, the usual name, read-only from the start.
 
 The launch also searches the workspace for repositories below the root, and the guard protects each:
 
@@ -765,11 +849,13 @@ The tree is also shared live with the host:
   one reason for FUSE over the alternatives (`ko-agent-fs/fuse/doc/architecture.md`, "Mediation
   mechanism").
 
-The launch-time guard has two scope limits (`ko-agent-fs/policy/doc/git-metadata.md`, "Relocated
+The launch-time guard has these scope limits (`ko-agent-fs/policy/doc/git-metadata.md`, "Relocated
 hook directories" and "Nested and bare repositories"):
 
 - The targets of symlinks at or inside listed entries deeper than the root's entries remain
   writable.
+- On a host without git, and for a repository elsewhere on the host that names a hook directory in
+  the workspace, hooks can stay writable ("The host's git executing what the sandbox wrote", above).
 - The check is a snapshot. A repository that the host makes or changes during a session is protected
   by its `.git` name and by the `HEAD` rule, but not checked until the next launch. Under the FUSE
   backend, a launch that joins the mount of a running session has that session's check. Until then:

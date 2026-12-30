@@ -485,6 +485,24 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     assertEquals(shown("6.12.0-1-arm64"), Some(s"$linux kernel 6.12.0-1$gray-arm64$off"))
     assertEquals(shown("6.12.0"), Some(s"$linux kernel 6.12.0"))
 
+  test("git-write is said to have no effect only in a linked worktree, and only what to fix is colored whole"):
+    val bind = SandboxWorkspace.GitdirBind(Paths.get("/main/.git"), "/main/.git", None)
+    val readOnly = SandboxWorkspace.readOnlyGitWarning(bind, Os.Linux)
+    def warnings(mounted: Boolean, noGit: Option[SandboxWorkspace.NoGit], gitWrite: Boolean) =
+      gitWarnings(Option.when(mounted)(bind), noGit, gitWrite, Os.Linux)
+    assertEquals(warnings(mounted = true, None, gitWrite = false), Vector(readOnly -> false))
+    assertEquals(
+      warnings(mounted = true, None, gitWrite = true), Vector(readOnly -> false, gitWriteElsewhereWarning -> true),
+    )
+    val main = Paths.get("/main")
+    for launchFrom <- Vector(Some(main), None); gitWrite <- Vector(true, false) do
+      val below = SandboxWorkspace.NoGit.Above(main, launchFrom)
+      assertEquals(
+        warnings(mounted = false, Some(below), gitWrite),
+        Vector(SandboxWorkspace.noGitWarning(below, Os.Linux) -> launchFrom.isDefined),
+      )
+    assertEquals(warnings(mounted = false, None, gitWrite = true), Vector.empty)
+
   test("a host git older than 2.34 gets the bisect warning, and a later one gets none"):
     assertEquals(
       oldGitBisectWarning(Some("git version 2.33.1")),
@@ -2907,12 +2925,12 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       interpolated,
       Set(
         "SessionStartVariable", "NestingVariable", "ClipboardVariable", "WorkspaceVariable", "GitVariable",
-        "HostOsVariable", "EgressCredVariable", "variable", "name",
+        "HostOsVariable", "EgressCredVariable", "ColorVariable", "variable", "name",
       ),
     )
     Vector(
       SessionStartVariable, NestingVariable, ClipboardVariable, MicRelay.AudioVariable,
-      WorkspaceVariable, GitVariable, HostOsVariable, EgressCredVariable,
+      WorkspaceVariable, GitVariable, HostOsVariable, EgressCredVariable, ColorVariable,
       "KO_AGENT_SANDBOX_EGRESS_RULESET", "KO_AGENT_SANDBOX_FILE_RULES",
     ).foreach: name =>
       assert(name.startsWith(RefusedForwardPrefix), name)
@@ -2932,7 +2950,7 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
       ).take(2),
       Vector(
         "--env=KO_AGENT_SANDBOX_WORKSPACE=live,bpf,unix-socket,git-write",
-        "--env=KO_AGENT_SANDBOX_GIT=available",
+        "--env=KO_AGENT_SANDBOX_GIT=read-write",
       ),
     )
     assertEquals(

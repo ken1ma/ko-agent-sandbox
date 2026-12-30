@@ -324,11 +324,10 @@ fn super_with_nested_submodule(backing: &Path) {
 
 #[test]
 #[ignore = "needs /dev/fuse and CAP_SYS_ADMIN; run in the privileged dev rig"]
-fn a_submodule_in_a_subdirectory_works_like_any_other() {
+fn a_submodule_can_be_read_and_not_written_with_git_write() {
     // A submodule's name defaults to its path, so `libs/foo` puts the gitdir at
-    // `.git/modules/libs/foo`. The FUSE backend checks no read, so this checks the writing: the
-    // operational state of a nested-name submodule must be as writable as a top-level one's, or
-    // every ordinary command in it fails on `index`.
+    // `.git/modules/libs/foo` (`policy/doc/git-metadata.md`, "A submodule is read-only with `git-write`
+    // too").
     let mount = TestMount::new(super_with_nested_submodule);
     let submodule = mount.at("libs/foo");
 
@@ -336,18 +335,20 @@ fn a_submodule_in_a_subdirectory_works_like_any_other() {
     succeeds("git status", git_in(&submodule, &["status", "--porcelain"]));
 
     fs::write(submodule.join("dep.txt"), b"dep\nfrom the sandbox\n").unwrap();
-    succeeds("git add", git_in(&submodule, &["add", "dep.txt"]));
-    succeeds(
+    fails("git add", git_in(&submodule, &["add", "dep.txt"]));
+    fails(
         "git commit",
-        git_in(&submodule, &["commit", "-qm", "sandbox work"]),
+        git_in(&submodule, &["commit", "-qam", "sandbox work"]),
     );
-    succeeds(
+    fails(
         "git switch",
         git_in(&submodule, &["switch", "-qc", "feature"]),
     );
-
-    // And the widening stops exactly where it should: that gitdir's own protected entries are
-    // frozen, and so is the namespace above it.
+    fails("git fetch", git_in(&submodule, &["fetch", "-q"]));
+    succeeds(
+        "git commit in the superproject",
+        git_in(&mount.at("."), &["commit", "-qm", "own", "--allow-empty"]),
+    );
     fails(
         "git config --local in the submodule",
         git_in(

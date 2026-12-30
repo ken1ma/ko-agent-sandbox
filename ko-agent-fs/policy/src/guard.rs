@@ -12,13 +12,13 @@ use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{ErrorKind, Read};
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
 use crate::policy::{
     FileRules, GitAccess, GitContext, GitPathClass, RuleContext, RuleWord, ascii_reading,
-    child_context, child_rule_context, classify, gitdir_root, has_short_name_shape,
+    child_context, child_rule_context, classify, classify_relative_path, has_short_name_shape,
     loosest_spelling, without_win32_tail,
 };
 
@@ -28,9 +28,7 @@ const MAX_SYMLINK_HOPS: usize = 40;
 
 /// The depth in components below the workspace root past which the guard refuses a chain's
 /// component in git state. The BPF backend's walk denies a write once it has read this many
-/// components (`bpf/policy.bpf.c`, `WALK_BOUND`). Each namespace directory on a path adds a context
-/// to [`possible_contexts`], so its cost grows steeply with depth: in a release build, a chain 64
-/// components deep into a namespace takes 34 ms, and one 256 deep 6 s.
+/// components (`bpf/policy.bpf.c`, `WALK_BOUND`).
 const MAX_GIT_STATE_DEPTH: usize = 64;
 
 /// Why the workspace policy refused to serve a backing tree. Rendered for the operator, who has to
@@ -50,7 +48,8 @@ impl std::fmt::Display for Refusal {
 /// What the guard adds to the file rules, as workspace-relative paths spelled as the host spells
 /// them:
 /// - the directories and files where a chain ends that starts at a hook directory, at a hook in one,
-///   at an object store entry, or at a nested repository's `.git`, read-only as a whole;
+///   at an object store entry, at a configuration file that the host's git reads, or at a nested
+///   repository's `.git`, read-only as a whole;
 /// - each bare repository, read-only as a whole;
 /// - the components a chain passes through, immovable;
 /// - the end of a chain from a symlink the rules reach, with that symlink's context.
@@ -101,7 +100,7 @@ pub struct GuardedPath {
 pub enum GuardedKind {
     /// The workspace root.
     Workspace,
-    /// A gitdir under `.git/modules`, found by its `HEAD` as the runtime finds it.
+    /// A submodule's gitdir under `.git/modules`, whose whole tree is read-only.
     Gitdir,
     /// A `.git` entry: the root's, a directory or a pointer file, or a submodule worktree's
     /// pointer file.
@@ -115,17 +114,57 @@ pub enum GuardedKind {
     AboveBareRepository,
 }
 
+/// What the host's git reads for one repository, whatever file sets it: an include, the user's own
+/// configuration. The guard cannot read those. It scans each file of the repository's own that is not
+/// among `read` ([`scan_hooks_path`]). A path of a file is relative to the root where it is in the
+/// workspace, and otherwise as the host spells it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HostConfig {
+    /// The repository's directory, relative to the root: empty for the root, `..` for the one above it.
+    pub directory: PathBuf,
+    /// The files that this answer was read from. Git leaves out those of a gitdir that it does not
+    /// accept, and a session can make git accept one later.
+    pub read: Vec<String>,
+    /// Each configuration file whose path leads into the workspace, with the file that names it, or
+    /// itself for one that git reads by a fixed name. An included file need not exist, and the condition
+    /// of its `includeIf` need not hold.
+    pub configs: Vec<(String, String)>,
+    /// The included or fixed-name configuration files that did not exist when git was asked, whose settings
+    /// the answer therefore lacks.
+    pub absent: Vec<String>,
+    /// Each `core.hooksPath` with the file that sets it, which is relative where it is in the workspace, or
+    /// `$` and the name of a variable ([`setter`]).
+    /// The launcher leaves out a directory that does not lead into the workspace.
+    pub hooks_paths: Vec<(String, String)>,
+    /// Each `init.templateDir`, like `hooks_paths`. `git init` and `git clone` copy the directory's hooks and
+    /// `config` into the repository that they make.
+    pub templates: Vec<(String, String)>,
+    /// Each `core.worktree`, from which a relative `core.hooksPath` can start.
+    pub worktrees: Vec<String>,
+    /// Each file in the workspace that a command in a setting or in a variable runs, after the file that sets
+    /// it or `$` and the name of the variable. It need not exist.
+    pub commands: Vec<(String, String)>,
+    /// Each symlink in the workspace through which such a command leads to a program outside, which the
+    /// guard can be unable to see. It is written as in `commands`.
+    pub links: Vec<(String, String)>,
+    /// Each link in a gitdir, and each store that a setting names, that leads into the workspace as the host
+    /// sees it. For a repository above the root, also a gitdir and a hook directory, other than an absolute
+    /// `core.hooksPath`. What it leads to need not exist.
+    pub leads_in: Vec<String>,
+}
+
 /// Refuse the tree, or say what the workspace policy protects beyond names ([`Additions`]).
 /// `host_view` names the directories whose objects the guard sees as the host does; the guard refuses
 /// a chain that leaves them. `host_drives`, on a Windows host, holds each drive under its lowercase letter
 /// ([`Workspace::host_path`]). `repositories` are the directories below the root that the launcher's
-/// search found with a `.git` or `HEAD` entry, relative to the root.
+/// search found with a `.git` or `HEAD` entry, relative to the root. `configs` are the host git's answers.
 pub fn resolve(
     backing_root: &Path,
     rules: &FileRules,
     host_view: &[PathBuf],
     host_drives: Option<&Path>,
     repositories: &[PathBuf],
+    configs: &[HostConfig],
 ) -> Result<Additions, Refusal> {
     let root = backing_root.canonicalize().map_err(|err| Refusal {
         reason: format!("cannot resolve the workspace root {backing_root:?}: {err}"),
@@ -139,12 +178,19 @@ pub fn resolve(
         host_view.to_vec(),
         host_drives.map(Path::to_path_buf),
         rules.clone(),
+        configs,
     )?;
+    workspace.refuse_mounted_in_itself()?;
+    workspace.protect_answers()?;
+    let mut search_ends_in_root = false;
     if let Some(gitdir) = workspace.locate_gitdir()? {
         let root = workspace.root.clone();
         workspace.check_repository(&gitdir, &root, OnOrdinary::Refuse)?;
+        search_ends_in_root =
+            ends_search(&root) || workspace.accepts(&gitdir, &root)? == Accepted::Yes;
     }
     workspace.check_bare_root()?;
+    workspace.check_above(search_ends_in_root)?;
     workspace.check_nested(repositories)?;
     workspace.walk_listed()?;
     workspace.collect_guarded()?;
@@ -167,6 +213,15 @@ impl Source<'_> {
             does: "leads there",
         }
     }
+}
+
+/// Whether git accepts a gitdir: now, or once a session makes a missing `objects` or `refs`, which is in
+/// the workspace or links into it. A session can make a directory in a `.git/` too, under the BPF backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Accepted {
+    Yes,
+    OnceMade,
+    No,
 }
 
 /// What the guard does with an ordinary workspace component that a chain traverses: refuse the
@@ -217,18 +272,24 @@ struct Workspace {
     root_identity: (u64, u64),
     /// The submodule gitdir roots under the root repository's `.git/modules`, as workspace-relative
     /// byte paths, found by the regular `HEAD` each holds. They become guarded objects
-    /// ([`Self::collect_guarded`]), the only gitdir roots the BPF backend knows below a `modules`
-    /// directory; it finds `.git` and `worktrees/<name>` by name.
+    /// ([`Self::collect_guarded`]).
     gitdir_roots: Vec<Vec<u8>>,
     /// `resolve`'s `host_view`.
     host_view: Vec<PathBuf>,
     /// `resolve`'s `host_drives`.
     host_drives: Option<PathBuf>,
+    /// The paths that show a directory of the workspace a second time through a mount, each with the
+    /// directory's other paths in the workspace ([`second_mounts`]).
+    second_mounts: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
+    /// `resolve`'s `configs`, by the repository's directory.
+    configs: BTreeMap<PathBuf, HostConfig>,
     /// The rule lines, which decide what the walk descends into and what needs no addition.
     rules: FileRules,
     additions: Additions,
     /// [`Self::guard_bare`]'s, which [`Self::collect_guarded`] appends.
     bare_objects: Vec<GuardedPath>,
+    /// The first refusal of a chain that ended at the root itself ([`Self::record`]).
+    root_refusal: Option<Refusal>,
 }
 
 impl Workspace {
@@ -237,6 +298,7 @@ impl Workspace {
         host_view: Vec<PathBuf>,
         host_drives: Option<PathBuf>,
         rules: FileRules,
+        configs: &[HostConfig],
     ) -> Result<Workspace, Refusal> {
         let metadata = fs::metadata(&root).map_err(|err| Refusal {
             reason: format!("cannot read the workspace root {root:?}: {err}"),
@@ -244,7 +306,20 @@ impl Workspace {
                      reported path readable on the host, then relaunch."
                 .to_string(),
         })?;
+        let configs = configs
+            .iter()
+            .map(|config| {
+                (
+                    lexical_below(Path::new("/"), &root.join(&config.directory)),
+                    config.clone(),
+                )
+            })
+            .collect();
+        // Without the list, only a second mount of the root itself is recognized, by its identity.
+        let mounts = fs::read("/proc/self/mountinfo").unwrap_or_default();
         let mut workspace = Workspace {
+            second_mounts: second_mounts(&root, &mounts),
+            configs,
             root_identity: (metadata.dev(), metadata.ino()),
             root,
             gitdir_roots: Vec::new(),
@@ -253,18 +328,18 @@ impl Workspace {
             rules,
             additions: Additions::default(),
             bare_objects: Vec::new(),
+            root_refusal: None,
         };
         let modules = workspace.root.join(".git/modules");
         workspace.collect_gitdir_roots(&modules, b".git/modules", 0)?;
         Ok(workspace)
     }
 
-    /// Walk the submodule namespace exactly as the runtime classifies it.
-    /// - A directory under `modules/` is a namespace until it holds a regular `HEAD`, which makes
-    ///   it a gitdir root.
-    /// - A nested submodule's namespace starts again only at that gitdir's own `modules/`.
-    /// - Finding every `HEAD` blindly would collect too much: `refs/remotes/origin/HEAD` is a
-    ///   regular file inside state where the runtime never looks for a gitdir root.
+    /// Finds the submodule gitdirs below `modules/`.
+    /// - A submodule's name defaults to its path, so a directory below `modules/` is a gitdir if it holds
+    ///   a regular `HEAD`, and otherwise can hold other gitdirs.
+    /// - Below a gitdir, only its own `modules/` can hold more: `refs/remotes/origin/HEAD` is a regular
+    ///   file too.
     fn collect_gitdir_roots(
         &mut self,
         dir: &Path,
@@ -273,7 +348,7 @@ impl Workspace {
     ) -> Result<(), Refusal> {
         if depth > 32 {
             return Err(Refusal {
-                reason: format!("{dir:?} nests submodule namespaces deeper than 32 levels"),
+                reason: format!("{dir:?} nests directories deeper than 32 levels below .git/modules"),
                 remedy: "The workspace policy will not serve a tree whose submodule gitdirs it cannot \
                          finish mapping. Keep this checkout, whose submodule gitdirs may hold the only \
                          copy of their commits; make a checkout whose submodules nest less deeply, \
@@ -292,7 +367,7 @@ impl Workspace {
             Err(err) => {
                 return Err(Refusal {
                     reason: format!("cannot enumerate the submodule gitdirs under {dir:?}: {err}"),
-                    remedy: "The workspace policy classifies paths by the submodule gitdirs under \
+                    remedy: "The workspace policy records the submodule gitdirs under \
                              .git/modules and will not guess at them. Make the reported path readable \
                              on the host, then relaunch."
                         .to_string(),
@@ -303,14 +378,14 @@ impl Workspace {
         for entry in entries {
             let entry = entry.map_err(|err| Refusal {
                 reason: format!("cannot enumerate the submodule gitdirs under {dir:?}: {err}"),
-                remedy: "The workspace policy classifies paths by the submodule gitdirs under \
+                remedy: "The workspace policy records the submodule gitdirs under \
                          .git/modules and will not guess at them. Make the reported path readable on \
                          the host, then relaunch."
                     .to_string(),
             })?;
             let file_type = entry.file_type().map_err(|err| Refusal {
                 reason: format!("cannot read {:?}: {err}", entry.path()),
-                remedy: "The workspace policy classifies paths by the submodule gitdirs under \
+                remedy: "The workspace policy records the submodule gitdirs under \
                          .git/modules and will not guess at them. Make the reported path readable on \
                          the host, then relaunch."
                     .to_string(),
@@ -335,7 +410,7 @@ impl Workspace {
                 Err(err) => {
                     return Err(Refusal {
                         reason: format!("cannot read {head:?}: {err}"),
-                        remedy: "The workspace policy classifies paths by the submodule gitdirs \
+                        remedy: "The workspace policy records the submodule gitdirs \
                                  under .git/modules and will not guess at them. Make the reported \
                                  path readable on the host, then relaunch."
                             .to_string(),
@@ -536,11 +611,7 @@ impl Workspace {
 
     /// Judges `path`, a component inside the workspace that a chain passes through: protected, or
     /// under [`OnOrdinary::Record`] ordinary data, which it adds to `traversed`. It decides only by
-    /// names, under every reading of which namespace directories are gitdir roots
-    /// ([`possible_contexts`]). Which ones are roots can change at any moment: the FUSE backend
-    /// looks for a `HEAD` in each directory at its lookup, and a concurrent BPF session may move a
-    /// recorded gitdir between the guard and the controller, so no lookup the guard makes can
-    /// settle it.
+    /// names, under every spelling that a backing might equate with each ([`possible_contexts`]).
     fn judge(
         &self,
         path: &Path,
@@ -617,6 +688,9 @@ impl Workspace {
             return Some(path.to_path_buf());
         }
         path.ancestors().find_map(|ancestor| {
+            if let Some(own) = self.second_mounts.get(ancestor).and_then(BTreeSet::first) {
+                return Some(own.join(path.strip_prefix(ancestor).ok()?));
+            }
             let metadata = fs::metadata(ancestor).ok()?;
             if (metadata.dev(), metadata.ino()) != self.root_identity {
                 return None;
@@ -649,16 +723,16 @@ impl Workspace {
     ) -> Result<Chain, Refusal> {
         let mut pending: VecDeque<OsString> = components_of(path).into();
         let mut current = PathBuf::from("/");
-        // The spelling under which the walk last reached the root; `as_root` gives `path` in the
-        // root's own.
-        let mut root_spelled_as: Option<PathBuf> = None;
-        let as_root = |path: &Path, spelled_as: &Option<PathBuf>| -> PathBuf {
-            match spelled_as
+        // The path by which the walk last reached the root or a directory of the workspace, and that
+        // directory's path under `self.root`. `as_root` replaces the first with the second.
+        let mut root_spelled_as: Option<(PathBuf, PathBuf)> = None;
+        let as_root = |path: &Path, spelled_as: &Option<(PathBuf, PathBuf)>| -> PathBuf {
+            let below = spelled_as
                 .as_ref()
-                .and_then(|alias| path.strip_prefix(alias).ok())
-            {
-                Some(below) if below.as_os_str().is_empty() => self.root.clone(),
-                Some(below) => self.root.join(below),
+                .and_then(|(alias, own)| Some((own, path.strip_prefix(alias).ok()?)));
+            match below {
+                Some((own, below)) if below.as_os_str().is_empty() => own.clone(),
+                Some((own, below)) => own.join(below),
                 None => path.to_path_buf(),
             }
         };
@@ -670,6 +744,12 @@ impl Workspace {
                 current = PathBuf::from("/");
             } else if part == "." {
             } else if part == ".." {
+                // Git finds nothing beyond a missing directory. Once a session makes that directory, git
+                // reads what is there already, which this walk has not judged.
+                let left = as_root(&current, &root_spelled_as);
+                if missing && self.relative_bytes(&left).is_some() {
+                    return Err(refuse_missing_parent(subject, &left));
+                }
                 current.pop();
             } else {
                 let walked = current.join(&part);
@@ -731,7 +811,24 @@ impl Workspace {
                     }
                     Ok(metadata) => {
                         if (metadata.dev(), metadata.ino()) == self.root_identity {
-                            root_spelled_as = Some(walked.clone());
+                            root_spelled_as = Some((walked.clone(), self.root.clone()));
+                        } else if let Some(shown) = self.second_mounts.get(&walked) {
+                            // What is read-only at one path in the workspace is writable at another.
+                            let mut shown = shown.iter();
+                            let (Some(own), None, false) =
+                                (shown.next(), shown.next(), next.starts_with(&self.root))
+                            else {
+                                return Err(refuse_mounted_twice(subject, &walked));
+                            };
+                            let mut above: Vec<&Path> = own
+                                .ancestors()
+                                .take_while(|path| *path != self.root)
+                                .collect();
+                            above.reverse();
+                            for component in above {
+                                self.judge(component, ordinary, subject, &mut traversed)?;
+                            }
+                            root_spelled_as = Some((walked.clone(), own.clone()));
                         }
                         current = walked;
                     }
@@ -758,12 +855,15 @@ impl Workspace {
     /// is the end's entry in [`Additions::sources`].
     fn record(&mut self, chain: &Chain, subject: &str, source: Source) -> Result<(), Refusal> {
         if chain.end == self.root {
-            return Err(Refusal {
+            let refusal = Refusal {
                 reason: format!("{subject} resolves to the workspace root itself"),
                 remedy: "Its files would be writable by the sandbox and executed on the host. \
-                         Point it at a directory of its own, then relaunch."
+                         Point it at another directory, or work on these files in a clone \
+                         elsewhere, then relaunch."
                     .to_string(),
-            });
+            };
+            self.root_refusal.get_or_insert(refusal.clone());
+            return Err(refusal);
         }
         for component in &chain.traversed {
             let spelled = self.spelled(component, subject)?;
@@ -857,6 +957,14 @@ impl Workspace {
         })
     }
 
+    /// Whether `value` has a leading separator or a Windows drive prefix, so that the host's git does not
+    /// read it from a base directory. [`Self::host_path`] refuses some such paths of Windows.
+    fn is_rooted(&self, value: &str) -> bool {
+        value.starts_with('/')
+            || self.host_drives.is_some()
+                && (value.starts_with('\\') || value.chars().nth(1) == Some(':'))
+    }
+
     /// The path a `.git` pointer, a `commondir` file or a config value names, as the host's git
     /// reads it: relative to `base`, or absolute.
     ///
@@ -874,8 +982,7 @@ impl Workspace {
     ///   for;
     /// - a path rooted without a drive is refused too. Windows resolves it on the current drive,
     ///   and reads a leading `//` as a network share;
-    /// - a `:` past the drive prefix is refused: no Windows name holds one, and git turns
-    ///   `./C:/rest` into `C:/rest` when it builds a hook's path (`strbuf_cleanup_path`, path.c).
+    /// - a `:` past the drive prefix is refused: no Windows name holds one.
     ///
     /// `origin` names the file or setting, for the refusal.
     fn host_path(&self, base: &Path, value: &str, origin: &str) -> Result<PathBuf, Refusal> {
@@ -1105,6 +1212,14 @@ impl Workspace {
             }
         }
 
+        let host_config = self.configs.get(worktree).cloned();
+        let read = host_config
+            .as_ref()
+            .map(|config| self.identities(&config.read))
+            .unwrap_or_default();
+        // The check goes on after a refusal, and returns the first one at the end. `check_above` can ignore
+        // that refusal, and the launch then still protects what the other paths lead to.
+        let mut first: Option<Refusal> = None;
         let mut hooks_paths: Vec<(String, PathBuf)> = Vec::new();
         let mut configured_worktrees: Vec<(String, PathBuf)> = Vec::new();
         // The config files git reads for this repository: the shared config is in the common
@@ -1113,26 +1228,30 @@ impl Workspace {
         // hooks git actually runs.
         for config_path in [common.join("config"), gitdir.join("config.worktree")] {
             let subject = format!("the config file {config_path:?}");
-            let Some(resolved) = self.resolve_checked(
-                &config_path,
-                &subject,
-                Source::leading(&config_path),
-                worktree,
-                ordinary,
-            )?
-            else {
+            let source = Source::leading(&config_path);
+            let resolved =
+                match self.resolve_checked(&config_path, &subject, source, worktree, ordinary) {
+                    Ok(Some(resolved)) => resolved,
+                    Ok(None) => continue,
+                    Err(refusal) => {
+                        first.get_or_insert(refusal);
+                        continue;
+                    }
+                };
+            if identity(&resolved).is_some_and(|found| read.contains(&found)) {
                 continue;
-            };
+            }
             let bytes = match read_file(&resolved) {
                 Err(err) if err.kind() == ErrorKind::NotFound => continue,
                 Err(err) => {
-                    return Err(Refusal {
+                    first.get_or_insert(Refusal {
                         reason: format!("cannot read {config_path:?}: {err}"),
                         remedy: "The workspace policy cannot tell where hooks would run from, so \
                                  it will not serve this repository. Make the reported path \
                                  readable on the host, then relaunch."
                             .to_string(),
                     });
+                    continue;
                 }
                 Ok(bytes) => bytes,
             };
@@ -1144,7 +1263,7 @@ impl Workspace {
                 Err(err) => {
                     let decoded = &err.as_bytes()[..err.utf8_error().valid_up_to()];
                     let line = decoded.iter().filter(|&&byte| byte == b'\n').count() + 1;
-                    return Err(Refusal {
+                    first.get_or_insert(Refusal {
                         reason: format!(
                             "{config_path:?} is not valid UTF-8 on line {line}, so its values \
                              cannot be read"
@@ -1153,11 +1272,14 @@ impl Workspace {
                                  Rewrite that line in UTF-8, then relaunch."
                             .to_string(),
                     });
+                    continue;
                 }
             };
             match scan_hooks_path(&text) {
                 HooksPath::Absent => {}
-                HooksPath::Undecidable(doubt) => return Err(doubt.refusal(&config_path)),
+                HooksPath::Undecidable(doubt) => {
+                    first.get_or_insert(doubt.refusal(&config_path));
+                }
                 // Every value, not the last one: the scanner cannot see sections, so it cannot
                 // know which of them git will read as `core.hooksPath` — and judging one of them
                 // lets the others through (`scan_hooks_path`).
@@ -1181,30 +1303,63 @@ impl Workspace {
         // workspace paths is served read-only. The cost of this scanner is protecting a spelling that
         // makes a hook directory under only one base.
         let mut bases: Vec<PathBuf> = vec![worktree.to_path_buf()];
-        if !hooks_paths.is_empty() {
+        let hooks_are_set = !hooks_paths.is_empty()
+            || host_config
+                .as_ref()
+                .is_some_and(|config| !config.hooks_paths.is_empty());
+        if hooks_are_set {
             for (value, config_path) in &configured_worktrees {
                 if value.contains('\\') {
-                    return Err(Refusal {
+                    first.get_or_insert(Refusal {
                         reason: format!("{config_path:?} sets a core.worktree with a backslash"),
                         remedy:
                             "The workspace policy cannot tell where hooks would run from. Write \
                                  that core.worktree with `/`, then relaunch."
                                 .to_string(),
                     });
+                    continue;
                 }
                 let origin = format!("a core.worktree in {config_path:?}");
                 for reading in value_readings(value) {
-                    bases.push(self.host_path(gitdir, &reading, &origin)?);
+                    match self.host_path(gitdir, &reading, &origin) {
+                        Ok(base) => bases.push(base),
+                        Err(refusal) => {
+                            first.get_or_insert(refusal);
+                        }
+                    }
                 }
             }
         }
+        if let Some(config) = host_config {
+            for value in config.worktrees.iter().filter(|_| hooks_are_set) {
+                match self.host_path(gitdir, value, "a core.worktree") {
+                    Ok(base) => bases.push(base),
+                    Err(refusal) => {
+                        first.get_or_insert(refusal);
+                    }
+                }
+            }
+            hooks_paths.extend(
+                config
+                    .hooks_paths
+                    .into_iter()
+                    .map(|(file, value)| (value, self.root.join(file))),
+            );
+        }
         bases.extend([gitdir.to_path_buf(), common.clone()]);
         for (value, config_path) in hooks_paths {
-            let origin = format!("a hooksPath in {config_path:?}");
+            let set_by = setter(&self.root, &config_path);
+            let origin = format!("a hooksPath in {set_by}");
             for base in &bases {
-                let named = self.host_path(base, &value, &origin)?;
+                let named = match self.host_path(base, cleaned_hooks_path(&value), &origin) {
+                    Ok(named) => named,
+                    Err(refusal) => {
+                        first.get_or_insert(refusal);
+                        continue;
+                    }
+                };
                 if !hooks_dirs.iter().any(|(dir, ..)| *dir == named) {
-                    let subject = format!("{config_path:?} sets a hooksPath to {value:?}, which");
+                    let subject = format!("{set_by} sets a hooksPath to {value:?}, which");
                     hooks_dirs.push((named, subject, config_path.clone(), "sets core.hooksPath"));
                 }
             }
@@ -1212,9 +1367,260 @@ impl Workspace {
 
         for (dir, subject, file, does) in hooks_dirs {
             let source = Source { file: &file, does };
+            if let Err(refusal) = self.check_hook_entries(&dir, &subject, source, worktree) {
+                first.get_or_insert(refusal);
+            }
+        }
+        if let Err(refusal) = self.check_object_store(&common, worktree) {
+            first.get_or_insert(refusal);
+        }
+        first.map_or(Ok(()), Err)
+    }
+
+    /// Refuses a root that a mount shows again below itself: what the guard makes read-only at one path
+    /// would be writable at the other, for every path in the workspace.
+    fn refuse_mounted_in_itself(&self) -> Result<(), Refusal> {
+        let again = self
+            .second_mounts
+            .iter()
+            .find(|(_, shown)| shown.contains(&self.root));
+        again.map_or(Ok(()), |(at, _)| {
+            Err(Refusal {
+                reason: format!("a mount shows the workspace again below itself, at {at:?}"),
+                remedy:
+                    "What the workspace policy protects would be writable there. Unmount it, then \
+                         relaunch."
+                        .to_string(),
+            })
+        })
+    }
+
+    /// Protects what each answer names, without a look at its repository, which the guard can be unable to
+    /// see: the configuration files, the template directories, the hook directories with an absolute path,
+    /// and what the launcher saw lead into the workspace. The answer for the root names the user's own
+    /// configuration too, which git uses in other repositories, even where the root is not one.
+    fn protect_answers(&mut self) -> Result<(), Refusal> {
+        for (worktree, config) in self.configs.clone() {
+            self.protect_answer(&worktree, &config)?;
+        }
+        Ok(())
+    }
+
+    fn protect_answer(&mut self, worktree: &Path, config: &HostConfig) -> Result<(), Refusal> {
+        let root = self.root.clone();
+        for named in &config.configs {
+            self.protect_config(named, &config.absent, worktree)?;
+        }
+        for template in &config.templates {
+            self.protect_template(template, worktree)?;
+        }
+        for (file, path) in &config.commands {
+            let file = root.join(file);
+            let subject = format!(
+                "{path:?}, which a command in {} runs,",
+                setter(&root, &file)
+            );
+            let named = self.host_path(&root, path, &subject)?;
+            let source = Source {
+                file: &file,
+                does: "runs it",
+            };
+            self.check_hook_entries(&named, &subject, source, worktree)?;
+        }
+        for (file, path) in &config.links {
+            self.protect_link(&root.join(file), path, worktree)?;
+        }
+        for path in &config.leads_in {
+            let subject = format!("{path:?}, which git uses in {worktree:?},");
+            let named = self.host_path(&root, path, &subject)?;
+            self.check_hook_entries(&named, &subject, Source::leading(&named), worktree)?;
+        }
+        for (file, value) in &config.hooks_paths {
+            let path = cleaned_hooks_path(value);
+            if self.is_rooted(path) {
+                let file = root.join(file);
+                let set_by = setter(&root, &file);
+                let named = self.host_path(&root, path, &format!("a hooksPath in {set_by}"))?;
+                let subject = format!("{set_by} sets a hooksPath to {value:?}, which");
+                let source = Source {
+                    file: &file,
+                    does: "sets core.hooksPath",
+                };
+                self.check_hook_entries(&named, &subject, source, worktree)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Makes the symlink at `path` read-only, so that a session cannot put its own program there. Its
+    /// target is outside the workspace, and is not followed.
+    fn protect_link(&mut self, file: &Path, path: &str, worktree: &Path) -> Result<(), Refusal> {
+        let subject = format!(
+            "{path:?}, which a command in {} runs,",
+            setter(&self.root, file)
+        );
+        let named = self.host_path(&self.root, path, &subject)?;
+        let (Some(parent), Some(name)) = (named.parent(), named.file_name()) else {
+            return Ok(());
+        };
+        let mut chain = self.resolve_chain(parent, &subject, OnOrdinary::Record)?;
+        chain.end.push(name);
+        chain.walked.push(name);
+        self.judge(
+            &chain.end,
+            OnOrdinary::Record,
+            &subject,
+            &mut chain.traversed,
+        )?;
+        let source = Source {
+            file,
+            does: "runs it",
+        };
+        self.record_for(&chain, &subject, source, worktree)
+    }
+
+    /// Protects a template directory, and its `hooks/`, which can be a link. Git copies a link as it is, so
+    /// a hook that is one runs its target from the new repository. A relative directory starts where the
+    /// user runs git, for which `worktree` stands.
+    fn protect_template(
+        &mut self,
+        (file, value): &(String, String),
+        worktree: &Path,
+    ) -> Result<(), Refusal> {
+        let file = self.root.join(file);
+        let set_by = setter(&self.root, &file);
+        let origin = format!("an init.templateDir in {set_by}");
+        let named = self.host_path(worktree, value, &origin)?;
+        let subject = format!("{set_by} sets an init.templateDir to {value:?}, which");
+        for dir in [named.clone(), named.join("hooks")] {
+            let source = Source {
+                file: &file,
+                does: "sets init.templateDir",
+            };
             self.check_hook_entries(&dir, &subject, source, worktree)?;
         }
-        self.check_object_store(&common, worktree)
+        Ok(())
+    }
+
+    /// Protects a configuration file that host git reads, or would read, where its path leads into the
+    /// workspace: the file becomes read-only, since a session could otherwise name hooks or commands in
+    /// it. The guard refuses the launch if it finds a file that the launcher reported as `absent`,
+    /// because git's answer lacks that file's settings.
+    fn protect_config(
+        &mut self,
+        (file, source): &(String, String),
+        absent: &[String],
+        worktree: &Path,
+    ) -> Result<(), Refusal> {
+        let origin = format!("the configuration of {worktree:?}");
+        let path = self.host_path(&self.root, file, &origin)?;
+        let named_by = self.host_path(&self.root, source, &origin)?;
+        let (subject, does) = if file == source {
+            (format!("the config file {path:?}"), "leads there")
+        } else {
+            (
+                format!("the config file {path:?}, which {named_by:?} includes,"),
+                "includes it",
+            )
+        };
+        let source = Source {
+            file: &named_by,
+            does,
+        };
+        let found = self.resolve_checked(&path, &subject, source, worktree, OnOrdinary::Record)?;
+        if found.is_some() && absent.contains(file) {
+            return Err(Refusal {
+                reason: format!("{subject} appeared while the launch read the configuration"),
+                remedy: "Another session may have made it. Check what it sets, then relaunch."
+                    .to_string(),
+            });
+        }
+        Ok(())
+    }
+
+    /// The identities of the files that `spelled` names as the host does. One that the guard cannot see
+    /// has none.
+    fn identities(&self, spelled: &[String]) -> Vec<(u64, u64)> {
+        spelled
+            .iter()
+            .filter_map(|file| self.host_path(&self.root, file, "a config file").ok())
+            .filter_map(|path| identity(&path))
+            .collect()
+    }
+
+    /// The repositories above the root, whose hooks can be in the workspace. Each gets the checks of a
+    /// nested one. Above the directory where git's search from the root ends, the guard can be unable to
+    /// see a repository or to tell where its hooks are. It then refuses only for hooks or other Git state in
+    /// the root itself: [`Self::protect_answers`] covers what the launcher saw of that repository.
+    /// `doc/git-metadata.md`, "Relocated hook directories", has the reasons.
+    fn check_above(&mut self, search_ends_in_root: bool) -> Result<(), Refusal> {
+        let root = self.root.clone();
+        let mut ended = search_ends_in_root;
+        for dir in root.ancestors().skip(1) {
+            if !self.verifiable(dir, false) {
+                return Ok(());
+            }
+            match self.check_repository_above(dir) {
+                Ok(ends) => ended |= ends,
+                Err(refusal) => match self.root_refusal.take() {
+                    Some(root) => return Err(root),
+                    None if ended => {}
+                    None => return Err(refusal),
+                },
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks the repository in `dir`, above the root, and says whether git's search ends in `dir`.
+    fn check_repository_above(&mut self, dir: &Path) -> Result<bool, Refusal> {
+        if let Some(gitdir) = self.nested_gitdir(dir)? {
+            let accepted = self.accepts(&gitdir, dir)?;
+            if accepted != Accepted::No {
+                self.check_repository(&gitdir, dir, OnOrdinary::Record)?;
+            }
+            if accepted == Accepted::Yes {
+                return Ok(true);
+            }
+        }
+        if ends_search(dir) {
+            return Ok(true);
+        }
+        let accepted = self.accepts(dir, dir)?;
+        if accepted != Accepted::No {
+            self.check_repository(dir, dir, OnOrdinary::Record)?;
+        }
+        Ok(accepted == Accepted::Yes)
+    }
+
+    /// Whether git accepts `gitdir` as one (`../doc/git.md`, "What git accepts as a gitdir"). Outside the
+    /// workspace, a link at `objects` or `refs` that leads where the guard cannot follow refuses, since a
+    /// "no" would pass over a repository that the host uses. Inside the workspace, `check_object_store`
+    /// judges the links.
+    fn accepts(&mut self, gitdir: &Path, worktree: &Path) -> Result<Accepted, Refusal> {
+        if !has_headref(gitdir)? {
+            return Ok(Accepted::No);
+        }
+        let mut answer = Accepted::Yes;
+        let common = self.common_of(gitdir, worktree, OnOrdinary::Record)?;
+        for name in ["objects", "refs"] {
+            let path = common.join(name);
+            if self.workspace_spelling(&common).is_some() {
+                if !path.exists() {
+                    answer = Accepted::OnceMade;
+                }
+                continue;
+            }
+            let subject = format!("the repository entry {path:?}");
+            let chain = self.resolve_chain(&path, &subject, OnOrdinary::Record)?;
+            if !chain.exists && !chain.end.starts_with(&self.root) {
+                return Ok(Accepted::No);
+            }
+            if !chain.exists {
+                answer = Accepted::OnceMade;
+            }
+        }
+        Ok(answer)
     }
 
     /// The repositories below the root. Host git uses each of them in its own directory.
@@ -1368,8 +1774,8 @@ impl Workspace {
     ///
     /// - In a gitdir where the sandbox writes none of them, it writes only an ordinary workspace entry
     ///   that a link there leads to, which is served read-only as a hook's is. That is a gitdir outside
-    ///   the workspace, one that a rule or an addition makes read-only, and without `git-write` every
-    ///   gitdir.
+    ///   the workspace, a submodule's under `modules/`, one that a rule or an addition makes read-only,
+    ///   and without `git-write` every gitdir.
     /// - In any other, a link at one of them must lead outside the workspace, with the entries below
     ///   it: `objects` and `objects/info` are operational, so a chain back through the workspace
     ///   cannot be proved. Objects kept on another disk stay served.
@@ -1384,7 +1790,11 @@ impl Workspace {
             && self
                 .workspace_spelling(common)
                 .and_then(|spelled| self.relative_bytes(&spelled))
-                .is_some_and(|rel| !self.covered_whole(&String::from_utf8_lossy(&rel)));
+                .is_some_and(|rel| {
+                    let objects = [&rel[..], b"/objects"].concat();
+                    classify_relative_path(GitAccess::Write, &objects) == GitPathClass::Operational
+                        && !self.covered_whole(&String::from_utf8_lossy(&rel))
+                });
         if !written {
             for (name, _) in ENTRIES {
                 let path = common.join(name);
@@ -1461,8 +1871,8 @@ impl Workspace {
     ///   level down.
     ///
     /// Each chain's ordinary components are immovable, so the sandbox cannot point it elsewhere
-    /// ([`Self::record_for`] has the exception). An entry that is not a symlink needs no chain of its own:
-    /// the directory it is in is protected.
+    /// ([`Self::record_for`] has the exception). An entry that is no symlink and has no second path
+    /// needs no chain of its own: the directory it is in is protected.
     fn check_hook_entries(
         &mut self,
         dir: &Path,
@@ -1491,6 +1901,7 @@ impl Workspace {
             }
             Ok(entries) => entries,
         };
+        let mut first: Option<Refusal> = None;
         for entry in entries {
             let entry = entry.map_err(|err| Refusal {
                 reason: format!("cannot list the hook directory {resolved:?}: {err}"),
@@ -1498,15 +1909,21 @@ impl Workspace {
                          reported path readable on the host, then relaunch."
                     .to_string(),
             })?;
-            if entry.file_type().is_ok_and(|kind| !kind.is_symlink()) {
+            let hook = resolved.join(entry.file_name());
+            // A mount can show one file at another path too.
+            let elsewhere = self.second_mounts.contains_key(&hook);
+            if !elsewhere && entry.file_type().is_ok_and(|kind| !kind.is_symlink()) {
                 continue;
             }
-            let hook = resolved.join(entry.file_name());
             let subject = format!("the hook {hook:?}");
-            let chain = self.resolve_chain(&hook, &subject, OnOrdinary::Record)?;
-            self.record_for(&chain, &subject, Source::leading(&hook), worktree)?;
+            let source = Source::leading(&hook);
+            let checked =
+                self.resolve_checked(&hook, &subject, source, worktree, OnOrdinary::Record);
+            if let Err(refusal) = checked {
+                first.get_or_insert(refusal);
+            }
         }
-        Ok(())
+        first.map_or(Ok(()), Err)
     }
 
     /// The redirections at and below the entries the rules make read-only or immovable, from the
@@ -1683,6 +2100,136 @@ impl Workspace {
     }
 }
 
+/// A `core.hooksPath` as git reads it when it builds a hook's path: without a leading `./` and the slashes
+/// after it (`cleanup_path`, path.c). On Windows, `./C:/hooks` is therefore `C:/hooks`.
+fn cleaned_hooks_path(value: &str) -> &str {
+    value
+        .strip_prefix("./")
+        .map_or(value, |rest| rest.trim_start_matches('/'))
+}
+
+/// What sets a value, for a message: `file`, or the variable that the launcher names in its place.
+fn setter(root: &Path, file: &Path) -> String {
+    let variable = file
+        .strip_prefix(root)
+        .ok()
+        .and_then(Path::to_str)
+        .filter(|name| name.starts_with('$'));
+    variable.map_or_else(|| format!("{file:?}"), str::to_string)
+}
+
+fn refuse_missing_parent(subject: &str, component: &Path) -> Refusal {
+    Refusal {
+        reason: format!(
+            "{subject} resolves through {component:?} and back out of it, and that directory does not \
+             exist"
+        ),
+        remedy: "Your git would follow that path once the sandbox makes the directory. Make it \
+                 yourself, or write the path without it, then relaunch."
+            .to_string(),
+    }
+}
+
+/// The paths that show a directory of the workspace a second time, each with the directory's other paths
+/// below `root`, from the text of `/proc/self/mountinfo` (proc_pid_mountinfo(5)).
+/// - A mount outside can show a directory below the root. A mount below the root can show a directory from
+///   outside, which keeps its own path there, or another one of the workspace.
+/// - A second path of the root itself counts only below the root. The walk knows another one by the
+///   root's identity.
+/// - A mount that another one hides counts as well. The answer then has a path too many, which can only
+///   protect or refuse more.
+fn second_mounts(root: &Path, mountinfo: &[u8]) -> BTreeMap<PathBuf, BTreeSet<PathBuf>> {
+    // The device, the directory of its filesystem that the mount shows, and the mount point.
+    let mounts: Vec<(&[u8], PathBuf, PathBuf)> = mountinfo
+        .split(|&byte| byte == b'\n')
+        .filter_map(|line| {
+            let fields: Vec<&[u8]> = line.split(|&byte| byte == b' ').collect();
+            match fields[..] {
+                [_, _, device, shown, at, ..] => Some((device, unescaped(shown), unescaped(at))),
+                _ => None,
+            }
+        })
+        .collect();
+    // What the workspace shows: the directory of a filesystem, and its path in the workspace. Each mount
+    // above the root counts as the one that shows it.
+    let own = mounts.iter().filter_map(|(device, shown, at)| {
+        if at.starts_with(root) && at != root {
+            return Some((device, shown.clone(), at.clone()));
+        }
+        let below = root.strip_prefix(at).ok()?;
+        Some((device, shown.join(below), root.to_path_buf()))
+    });
+    let mut second: BTreeMap<PathBuf, BTreeSet<PathBuf>> = BTreeMap::new();
+    for (device, directory, spelled) in own {
+        for (on, shown, at) in &mounts {
+            if on != device {
+                continue;
+            }
+            let (other, inside) = if let Ok(below) = shown.strip_prefix(&directory) {
+                (at.clone(), spelled.join(below))
+            } else if let Ok(below) = directory.strip_prefix(shown) {
+                (at.join(below), spelled.clone())
+            } else {
+                continue;
+            };
+            // `join` of an empty path ends in a slash, which `components` drops.
+            let (other, inside): (PathBuf, PathBuf) =
+                (other.components().collect(), inside.components().collect());
+            if other != inside && (inside != root || other.starts_with(root)) {
+                second.entry(other).or_default().insert(inside);
+            }
+        }
+    }
+    second
+}
+
+fn refuse_mounted_twice(subject: &str, component: &Path) -> Refusal {
+    Refusal {
+        reason: format!(
+            "{subject} resolves through {component:?}, which mounts show at several paths of the \
+             workspace"
+        ),
+        remedy: "Unmount all but one of them, or point the link or setting at a directory outside \
+                 the workspace, then relaunch."
+            .to_string(),
+    }
+}
+
+/// A path of mountinfo, in which the kernel writes a space, tab, newline or `\` as `\` and three octal
+/// digits.
+fn unescaped(field: &[u8]) -> PathBuf {
+    let mut bytes = Vec::with_capacity(field.len());
+    let mut rest = field;
+    while let Some((&byte, after)) = rest.split_first() {
+        let octal = after.get(..3).and_then(|digits| {
+            let digits = std::str::from_utf8(digits).ok()?;
+            u8::from_str_radix(digits, 8).ok()
+        });
+        match octal {
+            Some(escaped) if byte == b'\\' => {
+                bytes.push(escaped);
+                rest = &after[3..];
+            }
+            _ => {
+                bytes.push(byte);
+                rest = after;
+            }
+        }
+    }
+    PathBuf::from(OsString::from_vec(bytes))
+}
+
+fn identity(path: &Path) -> Option<(u64, u64)> {
+    let metadata = fs::metadata(path).ok()?;
+    Some((metadata.dev(), metadata.ino()))
+}
+
+/// Whether `dir`'s `.git` is a pointer file, at which git's search ends whether or not git can use the
+/// gitdir that the file names.
+fn ends_search(dir: &Path) -> bool {
+    fs::metadata(dir.join(".git")).is_ok_and(|metadata| !metadata.is_dir())
+}
+
 /// Whether git takes `dir`'s `HEAD` for a gitdir's, as `validate_headref` decides (setup.c).
 /// - A symlink counts by its target's text, `refs/...`, whatever is there.
 /// - Of a file, git reads 255 bytes. They begin with `ref:`, any white space and `refs/`, or with
@@ -1769,7 +2316,6 @@ fn undecided_layout(path: &Path, why: &str) -> Refusal {
 /// The contexts `rel` may have, one per reading of its names. A step keeps the set of contexts its
 /// prefix may have, so the readings cost one context per reading of a component, not one per
 /// combination.
-/// - Each directory in a submodule namespace, at any depth, may be a gitdir root.
 /// - Each name is read by its loosest spelling ([`loosest_spelling`]). Outside git state it is
 ///   also read by its [`ascii_reading`], under which a backing that ignores a code point resolves
 ///   `.gi<U+FE0F>t` to `.git`; such a name has both contexts, and is refused.
@@ -1791,9 +2337,6 @@ fn possible_contexts(rel: &[u8]) -> Option<Vec<GitContext>> {
             }
             for spelling in spellings {
                 let child = child_context(context, &spelling);
-                if child == GitContext::ModuleNamespace && !next.contains(&gitdir_root()) {
-                    next.push(gitdir_root());
-                }
                 if !next.contains(&child) {
                     next.push(child);
                 }
@@ -2016,11 +2559,16 @@ fn scan_hooks_path(text: &str) -> HooksPath {
             return HooksPath::Undecidable(Doubt::HooksPathBackslash(number));
         }
         for reading in value_readings(value) {
-            if reading.starts_with('~') {
-                return HooksPath::Undecidable(Doubt::HooksPathTilde(number));
-            }
-            if !reading.is_empty() && !found.contains(&reading) {
-                found.push(reading);
+            // Git 2.52 and later remove this prefix, and an earlier git takes it as part of the path.
+            // The git that will read the file is unknown here, so both paths count.
+            let optional = reading.strip_prefix(":(optional)").map(str::to_string);
+            for path in std::iter::once(reading).chain(optional) {
+                if path.starts_with('~') {
+                    return HooksPath::Undecidable(Doubt::HooksPathTilde(number));
+                }
+                if !path.is_empty() && !found.contains(&path) {
+                    found.push(path);
+                }
             }
         }
     }
@@ -2236,6 +2784,18 @@ mod tests {
                 "[core]\n\tHooksPath = \"./quoted hooks\"\n"
             )),
             vec!["./quoted hooks".to_string()]
+        );
+    }
+
+    #[test]
+    fn an_optional_hooks_path_is_read_with_and_without_its_prefix() {
+        assert_eq!(
+            values(scan_hooks_path("[core]\n\thooksPath = :(optional)hooks\n")),
+            vec![":(optional)hooks".to_string(), "hooks".to_string()]
+        );
+        assert_eq!(
+            scan_hooks_path("[core]\n\thooksPath = \":(optional)~/hooks\"\n"),
+            HooksPath::Undecidable(Doubt::HooksPathTilde(2))
         );
     }
 
@@ -2502,6 +3062,7 @@ mod tests {
             &FileRules::default().with_git_access(GitAccess::Write),
             &[PathBuf::from("/")],
             None,
+            &[],
             &[],
         )
     }
@@ -2819,8 +3380,15 @@ mod tests {
         // The launcher's host view on Windows: the workspace's own drive.
         let host_view = [drives.join("c")];
         let answers = (
-            resolve(&root, &FileRules::default(), &host_view, Some(&drives), &[]),
-            resolve(&root, &FileRules::default(), &host_view, None, &[]),
+            resolve(
+                &root,
+                &FileRules::default(),
+                &host_view,
+                Some(&drives),
+                &[],
+                &[],
+            ),
+            resolve(&root, &FileRules::default(), &host_view, None, &[], &[]),
         );
         let _ = fs::remove_dir_all(&base);
         answers
@@ -2852,6 +3420,18 @@ mod tests {
             "gitdir: c:\\work\\main\\.git\\worktrees\\wt\n",
             "C:\\work\\main\\.git\n",
             config,
+        );
+        let additions = with_drives.unwrap_or_else(|refusal| panic!("refused: {refusal}"));
+        assert_eq!(
+            additions.read_only,
+            BTreeSet::from(["githooks".to_string()])
+        );
+        // Git strips the `./` when it builds a hook's path, and Windows then applies the `..`.
+        let (with_drives, _) = windows_worktree(
+            "drive-dot-slash",
+            "gitdir: C:/work/main/.git/worktrees/wt\n",
+            "../..\n",
+            "[core]\n\thooksPath = ./C:/../work/wt/githooks\n",
         );
         let additions = with_drives.unwrap_or_else(|refusal| panic!("refused: {refusal}"));
         assert_eq!(
@@ -2902,6 +3482,7 @@ mod tests {
             vec![PathBuf::from("/")],
             None,
             FileRules::default(),
+            &[],
         )?;
         let metadata = fs::metadata(alias).unwrap();
         workspace.root_identity = (metadata.dev(), metadata.ino());
@@ -3003,11 +3584,11 @@ mod tests {
                 pointer,
                 "[core]\n\thooksPath = C:githooks\n",
             ),
-            // git strips the `./` when it builds a hook's path, which leaves `C:/../work/...`.
+            // Git strips the `./` when it builds a hook's path, which leaves `C:githooks`.
             (
                 "drive-dot-slash-hooks",
                 pointer,
-                "[core]\n\thooksPath = ./C:/../work/wt/githooks\n",
+                "[core]\n\thooksPath = ./C:githooks\n",
             ),
         ] {
             let (with_drives, _) = windows_worktree(name, pointer, "../..\n", config);
@@ -3178,95 +3759,33 @@ mod tests {
     }
 
     #[test]
-    fn a_chain_into_a_namespace_directory_s_objects_refuses_whether_or_not_it_holds_a_head() {
-        // With its HEAD, `modules/sub` is a gitdir root whose `objects` the runtime serves writable.
-        // Without it, a later lookup may still find one, or a concurrent BPF session may move a
-        // recorded gitdir there, so the names decide either way.
-        for (name, head) in [("modules-root", true), ("modules-no-root", false)] {
+    fn a_chain_into_a_submodule_s_gitdir_is_served_since_a_session_writes_nothing_there() {
+        // The root's own submodule, one of a linked worktree, and one of a nested repository.
+        for (name, modules) in [
+            ("modules-root", ".git/modules"),
+            ("modules-worktree", ".git/worktrees/w/modules"),
+            ("modules-nested", "vendor/lib/.git/modules"),
+        ] {
             let root = scratch(name);
-            fs::create_dir_all(root.join(".git/modules/sub")).unwrap();
-            if head {
-                fs::write(
-                    root.join(".git/modules/sub/HEAD"),
-                    b"ref: refs/heads/main\n",
-                )
+            let objects = root.join(modules).join("sub/objects");
+            fs::create_dir_all(&objects).unwrap();
+            fs::write(objects.with_file_name("HEAD"), SYMREF).unwrap();
+            fs::create_dir_all(root.join(".git/hooks")).unwrap();
+            std::os::unix::fs::symlink(objects.join("hook"), root.join(".git/hooks/pre-commit"))
                 .unwrap();
-            }
-            std::os::unix::fs::symlink("modules/sub/objects/pack", root.join(".git/config"))
-                .unwrap();
-            refused_with(&root, "objects");
+            assert!(check_hook_location(&root).is_ok(), "{modules}");
             let _ = fs::remove_dir_all(&root);
         }
-        // A chain into a gitdir's protected state is served.
-        let root = scratch("modules-hooks");
-        fs::create_dir_all(root.join(".git/modules/sub/hooks")).unwrap();
-        fs::write(
-            root.join(".git/modules/sub/HEAD"),
-            b"ref: refs/heads/main\n",
-        )
-        .unwrap();
-        std::os::unix::fs::symlink("modules/sub/hooks/config", root.join(".git/config")).unwrap();
-        assert!(check_hook_location(&root).is_ok());
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn module_gitdirs_of_a_linked_worktree_or_a_nested_repository_are_gitdir_roots_too() {
-        // The FUSE backend looks for a `HEAD` in every module namespace, not only in the root
-        // repository's `.git/modules`, and serves the `objects` of each root it finds writable.
-        let root = scratch("worktree-modules-roots");
-        fs::create_dir_all(root.join(".git/worktrees/w/modules/sub")).unwrap();
-        fs::write(
-            root.join(".git/worktrees/w/modules/sub/HEAD"),
-            b"ref: refs/heads/main\n",
-        )
-        .unwrap();
-        std::os::unix::fs::symlink(
-            "worktrees/w/modules/sub/objects/pack",
-            root.join(".git/config"),
-        )
-        .unwrap();
-        refused_with(&root, "objects");
-        let _ = fs::remove_dir_all(&root);
-
-        // A hook chain makes the ordinary components it passes through immovable, `vendor/lib`
-        // here, and still refuses to end in a gitdir's writable state.
-        let root = scratch("nested-modules-roots");
-        fs::create_dir_all(root.join(".git/hooks")).unwrap();
-        fs::create_dir_all(root.join("vendor/lib/.git/modules/sub")).unwrap();
-        fs::write(
-            root.join("vendor/lib/.git/modules/sub/HEAD"),
-            b"ref: refs/heads/main\n",
-        )
-        .unwrap();
-        std::os::unix::fs::symlink(
-            "../../vendor/lib/.git/modules/sub/objects/hook",
-            root.join(".git/hooks/pre-commit"),
-        )
-        .unwrap();
-        refused_with(&root, "objects");
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn a_chain_spelling_git_state_in_another_case_is_judged_as_the_sandbox_spells_it() {
         // On a case-insensitive backing, `.git/OBJECTS/pack` is the file the sandbox writes as
-        // `.git/objects/pack`, and `.git/MODULES/sub` is the gitdir it finds under `modules`.
+        // `.git/objects/pack`.
         let root = scratch("case-objects");
         fs::create_dir_all(root.join(".git")).unwrap();
         std::os::unix::fs::symlink("OBJECTS/pack", root.join(".git/config")).unwrap();
         refused_with(&root, "OBJECTS");
-        let _ = fs::remove_dir_all(&root);
-
-        let root = scratch("case-modules");
-        fs::create_dir_all(root.join(".git/MODULES/sub")).unwrap();
-        fs::write(
-            root.join(".git/MODULES/sub/HEAD"),
-            b"ref: refs/heads/main\n",
-        )
-        .unwrap();
-        std::os::unix::fs::symlink("MODULES/sub/objects/pack", root.join(".git/config")).unwrap();
-        refused_with(&root, "objects");
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -3300,12 +3819,14 @@ mod tests {
     }
 
     #[test]
-    fn any_namespace_directory_may_be_a_root() {
+    fn only_the_operational_entries_outside_modules_are_writable_under_a_reading() {
         for (rel, writable) in [
-            (".git/modules/a/b/objects/pack", true),
-            (".git/modules/a/objects/pack", true),
-            (".git/MODULES/a/Logs/HEAD", true),
-            (".git/modules/a/modules/b/refs/heads/main", true),
+            (".git/objects/pack", true),
+            (".git/Logs/HEAD", true),
+            (".git/worktrees/w/index", true),
+            (".git/modules/a/b/objects/pack", false),
+            (".git/MODULES/a/Logs/HEAD", false),
+            (".git/worktrees/w/modules/a/refs/heads/main", false),
             (".git/modules/a/hooks/pre-commit", false),
             (".git/modules/a/b/c/config", false),
             (".git/modules/a", false),
@@ -3609,6 +4130,7 @@ mod tests {
             &[PathBuf::from("/")],
             None,
             &repositories,
+            &[],
         )
     }
 
@@ -3687,6 +4209,790 @@ mod tests {
         let refusal = check_nested(&root, GitAccess::ReadOnly, &["apps/web"]).unwrap_err();
         assert!(refusal.reason.contains("apps/web/.git/config"), "{refusal}");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// `check_nested` for the workspace root `below` in the directory `above`.
+    #[track_caller]
+    fn additions_below(above: &Path, below: &str) -> (Vec<String>, Vec<String>) {
+        fs::create_dir_all(above.join(below)).unwrap();
+        nested_additions(&above.join(below), &[])
+    }
+
+    #[test]
+    fn the_hooks_of_a_repository_above_the_root_are_read_only() {
+        let above = scratch("above");
+        make_gitdir(
+            &above.join(".git"),
+            "[core]\n\thooksPath = apps/web/tools/hooks\n",
+        );
+        let hooks = (paths(&["tools/hooks"]), paths(&["tools"]));
+        assert_eq!(additions_below(&above, "apps/web"), hooks);
+
+        // Git passes over a directory `.git` that it does not accept, in the root and above it.
+        fs::create_dir_all(above.join("apps/web/.git")).unwrap();
+        make_gitdir(&above.join("apps/.git"), "[core]\n\thooksPath = web/x\n");
+        fs::remove_dir(above.join("apps/.git/refs")).unwrap();
+        assert_eq!(additions_below(&above, "apps/web"), hooks);
+
+        // The user runs git in each repository above.
+        fs::create_dir_all(above.join("apps/.git/refs")).unwrap();
+        assert_eq!(
+            additions_below(&above, "apps/web"),
+            (paths(&["tools/hooks", "x"]), paths(&["tools"])),
+        );
+
+        // The guard does not refuse for a repository that it cannot judge, above the one that git uses.
+        make_gitdir(&above.join(".git"), "[include]\n\tpath = x\n");
+        assert_eq!(additions_below(&above, "apps/web"), (paths(&["x"]), vec![]));
+        let _ = fs::remove_dir_all(&above);
+    }
+
+    #[test]
+    fn a_root_with_its_own_repository_gets_the_hooks_of_the_one_above_protected_too() {
+        // A session can make git pass over the root's `.git/`, by removing its empty `refs/`.
+        let above = scratch("above-own");
+        make_gitdir(&above.join(".git"), "[core]\n\thooksPath = web/hooks\n");
+        make_gitdir(&above.join("web/.git"), "");
+        assert_eq!(additions_below(&above, "web"), (paths(&["hooks"]), vec![]));
+
+        // The guard refuses for a repository above that it cannot judge only while git uses that one.
+        fs::write(above.join(".git/config"), "[include]\n\tpath = x\n").unwrap();
+        assert_eq!(additions_below(&above, "web"), (vec![], vec![]));
+        fs::remove_dir(above.join("web/.git/refs")).unwrap();
+        check_nested(&above.join("web"), GitAccess::ReadOnly, &[]).unwrap_err();
+        let _ = fs::remove_dir_all(&above);
+    }
+
+    #[test]
+    fn what_host_git_read_replaces_the_scan_of_a_repository() {
+        let above = scratch("host-config").canonicalize().unwrap();
+        let include = "[include]\n\tpath = x\n";
+        for repository in [".git", "ws/.git", "ws/lib/.git"] {
+            make_gitdir(&above.join(repository), include);
+        }
+        let outside = above.join(".git/config").display().to_string();
+        let answer = |configs: &[HostConfig]| host_answer(&above.join("ws"), &["lib"], configs);
+        let configs = [
+            host_config("", &[".git/config"], &[(".git/x", "own")]),
+            host_config("..", &[&outside], &[("/home/u/.gitconfig", "ws/parent")]),
+            host_config(
+                "lib",
+                &["lib/.git/config"],
+                &[("/home/u/.gitconfig", ".githooks")],
+            ),
+        ];
+        let source = |file: &str| (file.to_string(), "sets core.hooksPath");
+        assert_eq!(
+            answer(&configs).unwrap().sources,
+            BTreeMap::from([
+                ("lib/.githooks".to_string(), source("/home/u/.gitconfig")),
+                ("own".to_string(), source(".git/x")),
+                ("parent".to_string(), source("/home/u/.gitconfig")),
+            ]),
+        );
+        // Without an answer, the scan refuses the include.
+        answer(&configs[1..]).unwrap_err();
+        answer(&configs[..2]).unwrap_err();
+        // So it does where git answered without the repository's own file, which it leaves out of a gitdir
+        // that it did not accept then: a session can make `refs/` again before the guard looks.
+        let mut unread = configs.clone();
+        unread[0].read.clear();
+        answer(&unread).unwrap_err();
+        let _ = fs::remove_dir_all(&above);
+    }
+
+    fn host_config(directory: &str, read: &[&str], hooks: &[(&str, &str)]) -> HostConfig {
+        let pair = |(a, b): &(&str, &str)| (a.to_string(), b.to_string());
+        HostConfig {
+            directory: PathBuf::from(directory),
+            read: read.iter().map(|file| file.to_string()).collect(),
+            hooks_paths: hooks.iter().map(pair).collect(),
+            ..HostConfig::default()
+        }
+    }
+
+    fn host_answer(
+        root: &Path,
+        repositories: &[&str],
+        configs: &[HostConfig],
+    ) -> Result<Additions, Refusal> {
+        let repositories: Vec<PathBuf> = repositories.iter().map(PathBuf::from).collect();
+        let view = [PathBuf::from("/")];
+        resolve(
+            root,
+            &FileRules::default(),
+            &view,
+            None,
+            &repositories,
+            configs,
+        )
+    }
+
+    #[test]
+    fn a_configuration_file_in_the_workspace_is_read_only_whether_or_not_it_exists() {
+        let top = scratch("host-includes").canonicalize().unwrap();
+        let root = top.join("ws");
+        make_gitdir(&root.join(".git"), "[include]\n\tpath = ../shared/config\n");
+        fs::create_dir_all(root.join("dotfiles")).unwrap();
+        fs::write(root.join("dotfiles/gitconfig"), b"").unwrap();
+        let user = top.join("gitconfig");
+        std::os::unix::fs::symlink("ws/dotfiles/gitconfig", &user).unwrap();
+        let user = user.display().to_string();
+        let mut config = host_config("", &[".git/config", &user], &[]);
+        config.configs = vec![
+            (
+                ".git/../shared/config".to_string(),
+                ".git/config".to_string(),
+            ),
+            (user.clone(), user.clone()),
+        ];
+        let additions = host_answer(&root, &[], &[config]).unwrap();
+        assert_eq!(
+            additions.sources,
+            BTreeMap::from([
+                ("dotfiles/gitconfig".to_string(), (user, "leads there")),
+                (
+                    "shared/config".to_string(),
+                    (".git/config".to_string(), "includes it"),
+                ),
+            ]),
+        );
+        assert_eq!(
+            additions.immovable,
+            BTreeSet::from(["dotfiles".to_string(), "shared".to_string()]),
+        );
+        let _ = fs::remove_dir_all(&top);
+    }
+
+    #[test]
+    fn a_users_configuration_is_protected_where_the_root_is_no_repository() {
+        let root = scratch("user-config").canonicalize().unwrap();
+        let mut config = host_config("", &[], &[]);
+        config.configs = vec![("gitconfig".to_string(), "gitconfig".to_string())];
+        let additions = host_answer(&root, &[], &[config]).unwrap();
+        assert_eq!(
+            additions.read_only,
+            BTreeSet::from(["gitconfig".to_string()])
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_users_absolute_hook_directory_is_protected_where_the_root_is_no_repository() {
+        let root = scratch("user-hooks").canonicalize().unwrap();
+        let answer = |hooks: &Path| {
+            let hooks = hooks.display().to_string();
+            let set = [("/home/u/.gitconfig", hooks.as_str()), ("/x", "relative")];
+            host_answer(&root, &[], &[host_config("", &[], &set)])
+        };
+        assert_eq!(
+            answer(&root.join("git/hooks")).unwrap().sources,
+            BTreeMap::from([(
+                "git/hooks".to_string(),
+                ("/home/u/.gitconfig".to_string(), "sets core.hooksPath"),
+            )]),
+        );
+        let refusal = answer(&root).unwrap_err();
+        assert!(
+            refusal.reason.contains("the workspace root itself"),
+            "{refusal}"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_repository_above_that_the_guard_cannot_see_is_protected_from_what_the_launcher_saw() {
+        let top = scratch("above-unseen").canonicalize().unwrap();
+        let share = top.join("share");
+        let root = share.join("ws");
+        make_gitdir(&root.join(".git"), "");
+        fs::create_dir_all(top.join("disk")).unwrap();
+        let link = |to: PathBuf, at: PathBuf| std::os::unix::fs::symlink(to, at).unwrap();
+        link(root.join("scripts"), top.join("disk/hooks"));
+        let named = |path: PathBuf| path.display().to_string();
+        let answer = |directory: &str, change: &dyn Fn(&mut HostConfig)| {
+            let mut above = host_config(directory, &[], &[]);
+            change(&mut above);
+            let configs = [host_config("", &[".git/config"], &[]), above];
+            let view = [share.clone()];
+            resolve(&root, &FileRules::default(), &view, None, &[], &configs)
+        };
+        // The first repository's gitdir is outside what the podman machine shares, and so is the whole
+        // second one.
+        fs::write(
+            share.join(".git"),
+            format!("gitdir: {}\n", named(top.join("disk"))),
+        )
+        .unwrap();
+        for directory in ["..", "../.."] {
+            let nothing = answer(directory, &|_| ()).unwrap();
+            assert_eq!(nothing.read_only, set(&[]), "{directory}");
+            let protected = answer(directory, &|above| {
+                above.hooks_paths = vec![("/x".to_string(), named(root.join("hooks")))];
+                above.templates = vec![("/x".to_string(), named(root.join("tpl")))];
+                above.configs = vec![("inc".to_string(), "/x".to_string())];
+                above.leads_in = vec![named(root.join("own"))];
+            })
+            .unwrap();
+            for path in ["hooks", "tpl", "inc", "own"] {
+                assert!(protected.read_only.contains(path), "{directory} {path}");
+            }
+            // The guard cannot follow this one, so it cannot tell what to protect.
+            let refusal = answer(directory, &|above| {
+                above.leads_in = vec![named(top.join("disk/hooks"))];
+            })
+            .unwrap_err();
+            assert!(refusal.reason.contains("disk/hooks"), "{refusal}");
+        }
+        let _ = fs::remove_dir_all(&top);
+    }
+
+    #[test]
+    fn a_file_that_a_command_runs_is_read_only_whether_or_not_it_exists() {
+        let root = scratch("commands").canonicalize().unwrap();
+        make_gitdir(&root.join(".git"), "");
+        fs::create_dir_all(root.join("ci")).unwrap();
+        fs::write(root.join("ci/real.sh"), b"").unwrap();
+        std::os::unix::fs::symlink("real.sh", root.join("ci/lint.sh")).unwrap();
+        let mut config = host_config("", &[".git/config"], &[]);
+        config.commands = vec![
+            (".git/config".to_string(), "./ci/lint.sh".to_string()),
+            ("$GIT_EDITOR".to_string(), "edit.sh".to_string()),
+        ];
+        let additions = host_answer(&root, &[], &[config]).unwrap();
+        assert_eq!(additions.read_only, set(&["ci/real.sh", "edit.sh"]));
+        assert!(additions.immovable.contains("ci/lint.sh"), "{additions:?}");
+        assert_eq!(
+            additions.sources["ci/real.sh"],
+            (".git/config".to_string(), "runs it")
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_link_to_a_program_that_the_guard_cannot_see_is_read_only_itself() {
+        let root = scratch("program-link").canonicalize().unwrap();
+        make_gitdir(&root.join(".git"), "");
+        fs::create_dir_all(root.join(".venv/bin")).unwrap();
+        std::os::unix::fs::symlink("/elsewhere/python", root.join(".venv/bin/python")).unwrap();
+        let mut config = host_config("", &[".git/config"], &[]);
+        config.links = vec![(".git/config".to_string(), ".venv/bin/python".to_string())];
+        let view = [root.clone()];
+        let additions = resolve(&root, &FileRules::default(), &view, None, &[], &[config]).unwrap();
+        assert_eq!(additions.read_only, set(&[".venv/bin/python"]));
+        assert_eq!(additions.immovable, set(&[".venv", ".venv/bin"]));
+        assert_eq!(additions.sources[".venv/bin/python"].1, "runs it");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_template_directory_and_its_hooks_are_read_only() {
+        let top = scratch("template").canonicalize().unwrap();
+        let root = top.join("ws");
+        make_gitdir(&root.join("lib/.git"), "");
+        fs::create_dir_all(root.join("tpl/hooks")).unwrap();
+        fs::create_dir_all(root.join("scripts")).unwrap();
+        fs::create_dir_all(top.join("outer")).unwrap();
+        let link = |to: &str, at: PathBuf| std::os::unix::fs::symlink(top.join(to), at).unwrap();
+        link("ws/scripts/checkout", root.join("tpl/hooks/post-checkout"));
+        link("ws/linked", top.join("outer/hooks"));
+        link("ws/gitconfig", top.join("outer/config"));
+        let answer = |directory: &str, template: &str| {
+            let mut config = host_config(directory, &[], &[]);
+            config.templates = vec![("/home/u/.gitconfig".to_string(), template.to_string())];
+            host_answer(&root, &["lib"], &[config])
+        };
+        let additions = answer("", &root.join("tpl").display().to_string()).unwrap();
+        assert!(
+            additions
+                .read_only
+                .is_superset(&set(&["tpl", "scripts/checkout"])),
+            "{additions:?}"
+        );
+        assert_eq!(additions.sources["tpl"].1, "sets init.templateDir");
+        let additions = answer("", &top.join("outer").display().to_string()).unwrap();
+        assert!(
+            additions
+                .read_only
+                .is_superset(&set(&["linked", "gitconfig"])),
+            "{additions:?}"
+        );
+        // A relative one starts in the repository that git runs in, and one that does not exist counts.
+        let additions = answer("lib", "tpl").unwrap();
+        assert!(additions.read_only.contains("lib/tpl"), "{additions:?}");
+        let refusal = answer("", &root.display().to_string()).unwrap_err();
+        assert!(
+            refusal.reason.contains("the workspace root itself"),
+            "{refusal}"
+        );
+        // A variable is named as such, and not as a file in the root.
+        let mut config = host_config("", &[], &[("$GIT_CONFIG_*", &root.display().to_string())]);
+        let refusal = host_answer(&root, &[], &[config.clone()]).unwrap_err();
+        assert!(
+            refusal.reason.starts_with("$GIT_CONFIG_* sets"),
+            "{refusal}"
+        );
+        config.templates = vec![("$GIT_TEMPLATE_DIR".to_string(), ".".to_string())];
+        config.hooks_paths.clear();
+        let refusal = host_answer(&root, &[], &[config]).unwrap_err();
+        assert!(
+            refusal.reason.starts_with("$GIT_TEMPLATE_DIR sets"),
+            "{refusal}"
+        );
+        let _ = fs::remove_dir_all(&top);
+    }
+
+    #[test]
+    fn a_worktree_that_the_guard_cannot_place_refuses_only_where_a_hook_path_can_start_there() {
+        let mount = scratch("unplaced-worktree").canonicalize().unwrap();
+        let root = mount.join("c/ws");
+        make_gitdir(&root.join(".git"), "");
+        let answer = |hooks: &[(&str, &str)]| {
+            let mut config = host_config("", &[".git/config"], hooks);
+            config.worktrees = vec!["//server/share/x".to_string()];
+            let view = [mount.join("c")];
+            resolve(
+                &root,
+                &FileRules::default(),
+                &view,
+                Some(&mount),
+                &[],
+                &[config],
+            )
+        };
+        assert_eq!(answer(&[]).unwrap().read_only, BTreeSet::new());
+        let refusal = answer(&[(".git/config", "hooks")]).unwrap_err();
+        assert!(refusal.reason.contains("core.worktree"), "{refusal}");
+        let _ = fs::remove_dir_all(&mount);
+    }
+
+    #[test]
+    fn a_users_windows_hook_directory_is_protected_or_refused_where_the_root_is_no_repository() {
+        let mount = scratch("user-hooks-windows").canonicalize().unwrap();
+        let root = mount.join("c/ws");
+        fs::create_dir_all(&root).unwrap();
+        let answer = |hooks: &str| {
+            let config = host_config("", &[], &[("C:/Users/u/.gitconfig", hooks)]);
+            let rules = FileRules::default();
+            let view = [mount.join("c")];
+            resolve(&root, &rules, &view, Some(&mount), &[], &[config])
+        };
+        for hooks in [
+            "C:/ws/hooks",
+            "c:\\ws\\hooks",
+            "./C:/ws/hooks",
+            ".//C:/ws/hooks",
+        ] {
+            assert_eq!(
+                answer(hooks).unwrap().read_only,
+                BTreeSet::from(["hooks".to_string()]),
+                "{hooks}"
+            );
+        }
+        // Windows resolves a leading separator on the current drive, and `C:hooks` against the current
+        // directory of drive C. The guard knows neither.
+        for hooks in [
+            "\\ws\\hooks",
+            "/ws/hooks",
+            "C:hooks",
+            "./\\ws\\hooks",
+            "./C:hooks",
+        ] {
+            let refusal = answer(hooks).unwrap_err();
+            assert!(refusal.reason.contains("a Windows path"), "{refusal}");
+        }
+        assert_no_additions(&answer("hooks").unwrap());
+        let _ = fs::remove_dir_all(&mount);
+    }
+
+    #[test]
+    fn a_scanned_worktree_is_a_base_of_the_host_answers_relative_hook_path() {
+        let top = scratch("scanned-worktree").canonicalize().unwrap();
+        make_gitdir(&top.join("ws/.git"), "[core]\n\tworktree = ../elsewhere\n");
+        // Git read only the user's file.
+        let config = host_config("", &[], &[("/home/u/.gitconfig", "hooks")]);
+        assert_eq!(
+            host_answer(&top.join("ws"), &[], &[config])
+                .unwrap()
+                .read_only,
+            BTreeSet::from(["elsewhere/hooks".to_string(), "hooks".to_string()]),
+        );
+        let _ = fs::remove_dir_all(&top);
+    }
+
+    #[test]
+    fn a_path_out_of_a_missing_directory_of_the_workspace_is_refused() {
+        let root = scratch("missing-parent").canonicalize().unwrap();
+        make_gitdir(&root.join(".git"), "");
+        let mut config = host_config("", &[".git/config"], &[]);
+        config.configs = vec![(
+            ".git/../pending/../shared".to_string(),
+            ".git/config".to_string(),
+        )];
+        let answer = |config: &HostConfig| host_answer(&root, &[], std::slice::from_ref(config));
+        let refusal = answer(&config).unwrap_err();
+        assert!(refusal.reason.contains("pending"), "{refusal}");
+        assert!(refusal.remedy.ends_with(", then relaunch."), "{refusal}");
+        fs::create_dir_all(root.join("pending")).unwrap();
+        assert!(answer(&config).unwrap().read_only.contains("shared"));
+        // A session can make a directory in a `.git/` too.
+        config.configs = vec![(
+            ".git/pending/../../shared".to_string(),
+            ".git/config".to_string(),
+        )];
+        let refusal = answer(&config).unwrap_err();
+        assert!(refusal.reason.contains(".git/pending"), "{refusal}");
+        // A file that git did not find when it was asked, and that is there now.
+        config.configs = vec![("late".to_string(), ".git/config".to_string())];
+        config.absent = vec!["late".to_string()];
+        assert!(answer(&config).unwrap().read_only.contains("late"));
+        fs::write(root.join("late"), b"").unwrap();
+        let refusal = answer(&config).unwrap_err();
+        assert!(refusal.reason.contains("late"), "{refusal}");
+        assert!(refusal.remedy.ends_with(", then relaunch."), "{refusal}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_undecidable_include_above_the_root_refuses_whichever_repository_git_uses() {
+        let above = scratch("above-include-chain").canonicalize().unwrap();
+        make_gitdir(&above.join(".git"), "");
+        make_gitdir(&above.join("web/.git"), "");
+        let mut config = host_config("..", &[], &[]);
+        config.configs = vec![(
+            "pending/../shared".to_string(),
+            above.join(".git/config").display().to_string(),
+        )];
+        let answer = || host_answer(&above.join("web"), &[], std::slice::from_ref(&config));
+        answer().unwrap_err();
+        fs::remove_dir_all(above.join("web/.git")).unwrap();
+        answer().unwrap_err();
+        let _ = fs::remove_dir_all(&above);
+    }
+
+    #[test]
+    fn a_repository_above_that_a_session_can_complete_is_checked() {
+        let above = scratch("above-once-made");
+        make_gitdir(&above.join(".git"), "[core]\n\thooksPath = web/hooks\n");
+        fs::create_dir_all(above.join("web")).unwrap();
+        fs::remove_dir(above.join(".git/refs")).unwrap();
+        for target in ["../web/refs", "../web/.git/x"] {
+            std::os::unix::fs::symlink(target, above.join(".git/refs")).unwrap();
+            assert_eq!(additions_below(&above, "web"), (paths(&["hooks"]), vec![]));
+            fs::remove_file(above.join(".git/refs")).unwrap();
+        }
+        // A gitdir in the workspace that lacks its `refs/`.
+        fs::remove_dir_all(above.join(".git")).unwrap();
+        make_gitdir(
+            &above.join("web/store"),
+            "[core]\n\thooksPath = web/hooks\n",
+        );
+        fs::remove_dir(above.join("web/store/refs")).unwrap();
+        std::os::unix::fs::symlink("web/store", above.join(".git")).unwrap();
+        assert_eq!(
+            additions_below(&above, "web"),
+            (paths(&["hooks", "store"]), vec![]),
+        );
+        let _ = fs::remove_dir_all(&above);
+    }
+
+    #[test]
+    fn a_second_mount_of_a_workspace_directory_is_read_as_that_directory() {
+        let root = Path::new("/home/u/my ws");
+        let mounts = |lines: &[&str]| {
+            second_mounts(root, lines.join("\n").as_bytes())
+                .into_iter()
+                .map(|(at, own)| {
+                    let own: Vec<_> = own.iter().map(|path| path.display().to_string()).collect();
+                    format!("{} {}", at.display(), own.join(" "))
+                })
+                .collect::<Vec<_>>()
+        };
+        let host = "20 1 8:1 / / rw - ext4 /dev/a rw";
+        let home = "21 20 8:2 /@home /home rw - btrfs /dev/b rw";
+        assert_eq!(
+            mounts(&[
+                host,
+                home,
+                "30 20 8:2 /@home/u/my\\040ws/a/b /srv/x\\040y rw - btrfs /dev/b rw",
+                // The root itself, another directory and another device.
+                "31 20 8:2 /@home/u/my\\040ws /srv/root rw - btrfs /dev/b rw",
+                "32 20 8:2 /@home/u/my\\040wsx /srv/other rw - btrfs /dev/b rw",
+                "33 20 8:1 /@home/u/my\\040ws/a /srv/device rw - ext4 /dev/a rw",
+            ]),
+            ["/srv/x y /home/u/my ws/a/b"],
+        );
+        // Directories from outside, mounted in the workspace: one of the host's root filesystem, one of
+        // which another mount shows a part, and one that is there twice.
+        assert_eq!(
+            mounts(&[
+                host,
+                home,
+                "30 21 8:1 /opt/tools /home/u/my\\040ws/t rw - ext4 /dev/a rw",
+                "31 21 8:3 /data /home/u/my\\040ws/d rw - ext4 /dev/c rw",
+                "32 20 8:3 /data/hooks /srv/hooks rw - ext4 /dev/c rw",
+                "33 21 8:4 / /home/u/my\\040ws/x rw - ext4 /dev/d rw",
+                "34 21 8:4 / /home/u/my\\040ws/y rw - ext4 /dev/d rw",
+                "35 20 8:4 / /srv/e rw - ext4 /dev/d rw",
+            ]),
+            [
+                "/home/u/my ws/x /home/u/my ws/y",
+                "/home/u/my ws/y /home/u/my ws/x",
+                "/opt/tools /home/u/my ws/t",
+                "/srv/e /home/u/my ws/x /home/u/my ws/y",
+                "/srv/hooks /home/u/my ws/d/hooks",
+            ],
+        );
+        assert!(mounts(&[]).is_empty());
+        // A mount at the root's parent that another one above it hides does not hide the visible one.
+        assert_eq!(
+            mounts(&[
+                host,
+                "31 20 8:5 / /home/u rw - ext4 /dev/e rw",
+                "32 20 8:2 /@home /home rw - btrfs /dev/b rw",
+                "33 20 8:2 /@home/u/my\\040ws/a /srv/a rw - btrfs /dev/b rw",
+            ]),
+            ["/srv/a /home/u/my ws/a"],
+        );
+
+        // The workspace, or a directory that holds it, mounted below the workspace.
+        for (shown, at) in [("u/my\\040ws", "again"), ("u", "up/my ws")] {
+            let point = at.split('/').next().unwrap();
+            let line =
+                format!("36 21 8:2 /@home/{shown} /home/u/my\\040ws/{point} rw - btrfs /dev/b rw");
+            let again = format!("/home/u/my ws/{at} /home/u/my ws");
+            assert!(mounts(&[host, home, &line]).contains(&again), "{again}");
+        }
+        // A chain through such a mount: a directory stands in for the mount point.
+        let top = scratch("second-mount").canonicalize().unwrap();
+        fs::create_dir_all(top.join("ws/tools/hooks")).unwrap();
+        fs::create_dir_all(top.join("shown/hooks")).unwrap();
+        let mut workspace = Workspace::open(
+            top.join("ws"),
+            vec![PathBuf::from("/")],
+            None,
+            FileRules::default(),
+            &[],
+        )
+        .unwrap();
+        let shown = (top.join("shown"), BTreeSet::from([top.join("ws/tools")]));
+        workspace.second_mounts = BTreeMap::from([shown]);
+        let source = Source::leading(Path::new("/x"));
+        workspace
+            .check_hook_entries(&top.join("shown/hooks"), "x", source, &top.join("ws"))
+            .unwrap();
+        assert_eq!(
+            workspace.additions.read_only,
+            BTreeSet::from(["tools/hooks".to_string()]),
+        );
+        assert_eq!(
+            workspace.additions.immovable,
+            BTreeSet::from(["tools".to_string()]),
+        );
+        // One hook of a directory outside, mounted from the workspace, and one of the workspace's that has
+        // another path there.
+        workspace.additions = Additions::default();
+        fs::create_dir_all(top.join("out")).unwrap();
+        fs::write(top.join("out/pre-commit"), b"").unwrap();
+        fs::write(top.join("out/commit-msg"), b"").unwrap();
+        let hook = (
+            top.join("out/pre-commit"),
+            BTreeSet::from([top.join("ws/scripts/check")]),
+        );
+        workspace.second_mounts = BTreeMap::from([hook]);
+        workspace
+            .check_hook_entries(&top.join("out"), "x", source, &top.join("ws"))
+            .unwrap();
+        assert_eq!(
+            workspace.additions.read_only,
+            BTreeSet::from(["scripts/check".to_string()]),
+        );
+        fs::write(top.join("ws/tools/hooks/pre-push"), b"").unwrap();
+        let hook = (
+            top.join("ws/tools/hooks/pre-push"),
+            BTreeSet::from([top.join("ws/other")]),
+        );
+        workspace.second_mounts = BTreeMap::from([hook]);
+        workspace
+            .check_hook_entries(&top.join("ws/tools/hooks"), "x", source, &top.join("ws"))
+            .unwrap_err();
+        // A directory at two paths of the workspace.
+        let twice = (top.join("ws/tools"), BTreeSet::from([top.join("ws/other")]));
+        workspace.second_mounts = BTreeMap::from([twice]);
+        let refusal = workspace
+            .check_hook_entries(&top.join("ws/tools/hooks"), "x", source, &top.join("ws"))
+            .unwrap_err();
+        assert!(refusal.reason.contains("several paths"), "{refusal}");
+        workspace.refuse_mounted_in_itself().unwrap();
+        let again = (top.join("ws/again"), BTreeSet::from([top.join("ws")]));
+        workspace.second_mounts = BTreeMap::from([again]);
+        let refusal = workspace.refuse_mounted_in_itself().unwrap_err();
+        assert!(refusal.reason.contains("ws/again"), "{refusal}");
+        assert!(refusal.remedy.ends_with("then relaunch."), "{refusal}");
+        let _ = fs::remove_dir_all(&top);
+    }
+
+    #[test]
+    fn an_undecidable_hook_path_above_the_root_hides_no_other() {
+        let above = scratch("above-undecidable");
+        make_gitdir(&above.join(".git"), "");
+        fs::create_dir_all(above.join("web")).unwrap();
+        make_gitdir(&above.join("web/.git"), "");
+        // The default hook directory is a loop, and so is a hook in the configured one.
+        fs::remove_dir(above.join(".git/hooks")).unwrap();
+        std::os::unix::fs::symlink("hooks", above.join(".git/hooks")).unwrap();
+        let config = |hooks: &str| format!("[core]\n\thooksPath = {hooks}\n");
+        fs::write(above.join(".git/config"), config("web/x")).unwrap();
+        assert_eq!(additions_below(&above, "web"), (paths(&["x"]), vec![]));
+        fs::write(above.join(".git/config"), config("web")).unwrap();
+        let refusal = check_nested(&above.join("web"), GitAccess::ReadOnly, &[]).unwrap_err();
+        assert!(
+            refusal.reason.contains("the workspace root itself"),
+            "{refusal}"
+        );
+
+        fs::remove_file(above.join(".git/hooks")).unwrap();
+        fs::create_dir_all(above.join("out")).unwrap();
+        for (hook, target) in [("a", "a"), ("b", "../web/b"), ("c", "c")] {
+            std::os::unix::fs::symlink(target, above.join("out").join(hook)).unwrap();
+        }
+        fs::write(above.join(".git/config"), config("out")).unwrap();
+        assert_eq!(additions_below(&above, "web"), (paths(&["b"]), vec![]));
+        let _ = fs::remove_dir_all(&above);
+    }
+
+    #[test]
+    fn a_link_in_a_repository_above_the_root_protects_what_it_leads_to() {
+        let above = scratch("above-links");
+        make_gitdir(&above.join(".git"), "");
+        fs::create_dir_all(above.join("web")).unwrap();
+        fs::remove_dir(above.join(".git/hooks")).unwrap();
+        std::os::unix::fs::symlink("../web/shared-hooks", above.join(".git/hooks")).unwrap();
+        assert_eq!(
+            additions_below(&above, "web"),
+            (paths(&["shared-hooks"]), vec![]),
+        );
+        let _ = fs::remove_dir_all(&above);
+    }
+
+    #[test]
+    fn a_submodule_or_linked_worktree_gets_the_hooks_of_the_repository_above_protected() {
+        let above = scratch("above-submodule");
+        let superproject = "[core]\n\thooksPath = tools/hooks\n";
+        make_gitdir(&above.join(".git"), superproject);
+        make_gitdir(
+            &above.join(".git/modules/tools"),
+            "[core]\n\tworktree = ../../../tools\n",
+        );
+        fs::create_dir_all(above.join("tools")).unwrap();
+        fs::write(above.join("tools/.git"), b"gitdir: ../.git/modules/tools\n").unwrap();
+        assert_eq!(
+            additions_below(&above, "tools"),
+            (paths(&["hooks"]), vec![])
+        );
+
+        // A configuration that the guard cannot read refuses nothing here, and hooks in the root itself do.
+        fs::write(above.join(".git/config"), "[include]\n\tpath = x\n").unwrap();
+        assert_eq!(additions_below(&above, "tools"), (vec![], vec![]));
+        fs::write(above.join(".git/config"), "[core]\n\thooksPath = tools\n").unwrap();
+        let refusal = check_nested(&above.join("tools"), GitAccess::ReadOnly, &[]).unwrap_err();
+        assert!(
+            refusal.reason.contains("the workspace root itself"),
+            "{refusal}"
+        );
+        let _ = fs::remove_dir_all(&above);
+    }
+
+    #[test]
+    fn a_pointer_file_above_the_root_leads_to_its_gitdir_or_ends_the_search() {
+        let above = scratch("above-pointer");
+        make_gitdir(&above.join(".git"), "[core]\n\thooksPath = web/hooks\n");
+        let linked = above.join(".git/worktrees/tree");
+        fs::create_dir_all(&linked).unwrap();
+        fs::write(linked.join("HEAD"), SYMREF).unwrap();
+        fs::write(linked.join("commondir"), b"../..\n").unwrap();
+        fs::create_dir_all(above.join("tree")).unwrap();
+        fs::write(
+            above.join("tree/.git"),
+            format!("gitdir: {}\n", linked.display()),
+        )
+        .unwrap();
+        assert_eq!(
+            additions_below(&above, "tree/web"),
+            (paths(&["hooks"]), vec![]),
+        );
+
+        // Git fails at a pointer to no gitdir, so the repository above it refuses nothing.
+        fs::write(above.join(".git/config"), "[include]\n\tpath = x\n").unwrap();
+        fs::write(above.join("tree/.git"), b"gitdir: nowhere\n").unwrap();
+        assert_eq!(additions_below(&above, "tree/web"), (vec![], vec![]));
+        let _ = fs::remove_dir_all(&above);
+    }
+
+    #[test]
+    fn a_root_in_a_bare_repository_s_hooks_directory_is_refused() {
+        let above = scratch("above-bare");
+        make_gitdir(&above, "[core]\n\tbare = true\n");
+        assert_eq!(additions_below(&above, "docs"), (vec![], vec![]));
+        let refusal = check_nested(&above.join("hooks"), GitAccess::ReadOnly, &[]).unwrap_err();
+        assert!(
+            refusal.reason.contains("the workspace root itself"),
+            "{refusal}"
+        );
+        let _ = fs::remove_dir_all(&above);
+    }
+
+    #[test]
+    fn a_repository_above_the_root_is_refused_for_what_the_root_s_own_is() {
+        let above = scratch("above-include");
+        make_gitdir(&above.join(".git"), "[include]\n\tpath = x\n");
+        fs::create_dir_all(above.join("web")).unwrap();
+        let refusal = check_nested(&above.join("web"), GitAccess::ReadOnly, &[]).unwrap_err();
+        assert!(refusal.reason.contains(".git/config"), "{refusal}");
+        let _ = fs::remove_dir_all(&above);
+    }
+
+    #[test]
+    fn a_repository_above_the_root_whose_objects_the_guard_cannot_see_is_not_passed_over() {
+        let share = scratch("above-objects");
+        make_gitdir(&share.join(".git"), "[core]\n\thooksPath = web/hooks\n");
+        fs::create_dir_all(share.join("web")).unwrap();
+        fs::remove_dir(share.join(".git/objects")).unwrap();
+        std::os::unix::fs::symlink("/elsewhere/objects", share.join(".git/objects")).unwrap();
+        let view = [share.canonicalize().unwrap()];
+        let refusal = resolve(
+            &share.join("web"),
+            &FileRules::default(),
+            &view,
+            None,
+            &[],
+            &[],
+        )
+        .unwrap_err();
+        assert!(refusal.reason.contains("/elsewhere"), "{refusal}");
+        let _ = fs::remove_dir_all(&share);
+    }
+
+    #[test]
+    fn the_search_above_the_root_ends_where_the_machine_s_directories_are_its_own() {
+        let machine = scratch("above-share");
+        make_gitdir(&machine.join(".git"), "[include]\n\tpath = x\n");
+        let share = machine.join("share");
+        fs::create_dir_all(share.join("web")).unwrap();
+        let answer = |view: &Path| {
+            let view = [view.canonicalize().unwrap()];
+            resolve(
+                &share.join("web"),
+                &FileRules::default(),
+                &view,
+                None,
+                &[],
+                &[],
+            )
+        };
+        assert_no_additions(&answer(&share).unwrap());
+        answer(&machine).unwrap_err();
+        let _ = fs::remove_dir_all(&machine);
     }
 
     #[test]
@@ -3999,7 +5305,7 @@ mod tests {
     }
 
     fn protected(root: &Path, rules: &FileRules) -> Additions {
-        resolve(root, rules, &[PathBuf::from("/")], None, &[])
+        resolve(root, rules, &[PathBuf::from("/")], None, &[], &[])
             .unwrap_or_else(|refusal| panic!("{root:?} was refused: {refusal}"))
     }
 
@@ -4113,7 +5419,7 @@ mod tests {
         .unwrap();
         std::os::unix::fs::symlink(&outside, root.join(".vscode")).unwrap();
         let shares = [outside.parent().unwrap().to_path_buf()];
-        let refusal = resolve(&root, &listed(&[".vscode"]), &shares, None, &[])
+        let refusal = resolve(&root, &listed(&[".vscode"]), &shares, None, &[], &[])
             .expect_err("a link out of the shares was served");
         assert!(
             refusal.reason.contains("outside the directories"),
@@ -4215,6 +5521,7 @@ mod tests {
             &[PathBuf::from("/")],
             None,
             &[],
+            &[],
         )
         .expect_err("a listed entry holding the workspace was served");
         assert!(
@@ -4228,6 +5535,7 @@ mod tests {
             &listed(&[".vscode"]),
             &[PathBuf::from("/")],
             None,
+            &[],
             &[],
         )
         .expect_err("a listed entry leading to the workspace root was served");
@@ -4286,7 +5594,7 @@ mod tests {
         .unwrap();
         // The workspace itself is in a shared directory, as it is on every launch.
         let elsewhere = [PathBuf::from("/nonexistent-share"), root.clone()];
-        let refusal = resolve(&root, &FileRules::default(), &elsewhere, None, &[])
+        let refusal = resolve(&root, &FileRules::default(), &elsewhere, None, &[], &[])
             .expect_err("a hooksPath outside the shares was served");
         assert!(refusal.reason.contains("sets a hooksPath"), "{refusal}");
         assert!(
@@ -4301,7 +5609,7 @@ mod tests {
             "{refusal}",
         );
         let shared = [outside.parent().unwrap().to_path_buf()];
-        assert!(resolve(&root, &FileRules::default(), &shared, None, &[]).is_ok());
+        assert!(resolve(&root, &FileRules::default(), &shared, None, &[], &[]).is_ok());
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&outside);
     }
@@ -4317,7 +5625,7 @@ mod tests {
         )
         .unwrap();
         let elsewhere = [root.clone(), PathBuf::from("/nonexistent-share")];
-        let refusal = resolve(&root, &FileRules::default(), &elsewhere, None, &[])
+        let refusal = resolve(&root, &FileRules::default(), &elsewhere, None, &[], &[])
             .expect_err("a gitdir outside the shares was served");
         assert!(refusal.reason.starts_with("the gitdir that"), "{refusal}");
         assert!(

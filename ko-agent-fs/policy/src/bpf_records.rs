@@ -164,8 +164,9 @@ pub fn compile(rules: &FileRules, guarded: &[GuardedPath]) -> Result<Records, St
         return Err(format!(
             "the resolved file rules hold {} lines, and the BPF backend holds at most {RULE_LINES}. \
              {} lines come from the launcher's defaults and .ko-agent-sandbox/file/rule, and the \
-             workspace policy added {added} for hook directories and symlinks. Remove lines from \
-             .ko-agent-sandbox/file/rule on the host, then relaunch.{fuse}",
+             workspace policy added {added} for what Git settings and symlinks name. On the host, remove \
+             lines from .ko-agent-sandbox/file/rule, or, where many repositories keep their hooks \
+             under one name, end that file with `read-only <name>`, then relaunch.{fuse}",
             lines.len(),
             lines.len() - added,
         ));
@@ -256,10 +257,9 @@ pub fn compile(rules: &FileRules, guarded: &[GuardedPath]) -> Result<Records, St
             Ok(GuardedPathRecord {
                 kind: match object.kind {
                     GuardedKind::Workspace => ROOT_WORKSPACE,
-                    GuardedKind::Gitdir => ROOT_GITDIR,
                     GuardedKind::GitEntry => ROOT_GUARDED_GIT,
                     GuardedKind::SandboxEntry => ROOT_GUARDED_SANDBOX,
-                    GuardedKind::BareRepository => ROOT_READ_ONLY,
+                    GuardedKind::Gitdir | GuardedKind::BareRepository => ROOT_READ_ONLY,
                     GuardedKind::AboveBareRepository => ROOT_IMMOVABLE,
                 },
                 path: object.path.clone(),
@@ -282,13 +282,13 @@ fn spelled(line: &RuleLine) -> String {
         .join("/")
 }
 
-/// What shortens `line`. The guard adds the anchored lines for the paths that a hook setting or a
+/// What shortens `line`. The guard adds the anchored lines for the paths that a Git setting or a
 /// symlink names, whether or not they exist, so the user points the reference elsewhere; the
 /// launcher's lines come from its defaults and the workspace's rule file, where the user edits them.
 fn shorten(line: &RuleLine, in_rule_file: &str, shorter_path: &str) -> String {
     if line.anchored {
         format!(
-            "The workspace policy added this line for a path that a hook setting or a symlink \
+            "The workspace policy added this line for a path that a Git setting or a symlink \
              names. Point that setting or symlink at a path {shorter_path}, and move what it names \
              there if it exists, on the host, then relaunch."
         )
@@ -519,7 +519,7 @@ pub fn c_header() -> String {
          enum root_kind {{\n\
          \t/* a workspace root, or the proof fixture's: the walk's position is NotGit */\n\
          \tROOT_WORKSPACE = {ROOT_WORKSPACE},\n\
-         \t/* a gitdir the guard found under .git/modules: the position is InGit([]) */\n\
+         \t/* a gitdir with entries that git-write opens: the position is InGit([]). The guard records none */\n\
          \tROOT_GITDIR = {ROOT_GITDIR},\n\
          \t/* the persistent volume's root, the controller's own: only sockets are judged beneath it */\n\
          \tROOT_VOLUME = {ROOT_VOLUME},\n\
@@ -527,7 +527,7 @@ pub fn c_header() -> String {
          \tROOT_GUARDED_GIT = {ROOT_GUARDED_GIT},\n\
          \t/* the root's .ko-agent-sandbox object: any name is the launcher's directory */\n\
          \tROOT_GUARDED_SANDBOX = {ROOT_GUARDED_SANDBOX},\n\
-         \t/* a bare repository: the object and all below it are read-only */\n\
+         \t/* a bare repository or a submodule's gitdir: the object and all below it are read-only */\n\
          \tROOT_READ_ONLY = {ROOT_READ_ONLY},\n\
          \t/* a directory above one: the object itself is immovable, and nothing below it is marked */\n\
          \tROOT_IMMOVABLE = {ROOT_IMMOVABLE},\n\
@@ -723,7 +723,7 @@ mod tests {
         assert!(
             err.contains("129 lines")
                 && err.contains("129 lines come from")
-                && err.contains("Remove lines")
+                && err.contains("remove lines")
                 && !err.contains("FUSE"),
             "{err}"
         );
@@ -735,7 +735,7 @@ mod tests {
             .collect();
         let err = compile(&FileRules::new(guarded), &[]).unwrap_err();
         assert!(
-            err.contains("added 129 for hook directories") && err.contains("FUSE backend"),
+            err.contains("added 129 for what Git settings") && err.contains("FUSE backend"),
             "{err}"
         );
 

@@ -8,12 +8,12 @@ use ko_agent_fs::policy::{GitAccess, GitPathClass, classify_relative_path};
 #[track_caller]
 fn operational(path: &str) {
     assert_eq!(
-        classify_relative_path(GitAccess::Write, path.as_bytes(), corpus::GITDIR_ROOTS),
+        classify_relative_path(GitAccess::Write, path.as_bytes()),
         GitPathClass::Operational,
         "expected {path} to be writable with git-write"
     );
     assert_eq!(
-        classify_relative_path(GitAccess::ReadOnly, path.as_bytes(), corpus::GITDIR_ROOTS),
+        classify_relative_path(GitAccess::ReadOnly, path.as_bytes()),
         GitPathClass::Protected,
         "expected {path} to be frozen without git-write"
     );
@@ -22,7 +22,7 @@ fn operational(path: &str) {
 #[track_caller]
 fn protected(path: &str) {
     assert_eq!(
-        classify_relative_path(GitAccess::Write, path.as_bytes(), corpus::GITDIR_ROOTS),
+        classify_relative_path(GitAccess::Write, path.as_bytes()),
         GitPathClass::Protected,
         "expected {path} to be frozen"
     );

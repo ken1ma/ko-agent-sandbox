@@ -294,9 +294,10 @@ object LaunchMessages:
       if gitWrite then
         """The Git state the workspace policy lists (refs, objects, the index, HEAD and the like)
           |is writable; every other `.git` entry is read-only at any depth, among them config, hooks, `.git`
-          |pointer files, `commondir`, `gitdir`, rebase and rerere state and alternates, as are
-          |`.ko-agent-sandbox` and what `$KO_AGENT_SANDBOX_FILE_RULES` makes read-only; in those rules
-          |the last line naming an entry or an ancestor decides.""".stripMargin
+          |pointer files, `commondir`, `gitdir`, rebase and rerere state and alternates, and everything
+          |below `.git/modules/`. `.ko-agent-sandbox` and what `$KO_AGENT_SANDBOX_FILE_RULES` makes
+          |read-only are read-only too; in those rules the last line naming an entry or an ancestor
+          |decides.""".stripMargin
       else
         """Everything in a `.git` is read-only at any depth, as are `.ko-agent-sandbox` and what
           |`$KO_AGENT_SANDBOX_FILE_RULES` makes read-only; in those rules the last line naming an entry or

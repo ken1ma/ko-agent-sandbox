@@ -77,18 +77,11 @@ pub enum GitContext {
     /// gitdir entry itself, which is protected: the `.git` directory or pointer file, or a gitdir
     /// under `modules/` or `worktrees/`.
     InGit(Vec<Vec<u8>>),
-    /// A directory under `<gitdir>/modules` that is not itself a gitdir root: the namespace that a
-    /// submodule whose name contains a `/` creates.
-    ///
-    /// - A submodule's name defaults to its *path*. So `libs/foo` puts the real gitdir at
-    ///   `modules/libs/foo`, and `modules/libs` holds nothing but other gitdirs.
-    /// - Names alone cannot say which of the two a directory is. `modules/a/b` is `a/b`'s gitdir if
-    ///   the submodule is at `a/b`, and a subdirectory of `a`'s gitdir if the submodule is at `a`.
-    /// - So this is the one position the core cannot derive. The FUSE layer puts [`gitdir_root`] in
-    ///   its place once it has looked.
-    /// - It is protected until then. That stops anyone writing into a namespace to make it *look*
-    ///   like a gitdir.
-    ModuleNamespace,
+    /// Below `<gitdir>/modules`, which holds the gitdirs of submodules. It is protected with `git-write`
+    /// too, since a host git older than 2.54 takes a directory in a submodule's `objects/` or `refs/`
+    /// for the gitdir of another submodule (`doc/git-metadata.md`, "What a session could make host git
+    /// run").
+    Modules,
     /// The `.ko-agent-sandbox` entry itself or anything below it. No depth is tracked because
     /// nothing in there is writable: unlike a gitdir, it holds no operational state.
     SandboxConfig,
@@ -220,13 +213,6 @@ pub fn without_win32_tail(name: &[u8]) -> &[u8] {
     &name[..kept.map_or(0, |last| last + 1)]
 }
 
-/// The context of a directory the FUSE layer has identified as a gitdir root in its own right. This
-/// core cannot derive that position from names ([`GitContext::ModuleNamespace`] explains why), so
-/// the FUSE layer supplies it.
-pub fn gitdir_root() -> GitContext {
-    GitContext::InGit(Vec::new())
-}
-
 /// Whether `name` has the shape of an NTFS 8.3 short name, `VSCODE~1` or `NODE_M~1.JSO`: a base
 /// of at most eight characters ending in `~` and digits, and an extension of at most three, both
 /// of characters an 8.3 name allows. Only such a name stands for a long one, so an editor's backup
@@ -264,16 +250,9 @@ pub fn has_short_name_shape(name: &[u8]) -> bool {
 /// its cost does not grow with the path; inside one it copies the components below the gitdir's
 /// root. The FUSE layer caches the result on the inode.
 ///
-/// The subtle case is nested gitdirs. `<gitdir>/modules/<name>` and `<gitdir>/worktrees/<name>` are
-/// gitdirs themselves, so classification must restart at `<name>`. Otherwise a submodule's writable
-/// `objects/` would be judged by the outer gitdir's layout and wrongly frozen.
-///
-/// The two differ in how many components `<name>` has (`doc/git-metadata.md`, P1):
-/// - a linked worktree's name is always one component, and classification restarts here;
-/// - a submodule's name cannot be known from the path, so those children become
-///   [`GitContext::ModuleNamespace`] until the FUSE layer says otherwise.
-///
-/// Both nest recursively.
+/// `<gitdir>/worktrees/<name>` is a gitdir itself, so classification restarts at `<name>`, which is
+/// always one component (`doc/git-metadata.md`, P1). Otherwise the outer gitdir's layout would judge a
+/// linked worktree's writable `index`, and freeze it.
 pub fn child_context(parent: &GitContext, child_name: &[u8]) -> GitContext {
     match parent {
         GitContext::NotGit => {
@@ -288,13 +267,12 @@ pub fn child_context(parent: &GitContext, child_name: &[u8]) -> GitContext {
         // Everything below it, at any depth: a `.git` inside would be the launcher's business, not
         // a repository, and there is nothing there git should discover either way.
         GitContext::SandboxConfig => GitContext::SandboxConfig,
-        // A namespace holds only gitdirs, so its children are candidates for the same question.
-        GitContext::ModuleNamespace => GitContext::ModuleNamespace,
+        GitContext::Modules => GitContext::Modules,
         GitContext::InGit(rel) => {
             if rel.len() == 1 && rel[0] == b"worktrees" {
-                gitdir_root()
+                GitContext::InGit(Vec::new())
             } else if rel.len() == 1 && rel[0] == b"modules" {
-                GitContext::ModuleNamespace
+                GitContext::Modules
             } else {
                 let mut child = rel.clone();
                 child.push(child_name.to_vec());
@@ -308,7 +286,7 @@ pub fn classify(access: GitAccess, context: &GitContext) -> GitPathClass {
     match context {
         GitContext::NotGit => GitPathClass::Operational,
         GitContext::SandboxConfig => GitPathClass::Protected,
-        GitContext::ModuleNamespace => GitPathClass::Protected,
+        GitContext::Modules => GitPathClass::Protected,
         GitContext::InGit(_) if access == GitAccess::ReadOnly => GitPathClass::Protected,
         GitContext::InGit(rel) => {
             let refs: Vec<&[u8]> = rel.iter().map(Vec::as_slice).collect();
@@ -321,36 +299,17 @@ pub fn classify(access: GitAccess, context: &GitContext) -> GitPathClass {
 /// a convenience for validation and tests. The FUSE layer never splits a path: it computes each
 /// inode's context step by step at lookup. This gives the same result, so tests and the real-git
 /// corpus exercise the same logic.
-///
-/// `gitdir_roots` supplies the workspace-relative paths of the submodule gitdirs
-/// ([`GitContext::ModuleNamespace`]). When it is empty, every directory under `modules/`
-/// reads as a namespace — protected, the stricter answer.
-pub fn classify_relative_path(
-    access: GitAccess,
-    rel: &[u8],
-    gitdir_roots: &[&[u8]],
-) -> GitPathClass {
-    classify(access, &context_of_relative_path(rel, gitdir_roots))
+pub fn classify_relative_path(access: GitAccess, rel: &[u8]) -> GitPathClass {
+    classify(access, &context_of_relative_path(rel))
 }
 
 /// [`classify_relative_path`]'s walk, returning the context itself.
-pub fn context_of_relative_path(rel: &[u8], gitdir_roots: &[&[u8]]) -> GitContext {
-    let mut context = GitContext::root();
-    let mut walked: Vec<u8> = Vec::new();
-    for component in rel.split(|&byte| byte == b'/') {
-        if component.is_empty() || component == b"." {
-            continue;
-        }
-        if !walked.is_empty() {
-            walked.push(b'/');
-        }
-        walked.extend_from_slice(component);
-        context = child_context(&context, component);
-        if context == GitContext::ModuleNamespace && gitdir_roots.contains(&walked.as_slice()) {
-            context = gitdir_root();
-        }
-    }
-    context
+pub fn context_of_relative_path(rel: &[u8]) -> GitContext {
+    rel.split(|&byte| byte == b'/')
+        .filter(|component| !component.is_empty() && *component != b".")
+        .fold(GitContext::root(), |context, component| {
+            child_context(&context, component)
+        })
 }
 
 /// The directories at a gitdir's top whose whole tree is operational ([`classify_within_gitdir`]).
@@ -422,7 +381,7 @@ const OPERATIONAL_FILES: &[&[u8]] = &[
 /// filesystem might treat as `name`. A chain the guard resolves can spell a name differently from
 /// the sandbox: on a case-insensitive backing, `.git/OBJECTS/pack` is the file the sandbox writes
 /// as `.git/objects/pack`.
-/// - In a gitdir or a submodule namespace, it starts from the [`ascii_reading`]. The cost: a name
+/// - In a gitdir or below `modules/`, it starts from the [`ascii_reading`]. The cost: a name
 ///   whose ASCII remainder spells an operational name, such as `obéjects`, is judged as that name.
 /// - The result is git's own spelling when that reading, [`fold`]ed, matches one of
 ///   [`OPERATIONAL_TREES`] or [`OPERATIONAL_FILES`], and the folded reading otherwise. Every other
@@ -1174,7 +1133,7 @@ mod tests {
 
     #[test]
     fn the_loosest_spelling_in_git_state_is_gits_own_or_the_folded_name() {
-        let git = gitdir_root();
+        let git = GitContext::InGit(Vec::new());
         for (name, loosest) in [
             (&b"OBJECTS"[..], &b"objects"[..]),
             (b"Modules", b"modules"),
@@ -1201,10 +1160,7 @@ mod tests {
                 String::from_utf8_lossy(name)
             );
         }
-        assert_eq!(
-            loosest_spelling(&GitContext::ModuleNamespace, b"Lib"),
-            b"lib"
-        );
+        assert_eq!(loosest_spelling(&GitContext::Modules, b"Lib"), b"lib");
         assert_eq!(
             loosest_spelling(&GitContext::NotGit, b"OBJECTS"),
             b"OBJECTS"
@@ -1394,8 +1350,7 @@ mod tests {
             assert_eq!(
                 classify_relative_path(
                     GitAccess::Write,
-                    format!("apps/{name}/egress/rule").as_bytes(),
-                    &[]
+                    format!("apps/{name}/egress/rule").as_bytes()
                 ),
                 GitPathClass::Protected,
                 "{name:?}"
@@ -1435,38 +1390,30 @@ mod tests {
     fn the_launcher_configuration_is_protected_at_every_depth() {
         // Unlike a gitdir it has no operational half, so depth changes nothing.
         assert_eq!(
-            classify_relative_path(GitAccess::Write, b".ko-agent-sandbox", &[]),
+            classify_relative_path(GitAccess::Write, b".ko-agent-sandbox"),
             GitPathClass::Protected
         );
         assert_eq!(
-            classify_relative_path(GitAccess::Write, b".ko-agent-sandbox/egress", &[]),
+            classify_relative_path(GitAccess::Write, b".ko-agent-sandbox/egress"),
             GitPathClass::Protected
         );
         assert_eq!(
-            classify_relative_path(GitAccess::Write, b".ko-agent-sandbox/egress/rule", &[]),
+            classify_relative_path(GitAccess::Write, b".ko-agent-sandbox/egress/rule"),
             GitPathClass::Protected
         );
         assert_eq!(
-            classify_relative_path(
-                GitAccess::Write,
-                b"apps/web/.ko-agent-sandbox/egress/rule",
-                &[]
-            ),
+            classify_relative_path(GitAccess::Write, b"apps/web/.ko-agent-sandbox/egress/rule"),
             GitPathClass::Protected
         );
         // A repository below it is the launcher's own business, not a candidate to re-root into a
         // gitdir with a writable objects/.
         assert_eq!(
-            classify_relative_path(
-                GitAccess::Write,
-                b".ko-agent-sandbox/.git/objects/ab/cdef",
-                &[]
-            ),
+            classify_relative_path(GitAccess::Write, b".ko-agent-sandbox/.git/objects/ab/cdef"),
             GitPathClass::Protected
         );
         // Without the leading dot, the name is ordinary, writable workspace data.
         assert_eq!(
-            classify_relative_path(GitAccess::Write, b"docs/ko-agent-sandbox/notes.md", &[]),
+            classify_relative_path(GitAccess::Write, b"docs/ko-agent-sandbox/notes.md"),
             GitPathClass::Operational
         );
     }
@@ -1561,86 +1508,30 @@ mod tests {
     }
 
     #[test]
-    fn a_directory_under_modules_is_a_namespace_until_the_fuse_layer_says_otherwise() {
-        let modules = ingit(&[b"modules"]);
-        assert_eq!(
-            child_context(&modules, b"libs"),
-            GitContext::ModuleNamespace
-        );
-        assert_eq!(
-            child_context(&GitContext::ModuleNamespace, b"foo"),
-            GitContext::ModuleNamespace
-        );
-        assert_eq!(
-            classify(GitAccess::Write, &GitContext::ModuleNamespace),
-            GitPathClass::Protected
-        );
+    fn everything_below_modules_is_protected_with_git_write_too() {
+        let sub = child_context(&ingit(&[b"modules"]), b"libs");
+        assert_eq!(sub, GitContext::Modules);
+        for name in [
+            b"foo".as_slice(),
+            b"HEAD",
+            b"objects",
+            b"worktrees",
+            b"modules",
+        ] {
+            let child = child_context(&sub, name);
+            assert_eq!(child, GitContext::Modules);
+            assert_eq!(classify(GitAccess::Write, &child), GitPathClass::Protected);
+        }
         assert!(matches!(
-            authorize_create(
-                GitAccess::Write,
-                &GitContext::ModuleNamespace,
-                b"HEAD",
-                false
-            ),
+            authorize_create(GitAccess::Write, &sub, b"HEAD", false),
             Decision::Deny(_)
         ));
         for op in [Mutation::Write, Mutation::Unlink, Mutation::RenameFrom] {
             assert!(
-                matches!(
-                    authorize(GitAccess::Write, &GitContext::ModuleNamespace, op),
-                    Decision::Deny(_)
-                ),
+                matches!(authorize(GitAccess::Write, &sub, op), Decision::Deny(_)),
                 "{op:?}"
             );
         }
-    }
-
-    #[test]
-    fn a_submodule_name_may_carry_a_slash_and_its_gitdir_still_re_roots() {
-        // `libs/foo` is the ordinary name for a submodule at `libs/foo`, so the gitdir is two
-        // components below `modules` — and once the FUSE layer has identified it, everything under it
-        // classifies exactly as a top-level submodule's does.
-        let namespace = child_context(&ingit(&[b"modules"]), b"libs");
-        assert_eq!(namespace, GitContext::ModuleNamespace);
-        let foo = gitdir_root(); // what the FUSE layer swaps in for `.git/modules/libs/foo`
-        for (name, expected) in [
-            (b"objects".as_slice(), GitPathClass::Operational),
-            (b"refs", GitPathClass::Operational),
-            (b"HEAD", GitPathClass::Operational),
-            (b"index", GitPathClass::Operational),
-            (b"config", GitPathClass::Protected),
-            (b"hooks", GitPathClass::Protected),
-        ] {
-            assert_eq!(
-                classify(GitAccess::Write, &child_context(&foo, name)),
-                expected,
-                "{}",
-                String::from_utf8_lossy(name)
-            );
-        }
-    }
-
-    #[test]
-    fn a_submodule_gitdir_re_roots_so_its_objects_stay_writable() {
-        // .git/modules/foo is itself a gitdir; classification must restart there, which for a
-        // one-component name is what the FUSE layer's answer amounts to.
-        let modules = ingit(&[b"modules"]);
-        assert_eq!(child_context(&modules, b"foo"), GitContext::ModuleNamespace);
-        let foo = gitdir_root();
-        assert_eq!(foo, ingit(&[]));
-        let objects = child_context(&foo, b"objects");
-        assert_eq!(
-            classify(GitAccess::Write, &child_context(&objects, b"ab")),
-            GitPathClass::Operational
-        );
-        assert_eq!(
-            classify(GitAccess::Write, &child_context(&foo, b"config")),
-            GitPathClass::Protected
-        );
-        assert_eq!(
-            classify(GitAccess::Write, &child_context(&foo, b"hooks")),
-            GitPathClass::Protected
-        );
     }
 
     #[test]

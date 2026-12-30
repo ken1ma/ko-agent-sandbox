@@ -82,8 +82,7 @@ pub fn rule_line(word: &str, name: &str) -> RuleLine {
     }
 }
 
-/// Where the git corpus's submodule gitdirs are (`policy::GitContext::ModuleNamespace`). Linked
-/// worktrees need no entry — always one component (`doc/git-metadata.md`, P1).
+/// The git corpus's submodule gitdirs, which the guard records for the BPF backend.
 pub const GITDIR_ROOTS: &[&[u8]] = &[b".git/modules/sub", b".git/modules/libs/foo"];
 
 /// Operational state git writes during normal operations, which stays writable.
@@ -126,19 +125,6 @@ pub const OPERATIONAL: &[&str] = &[
     ".git/BISECT_ANCESTORS_OK",
     ".git/BISECT_FIRST_PARENT",
     ".git/BISECT_RUN",
-    // A submodule's own gitdir (.git/modules/<name>) re-roots, so its *operational* state is
-    // writable — its own config, hooks and redirections are frozen, and are asserted so in
-    // `PROTECTED`.
-    ".git/modules/sub/HEAD",
-    ".git/modules/sub/index",
-    ".git/modules/sub/refs/heads/main",
-    ".git/modules/sub/objects/ab/cd",
-    ".git/modules/sub/logs/HEAD",
-    // A submodule in a subdirectory — the common layout, and a two-component name.
-    ".git/modules/libs/foo/HEAD",
-    ".git/modules/libs/foo/index",
-    ".git/modules/libs/foo/objects/ab/cd",
-    ".git/modules/libs/foo/refs/heads/main",
     // A linked worktree's gitdir (.git/worktrees/<name>) re-roots; its per-worktree state too.
     ".git/worktrees/wt/HEAD",
     ".git/worktrees/wt/ORIG_HEAD",
@@ -199,12 +185,21 @@ pub const PROTECTED: &[&str] = &[
     ".git/config.worktree",
     ".git/hooks/pre-commit",
     ".git/hooks/post-checkout.sample",
-    // A submodule gitdir's own config and hooks, reached through the re-root.
+    // A submodule's whole gitdir, one with a name of two components included.
+    ".git/modules/sub/HEAD",
+    ".git/modules/sub/index",
+    ".git/modules/sub/refs/heads/main",
+    ".git/modules/sub/objects/ab/cd",
+    ".git/modules/sub/logs/HEAD",
+    ".git/modules/libs/foo/HEAD",
+    ".git/modules/libs/foo/index",
+    ".git/modules/libs/foo/objects/ab/cd",
+    ".git/modules/libs/foo/refs/heads/main",
     ".git/modules/sub/config",
     ".git/modules/sub/hooks/pre-commit",
     ".git/modules/libs/foo/config",
     ".git/modules/libs/foo/hooks/pre-commit",
-    // The namespace between `modules` and the gitdir (`GitContext::ModuleNamespace`).
+    // The directory between `modules` and a gitdir.
     ".git/modules/libs",
     // A worktree's redirection markers — re-aiming these would relocate config/hooks resolution.
     ".git/worktrees/wt/gitdir",

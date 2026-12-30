@@ -185,8 +185,13 @@ launcher fills in, and `…` marks left-out text.
     has a `HEAD` that git accepts, and the workspace policy cannot protect the rest of such a
     repository. A `.git` in the root does not change that, since the guard cannot tell whether git
     on the host can use it.
-  - A reason that names a repository below the root, such as `<path>/.git/config has a path key`:
-    the launch checks every repository in the workspace. Follow the remedy in that repository.
+  - A reason that names a repository below or above the root, such as
+    `<path>/.git/config has a path key`: the launch checks every repository in the workspace, the
+    one above it that git uses when the root has none, and any other above that has a path into the
+    workspace. Follow the remedy in that repository.
+    - The launch refuses an `include`, a `~` and the like only on a host without git, which the
+      warning `found no git that runs on PATH outside the workspace` reports. Put git on `PATH`. The
+      configuration can stay as it is.
   - `<subject> resolves through <path>, outside the workspace and outside the directories the
     podman machine shares with the host`: a Git setting or a symlink below a listed entry leads
     where the machine cannot see the host's files. On Windows, that is another drive than the
@@ -197,10 +202,13 @@ launcher fills in, and `…` marks left-out text.
       a shared directory outside the workspace, or its link inside `.git` must be replaced with what
       it names.
   - `<subject> resolves to the workspace root itself` or
-    `<subject> resolves to <path>, which contains the workspace`: a hook setting such as
-    `core.hooksPath = .`, or a listed entry's symlink such as `.vscode -> ..`, points at the
-    workspace root or above it. The workspace policy cannot keep that read-only. Point it at a
+    `<subject> resolves to <path>, which contains the workspace`: the subject points at the
+    workspace root or above it, which the workspace policy cannot keep read-only. Point it at a
     directory of its own.
+    - Examples are `core.hooksPath = .`, a `core.hooksPath` in a repository above the root or an
+      `init.templateDir` that names the workspace, and a listed entry's symlink such as
+      `.vscode -> ..`.
+    - To work on hooks that another repository runs, or on a template, launch in a clone elsewhere.
 - `this workspace's concurrent sessions (<sessions>) run under other file rules than
   .ko-agent-sandbox/file/rule gives, and joining them needs the start prompt's consent` — someone
   edited `.ko-agent-sandbox/file/rule` while the named sessions run. Launch from a terminal without

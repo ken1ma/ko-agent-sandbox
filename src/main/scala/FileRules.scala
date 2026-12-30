@@ -238,10 +238,25 @@ object FileRules:
   /** How a line naming a repository begins. */
   val RepositoryPrefix = "repository "
 
-  /** A text of ruleFileText with a line for each directory that RepositorySearch found, in place of an earlier
-    * launch's. */
-  def withRepositories(text: String, repositories: Vector[String]): String =
-    withoutRepositories(text) + repositories.map(path => s"$RepositoryPrefix${encoded(path)}\n").mkString
+  /** A text of ruleFileText with a line for each directory that RepositorySearch found and the lines of what the host's
+    * git answered, in place of an earlier launch's. */
+  def withRepositories(
+    text: String, repositories: Vector[String], answers: Vector[HostGitConfig.Answer] = Vector.empty,
+  ): String =
+    val answerLines = answers.flatMap: answer =>
+      val directory = encoded(answer.directory)
+      s"$directory answered" +:
+        (answer.read.map(file => s"$directory read ${encoded(file)}") ++
+          answer.configs.map((file, source) => s"$directory config ${encoded(file)} ${encoded(source)}") ++
+          answer.absent.map(file => s"$directory absent ${encoded(file)}") ++
+          answer.hooksPaths.map((file, value) => s"$directory hooks-path ${encoded(file)} ${encoded(value)}") ++
+          answer.templates.map((file, value) => s"$directory template ${encoded(file)} ${encoded(value)}") ++
+          answer.worktrees.map(value => s"$directory worktree ${encoded(value)}") ++
+          answer.commands.map((file, path) => s"$directory command ${encoded(file)} ${encoded(path)}") ++
+          answer.links.map((file, path) => s"$directory link ${encoded(file)} ${encoded(path)}") ++
+          answer.leadsIn.map(path => s"$directory leads-in ${encoded(path)}"))
+    val lines = repositories.map(encoded) ++ answerLines
+    withoutRepositories(text) + lines.map(line => s"$RepositoryPrefix$line\n").mkString
 
   /** The text without those lines. They describe the tree at one launch, so two launches under the same rules can
     * differ in them. */

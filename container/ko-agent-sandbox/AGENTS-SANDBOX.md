@@ -98,7 +98,7 @@ findings with you.
 ## git
 
 Read history freely. `add`, `commit`, `checkout`, `switch`, `fetch` and `merge` work only if
-`$KO_AGENT_SANDBOX_GIT` is `available`. Otherwise leave the changes uncommitted for the user.
+`$KO_AGENT_SANDBOX_GIT` is `read-write`. Otherwise leave the changes uncommitted for the user.
 
 The workspace's protections refuse these operations. Report refusals; do not work around them.
 
@@ -112,11 +112,16 @@ The workspace's protections refuse these operations. Report refusals; do not wor
 - Making or writing a file named `HEAD` outside a `.git`. When a tool clones Git dependencies into
   the workspace, point it at a directory under `~`, as with `swift build --scratch-path`.
 - `git rebase` in any form, `git am`, and a ranged or conflicted `cherry-pick`/`revert`. With
-  `$KO_AGENT_SANDBOX_GIT` at `available`, one clean `cherry-pick` or `revert` works. Do rebases on
+  `$KO_AGENT_SANDBOX_GIT` at `read-write`, one clean `cherry-pick` or `revert` works. Do rebases on
   the host, or on a clone under `~`.
 - `git worktree add` under the workspace.
 - `git submodule update --init` on a submodule not yet checked out, even a public one.
-  Host-initialized submodules work normally.
+- Writing in a submodule's Git directory, below `.git/modules/`, even when
+  `$KO_AGENT_SANDBOX_GIT` is `read-write`.
+  - In the submodule, `status`, `diff` and `log` work. `add`, `commit`, `stash` and `fetch` fail.
+  - In the main repository, which contains the submodule, `add` and `commit` work. Run `fetch` and
+    `pull` there with `--no-recurse-submodules`: without it, git also fetches in the submodule when
+    upstream moved it to another commit, and fails.
 - Creating or editing `.ko-agent-sandbox` at any depth. Ask the user to change it on the host.
 - Changing what `$KO_AGENT_SANDBOX_FILE_RULES` makes read-only. A command meant to change such a
   file, such as `pre-commit autoupdate`, is the user's to run on the host.

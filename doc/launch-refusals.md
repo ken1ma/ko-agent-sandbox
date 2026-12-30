@@ -329,6 +329,13 @@ a failure of the host or of a step has no reason beyond its message.
 - `cannot search <directory> for Git repositories: <exception>`: make the directory readable and
   searchable by your user, as with `chmod u+rx <directory>`. A session can change that mode to hide
   a repository from the launch.
+- `git could not read the configuration that names the hook directories of:`, followed by each
+  repository and the reason, which is git's or the launcher's: fix it, or launch again where the
+  configuration changed meanwhile. The repositories are those in, below and above
+  the workspace. The launch protects the hooks that git on the host runs
+  ([SECURITY.md](../SECURITY.md), "The host's git executing what the sandbox wrote").
+- `git could not name the configuration files that it reads: <git's message>`: fix what git reports,
+  such as a broken `~/.gitconfig`.
 - `cannot spell the path of the repository <path> below the workspace root`: rename the directory on
   the host. Its name holds bytes that are not UTF-8 text.
 - `--workspace=<value> cannot run on this podman machine:`, followed by the failed requirements:

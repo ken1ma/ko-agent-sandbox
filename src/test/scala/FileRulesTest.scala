@@ -44,7 +44,7 @@ class FileRulesTest extends munit.FunSuite:
     refused("writable .git/hooks\n", "`.git` is protected by the workspace policy itself")
     refused("read-only apps/.ko-agent-sandbox\n", "`.ko-agent-sandbox` is protected by the workspace policy itself")
 
-  test("the defaults parse, protect the agents' and editors' files, and let the HEAD rule decide in node_modules"):
+  test("the defaults parse, protect the agents' and editors' files, and let the Git rules decide in node_modules"):
     val names = Defaults.map(_.name)
     Vector(
       ".claude/settings.json", ".mcp.json", ".codex/config.toml", ".gemini/settings.json", ".agents/hooks.json",
@@ -53,8 +53,8 @@ class FileRulesTest extends munit.FunSuite:
       ".miserc.toml", ".lfsconfig", ".jj/repo/store/git_target",
     ).foreach(name => assert(names.contains(name), name))
     assertEquals(
-      Defaults.takeRight(2),
-      Vector(Line(Word.Writable, "node_modules"), Line(Word.ReadOnlyFile, "head")),
+      Defaults.takeRight(3),
+      Vector(Line(Word.Writable, "node_modules"), Line(Word.ReadOnly, ".githooks"), Line(Word.ReadOnlyFile, "head")),
     )
     assertEquals(
       Defaults.filter(_.word == Word.Writable).map(_.name), Vector(".repo/trace_file", "node_modules"),

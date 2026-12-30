@@ -290,7 +290,8 @@ project's instructions, hold agents to a line width, and find the links that a r
       --workspace=git-write|no-git-write
                          git-write lets the session write the Git state that
                          commits need (refs, objects, the index, HEAD and the
-                         like), but not config, hooks or the other Git entries.
+                         like), but not config, hooks or the other Git entries,
+                         nor anything in a submodule's Git directory.
                          With git-write, a session can make git on your host
                          run its commands, also after the session ends. Use it
                          only if you trust what runs in the session.

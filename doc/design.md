@@ -365,10 +365,11 @@ Accept that cost rather than following links.
 
 ### No repository-controlled host executable resolution
 
-The launcher resolves `podman`, `getenforce`, `stat` and the clipboard programs through `PATH`
-entries that are absolute **and** outside the workspace (`HostCommands.findOnPath`). The reaper
-receives the resolved path as an argument. So those invocations consult neither `PATH` nor, on
-Windows, CreateProcess's implicit current-directory search.
+The launcher resolves each program that it starts from `PATH`, such as `podman`, `git` and the
+clipboard programs, through entries that are absolute **and** outside the workspace
+(`HostCommands.findOnPath`). The reaper receives the resolved path as an argument. So those
+invocations consult neither `PATH` nor, on Windows, CreateProcess's implicit current-directory
+search.
 
 - The `sh` scripts the launcher prefixes with `HostCommands.withScriptPath` find what they run
   through a fixed `PATH` of system directories (`ScriptPath`).
@@ -1597,8 +1598,8 @@ Every launch prints each grant and each option the file supplies.
   - Four of them state facts that the "What this session may do" section gives in words, for a
     script, which cannot read a fact out of that text:
     - `KO_AGENT_SANDBOX_WORKSPACE` holds the `--workspace` settings in force, such as `live,bpf`.
-    - `KO_AGENT_SANDBOX_GIT` is `available` with `git-write`, `read-only` without it and in a linked
-      worktree, whose main gitdir the launch mounts read-only, and `unavailable` where the
+    - `KO_AGENT_SANDBOX_GIT` is `read-write` with `git-write`, `read-only` without it and in a
+      linked worktree, whose main gitdir the launch mounts read-only, and `unavailable` where the
       repository's gitdir is outside what the sandbox has. In a workspace without a
       repository, the value follows `git-write` in the same way.
     - `KO_AGENT_SANDBOX_HOST_OS` is `linux`, `macos` or `windows`.

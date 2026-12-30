@@ -10,7 +10,7 @@ package agentsandbox.launcher
 
 import java.io.IOException
 import java.nio.charset.StandardCharsets
-import java.nio.file.{Path, Paths}
+import java.nio.file.{Files, Path, Paths}
 import scala.jdk.CollectionConverters.*
 
 object HostCommands:
@@ -31,8 +31,8 @@ object HostCommands:
   def fail(message: String, code: Int = 1): Nothing =
     if shuttingDown then
       val interrupted = "the launcher was interrupted, and the failure below comes from the interruption"
-      System.err.println(emphasized(s"$ErrorLabel $interrupted"))
-    System.err.println(emphasized(message))
+      System.err.println(refusal(s"$ErrorLabel $interrupted"))
+    System.err.println(refusal(message))
     sys.exit(code)
 
   /** The refusal after a step of podman or of the podman machine failed with `error`: failedStep, as `fail` prints
@@ -167,11 +167,12 @@ object HostCommands:
    * banner, `--egress-effective` and the rule file then read and grep alike, and the reader is not shouted at for
    * the mode they selected.
    *
-   * Color is the emphasis, and each hue has one meaning:
+   * Color is the emphasis, and each hue has one meaning, except red, which has two:
    *
-   *   - red: the launch stopped. Red appears on the `error:` label only (stopped).
+   *   - red: the launch stopped, on the first line of the refusal (stopped), or a session can make programs on the host
+   *     run its commands, on `git-write` (dangerous).
    *   - orange: the launch goes on, and there is something to know.
-   *     - Orange appears on the `warning:` label (caution).
+   *     - Orange appears on the `warning:` label, or on the whole line of a warning to act on (caution).
    *     - On a grant, orange means that a boundary is weaker than the default (weakened). An option of this launch, a
    *       rule file of the workspace, or the unconfined host run that a prompt offers (RunOnHostProvisioning) can
    *       weaken the boundary.
@@ -193,9 +194,17 @@ object HostCommands:
    *     ordinary launch, and the tint teaches the reader to skip it without learning to skip the lines around it.
    *   - green, orange and red on a headroom figure: a measurement's scale, outside this ranking (Headroom).
    *
-   * Only the label of a line is tinted, as sbt and mill tint only `[warn]` and `[error]`, not the message. A grant is
-   * tinted in the same way. A span inside a tinted span, such as the file's source among a grant's plugins, reopens the
-   * outer color after it (tinted).
+   * A warning's label is tinted and not its message, as sbt and mill tint only `[warn]`. A grant is tinted in the same
+   * way. Besides a widening rule and the prompt (above), two kinds of line are tinted whole. They stay rare, since a
+   * color that is often there stops standing out:
+   *   - A warning about something that the user should fix and can fix easily, such as a launch from another directory
+   *     (warnToFix). A warning that states a limit, or that some users rightly leave as it is, keeps the label only.
+   *   - The first line of a refusal, so that a stopped launch is seen at once (refusal, and ko-sandbox-entrypoint in
+   *     the container). On the lines below it, only a leading label is tinted: they are the detail, often another
+   *     program's output or a command to copy.
+   *
+   * A span inside a tinted span, such as the file's source among a grant's plugins, reopens the outer color after it
+   * (tinted).
    *
    * Color adds nothing the words do not say. These lines are read back from a redirected stream and from a pasted
    * transcript. The workspace and egress lines are also read from the instructions the agent is handed, where an
@@ -290,8 +299,17 @@ object HostCommands:
         else line
       .mkString("\n")
 
+  /** The message of `fail`: its first line tinted whole, and below it only labels, such as those in another program's
+    * output. */
+  def refusal(message: String, color: Boolean = colorStderr): String =
+    val (first, below) = message.span(_ != '\n')
+    stopped(first, color) + (if below.isEmpty then "" else "\n" + emphasized(below.drop(1), color))
+
   /** Writes every warning that the launcher writes itself, so that the label is spelled and tinted in one place. */
   def warn(message: String): Unit = System.err.println(emphasized(s"$WarningLabel $message"))
+
+  /** A one-line warning about something that the user should fix and can fix easily ("Emphasis"). */
+  def warnToFix(message: String): Unit = System.err.println(caution(s"$WarningLabel $message"))
 
   /** The `[y/N]` convention, stated once for every prompt. Only an explicit yes is consent. EOF and everything else
     * decline. */
@@ -323,7 +341,8 @@ object HostCommands:
     * as likely to pipe stdout as to watch it, so the launcher asks about stdout separately. */
   lazy val colorStdout: Boolean = colorAllowed(env("NO_COLOR"), env("TERM")) && rendersEscapes(1)
 
-  /** A program is expected to honour `NO_COLOR` and `TERM=dumb`. The launcher adds no variable of its own. */
+  /** A program is expected to honour `NO_COLOR` and `TERM=dumb`. The launcher reads no color variable of
+    * its own; AgentSandboxLauncher.ColorVariable only passes its decision to the entrypoint. */
   def colorAllowed(noColor: Option[String], term: Option[String]): Boolean =
     noColor.isEmpty && !term.contains("dumb")
 
@@ -558,9 +577,25 @@ object HostCommands:
         catch case _: java.nio.file.InvalidPathException => None
       .filter(_.isAbsolute)
 
-  /** Whether `path` is in `directory`, both canonical, in either of macOS's spellings of the data volume. */
-  private def isUnder(path: Path, directory: Path, os: Os): Boolean =
-    SandboxWorkspace.dataVolumeSpellings(os, Seq(directory)).exists(path.startsWith)
+  /** Whether `path` is in `directory`, both canonical, in either of macOS's spellings of the data volume, or through a
+    * second path of the directory or, on Linux, of a directory below it, as a bind mount gives it. */
+  private[launcher] def isUnder(
+    path: Path, directory: Path, os: Os, mounts: => Vector[CacheOverlay.Mount] = linuxMounts,
+  ): Boolean =
+    def isDirectory(at: Path) =
+      try Files.isSameFile(at, directory)
+      catch case _: IOException => false
+    SandboxWorkspace.dataVolumeSpellings(os, Seq(directory)).exists(path.startsWith) ||
+      Iterator.iterate(path)(_.getParent).takeWhile(_ != null).exists(isDirectory) ||
+      os == Os.Linux && CacheOverlay.containedThroughMount(path, directory, mounts)
+
+  /** This host's mounts on Linux, and none elsewhere. A mount point's name need not be UTF-8, which
+    * `Files.readString` refuses. */
+  private[launcher] lazy val linuxMounts: Vector[CacheOverlay.Mount] =
+    if currentOs != Os.Linux then Vector.empty
+    else
+      val table = Files.readAllBytes(Paths.get("/proc/self/mountinfo"))
+      CacheOverlay.parseMountInfo(String(table, StandardCharsets.UTF_8))
 
   /** The directories of `pathValue` outside `workspace`, which is canonical, as entries of a child's PATH.
     * A child searches the directories itself, so this method judges directories where findOnPath judges the program.

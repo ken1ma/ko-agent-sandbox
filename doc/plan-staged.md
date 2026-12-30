@@ -276,8 +276,8 @@ The rule cannot tell a bare repository from a workspace fixture that has the sam
 
 Submodules and Git commands:
 
-- Initialized submodules, and the permitted Git commands that `AGENTS-SANDBOX.md` names, keep
-  working.
+- Reading in an initialized submodule, and the permitted Git commands that `AGENTS-SANDBOX.md`
+  names, keep working.
 - Initializing a missing submodule stays blocked in live mode, and works inside a stage. The
   submodule's private Git metadata cannot be applied.
 

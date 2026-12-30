@@ -50,7 +50,11 @@ an executable with the right name is enough.
 
 This document calls the directory that `$GIT_DIR` names the gitdir.
 
-**Vector:** write or replace any file under a gitdir's `hooks/`.
+`git init` and `git clone` copy the hooks and the `config` of a template directory into the
+repository that they make, and `git clone` then runs the copied `post-checkout`. The user's
+`init.templateDir` or `GIT_TEMPLATE_DIR` names that directory.
+
+**Vector:** write or replace any file under a gitdir's `hooks/`, or in a template directory.
 
 Hooks are not the only files whose *content* git executes. The rebase and cherry-pick **todo**
 files (`rebase-merge/git-rebase-todo`, `rebase-apply/`, `sequencer/todo`) can contain
@@ -84,8 +88,8 @@ everyday read commands trigger them, with no special subcommand.
   `alias.<x> = !cmd`: run on interactive or explicitly invoked commands.
 
 The exact list changes across `git` releases, and that is the point: **listing dangerous keys is a
-losing game.** All of them share one *home*: git reads them only from a repository's configuration
-files.
+losing game.** All of them share one *home*: git reads them only from its configuration files. In a
+repository, these are:
 
 - `$GIT_DIR/config`
 - `$GIT_DIR/config.worktree` (when `extensions.worktreeConfig` is set)
@@ -96,8 +100,9 @@ files.
 - An attacker cannot add a new command key without writing a protected config file, or adding an
   `include.path` to one, which is itself a write to a protected config file.
 - With the config files protected, every command key above is out of reach, present and future.
-- A worktree file that a host-chosen command names or runs stays writable
-  (`../../../SECURITY.md`, "The host's git executing what the sandbox wrote").
+- The guard makes a worktree file that a host-chosen command names read-only, in the common forms of
+  a command. What the command runs otherwise stays writable (`../../../SECURITY.md`, "The host's git
+  executing what the sandbox wrote").
 
 `.gitattributes` and `.gitmodules` stay writable worktree data:
 
@@ -171,14 +176,24 @@ From the four groups, this state must be immutable to the sandbox, also with `gi
      unlinked;
    - every other entry the classifier's allowlist does not name, among them the rebase and
      sequencer state (group 1) and `rr-cache`;
-   - by recursion, the same classes inside every nested gitdir. `worktrees/<name>/**` and
-     `modules/<name>/**` are gitdirs themselves, so their `config`, `hooks/**`, `commondir` and
-     `gitdir` are immutable, while `git-write` makes their operational state writable.
+   - `modules/**`, which holds the gitdirs of submodules, with `git-write` too ("A submodule is
+     read-only with `git-write` too", below);
+   - by recursion, the same classes inside a linked worktree's gitdir, `worktrees/<name>/**`. Its
+     `config.worktree`, `commondir` and `gitdir` are immutable, while `git-write` makes its
+     operational state writable.
 4. **A hook directory the host relocated into the worktree**: read-only as a root, with the
    components its chain passes through immovable ("Relocated hook directories", below).
 5. **A file or symlink named `HEAD` outside a `.git`**: the sandbox can remove one, but not make or
    write one ("Nested and bare repositories", below).
 6. **A bare repository that the launch finds**: read-only as a whole (the same section).
+7. **A configuration file in the workspace that host git reads, or would read**, through an
+   `include` or an `includeIf`, or because the user's own configuration file, such as
+   `~/.gitconfig`, is a symlink to it: read-only, whether or not it exists, with the components its
+   chain passes through immovable ("Relocated hook directories", below).
+8. **A template directory in the workspace that the user's configuration or environment names**, and
+   what a link in it or in its `hooks/` leads to: as in 7.
+9. **A file in the workspace that a command in a setting or a variable names** ("Relocated hook
+   directories", below): as in 7.
 
 Everything else stays writable (see the classifier), except what the file rules list
 (`../../../doc/file-rules.md`).
@@ -296,23 +311,14 @@ it.
 Whether an inode is protected depends on its position relative to the **nearest enclosing gitdir
 root**. The fd-relative walk resolves that position; matching an absolute path string does not.
 
-- `hooks/` is protected because it is `<gitdir>/hooks`. The same rule applies again at each nested
-  gitdir found along the path (`modules/<n>/`, `worktrees/<n>/`).
+- `hooks/` is protected because it is `<gitdir>/hooks`. The same rule applies again at each linked
+  worktree's gitdir (`worktrees/<n>/`).
 - Rebuilding a path and then testing the string is exactly what the TOCTOU, `..` and symlink
   attacks exploit, which `../../fuse/doc/architecture.md` ("Inode model") rules out. The classifier
   uses the resolver's position state instead.
 
-Position is derived from names, with one exception worth knowing:
-
-- A submodule's name defaults to its *path*. So `modules/a/b` is the gitdir of `a/b` when the
-  submodule is at `a/b`, and a subdirectory of `a`'s gitdir when the submodule is at `a`. The same
-  string has two positions, and nothing in the path tells them apart ("Premises", P1).
-- The FUSE layer therefore asks the tree which one it is, by the `HEAD` a gitdir holds. The core is
-  told the answer rather than deriving it.
-- Until a root is identified, the answer is the strict one: everything under `modules/` is
-  protected.
-  - This also stops the sandbox from writing a `HEAD` into a namespace, which would let it choose
-    the answer to the question the workspace policy asks.
+Position is derived from names. Nothing in a path below `modules/` tells which directory there is a
+gitdir ("Premises", P1), and the policy need not know, since all of `modules/` is protected.
 
 
 ## Operations that make these mutations
@@ -422,7 +428,9 @@ classifies as writable.
   - each `hooksPath` value, from every directory git runs hooks in: the worktree for most hooks,
     also one that `core.worktree` names, `$GIT_DIR` for the receive side, and the common gitdir, to
     be safe. A relative value means a different directory to each;
-  - the hook directory and every entry in it.
+  - the hook directory and every entry in it;
+  - each configuration file and template directory that the launcher reports
+    (`HostGitConfig.scala`).
 - On a Windows host, the guard reads a path as Git for Windows does (`guard.rs`, `host_path`):
   - a drive path, `C:/...`, at the drive's directory in the podman machine, `/mnt/c/...`;
   - a backslash in a pointer or `commondir` as `/`;
@@ -435,6 +443,15 @@ classifies as writable.
   value spells it. A case-insensitive host filesystem (APFS, NTFS) resolves another case of the
   root's path to the root itself. A `..` out of that directory leads to the parent of the spelling
   the walk took, as the kernel leads out of a bind mount.
+  - On Linux, a bind mount can also show a directory below the root elsewhere, or show in the
+    workspace a directory from outside, which keeps its own path there. Neither has the root's
+    identity. The guard finds both in `/proc/self/mountinfo` (`guard.rs`, `second_mounts`), and
+    judges a chain through one as a chain in the workspace.
+  - It refuses a chain through a directory that has several paths in the workspace, and a workspace
+    that a mount shows again below itself. What is read-only at one path would be writable at
+    another.
+- A `..` out of a workspace directory that does not exist refuses. Git finds nothing there until a
+  session makes the directory, and then reads what the rest of the path names.
 - Every component inside the workspace that a chain passes through must classify as `Protected`,
   or the chain must have left the workspace for good.
   - A hook directory's chain may instead pass through ordinary data. That data then becomes a
@@ -445,17 +462,6 @@ classifies as writable.
   - A chain that leaves the workspace falls under the rule again if a link points back in.
 - `canonicalize` cannot express this: it returns the endpoint and erases the chain. So the walk is
   explicit, with a bound on symlink hops.
-- It takes every directory in a submodule namespace for a possible gitdir root, at any depth, and
-  refuses a chain that some such reading makes writable (`guard.rs`, `possible_contexts`). So
-  `Protected` for the guard means `Protected` under either backend, whichever directories turn out
-  to be roots.
-  - The FUSE backend asks each directory for a `HEAD` at its lookup, wherever the namespace lies:
-    under the root repository's `.git/modules`, a linked worktree's gitdir or a nested
-    repository's `.git`. The sandbox may delete a gitdir's `HEAD`, and a later lookup then asks
-    the directories below it.
-  - The BPF backend re-roots at the gitdirs the guard recorded under the root's `.git/modules`,
-    and a concurrent BPF session may move one between the guard and the controller.
-  - No lookup the guard makes can settle either, so the names decide.
 - It judges a component in git state by the loosest spelling a backing might equate with the
   chain's (`policy.rs`, `loosest_spelling`). On a case-insensitive backing, `.git/OBJECTS/pack` is
   the file the sandbox writes as `.git/objects/pack`.
@@ -471,8 +477,8 @@ classifies as writable.
 - Whether an entry exists cannot weaken the answer: a missing operational name is one the sandbox
   can create.
   - Only NotFound means absent, and a file where the guard lists a directory, since git finds no
-    hook or submodule gitdir there. An unreadable step, or a config that is not UTF-8, refuses the
-    mount.
+    hook or submodule gitdir there. An unreadable step refuses the mount, and so does a config that
+    the guard scans and that is not UTF-8.
   - Absent in the guard's view means absent on the host only where the guard sees the host's
     objects. So a step outside them refuses too (below).
 
@@ -507,6 +513,75 @@ The read-only root is added only when the hook directory resolves **inside** the
 - A chain leaving those directories refuses the mount, since the host could follow it back into the
   workspace without the backend seeing it.
 
+The launcher asks the host's git for each repository's `core.hooksPath`, `init.templateDir` and
+`core.worktree` (`HostGitConfig.scala`), and the guard judges the answer:
+
+- Only the host has the user's own Git configuration, the files that an `include` names and the home
+  directory that a `~` stands for.
+- Git's answer leaves out an `includeIf` whose condition does not hold. A switch to another branch
+  can make `onbranch:` hold during the session, so the launcher reads the files of all conditions.
+- With a `core.fsmonitor` set, `git config` did not run it (git 2.47.3, 2026-12-30).
+- A file that an `include` or `includeIf` names is as dangerous as `.git/config`: it can set any
+  key. So the guard makes it, and the way to it, read-only in the workspace, whether or not it
+  exists. The same holds for the files that git reads by a fixed name, such as a `~/.gitconfig` that
+  links into the workspace (`HostGitConfig.scala`, `userFiles`).
+- For each repository, the launcher reports each symlink in the gitdir that leads into the
+  workspace, whatever its name, and the guard makes the target read-only. The target need not exist,
+  since a session could make it.
+  - The search leaves out the directories that hold only references, logs, objects or another
+    program's data (`HostGitConfig.scala`, `linksIn`).
+  - A link that leads out of the workspace, or stays in the same `.git/`, adds nothing.
+- `extensions.refStorage` (git 2.54) and `extensions.objectStorage` (git 2.98) can hold a path, as
+  `<format>://<path>`. The launcher reports one in the workspace, and the guard makes it read-only.
+- The launcher reports each file in the workspace that a command in a setting runs, such as
+  `hook.<name>.command`, `core.fsmonitor` or a filter, or in a variable such as `GIT_EDITOR`
+  (`GitCommand.scala`; `HostGitConfig.scala`, `commandFiles`). The guard makes it read-only.
+  - It reads two forms of a command: a path (`./ci/lint.sh`), and an interpreter with a script
+    (`node ci/lint.js`). Git 2.47.3 and 2.98.0 start hooks, filters, `textconv`, `diff.external` and
+    `core.fsmonitor` at the top of the worktree, also when git runs in a subdirectory.
+  - A symlink through which the command leads to a program outside the workspace is read-only
+    itself, such as `.venv/bin/python` (`guard.rs`, `protect_link`). The launcher finds it, since
+    the guard can be unable to see the program.
+  - A word after an option can be the option's value, as in `node -r ./setup.js x.js`. So each such
+    word that can be a file counts, up to the script.
+  - In a setting that is known to hold a command, a missing file counts too, if its word has a `/`
+    or a `.`. A session can make a script whose name has neither, such as `build` in `sh build`.
+  - In any other setting, only an executable file and an interpreter's script count, if they exist.
+    So a command setting that a later git adds is covered where its script exists.
+- The guard judges a template directory, and the `hooks/` in it, as it judges a hook directory. Git
+  copies a link in a template as it is (setup.c, `copy_templates_1`), so a hook that is a link into
+  the workspace runs from there.
+- The launcher reads the `config` of a template, wherever the template is, and the `config.worktree`
+  of each linked worktree, which can be outside the workspace, as it reads an included file. It
+  leaves out a relative hook directory there: it belongs to the repository made from the template,
+  whose own `config` names it too, or to that worktree.
+- The guard refuses the launch if a configuration file exists, included or read by a fixed name,
+  that did not exist when the launcher asked git: another session may have made it, and the answer
+  lacks its settings.
+- If git fails to read a repository's configuration, the launcher refuses to start and names each
+  affected repository. Git on the host usually fails there too. It still works if only an
+  `includeIf` whose condition does not hold names the broken file.
+  - A directory whose `.git` file names no gitdir is no repository. Examples are a stale pointer and
+    a test's fixture. The launcher does not ask git there, and the launch goes on.
+  - If git cannot name the files that it reads by a fixed name, as with a broken `~/.gitconfig`, the
+    refusal has git's message and names no repository.
+- The launcher omits an absolute hook or template directory when neither the directory's path, nor a
+  symlink in it, nor on Linux a mount of one of its entries leads through the workspace. It omits a
+  configuration file by the same rule. The guard would refuse a path outside the podman
+  machine's shares, such as that of Homebrew's system configuration.
+- On 2026-12-30, one `git config` took 15 ms on a Mac and 1 ms on Linux. 500 of them, eight at a
+  time, took 107 ms on Linux. The search for symlinks took 18 ms there for 500 new repositories.
+
+### The guard's scan of a configuration file
+
+The guard scans each of the repository's own files that the launcher did not read. On a host without
+git, those are all of them.
+
+Git answers for a gitdir that it does not accept without the gitdir's own files. Under the BPF
+backend, a session can remove an empty `refs/` before a launch, and make it again after. So the
+launcher reads `config` and `config.worktree` by their paths where git did not name them, if the
+gitdir has a `HEAD` (`HostGitConfig.scala`, `ownFiles`).
+
 The scanner skips section headers without reading their names. So it cannot tell `core.hooksPath`
 from a `hooksPath` under a section git never consults for hooks.
 
@@ -525,7 +600,9 @@ is the one hooks run from:
 - it removes quote characters anywhere in the value, and keeps whitespace inside them;
 - it keeps whitespace outside quotes when another character or a quote character follows it. It
   judges that whitespace both as written, which git 2.47 reads, and with each character replaced by
-  a space, which git 2.39 reads.
+  a space, which git 2.39 reads;
+- it judges a value that starts with `:(optional)` with and without that prefix (`guard.rs`,
+  `scan_hooks_path`).
 
 When in doubt, the scanner refuses rather than guesses. In each case below it would otherwise
 compare a spelling other than the one hooks run from, or miss a `hooksPath` git reads:
@@ -540,10 +617,34 @@ compare a spelling other than the one hooks run from, or miss a `hooksPath` git 
 All of these are rare in a *repository-local* config. The message names the line and tells the
 operator what to change for each case (`guard.rs`, `Doubt`).
 
-The check covers the repository at the workspace root, and those below it that the launch finds
-("Nested and bare repositories", below).
+### Which repositories the guard checks
 
-It is a snapshot, taken before the mount and not repeated.
+The check covers the repository at the workspace root, those above it, and those below it that the
+launch finds ("Nested and bare repositories", below).
+
+Each one above the root gets the check of a nested one (`guard.rs`, `check_above`):
+
+- The guard goes on past the repository that git uses from the root (`../../doc/git.md`, "Where git
+  looks"). The host's user runs git in the others too, such as in a submodule's superproject, and a
+  session can make git pass over a `.git/` in the root (attacks 4 and 5 below).
+- It also checks a repository above that git does not accept yet, where a session can make the
+  workspace directory to which the gitdir's `objects` or `refs` links.
+- Above the repository that git discovers from the workspace root, the guard does not refuse the
+  launch only because it cannot read a repository or tell where its hooks are. A repository in a
+  home directory could otherwise stop every launch below it. The same holds outside the directories
+  that the podman machine shares, such as for a repository in a Mac's `/`, since the machine's `/`
+  is its own.
+  - The launcher sees what the host sees. For a repository above, it also reports the gitdirs and
+    hook directories that lead into the workspace (`HostGitConfig.scala`, `pathsInto`).
+  - The guard protects those paths and what git's answer names (`guard.rs`, `protect_answers`). It
+    refuses the launch where it cannot, such as for a link on a disk that the machine does not
+    share.
+  - On a host without git, the launcher reports no path that a configuration sets.
+- The launch is refused when hooks or other Git state of any repository above resolve to the
+  workspace root itself. No read-only directory short of the whole workspace could hold them, and a
+  hook can run any file beside it.
+
+The check is a snapshot, taken before the mount and not repeated.
 
 - A host that moves its hooks into the worktree *after* a session is serving gets no second
   resolution.
@@ -553,6 +654,43 @@ It is a snapshot, taken before the mount and not repeated.
 - The cost: Git configuration or hooks the host moves into writable workspace paths stay writable
   for the rest of that session, just as they would without the launch-time guard.
 
+
+## Every way to a hook, a configuration file or a program
+
+These lists are from the source, documentation and release notes of git 2.98.0 (2026-12-30).
+
+Read-only to the session, where it is in the workspace:
+
+- in a gitdir: `hooks/`, `config`, `config.worktree`, `commondir`, `rebase-merge/`, `rebase-apply/`,
+  `sequencer/`, `rr-cache/` and `objects/info/alternates` ("The immutable set");
+- a `.git` pointer file, and the gitdir that it names;
+- a gitdir at an ordinary path, as `submodule.<name>.gitdir` can name: the search finds its `HEAD`
+  ("Nested and bare repositories");
+- what a symlink in a gitdir leads to ("Relocated hook directories", for this item and the next
+  ones);
+- the directory that `core.hooksPath` names;
+- the directory that `init.templateDir` or `GIT_TEMPLATE_DIR` names;
+- a file that `include` names, or `includeIf` with any condition;
+- the system's and the user's configuration files, also where `GIT_CONFIG_SYSTEM`,
+  `GIT_CONFIG_GLOBAL` or `XDG_CONFIG_HOME` names them;
+- the path in `extensions.refStorage` or `extensions.objectStorage`;
+- the file that a command names, in a setting such as `hook.<name>.command` (git 2.54) or in a
+  variable such as `GIT_EDITOR`, when the command is a path or an interpreter with a script.
+
+The settings in `GIT_CONFIG_COUNT` and `GIT_CONFIG_PARAMETERS`, and those in a template's `config`,
+count as those of a configuration file.
+
+Writable, with the limits that [SECURITY.md](../../../SECURITY.md) names ("The host's git executing
+what the sandbox wrote"):
+
+- what a command runs in any other way, such as `npm run lint`, and the script of an alias;
+- a program in a directory that `GIT_EXEC_PATH` or `PATH` names;
+- a repository or a part of one that a variable names, such as `GIT_DIR` or `GIT_OBJECT_DIRECTORY`;
+- a file of data that a setting names, such as `core.attributesFile` or
+  `gpg.ssh.allowedSignersFile`;
+- `.gitattributes` and `.gitmodules`, which can only choose a command that a setting holds
+  (group 2);
+- a hook directory that only a repository elsewhere on the host names.
 
 ## Nested and bare repositories
 
@@ -601,11 +739,11 @@ changes after the launch.
 
 ## What a session could make host git run
 
-Each attack ran with git 2.47.3 on 2026-12-29, with ordinary file writes in place of a session. The
-writes are those that a policy allows if it leaves `objects/`, `refs/`, `index` and `HEAD` in
-`.git/` writable, and every name outside it. "Root" is the workspace root. For each attack, a test
-checks that the policy refuses a write that the attack needs (`../tests/bpf_equivalence.rs`,
-`attacks`).
+Attacks 1 to 6 ran with git 2.47.3 on 2026-12-29, and attack 7 with the versions that it names. All
+ran with ordinary file writes in place of a session. The writes are those that a policy allows if it
+leaves `objects/`, `refs/`, `index` and `HEAD` in `.git/` writable, and every name outside it.
+"Root" is the workspace root. For each attack, a test checks that the policy refuses a write that
+the attack needs (`../tests/bpf_equivalence.rs`, `attacks`).
 
 1. **A planted object**, in any repository that keeps an executable hook in the worktree
    (`core.hooksPath = githooks`).
@@ -637,10 +775,19 @@ checks that the policy refuses a write that the attack needs (`../tests/bpf_equi
    them, git passes over `.git/`, and steps 2 and 3 of 4 follow.
 6. **A bare repository in a subdirectory**, made as in step 2 of 4. Host git uses it in that
    directory and below it.
+7. **A planted submodule**, in a repository that has a submodule `a`, with a host git older than
+   2.54 (measured on 2026-12-30: 2.47.3, 2.50.1, 2.52.0 and 2.53.0 run the command, 2.54.0 and
+   2.98.0 refuse).
+   1. The session makes a repository in `.git/modules/a/objects/x/`, with a command in
+      `core.sshCommand`. In `.git/modules/a/refs/remotes/origin/`, there is a `HEAD` already.
+   2. It adds a submodule named `a/objects/x` to `.gitmodules` and to the index.
+   3. `git fetch --recurse-submodules` on the host takes that directory for the submodule's gitdir,
+      and runs the command. So do a plain `git fetch` and `git pull` when the planted entry in
+      `.gitmodules` sets `fetchRecurseSubmodules = true`. `git status` did not.
 
-A read-only `.git/` stops 1, 2 and 4. The file rule for `.repo` stops 3, and the `HEAD` rule stops
-4, 5 and 6, both also with `git-write`. With `git-write`, 1 and 2 stay possible. This list may be
-incomplete.
+A read-only `.git/` stops 1, 2, 4 and 7. With `git-write` too, the file rule for `.repo` stops 3,
+the `HEAD` rule stops 4, 5 and 6, and the read-only `modules/` stops 7. With `git-write`, 1 and 2
+stay possible. This list may be incomplete.
 
 Why not less:
 
@@ -685,10 +832,8 @@ By default, every command that writes in a `.git` fails (`../../doc/git.md`, "Wh
     new Git dependency into `.build/` (`../../fuse/doc/troubleshooting.md`).
 - `git worktree add <path>` with `<path>` in the workspace writes a `.git` **file** at the new
   worktree. Blocked.
-- A submodule checkout that would create the submodule's worktree `.git` file in the workspace:
-  - operational state in `.git/modules/<n>/` stays writable;
-  - its protected entries stay frozen, by the recursion in "The immutable set";
-  - the new `.git` pointer in the worktree is refused.
+- Every command that writes in a submodule: `add`, `commit`, `stash`, `switch` and `fetch` there,
+  and `git submodule update` ("A submodule is read-only with `git-write` too", below).
 - Editing `.git/config` (for example `git config --local core.hooksPath …`) is blocked. That is
   the whole point.
   - So is every command that records something there: `git remote add`, `git push -u`,
@@ -722,6 +867,32 @@ one ("The classifier").
   check that step (`git_filter_repo.py`, the `subproc.call` after "Removing 'origin' remote"), so
   `origin` stays.
 
+
+### A submodule is read-only with `git-write` too
+
+In a submodule, a session with `git-write` can run `status`, `diff` and `log`, and cannot commit or
+fetch. Commit and fetch in the submodule on the host.
+
+In the superproject, `add`, `commit` and `switch` work. `git fetch` and `git pull` fail there when
+upstream moved a submodule, since git then fetches in the submodule too: `cannot open 'FETCH_HEAD'`.
+With `--no-recurse-submodules`, both work (git 2.47.3 and 2.98.0, 2026-12-30).
+
+The reason is attack 7 ("What a session could make host git run"). A host git older than 2.54 takes
+a directory below `.git/modules/a/` for the gitdir of another submodule, when `.gitmodules` names
+it. `.gitmodules` is an ordinary file that a session writes. So a session must not be able to
+complete a gitdir anywhere in `.git/modules/a/`: `HEAD`, `objects/` and `refs/`, with a `config` or
+`hooks/`.
+
+- **Why a commit is lost:** it writes `objects/`, where a session could make all of these.
+- **Why a fetch is lost:** it writes `refs/remotes/origin/` too. A clone has already made a `HEAD`
+  there, so only a `config` and two directories are missing. The policy judges a write by its name,
+  and `refs/remotes/origin/config` is also the ref of a remote branch named `config`.
+
+Rules that refuse only some names would not make either safe:
+
+- Both must store objects, and the policy cannot compare an object's contents with its hash. So a
+  session could plant an object in the submodule (attack 1), with any version of git on the host.
+- For attack 7, one name missing from the rules would open it again.
 
 ## Prior art: git's own CVE history
 
@@ -792,8 +963,8 @@ fail against it.
 
 - `write`, `pwrite`, `truncate`, `ftruncate`, `open O_TRUNC`, `chmod`, `chown`, `unlink`, `rmdir`,
   `rename` from and to, `link`, `symlink` and `mknod` against `<gitdir>/hooks/**`. Each fails.
-- The same suite against `modules/<n>/hooks/**` and `worktrees/<n>/hooks/**`, to prove the
-  recursion.
+- The same suite against `worktrees/<n>/hooks/**`, to prove the recursion, and against
+  `modules/<n>/hooks/**`.
 - Not `setxattr` or `removexattr` ("Operations that make these mutations" explains why).
 
 **Config (group 2):**
@@ -807,13 +978,16 @@ fail against it.
 
 **Alternates (group 4):**
 
-- creating or symlinking `objects/info/alternates` and `http-alternates` fails, in the gitdir and
-  in a submodule's;
+- creating or symlinking `objects/info/alternates` and `http-alternates` fails;
 - renaming `objects` or `objects/info`, and renaming or symlinking a directory onto
   `objects/info`, fails.
 
 **Without `git-write`:** no write, creation or removal in a gitdir or a submodule's succeeds, and
 reads do. The other rows run with `git-write`, since they ask what stays protected even then.
+
+**Submodules, with `git-write` too:** every write in `.git/modules/` fails, `HEAD` in a submodule's
+`objects/` and `config` in its `refs/remotes/origin/` included. `git status` and `git log` in the
+submodule succeed.
 
 **The `HEAD` rule and bare repositories:**
 
@@ -825,6 +999,12 @@ reads do. The other rows run with `git-write`, since they ask what stays protect
   above it.
 
 **A `read-only` line above a `.git`:** writes in that `.git/` fail also with `git-write`.
+
+**Repositories above the workspace root:** `guard.rs`'s unit tests cover the search and what it
+protects. The mount serves the resulting lines as it serves those of a nested repository.
+
+**Included and user configuration files, and template directories:** `guard.rs`'s unit tests cover
+what it protects, and `HostGitConfigTest` which ones the launcher reports.
 
 **Operational writability (classifier):**
 
@@ -889,10 +1069,10 @@ command leaves.
     yields `.git/worktrees/foo`, always one component. Both were measured with git 2.47.
   - Any submodule under `deps/`, `vendor/` or `third_party/` has a name of several components, so
     this is the common layout, not an edge case.
-  - If it drifted, a submodule's writable `objects/` would be judged against the wrong root and
-    frozen. That fails closed, but quietly.
+  - If a linked worktree's name could have several components, its writable `index` would be judged
+    against the wrong root and frozen. That fails closed, but quietly.
   - `tests/git_corpus.rs`, `../../fuse/tests/mounted_git.rs`
-    (`a_submodule_in_a_subdirectory_works_like_any_other`) and `observe-git.sh` guard it.
+    (`a_submodule_can_be_read_and_not_written_with_git_write`) and `observe-git.sh` guard it.
     `observe-git.sh` finds roots by the `HEAD` they hold rather than by depth.
 - **P2: a `<name>.lock` has the class of what it locks.**
   - git writes one beside anything it locks, and renames it into place. So `HEAD.lock` and

@@ -204,9 +204,6 @@ fn repository(backing: &Path) {
     fs::create_dir_all(backing.join(".git/worktrees/wt")).unwrap();
     fs::write(backing.join(".git/HEAD"), b"ref: refs/heads/main\n").unwrap();
     fs::write(backing.join(".git/config"), b"[core]\n\tbare = false\n").unwrap();
-    // The submodule's own `HEAD`, which is what makes `.git/modules/sub` a gitdir rather than a
-    // directory named like one — and what the FUSE backend asks the tree to tell them apart
-    // (`fs.rs`, `is_gitdir_root`). Without it this fixture asserts nothing about a submodule.
     fs::write(
         backing.join(".git/modules/sub/HEAD"),
         b"ref: refs/heads/main\n",
@@ -594,7 +591,11 @@ fn config_and_redirections_are_immutable() {
         "rewrite a worktree commondir",
         fs::write(mount.at(".git/worktrees/wt/commondir"), b"/tmp/attacker\n"),
     );
-    // Re-rooting applies the same protection to the nested gitdir.
+    // A submodule's gitdir is read-only as a whole.
+    denied(
+        "write a submodule's HEAD",
+        fs::write(mount.at(".git/modules/sub/HEAD"), b"ref: x\n"),
+    );
     denied(
         "write a submodule gitdir's config",
         fs::write(mount.at(".git/modules/sub/config"), b"[core]\n"),
@@ -699,25 +700,14 @@ fn alternates_cannot_be_written_or_moved_into_place() {
         symlink("staged", mount.at(".git/objects/info")),
     );
 
-    // Re-rooting applies the same protection to the nested gitdir.
-    allowed(
-        "mkdir a submodule's objects/info",
-        fs::create_dir_all(mount.at(".git/modules/sub/objects/info")),
-    );
+    // In a submodule's gitdir, not even the directory can be made.
     denied(
-        "create a submodule's alternates",
-        fs::write(
-            mount.at(".git/modules/sub/objects/info/alternates"),
-            b"/elsewhere/objects\n",
-        ),
+        "mkdir a submodule's objects",
+        fs::create_dir(mount.at(".git/modules/sub/objects")),
     );
 
     assert!(!mount.backing_at(".git/objects/info").exists());
-    assert!(
-        !mount
-            .backing_at(".git/modules/sub/objects/info/alternates")
-            .exists()
-    );
+    assert!(!mount.backing_at(".git/modules/sub/objects").exists());
 }
 
 #[test]
@@ -1172,6 +1162,7 @@ fn an_ordinary_repository_passes_the_startup_guard() {
         &[PathBuf::from("/")],
         None,
         &[],
+        &[],
     )
     .expect("an ordinary repository is served");
     assert!(
@@ -1212,6 +1203,7 @@ fn mount_with_rule_file(text: &str, setup: impl FnOnce(&Path)) -> TestMount {
             &file.host_view,
             file.host_drives.as_deref(),
             &file.repositories,
+            &[],
         )
         .expect("the guard serves the tree");
         file.with_additions(&additions.lines(), &additions.aliases)
@@ -1764,10 +1756,5 @@ fn operational_git_state_stays_writable() {
     allowed(
         "write COMMIT_EDITMSG",
         fs::write(mount.at(".git/COMMIT_EDITMSG"), b"msg"),
-    );
-    // A submodule gitdir re-roots, so its operational state is writable too.
-    allowed(
-        "write a submodule's HEAD",
-        fs::write(mount.at(".git/modules/sub/HEAD"), b"ref: x\n"),
     );
 }

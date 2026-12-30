@@ -394,14 +394,3 @@ positions only.
 - `../../policy/src/bpf_records.rs` decides nothing either. It renders the resolved rules and the
   guard's findings as the map records of the BPF backend (`../../bpf/doc/architecture.md`, "The
   policy").
-
-The line is worth reading precisely, because *where* is not always a function of the names:
-
-- Under `<gitdir>/modules` it is not. A submodule's name defaults to its path, so the same path can
-  be a gitdir root or a namespace above one, and only the tree can tell
-  (`../../policy/doc/git-metadata.md`, "Positional, not string-based").
-- The FUSE layer answers that one question, with `fs.rs`, `is_gitdir_root`: a single `fstatat` for
-  a `HEAD`. It hands the answer over.
-- Every rule that uses the answer stays in `policy.rs`, where it can be unit-tested exhaustively.
-- An error, or no answer, reads the directory as a namespace. The launch's guard judged every
-  chain through it under either answer (`../../policy/src/guard.rs`, `possible_contexts`).

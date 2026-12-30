@@ -6,7 +6,7 @@
 # - a file named HEAD, which would let its directory become a Git repository (the last line).
 #
 # A session cannot change these files at any depth, except inside node_modules (the last `writable` line), where
-# only HEAD is protected.
+# only .githooks and HEAD are protected.
 # Build files, scripts and package.json stay writable, because you run those yourself.
 #
 # - A file is listed unless a command you run for another purpose rewrites it, the way
@@ -102,6 +102,10 @@ read-only .lfsconfig
 # This line comes after the lines above, so it decides inside node_modules: the packages that npm installs there
 # contain files with listed names.
 writable node_modules
+
+# Git hooks: the usual name of a hook directory in the worktree, protected even before core.hooksPath names it. This
+# line must follow `writable node_modules` (doc/file-rules.md, "What each program reads").
+read-only .githooks
 
 # Git: only a directory with a file or symlink named HEAD can be a repository, and host git runs the
 # commands in a repository's configuration. A session can neither make nor write a HEAD, in

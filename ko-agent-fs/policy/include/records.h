@@ -27,7 +27,7 @@ enum rule_word {
 enum root_kind {
 	/* a workspace root, or the proof fixture's: the walk's position is NotGit */
 	ROOT_WORKSPACE = 1,
-	/* a gitdir the guard found under .git/modules: the position is InGit([]) */
+	/* a gitdir with entries that git-write opens: the position is InGit([]). The guard records none */
 	ROOT_GITDIR = 2,
 	/* the persistent volume's root, the controller's own: only sockets are judged beneath it */
 	ROOT_VOLUME = 3,
@@ -35,7 +35,7 @@ enum root_kind {
 	ROOT_GUARDED_GIT = 4,
 	/* the root's .ko-agent-sandbox object: any name is the launcher's directory */
 	ROOT_GUARDED_SANDBOX = 5,
-	/* a bare repository: the object and all below it are read-only */
+	/* a bare repository or a submodule's gitdir: the object and all below it are read-only */
 	ROOT_READ_ONLY = 6,
 	/* a directory above one: the object itself is immovable, and nothing below it is marked */
 	ROOT_IMMOVABLE = 7,

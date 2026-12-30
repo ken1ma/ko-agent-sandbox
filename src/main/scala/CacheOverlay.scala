@@ -194,10 +194,20 @@ object CacheOverlay:
    */
   def sharedThroughMount(cache: Path, protectedDirectory: Path, mounts: Vector[Mount]): Boolean =
     underlying(cache, mounts).exists: (device, inside) =>
-      val below = mounts.filter(mount => mount.mountPoint.startsWith(protectedDirectory))
-        .filter(mount => mount.mountPoint != protectedDirectory && visible(mount.mountPoint, mounts).contains(mount))
-      val shown = underlying(protectedDirectory, mounts).toVector ++ below.map(mount => (mount.device, mount.root))
-      shown.exists((shownDevice, root) => shownDevice == device && (inside.startsWith(root) || root.startsWith(inside)))
+      shownIn(protectedDirectory, mounts).exists: (shownDevice, root) =>
+        shownDevice == device && (inside.startsWith(root) || root.startsWith(inside))
+
+  /** Whether the canonical `path` is in `directory` in their file system, though their paths may not say so: a bind
+    * mount of a directory below `directory` shows its files elsewhere too. */
+  def containedThroughMount(path: Path, directory: Path, mounts: Vector[Mount]): Boolean =
+    underlying(path, mounts).exists: (device, inside) =>
+      shownIn(directory, mounts).exists((shownDevice, root) => shownDevice == device && inside.startsWith(root))
+
+  /** What `directory` shows: its own underlying directory, and that of each visible mount below it. */
+  private def shownIn(directory: Path, mounts: Vector[Mount]): Vector[(String, Path)] =
+    val below = mounts.filter(mount => mount.mountPoint.startsWith(directory))
+      .filter(mount => mount.mountPoint != directory && visible(mount.mountPoint, mounts).contains(mount))
+    underlying(directory, mounts).toVector ++ below.map(mount => (mount.device, mount.root))
 
   /**
    * The cache that `request` names, canonical and checked, or the refusal.

@@ -443,10 +443,10 @@ The program classifies by object and position, never by a path string:
   - The program walks `d_parent` up from the target dentry, with a bound, folding each name as
     `policy.rs` folds (`../../policy/doc/git-metadata.md`, "The name rule"). It stops when it meets
     a recorded workspace or volume root, or the filesystem root.
-  - A recorded gitdir root, bare repository or guarded object met on the way is marked, and the walk
-    goes on, so that the file rules and a symlink target's depth keep the workspace's ancestry above
-    it. Such an object is the walk's root only when the walk reached the filesystem root with no
-    workspace root above it. A walk that reaches the bound denies whatever it marked.
+  - A recorded submodule gitdir, bare repository or guarded object met on the way is marked, and the
+    walk goes on, so that the file rules and a symlink target's depth keep the workspace's ancestry
+    above it. Such an object is the walk's root only when the walk reached the filesystem root with
+    no workspace root above it. A walk that reaches the bound denies whatever it marked.
   - An object on a superblock of another type, such as `~`, the volumes and the container's own
     filesystems, is outside before any walk, and allowed.
   - On a superblock of the root's type, a mutation is allowed only beneath a recorded root. A walk
@@ -567,10 +567,8 @@ The program classifies by object and position, never by a path string:
     advanced with each name below it, and dropped once they can decide nothing.
 - Without `git-write` among the session's flags, everything in a gitdir is protected. With it, the
   gitdir allowlist (`../../policy/doc/git-metadata.md`, "The classifier") is the policy here too.
-  - The FUSE backend finds a nested gitdir's root by the `HEAD` it holds, a lookup a program cannot
-    make. So the controller records the roots under `modules/` at launch.
-  - A namespace without a recorded root stays wholly protected, the FUSE backend's own strict
-    default. The sandbox cannot add a root, since the `.git` pointer its worktree needs is refused.
+  - Everything below `modules/` is protected with `git-write` too, whether or not the controller
+    recorded a gitdir there.
   - A denylist of the executable state (`config*`, `hooks`, `commondir`, `gitdir`, `objects/info`,
     the rebase, sequencer and `rr-cache` state) would be smaller, but would fail open on a future
     git file that executes. The allowlist loads within the verifier's budget on both kernels
@@ -589,7 +587,7 @@ The program classifies by object and position, never by a path string:
   - The controller records the identity of these, each resolved below the workspace's descriptor,
     so that a symlink or a mount on the way refuses the launch (`../backend.h`, `add_guarded_root`):
     - the workspace root's `.git` and `.ko-agent-sandbox`;
-    - every gitdir the guard finds under `.git/modules`;
+    - every gitdir the guard finds under `.git/modules`, as read-only with all below it;
     - each submodule worktree's `.git` pointer file, which the guard finds through that gitdir's
       `core.worktree` (`guard.rs`, `collect_guarded`). A gitdir whose config names no such file
       records none, and that pointer file is then guarded only by its name.

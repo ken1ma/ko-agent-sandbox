@@ -748,7 +748,7 @@ the policy refuses every mutation on the share's filesystem type outside a recor
   `KO_AGENT_SANDBOX_GIT` from the bind's access, not from the bind's presence
   (`SandboxWorkspace.readOnlyGitWarning`, `SandboxWorkspace.readOnlyGitInstruction`,
   `AgentSandboxLauncher.sessionFactArguments`).
-  - In a session with the writable bind, the variable is `available` (`design.md`,
+  - In a session with the writable bind, the variable is `read-write` (`design.md`,
     `KO_AGENT_SANDBOX_GIT`).
 - [ ] Add rows to the Launcher suite (`../ko-agent-fs/bpf/test/podman/launcher/Launcher.scala`):
   - a linked worktree's session updates its index with `git-write`, and is refused without it;
@@ -758,6 +758,18 @@ the policy refuses every mutation on the share's filesystem type outside a recor
   - Rerun its rows that pair a linked worktree with its main worktree: `worktreeRow` and the
     refusals beside a session under the other backend or `unix-socket` setting.
 - [ ] Update `SECURITY.md`'s linked worktree list for the BPF backend.
+
+## Commands in Git settings that the launcher does not read
+
+A script that a command in a Git setting runs is read-only in two forms of the command
+(`../SECURITY.md`, "The host's git executing what the sandbox wrote"). These forms are not read
+(`../src/main/scala/GitCommand.scala`), so the script stays writable:
+
+- [ ] Add a form when a tool that people use writes it into a configuration:
+  - a command after `cd`, as in `cd tools && ./clean.sh`;
+  - an interpreter that is not in `InlineCode`, as in `tsx x.ts`, `java -jar x.jar` or
+    `uv run x.py`;
+  - a path that leaves the workspace by `..` through ordinary directories, which a session can move.
 
 ## A bare repository that `git-write` makes writable, for Jujutsu
 
@@ -771,10 +783,10 @@ writable too: a session can then make `jj` or git on the host run its commands.
   and `HEAD` are writable, and `config`, `hooks/` and the other protected entries are not. Without
   `git-write`, keep all of it read-only.
   - Everyday `jj` 0.48 commands work with `config` and `hooks/` unwritable.
-  - BPF backend: record the repository as a gitdir (`ROOT_GITDIR`), as a submodule's is, instead of
-    as `ROOT_READ_ONLY`. The directories above it stay immovable.
-  - FUSE backend: it finds a gitdir by the name `.git`, or by a `HEAD` below `modules/`. It needs a
-    line from the guard that names the repository's path.
+  - BPF backend: record the repository as a gitdir (`ROOT_GITDIR`) instead of as `ROOT_READ_ONLY`.
+    The directories above it stay immovable.
+  - FUSE backend: it finds a gitdir by the name `.git`. It needs a line from the guard that names
+    the repository's path.
   - Run-on-host profile: keep all of it read-only, as a `.git/` is.
   - The FUSE backend refuses a symlink from the workspace into a `.git/`, since it would show what a
     session wrote there under an ordinary name. The BPF backend judges a symlink's target only by

@@ -11,6 +11,16 @@ primary selection, which a middle click pastes.
 - [ ] On a Linux host under `--clipboard=bidirectional`, run `/copy` in Claude Code, then
   middle-click in another window. The click pastes the reply.
 
+## Hook directories named through a bind mount
+
+The guard and the launcher find a second path of a workspace directory in `/proc/self/mountinfo`
+(`../ko-agent-fs/policy/doc/git-metadata.md`, "Relocated hook directories"). Their unit tests read
+the text of mount tables, so no test makes a real mount.
+
+- [ ] On a Linux host, bind-mount a subdirectory `hooks/` of a workspace elsewhere, set
+  `core.hooksPath` to the mount's absolute path, and launch. The launch lists `hooks` as read-only,
+  and the session cannot write a file in it.
+
 ## Code points that a case-folding directory ignores
 
 A user can set the `+F` attribute on an empty directory of an ext4 filesystem that has the casefold

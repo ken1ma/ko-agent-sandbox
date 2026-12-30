@@ -47,6 +47,16 @@ volume=$HOME/persistent-volume
 # The tests substitute a fixture for /proc; nothing else sets it.
 proc=${KO_SANDBOX_PROC:-/proc}
 
+# The first line of a refusal, in red where the launcher colors its own (HostCommands.scala, "Emphasis"). Only the
+# launcher knows the host's NO_COLOR and TERM: the container's TERM is podman's.
+refusal() {
+    if [ -n "${KO_AGENT_SANDBOX_COLOR-}" ]; then
+        printf '\033[31merror: %s\033[0m\n' "$1" >&2
+    else
+        printf 'error: %s\n' "$1" >&2
+    fi
+}
+
 # The script reads the confinement as the kernel applied it (SECURITY.md, "Compromise the host", says why).
 # The launcher always sets KO_AGENT_SANDBOX_NESTING, so an unset variable means a container run by hand, not a
 # session.
@@ -61,8 +71,8 @@ if [ -n "$capabilities" ]; then
     found="Seccomp $(status_field Seccomp), NoNewPrivs $(status_field NoNewPrivs), CapEff $(status_field CapEff)"
     needed="Seccomp 2, NoNewPrivs 1, CapEff $capabilities"
     if [ "$found" != "$needed" ]; then
+        refusal "this session's container runs with $found;"
         {
-            echo "error: this session's container runs with $found;"
             echo "  the sandbox needs $needed (SECURITY.md)."
             echo "  For Seccomp, remove seccomp_profile = \"unconfined\" from containers.conf where podman runs;"
             echo "  for NoNewPrivs or CapEff, report a bug with podman --version: the launcher sets both."
@@ -73,8 +83,8 @@ fi
 # Seccomp 2 shows that a filter is in force, not which filter. Under none, the launcher's own profile must be that
 # filter, and the profile answers this unshare with EPERM (SeccompProfile.scala).
 if [ "${KO_AGENT_SANDBOX_NESTING-}" = none ] && unshare -U true 2>/dev/null; then
+    refusal "this session's container can create a user namespace, which --nesting=none refuses (SECURITY.md);"
     {
-        echo "error: this session's container can create a user namespace, which --nesting=none refuses (SECURITY.md);"
         echo "  the launcher's seccomp profile is not in force. Report a bug with podman --version."
     } >&2
     exit 1

@@ -13,9 +13,7 @@ use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 
-use ko_agent_fs::policy::{
-    FileRules, GitContext, RuleContext, child_context, child_rule_context, gitdir_root,
-};
+use ko_agent_fs::policy::{FileRules, GitContext, RuleContext, child_context, child_rule_context};
 
 pub const ROOT_INO: u64 = 1;
 
@@ -132,18 +130,9 @@ impl InodeTable {
     /// kernel reference count, and return it. The Git context is computed once, here, from the
     /// parent's. Every later operation on this inode reads it instead of computing it again.
     ///
-    /// `is_gitdir_root` ([`GitContext::ModuleNamespace`]) only matters where the context would
-    /// otherwise be a namespace.
-    /// - It is read only when a new entry is allocated. A reused entry keeps the context it was
-    ///   created with.
-    /// - So a directory that *becomes* a gitdir root after its first lookup stays a namespace, and
-    ///   protected, until the kernel forgets it. A root whose `HEAD` is gone becomes a namespace the
-    ///   same way, at its next allocation. The launch's guard judged the chains through either under
-    ///   both answers (`policy/src/guard.rs`, `possible_contexts`).
-    ///
     /// `policy_name` is the name the contexts are computed from: `name`, or the guarded or listed
     /// name that `name` is an alias of (`fs.rs`, `policy_name`). An entry is not reused when its
-    /// contexts differ from the ones `policy_name` gives, the gitdir-root hint above aside.
+    /// contexts differ from the ones `policy_name` gives.
     /// - So a name that becomes an alias after its first lookup, such as a host hard link, does not
     ///   keep its ordinary contexts.
     /// - A name whose alias goes away does not keep the alias's contexts either. A `writable` line
@@ -171,28 +160,15 @@ impl InodeTable {
         parent: u64,
         name: &OsStr,
         policy_name: &OsStr,
-        is_gitdir_root: bool,
         dev: u64,
         ino_id: u64,
     ) -> u64 {
-        let (name_git, rule) = self.child_contexts(parent, policy_name);
-        let is_namespace = name_git == GitContext::ModuleNamespace;
-        let git = if is_namespace && is_gitdir_root {
-            gitdir_root()
-        } else {
-            name_git
-        };
+        let (git, rule) = self.child_contexts(parent, policy_name);
 
         let key = (parent, name.to_os_string());
         if let Some(&ino) = self.by_name.get(&key)
             && self.by_ino.get(&ino).is_some_and(|node| {
-                node.dev == dev
-                    && node.ino_id == ino_id
-                    && node.rule == rule
-                    && (node.git == git
-                        || is_namespace
-                            && (node.git == GitContext::ModuleNamespace
-                                || node.git == gitdir_root()))
+                node.dev == dev && node.ino_id == ino_id && node.rule == rule && node.git == git
             })
         {
             if let Some(node) = self.by_ino.get_mut(&ino) {
@@ -282,10 +258,9 @@ mod tests {
         hasher.finish()
     }
 
-    /// An ordinary lookup: the gitdir-root hint is read only in a `modules/` namespace, so it is
-    /// `false` everywhere but the one test that exercises it.
+    /// A lookup whose policy name is its own name.
     fn look(table: &mut InodeTable, parent: u64, name: &str) -> u64 {
-        table.lookup(parent, os(name), os(name), false, 0, ident(name))
+        table.lookup(parent, os(name), os(name), 0, ident(name))
     }
 
     #[test]
@@ -343,17 +318,17 @@ mod tests {
         // would hand the new object the old one's cached pages (`lookup`), so the name must be
         // re-pointed at a fresh number.
         let mut table = InodeTable::new();
-        let first = table.lookup(ROOT_INO, os("x"), os("x"), false, 7, 100);
-        let again = table.lookup(ROOT_INO, os("x"), os("x"), false, 7, 100);
+        let first = table.lookup(ROOT_INO, os("x"), os("x"), 7, 100);
+        let again = table.lookup(ROOT_INO, os("x"), os("x"), 7, 100);
         assert_eq!(first, again, "an unchanged object keeps its number");
 
-        let replaced = table.lookup(ROOT_INO, os("x"), os("x"), false, 7, 200);
+        let replaced = table.lookup(ROOT_INO, os("x"), os("x"), 7, 200);
         assert_ne!(
             replaced, first,
             "a replacement must not reuse the old number"
         );
         assert_eq!(
-            table.lookup(ROOT_INO, os("x"), os("x"), false, 7, 200),
+            table.lookup(ROOT_INO, os("x"), os("x"), 7, 200),
             replaced,
             "the name now resolves to the replacement's number",
         );
@@ -373,7 +348,7 @@ mod tests {
             "the vacated number is dropped at zero references"
         );
         assert_eq!(
-            table.lookup(ROOT_INO, os("x"), os("x"), false, 7, 200),
+            table.lookup(ROOT_INO, os("x"), os("x"), 7, 200),
             replaced,
             "forgetting the vacated number left the live mapping intact",
         );
@@ -382,16 +357,16 @@ mod tests {
     #[test]
     fn an_alias_takes_the_context_of_the_guarded_name_even_after_an_ordinary_lookup() {
         let mut table = InodeTable::new();
-        let ordinary = table.lookup(ROOT_INO, os("GIT~1"), os("GIT~1"), false, 7, 100);
+        let ordinary = table.lookup(ROOT_INO, os("GIT~1"), os("GIT~1"), 7, 100);
         assert_eq!(table.get(ordinary).unwrap().git, GitContext::NotGit);
 
         // The same object, after a lookup finds that `.git` resolves to it.
-        let alias = table.lookup(ROOT_INO, os("GIT~1"), os(".git"), false, 7, 100);
+        let alias = table.lookup(ROOT_INO, os("GIT~1"), os(".git"), 7, 100);
         assert_ne!(alias, ordinary, "the ordinary context must not be reused");
-        assert_eq!(table.get(alias).unwrap().git, gitdir_root());
+        assert_eq!(table.get(alias).unwrap().git, GitContext::InGit(Vec::new()));
         assert_eq!(table.components(alias), Some(vec![b"GIT~1".to_vec()]));
         assert_eq!(
-            table.lookup(ROOT_INO, os("GIT~1"), os(".git"), false, 7, 100),
+            table.lookup(ROOT_INO, os("GIT~1"), os(".git"), 7, 100),
             alias,
         );
 
@@ -402,7 +377,7 @@ mod tests {
         );
 
         // `.git` is gone, and the same object is ordinary again.
-        let ordinary_again = table.lookup(ROOT_INO, os("GIT~1"), os("GIT~1"), false, 7, 100);
+        let ordinary_again = table.lookup(ROOT_INO, os("GIT~1"), os("GIT~1"), 7, 100);
         assert_ne!(
             ordinary_again, alias,
             "the alias's context must not be reused"
@@ -467,49 +442,5 @@ mod tests {
         // A branch may have a listed name.
         assert!(!read_only(".git/refs/heads/.vscode"));
         assert!(!read_only("vendor/lib/.git/objects/ab"));
-    }
-
-    #[test]
-    fn a_nested_submodule_gitdir_keeps_its_objects_writable() {
-        // The hint is what the FUSE layer answers for a directory under `modules/` that holds a
-        // `HEAD` (`fs.rs`, `is_gitdir_root`); `libs/foo` is the ordinary two-component name a
-        // submodule in a subdirectory gets, and it must behave as any other gitdir does.
-        let mut table = InodeTable::new();
-        let dotgit = look(&mut table, ROOT_INO, ".git");
-        let modules = look(&mut table, dotgit, "modules");
-        let libs = look(&mut table, modules, "libs");
-        let foo = table.lookup(libs, os("foo"), os("foo"), true, 0, ident("foo"));
-
-        let objects = look(&mut table, foo, "objects");
-        let pack = look(&mut table, objects, "pack");
-        assert_eq!(
-            classify(GitAccess::Write, &table.get(pack).unwrap().git),
-            GitPathClass::Operational
-        );
-        let hooks = look(&mut table, foo, "hooks");
-        assert_eq!(
-            classify(GitAccess::Write, &table.get(hooks).unwrap().git),
-            GitPathClass::Protected
-        );
-        assert_eq!(
-            classify(GitAccess::Write, &table.get(libs).unwrap().git),
-            GitPathClass::Protected
-        );
-    }
-
-    #[test]
-    fn a_directory_under_modules_without_the_hint_stays_frozen() {
-        // The fail-closed half: with no `HEAD` to find, the FUSE layer answers `false` and everything
-        // below reads as namespace. A tree the daemon cannot identify is never widened.
-        let mut table = InodeTable::new();
-        let dotgit = look(&mut table, ROOT_INO, ".git");
-        let modules = look(&mut table, dotgit, "modules");
-        let libs = look(&mut table, modules, "libs");
-        let foo = look(&mut table, libs, "foo");
-        let objects = look(&mut table, foo, "objects");
-        assert_eq!(
-            classify(GitAccess::Write, &table.get(objects).unwrap().git),
-            GitPathClass::Protected
-        );
     }
 }

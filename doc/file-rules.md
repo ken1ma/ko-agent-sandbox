@@ -22,15 +22,25 @@ names when you check out, and uploads to that server when you push.
 
 - The names that the launcher's defaults list, at any depth.
   `src/main/resources/agentsandbox/file-rule-defaults` lists them with their programs. The defaults
-  cover Claude Code, Codex, Gemini CLI, Antigravity, Kiro, Copilot CLI and OpenCode; husky,
-  pre-commit and lefthook; Google's `repo`, Jujutsu and Mercurial; VS Code, Visual Studio, IntelliJ
-  IDEA, Cursor, Windsurf and Zed; Dev Containers; mise; and git-lfs.
-- Inside `node_modules/`, only a file named `HEAD` (below): npm installs packages that carry the
-  other names.
+  cover Claude Code, Codex, Gemini CLI, Antigravity, Kiro, Copilot CLI and OpenCode; Git's
+  `.githooks/`, husky, pre-commit and lefthook; Google's `repo`, Jujutsu and Mercurial; VS Code,
+  Visual Studio, IntelliJ IDEA, Cursor, Windsurf and Zed; Dev Containers; mise; and git-lfs.
+- Inside `node_modules/`, only `.githooks/` and a file named `HEAD` (below): npm installs packages
+  that carry the other names.
 - A file or symlink named `HEAD`, in any case, outside a `.git` ("A file named `HEAD`", below).
 - A Git hook directory that the repository keeps in the worktree, such as husky's `.husky/_` or a
-  `core.hooksPath` of `githooks`, in the workspace root's repository and in those below it. The
-  workspace policy's guard finds such a directory when a session starts.
+  `core.hooksPath` of `githooks`, in the workspace root's repository and in those above and below
+  it. The same holds for one in the workspace that your own Git configuration names. The workspace
+  policy's guard finds such a directory when a session starts.
+- A Git configuration file in the workspace that host git reads, or would read, because an `include`
+  names it or because your own configuration file, such as `~/.gitconfig`, is a symlink to it. It
+  need not exist.
+- A Git template directory in the workspace that your `init.templateDir` or `GIT_TEMPLATE_DIR`
+  names.
+- A script in the workspace that a command in a Git configuration names, by its path or after an
+  interpreter, such as `hook.<name>.command = ./ci/lint.sh` or a filter's `node ci/clean.js`, or
+  that a variable such as `GIT_EDITOR` names. The script of an alias stays writable, since you start
+  it yourself. `../SECURITY.md` has the other limits.
 - Each bare Git repository below the workspace root, as a whole. The guard finds these too.
 - The target of a symlink inside a listed entry at the workspace root. With
   `.vscode/tasks.json -> ../tasks-data.json`, `tasks-data.json` is read-only too, even when
@@ -47,9 +57,9 @@ names when you check out, and uploads to that server when you push.
     a name where no entry exists yet.
 
 Before the start prompt, the launch lists the paths that the workspace policy's guard makes
-read-only, with the file or symlink that led to them: the `config` that sets `core.hooksPath`, the
-`HEAD` of a bare repository, or the symlink. It groups a long list and says how many paths it left
-out.
+read-only, with the file or symlink that led to them. That is the symlink, the `HEAD` of a bare
+repository, or the configuration file that sets `core.hooksPath` or `init.templateDir`, includes
+another file, or runs a script. The launch groups a long list and says how many paths it left out.
 
 The session's own writes to these paths fail with `Operation not permitted`. The session's agent
 sees the rule lines in `$KO_AGENT_SANDBOX_FILE_RULES`.
@@ -334,6 +344,22 @@ Agents:
   - OpenCode installs `@opencode-ai/plugin` into each `.opencode/`, with the package's scripts
     ignored.
 
+Git hooks:
+
+- Repositories that keep hooks in the worktree usually name the directory `.githooks`, and each user
+  sets `core.hooksPath` to it. The guard protects a directory that `core.hooksPath` names at the
+  launch, whatever its name. The default line protects `.githooks/` even before that.
+  - A `writable .githooks` line lifts it only where no repository uses the directory as its hooks at
+    the launch, since the guard's lines come last.
+  - With `core.hooksPath = .githooks` in the user's own configuration, the default line covers every
+    repository's `.githooks/`, so the guard adds no line for each. The BPF backend holds at most 128
+    rule lines, the defaults included.
+  - If a `writable` line comes after the default line, the guard adds a line for each repository,
+    since the `writable` line could apply to an entry below `.githooks/`.
+    - So the default line follows `writable node_modules`.
+    - In a workspace of many repositories whose rule file has a `writable` line, repeat
+      `read-only .githooks` after it.
+
 Git hook managers:
 
 - husky (https://github.com/typicode/husky, `index.js`, `bin.js`):
@@ -442,3 +468,7 @@ In the image on 2026-09-26:
 - In a `--workspace=live` session through the FUSE backend, writing a listed file, creating a
   listed name and renaming a directory a listed name passes through failed with `Operation not
   permitted`.
+
+On 2026-12-30, none of the 3,444 packages that npm installed for about 190 popular ones had a
+`.githooks/`. So the default line for `.githooks` applies in `node_modules/`. A default line for
+`.husky` cannot apply there: `pino-abstract-transport` contains a `.husky/`.

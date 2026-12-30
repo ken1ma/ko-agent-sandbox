@@ -425,40 +425,6 @@ impl KoAgentFs {
             .map_or(GitContext::NotGit, |node| node.git.clone())
     }
 
-    /// Whether `name` under `parentfd` is a gitdir root in its own right. This is the one position
-    /// the policy core is told instead of deriving it ([`GitContext::ModuleNamespace`] explains why).
-    ///
-    /// - It is asked only where it can matter, and answered by the fact that defines a gitdir: the
-    ///   directory holds a `HEAD`.
-    /// - The tree can answer it safely. A namespace classifies as protected, so the sandbox cannot
-    ///   write a `HEAD` into one to make a fake root.
-    /// - It is not asked inside a gitdir, so a `HEAD` the sandbox *can* write (under `objects/`,
-    ///   say) makes no root while its gitdir is one. The sandbox may delete a gitdir's own `HEAD`,
-    ///   which is operational; a later lookup then reads the gitdir as a namespace and asks about
-    ///   the directories below it.
-    /// - Any error answers `false`, and the directory reads as a namespace.
-    /// - The launch's guard relies on none of these answers: it judged every chain through a
-    ///   namespace under each of them (`policy/src/guard.rs`, `possible_contexts`).
-    fn is_gitdir_root(&self, parent: u64, parentfd: &OwnedFd, name: &OsStr, st: &FileStat) -> bool {
-        if st.st_mode & libc::S_IFMT != libc::S_IFDIR {
-            return false;
-        }
-        if child_context(&self.context(parent), name.as_bytes()) != GitContext::ModuleNamespace {
-            return false;
-        }
-        let mut probe = name.to_os_string();
-        probe.push("/HEAD");
-        let Ok(head) = cstr(&probe) else {
-            return false;
-        };
-        // A regular file specifically: a submodule named `HEAD` would put a *directory* there, and
-        // a gitdir old enough to symlink its `HEAD` is one this would rather freeze than guess at.
-        match fstatat(parentfd, head.as_c_str(), AtFlags::AT_SYMLINK_NOFOLLOW) {
-            Ok(st) => st.st_mode & libc::S_IFMT == libc::S_IFREG,
-            Err(_) => false,
-        }
-    }
-
     /// The name the policy uses to classify the entry `name` under `parentfd`: `name` itself, or
     /// the guarded or listed name that resolves to the same backing object `st`.
     ///
@@ -716,15 +682,13 @@ impl KoAgentFs {
             Ok(st) => st,
             Err(err) => return reply.error(to_errno(err)),
         };
-        // Never a gitdir root: creating one under `modules/` is refused, so nothing this replies
-        // for can be one (`is_gitdir_root`).
         let (dev, ino_id) = identity(&st);
         let ino = self
             .inner
             .lock()
             .unwrap()
             .table
-            .lookup(parent, name, name, false, dev, ino_id);
+            .lookup(parent, name, name, dev, ino_id);
         reply.entry(&TTL, &to_file_attr(ino, &st), Generation(0));
     }
 
@@ -1254,20 +1218,17 @@ impl Filesystem for KoAgentFs {
             Ok(st) => st,
             Err(err) => return reply.error(to_errno(err)),
         };
-        let root = self.is_gitdir_root(parent.0, &dirfd, name, &st);
         let policy_name = match self.policy_name(&self.context(parent.0), &dirfd, name, &st) {
             Ok(policy_name) => policy_name,
             Err(err) => return reply.error(to_errno(err)),
         };
         let (dev, ino_id) = identity(&st);
-        let ino = self.inner.lock().unwrap().table.lookup(
-            parent.0,
-            name,
-            &policy_name,
-            root,
-            dev,
-            ino_id,
-        );
+        let ino =
+            self.inner
+                .lock()
+                .unwrap()
+                .table
+                .lookup(parent.0, name, &policy_name, dev, ino_id);
         reply.entry(&TTL, &to_file_attr(ino, &st), Generation(0));
     }
 
@@ -1593,7 +1554,7 @@ impl Filesystem for KoAgentFs {
         };
         let (dev, ino_id) = identity(&st);
         let mut inner = self.inner.lock().unwrap();
-        let ino = inner.table.lookup(parent.0, name, name, false, dev, ino_id);
+        let ino = inner.table.lookup(parent.0, name, name, dev, ino_id);
         let fh = inner.next_fh;
         inner.next_fh += 1;
         inner.handles.insert(
@@ -2227,7 +2188,6 @@ mod tests {
             ROOT_INO,
             OsStr::new("file"),
             OsStr::new("file"),
-            false,
             dev,
             ino_id,
         );
@@ -2297,7 +2257,6 @@ mod tests {
                 parent,
                 name,
                 OsStr::new(policy_name),
-                false,
                 dev,
                 ino_id,
             )
@@ -2440,7 +2399,6 @@ mod tests {
             ROOT_INO,
             OsStr::new("new\nline"),
             OsStr::new("new\nline"),
-            false,
             0,
             0,
         );

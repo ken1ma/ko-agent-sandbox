@@ -43,7 +43,7 @@ object BpfCorpus:
   val Roots: Seq[(String, String)] = Seq(
     "workspace" -> Tree,
     "workspace" -> PointerTree,
-    "gitdir" -> s"$Tree/.git/modules/sub",
+    "read-only" -> s"$Tree/.git/modules/sub",
     "guarded-git" -> s"$PointerTree/.git",
     "guarded-git" -> s"$Tree/submod/.git",
     "guarded-git" -> s"$Tree/.git",

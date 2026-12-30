@@ -6,7 +6,7 @@
 # Run this after a git upgrade. Update the classifier, tests/corpus/mod.rs and those premises if:
 #
 # - the CONTROL set gains a path that is not config, hooks, description, commondir, gitdir,
-#   config.worktree or branches; or
+#   config.worktree, branches or below modules/; or
 # - an operational file moves.
 #
 # Needs: git, and cargo, which builds the classify_paths example when it is missing.
@@ -57,17 +57,16 @@ echo "git $(git --version | awk '{print $3}')"
 echo
 # Where the submodule gitdirs actually are. A maxdepth-1 listing would not do: a submodule's name
 # defaults to its path, so `modules/libs/foo` is one gitdir, not two levels of one. A `HEAD` file
-# marks a gitdir root; the FUSE backend asks the tree the same question.
+# marks a gitdir root. The list also holds a gitdir's own directories with a `HEAD`, such as `logs/`.
 module_roots=$(find .git/modules -mindepth 1 -name HEAD -type f 2>/dev/null | sed 's|/HEAD$||' | sort)
 
 echo "# nested gitdir roots git created"
 { printf '%s\n' "$module_roots"
   find .git/worktrees -maxdepth 1 -mindepth 1 -type d 2>/dev/null; } | grep . | sort | sed 's/^/  /'
 echo
-echo "# CONTROL-classified writes during normal ops (premise: all in the frozen set)"
-# $module_roots is unquoted on purpose: each root is a separate argument to the classifier.
+echo "# CONTROL-classified writes during normal ops (premise: all in the frozen set, or below modules/)"
 find .git \( -type f -o -type l \) -newer "$mark" | sort \
-    | "$program" $module_roots | grep '^CONTROL' | sed 's/^/  /'
+    | "$program" | grep '^CONTROL' | sed 's/^/  /'
 echo
 echo "# OPERATIONAL writes at the main gitdir root (premise: all must stay writable)"
 find .git -maxdepth 1 \( -type f -o -type l \) -newer "$mark" | sort | "$program" | grep '^OPERATIONAL' | sed 's/^/  /'

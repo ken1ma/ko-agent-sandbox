@@ -90,9 +90,10 @@ class SandboxEntrypointTest extends munit.FunSuite:
     )
     val entries = path.toVector :+ fakeUnshare(refused = !userNamespaces)
     builder.environment.put("PATH", entries.map(_.toString).mkString("", ":", ":" + System.getenv("PATH")))
-    // A suite run inside a --audio=mic session inherits the session's microphone variables, so this
-    // method removes them; a test gives its own.
+    // A suite run inside a session inherits its color variable and, under --audio=mic, its microphone
+    // variables, so this method removes them; a test gives its own.
     MicRelay.sandboxEnvironment().foreach((name, _) => builder.environment.remove(name))
+    builder.environment.remove(AgentSandboxLauncher.ColorVariable)
     // A suite run inside a session under a WSL kernel inherits the variables that the entrypoint sets there,
     // and a session's user may have set the opt-outs that the entrypoint honours.
     Vector(
@@ -382,6 +383,19 @@ class SandboxEntrypointTest extends munit.FunSuite:
       assert(output.startsWith("error: this session's container runs with Seccomp "), output)
       assert(!output.contains("a b c"), output)
       assert(!Files.exists(home.resolve("persistent-volume").resolve("claude")), "seeded before refusing")
+
+  test("a refusal's first line is red where the launcher colors its own, and only that line"):
+    val (seed, home) = fixture()
+    val unconfined = proc(8L << 20, status = ConfinedStatus.updated("Seccomp", "0"))
+    def refused(color: String) =
+      finish(start(seed, home, unconfined, environment = Map(AgentSandboxLauncher.ColorVariable -> color)))
+    val (code, output) = refused("1")
+    assertEquals(code, 1, output)
+    val lines = output.linesIterator.toVector
+    assert(lines.head.startsWith("\u001b[31merror: ") && lines.head.endsWith(";\u001b[0m"), output)
+    assert(lines.size > 1 && !lines.tail.exists(_.contains("\u001b")), output)
+    val (_, plain) = refused("")
+    assert(plain.startsWith("error: ") && !plain.contains("\u001b"), plain)
 
   test("a --nesting=none session whose container creates a user namespace does not start; the other modes do"):
     val (seed, home) = fixture()

@@ -305,7 +305,7 @@ class HostCommandsTest extends munit.FunSuite:
     assertEquals(colorAllowed(Some("1"), Some("xterm-256color")), false)
     assertEquals(colorAllowed(None, Some("dumb")), false)
 
-  test("emphasis tints the severity label and leaves every other word as it was written"):
+  test("emphasis tints the severity label, and a refusal's whole first line, and leaves every word as written"):
     val warning = "warning: podman runs on 3.0G of memory\n  raise it with `podman machine set`"
     assertEquals(emphasized(warning, color = false), warning)
     assertEquals(
@@ -317,6 +317,12 @@ class HostCommandsTest extends munit.FunSuite:
       emphasized("error: no\nplain\nwarning: yes", color = true),
       "\u001b[31merror:\u001b[0m no\nplain\n\u001b[38;5;208mwarning:\u001b[0m yes",
     )
+    assertEquals(
+      refusal("error: no\nplain\nerror: quoted", color = true),
+      "\u001b[31merror: no\u001b[0m\nplain\n\u001b[31merror:\u001b[0m quoted",
+    )
+    assertEquals(refusal("error: no", color = true), "\u001b[31merror: no\u001b[0m")
+    assertEquals(refusal("error: no\nplain", color = false), "error: no\nplain")
     // A label is a line prefix, never a word in the middle of a line. This line quotes a subprocess's text.
     assertEquals(emphasized("the proxy said warning: x", color = true), "the proxy said warning: x")
 
@@ -454,6 +460,19 @@ class HostCommandsTest extends munit.FunSuite:
     )
     assertEquals(environmentWith(None, Map("PATH" -> "old"), Os.Linux), Map.empty)
 
+  test("the launcher starts no host program by a bare name"):
+    // Java looks a bare name up on the launcher's own PATH, not on the childPath that hostProcess gives the child, so
+    // the workspace could supply the program. findOnPath gives the path to start instead.
+    val direct = "run|runOk|stepOk|listedNames|hostProcess|relayRequest"
+    val start = raw"\b(?:(?:$direct)\(|(?:runWithin|runWithEnvironment)\([^,()]+(?:\([^()]*\))?,)"
+    val bareName = (start + """\s*(?:(?:Seq|Vector)\()?"[^/"]+"""").r
+    val offenders =
+      for
+        file <- directoryEntries(Paths.get("src", "main", "scala"))
+        hit <- bareName.findAllIn(Files.readString(file))
+      yield s"${file.getFileName}: $hit"
+    assertEquals(offenders, Vector.empty)
+
   test("a child's PATH has no entry through which the workspace can supply a program"):
     assume(!isWindows, "POSIX PATH strings cannot hold drive-letter directories")
     val root = Files.createTempDirectory("child-path").toRealPath()
@@ -489,6 +508,20 @@ class HostCommandsTest extends munit.FunSuite:
       planted.toFile.setExecutable(true)
       assertEquals(findOnPath("podman", present.toString, Os.Linux, root.resolve("absent")), Some(planted))
       assertEquals(findOnPath("podman", present.toString, Os.Mac, respelled), None)
+      // The workspace under a second path, as a bind mount gives it: a symlink stands in for one, which needs a
+      // privilege.
+      val second = Files.createSymbolicLink(root.resolve("second"), workspace)
+      assertEquals(findOnPath("podman", present.toString, Os.Linux, second), None)
+      // A bind mount of a directory below the workspace, and of one beside it.
+      val mounts = CacheOverlay.parseMountInfo(
+        """20 1 8:1 / / rw - ext4 /dev/a rw
+          |30 20 8:1 /ws/tools /srv/tools rw - ext4 /dev/a rw
+          |31 20 8:1 /other /srv/other rw - ext4 /dev/a rw
+          |32 20 8:2 /ws/tools /srv/device rw - ext4 /dev/b rw""".stripMargin,
+      )
+      def inWorkspace(path: String) = isUnder(Paths.get(path), Paths.get("/ws"), Os.Linux, mounts)
+      assert(inWorkspace("/srv/tools/git"))
+      Vector("/srv", "/srv/other/git", "/srv/device/git", "/").foreach(path => assert(!inWorkspace(path), path))
     finally deleteRecursively(root)
 
   test("a quoted PATH entry on Windows is one directory, whose separators separate nothing"):

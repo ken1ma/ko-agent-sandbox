@@ -11,6 +11,16 @@
 //! host-drives /mnt                          on a Windows host: where the guard finds drive `X:` (`/mnt/x`)
 //! git-write                                 the session may write a gitdir's operational entries
 //! repository apps/my%20tool                 a directory with a `.git` or `HEAD` entry, for the guard to judge
+//! repository apps/my%20tool answered        host git read its configuration; `.` is the root, `../..` two above
+//! repository . read .git/config             a file that the answer was read from
+//! repository . config ../x .git/config      a configuration file in the workspace, and the file that names it
+//! repository . absent ../y                  a configuration file that did not exist when git answered
+//! repository . hooks-path .git/config a/b   a `core.hooksPath` in the answer, after the file that sets it
+//! repository . template /u/.gitconfig /w/t  an `init.templateDir` in the answer, after what sets it
+//! repository . worktree ../b                a `core.worktree` in the answer
+//! repository . command .git/config a/b.sh   a file that a command in a setting runs, after what sets it
+//! repository . link .git/config .venv/bin/python   a symlink to a program outside that a command runs
+//! repository .. leads-in /u/.git/hooks      a path of its Git directory that leads into the workspace
 //! read-only .vscode                         a rule line: a name at any depth, `*` within a component
 //! writable node_modules
 //! read-only-file head                       a name that only a directory can take
@@ -45,7 +55,7 @@ use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
-use crate::guard::{self, Additions, GuardedPath};
+use crate::guard::{self, Additions, GuardedPath, HostConfig};
 use crate::policy::{FileRules, GitAccess, RuleContext, RuleLine, RuleWord, fold};
 
 /// A parsed file: the rules, and where the guard may follow a chain out of the workspace.
@@ -61,6 +71,8 @@ pub struct RuleFile {
     /// The directories below the root that the launcher's search found with a `.git` or `HEAD`
     /// entry, relative to the root.
     pub repositories: Vec<PathBuf>,
+    /// What host git read for a repository in the root, below or above it.
+    pub configs: Vec<HostConfig>,
     /// The rule lines as written, for the resolved output.
     rule_text: Vec<String>,
 }
@@ -74,6 +86,7 @@ impl RuleFile {
             host_view: vec![PathBuf::from("/")],
             host_drives: None,
             repositories: Vec::new(),
+            configs: Vec::new(),
             rule_text: Vec::new(),
         }
     }
@@ -145,6 +158,7 @@ pub fn parse(text: &str) -> Result<RuleFile, String> {
     let mut host_drives: Option<PathBuf> = None;
     let mut git_access = GitAccess::ReadOnly;
     let mut repositories = Vec::new();
+    let mut configs: Vec<HostConfig> = Vec::new();
     for (number, line) in text.lines().enumerate() {
         let words: Vec<&str> = line.split(' ').collect();
         let at = || format!("file rules line {}: {line:?}", number + 1);
@@ -176,6 +190,47 @@ pub fn parse(text: &str) -> Result<RuleFile, String> {
                 Some(path) => repositories.push(path),
                 None => return Err(format!("{}: not an encoded relative path", at())),
             },
+            ["repository", directory, "answered"] => match repository_directory(directory) {
+                Some(directory) => configs.push(HostConfig {
+                    directory,
+                    ..HostConfig::default()
+                }),
+                None => return Err(format!("{}: not an encoded repository", at())),
+            },
+            ["repository", directory, setting @ ..] => {
+                // The settings follow their repository's `answered` line.
+                let config = configs
+                    .last_mut()
+                    .filter(|config| {
+                        Some(&config.directory) == repository_directory(directory).as_ref()
+                    })
+                    .ok_or_else(|| format!("{}: a setting without its answer", at()))?;
+                let text =
+                    |word: &str| decoded(word).and_then(|bytes| String::from_utf8(bytes).ok());
+                let read = match setting {
+                    ["read", file] => text(file).map(|file| config.read.push(file)),
+                    ["absent", file] => text(file).map(|file| config.absent.push(file)),
+                    ["config", file, source] => text(file)
+                        .zip(text(source))
+                        .map(|named| config.configs.push(named)),
+                    ["hooks-path", file, value] => text(file)
+                        .zip(text(value))
+                        .map(|setting| config.hooks_paths.push(setting)),
+                    ["template", file, value] => text(file)
+                        .zip(text(value))
+                        .map(|setting| config.templates.push(setting)),
+                    ["worktree", value] => text(value).map(|value| config.worktrees.push(value)),
+                    ["command", file, path] => text(file)
+                        .zip(text(path))
+                        .map(|command| config.commands.push(command)),
+                    ["link", file, path] => text(file)
+                        .zip(text(path))
+                        .map(|link| config.links.push(link)),
+                    ["leads-in", path] => text(path).map(|path| config.leads_in.push(path)),
+                    _ => None,
+                };
+                read.ok_or_else(|| format!("{}: not a repository's setting", at()))?;
+            }
             [word @ ("read-only" | "writable" | "read-only-file"), name] => {
                 if !valid_name(name) {
                     return Err(format!("{}: not a resolved rule name", at()));
@@ -199,6 +254,7 @@ pub fn parse(text: &str) -> Result<RuleFile, String> {
         host_view: host_view.unwrap_or_else(|| vec![PathBuf::from("/")]),
         host_drives,
         repositories,
+        configs,
         rule_text,
     })
 }
@@ -224,6 +280,7 @@ pub fn resolve(
         &rule_file.host_view,
         rule_file.host_drives.as_deref(),
         &rule_file.repositories,
+        &rule_file.configs,
     )
     .map_err(|refusal| format!("refusing to serve {source:?}\n{refusal}"))?;
     let (rules, text) = rule_file.with_additions(&additions.lines(), &additions.aliases);
@@ -263,9 +320,8 @@ fn encoded(path: &str) -> String {
         .collect()
 }
 
-/// The path that [`encoded`] wrote, as the launcher writes one too. `None` for any other text, and
-/// for a path that is not made of plain names.
-fn relative_path(encoded: &str) -> Option<PathBuf> {
+/// The bytes that [`encoded`] wrote, as the launcher writes them too, or `None` for any other text.
+fn decoded(encoded: &str) -> Option<Vec<u8>> {
     let mut decoded = Vec::with_capacity(encoded.len());
     let mut rest = encoded.as_bytes();
     while let Some((&byte, after)) = rest.split_first() {
@@ -283,10 +339,27 @@ fn relative_path(encoded: &str) -> Option<PathBuf> {
             return None;
         }
     }
-    let plain = !decoded.contains(&0)
-        && decoded
-            .split(|&byte| byte == b'/')
-            .all(|name| !name.is_empty() && name != b"." && name != b"..");
+    (!decoded.is_empty() && !decoded.contains(&0)).then_some(decoded)
+}
+
+/// The directory of a repository that host git answered for, relative to the root: empty for `.`, only `..`
+/// components for one above, or a [`relative_path`].
+fn repository_directory(encoded: &str) -> Option<PathBuf> {
+    if encoded == "." {
+        return Some(PathBuf::new());
+    }
+    if encoded.split('/').all(|name| name == "..") {
+        return Some(PathBuf::from(encoded));
+    }
+    relative_path(encoded)
+}
+
+/// An encoded path made of plain names, or `None`.
+fn relative_path(encoded: &str) -> Option<PathBuf> {
+    let decoded = decoded(encoded)?;
+    let plain = decoded
+        .split(|&byte| byte == b'/')
+        .all(|name| !name.is_empty() && name != b"." && name != b"..");
     plain.then(|| PathBuf::from(OsString::from_vec(decoded)))
 }
 
@@ -409,6 +482,56 @@ mod tests {
         );
         assert_eq!(relative_path(written), Some(PathBuf::from(path)));
         assert_eq!(rules.lines()[1].components[1], b"100%\tlib");
+    }
+
+    #[test]
+    fn a_repository_s_settings_follow_its_answer() {
+        let file = parse(
+            "repository apps/web\nrepository . answered\nrepository . read .git/config\n\
+             repository . config .git/../x .git/config\nrepository . absent y\n\
+             repository . hooks-path .git/config a%20b\n\
+             repository . template /g /w/t\nrepository . leads-in /w/h\n\
+             repository . command %24EDITOR a/b.sh\nrepository . link /g v/python\n\
+             repository ../.. answered\nrepository ../.. hooks-path /home/u/.gitconfig .githooks\n\
+             repository ../.. worktree ../w\nrepository apps/web answered\n",
+        )
+        .unwrap();
+        let config = |directory: &str, hooks: &[(&str, &str)], worktrees: &[&str]| HostConfig {
+            directory: PathBuf::from(directory),
+            hooks_paths: hooks
+                .iter()
+                .map(|(file, value)| (file.to_string(), value.to_string()))
+                .collect(),
+            worktrees: worktrees.iter().map(|value| value.to_string()).collect(),
+            ..HostConfig::default()
+        };
+        let mut root = config("", &[(".git/config", "a b")], &[]);
+        root.read = vec![".git/config".to_string()];
+        root.absent = vec!["y".to_string()];
+        root.leads_in = vec!["/w/h".to_string()];
+        root.links = vec![("/g".to_string(), "v/python".to_string())];
+        root.commands = vec![("$EDITOR".to_string(), "a/b.sh".to_string())];
+        root.templates = vec![("/g".to_string(), "/w/t".to_string())];
+        root.configs = vec![(".git/../x".to_string(), ".git/config".to_string())];
+        assert_eq!(
+            file.configs,
+            vec![
+                root,
+                config("../..", &[("/home/u/.gitconfig", ".githooks")], &["../w"]),
+                config("apps/web", &[], &[]),
+            ],
+        );
+        assert_eq!(file.repositories, vec![PathBuf::from("apps/web")]);
+        for refused in [
+            "repository . hooks-path .git/config x\n",
+            "repository a answered\nrepository b worktree x\n",
+            "repository a answered\nrepository a hooks-path x\n",
+            "repository a answered\nrepository a other x\n",
+            "repository ../a answered\n",
+            "repository a/.. answered\n",
+        ] {
+            assert!(parse(refused).is_err(), "{refused}");
+        }
     }
 
     #[test]
