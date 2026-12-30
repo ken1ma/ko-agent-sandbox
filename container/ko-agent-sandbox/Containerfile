@@ -820,7 +820,7 @@ RUN --mount=type=bind,target=/mnt/context \
         '}' \
         > /etc/opencode/opencode.json; \
     #
-    # Claude Code plugins, and ko-review for Codex
+    # Claude Code plugins, and their skills for Codex
     #
     # Image-owned plugins load beside whatever the user installs, and nothing in the persistent volume can drop or
     # replace them. A plugin's bin/ joins the PATH of Claude Code's Bash tool. ko-review calls the Codex CLI and
@@ -832,7 +832,8 @@ RUN --mount=type=bind,target=/mnt/context \
     #   from resolving the graph again, so lib/ holds the jars that the helper's tests ran with.
     #
     # Codex runs the same skills from its admin scope, /etc/codex/skills/, as copies. Through a symlink, Codex would
-    # find the plugin's .claude-plugin/plugin.json above the target and name the skill `ko-review:ko-review`.
+    # find the plugin's .claude-plugin/plugin.json above the target and put the plugin's name before the skill's, as
+    # in `ko-review:ko-review`.
     # Codex's shell PATH is the toolchain path that codex/bash-env restores, without the plugin's bin/. The helper
     # therefore gets a link in /usr/local/bin.
     cp -R claude-code/plugins /etc/claude-code/plugins; \
@@ -844,7 +845,7 @@ RUN --mount=type=bind,target=/mnt/context \
         | xargs -I '{}' install -m 0644 '{}' /etc/claude-code/plugins/ko-review/lib/; \
     rm -rf /tmp/ko-review-coursier; \
     for skill in ko-review ko-check; do \
-        install -D -m 0644 "/etc/claude-code/plugins/ko-review/skills/$skill/SKILL.md" \
+        install -D -m 0644 "/etc/claude-code/plugins/$skill/skills/$skill/SKILL.md" \
             "/etc/codex/skills/$skill/SKILL.md"; \
     done; \
     ln -s /etc/claude-code/plugins/ko-review/bin/ko-review /usr/local/bin/ko-review; \

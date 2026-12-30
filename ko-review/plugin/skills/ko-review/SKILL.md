@@ -68,9 +68,10 @@ questions and their numbered options.
      efforts, `defaultEffort` first.
    - Where you cannot ask, take `codex` and `recommended`, and say so.
 3. Run the `ko-check` skill, with the argument's base if it has one, so that the reviewer does
-   not spend a turn on what a second reader can catch. Then write a Markdown brief outside the
-   repository, so that the review does not include it: in your scratchpad, else in a `mktemp -d`
-   directory.
+   not spend a turn on what a second reader can catch. If the skill is unavailable in this
+   session, tell the user and continue the review without it. Then write a Markdown brief outside
+   the repository, so that the review does not include it: in your scratchpad, else in a
+   `mktemp -d` directory.
    - Sections: `## Task`, `## Changes`, `## Verification` and `## Notes` (ambiguities and known
      tradeoffs).
    - For a review continued from step 1, describe the work since its approval.

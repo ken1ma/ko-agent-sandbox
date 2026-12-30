@@ -3,6 +3,7 @@ package koreview
 import java.nio.file.{Files, Path}
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
+import scala.util.matching.Regex
 import HelperFixture.{json, run}
 
 /** The plugin's files: the manifest, the skill, the prompts and the schema agree with the helper, and the assembled
@@ -12,7 +13,7 @@ class PluginTest extends munit.FunSuite:
   private val plugin = HelperFixture.PluginRoot
   private val assembled = Path.of(System.getProperty("ko-review.assembled-plugin"))
 
-  private val Skills = Vector("ko-check", "ko-review")
+  private val Skills = Vector("ko-review")
 
   private def onPath(program: String): Option[Path] =
     sys.env.getOrElse("PATH", "").split(java.io.File.pathSeparator).map(Path.of(_, program)).find(Files.isExecutable)
@@ -93,19 +94,25 @@ class PluginTest extends munit.FunSuite:
     assertEquals(status, 0, out + err)
     assert(out.contains("Validation passed"), out)
 
-  // The test copies the skills, as the image installs them; the image's Containerfile gives the reason.
+  // The test copies the skills, as the image installs them; the image's Containerfile gives the reason. In the image,
+  // Codex also lists the installed copies, so the test looks for the paths of its own. Codex can write a path with a
+  // label for the skills directory, which it defines as "`r0` = `<directory>`".
   test("Codex loads a copy of each skill under its name"):
     val codex = onPath("codex")
     assume(codex.isDefined, "needs codex on PATH")
-    val home = Files.createTempDirectory("ko-review-codex-home")
+    val home = Files.createTempDirectory("ko-review-codex-home").toRealPath()
     try
+      val skills = home.resolve(".agents/skills")
       for name <- Skills do
-        val skill = home.resolve(s".agents/skills/$name/SKILL.md")
+        val skill = skills.resolve(s"$name/SKILL.md")
         Files.createDirectories(skill.getParent)
         Files.copy(plugin.resolve(s"skills/$name/SKILL.md"), skill)
       val codexHome = Files.createDirectories(home.resolve(".codex"))
       val (status, out, err) = run(home, Map("HOME" -> home.toString, "CODEX_HOME" -> codexHome.toString),
         Seq(codex.get.toString, "debug", "prompt-input"))
       assertEquals(status, 0, out + err)
-      for name <- Skills do assert(out.contains(s"- $name: "), out)
+      val label = (raw"`(r\d+)` = `" + Regex.quote(skills.toString) + "`").r.findFirstMatchIn(out).map(_.group(1))
+      for name <- Skills do
+        val listed = s"(file: ${label.getOrElse(skills)}/$name/SKILL.md)"
+        assert(out.split(raw"\\n").exists(line => line.startsWith(s"- $name: ") && line.contains(listed)), out)
     finally HelperFixture.deleteTree(home)

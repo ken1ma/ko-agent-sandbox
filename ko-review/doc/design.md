@@ -44,13 +44,24 @@ Who starts a review, and how:
     - A skill named `review` would have the bare name `/review`, which is a built-in alias of
       `/code-review`.
     - Codex lists its copy without a plugin prefix, so a Codex user types `$ko-review`.
-    - The plugin's other skill, `ko-check`, runs by its bare name too (measured with Claude
-      Code 2.1.358).
   - The skill's description tells the coordinator to invoke the skill only on such a request.
     Nothing enforces that rule.
     - Claude Code's `disable-model-invocation` or Codex's `allow_implicit_invocation: false` would
       enforce the rule, but each setting also stops the coordinator from acting on a request in
       words.
+- `ko-check`, the skill that a review runs first, is in a plugin of its own, also named `ko-check`.
+  - As a skill of the `ko-review` plugin, it would be listed as `/ko-review:ko-check`, and `/ko-re`
+    would complete to it before `/ko-review:ko-review`.
+  - The completion menu also searches descriptions, so the `ko-check` skill's description does not
+    contain "ko-review". If it did, `/ko-re` would list `ko-check` too, in second place.
+  - Claude Code lists the skill as `/ko-check:ko-check`. The user can also type `/ko-check` if no
+    other command uses that name.
+  - The completions and the bare name were measured with Claude Code 2.1.358.
+  - The `ko-review` plugin's manifest does not list `ko-check` under `dependencies`, because Claude
+    Code does not load a plugin whose dependency is missing
+    (https://code.claude.com/docs/en/plugins/dependencies). If the `ko-check`
+    skill is unavailable in a session, the coordinator tells the user and continues the review
+    without it.
 - A base commit or branch in the skill's argument becomes `--base` (below).
   - `/ko-review HEAD~1` reviews the last commit and whatever is uncommitted.
   - `/ko-review main` reviews whatever differs from `main`.
@@ -66,7 +77,7 @@ Where the parts are:
 
 - `ko-review/` at the repository root holds what a repository of the plugin's own would hold:
   - `doc/`: this design and the plugin's `TODO.md`;
-  - `plugin/`: the plugin's files, which `plugin/README.md` describes: the skills, the reviewer
+  - `plugin/`: the plugin's files, which `plugin/README.md` describes: the skill, the reviewer
     prompts, the result schema, the manifest in `claude-plugin/`, and `bin/ko-review`;
   - `src/`: the helper `ko-review`, the sbt subproject of the same name. The helper is a Scala 3
     program with no dependency on the launcher. Its `start` takes the reviewer's name, so that
@@ -95,6 +106,9 @@ Where the parts are:
   through the helper's link in `/usr/local/bin`. The Containerfile explains why.
   - On a host, copies of the skill directories in `~/.agents/skills/` and the plugin's `bin/` on
     PATH do the same.
+- The `ko-check` plugin is in `container/ko-agent-sandbox/claude-code/plugins/ko-check/`, in the
+  runtime image's build context, since it has no program to build. The image loads it from
+  `/etc/claude-code/plugins/` too, and Codex reads a copy of its skill.
 - The working directory must be inside a Git working tree. Elsewhere, `start` fails with
   `NOT_A_GIT_REPOSITORY` before the reviewer runs.
   - The error message gives the `git init` and the empty `git commit` that make a working tree.
@@ -837,9 +851,12 @@ beside another command, starts the helper as a process of its own.
   that a managed `env` block sets, and the sources of its defaults.
 - `PluginTest` runs `claude plugin validate` on the assembled plugin when `claude` is on `PATH`.
   With `codex` on `PATH`, it has `codex debug prompt-input`, which calls no model, list a copy of
-  each skill, and fails unless Codex gives each skill the name of its directory.
-- Inside the image, the launcher's `KoReviewTest` checks that the installed copy is readable, that
-  Codex's copies equal the plugin's, that `/usr/local/bin/ko-review` resolves to the helper, and
+  the skill, and fails unless Codex gives the skill the name of its directory.
+- The launcher's `KoReviewTest` runs the same two checks on the `ko-check` plugin. It also fails
+  when the skill's name or description contains "ko-review", which would list the skill under
+  `/ko-re`.
+- Inside the image, `KoReviewTest` checks that the installed plugins are readable, that Codex's
+  copies equal the plugins', that `/usr/local/bin/ko-review` resolves to the helper, and
   that the helper runs with the jars that the image fetched.
 - A regression test for a fix counts only after a run against the helper without the fix shows the
   test failing.

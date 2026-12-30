@@ -1,0 +1,7 @@
+{
+  "name": "ko-check",
+  "description": "Has a subagent that did not write the changes check them once against the project's instructions",
+  "author": {
+    "name": "ko-agent-sandbox"
+  }
+}

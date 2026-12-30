@@ -53,7 +53,7 @@ object ClaudePlugins:
    * Containerfile). A managed id locks its name: a host plugin of the same name would keep the image's
    * copy from loading (https://code.claude.com/docs/en/plugins/loading, "Name conflicts").
    */
-  val ImagePluginNames = Vector("ko-review")
+  val ImagePluginNames = Vector("ko-check", "ko-review")
   /** A mod whose one hook draws a band. A launch with this mod measures whether the hooks run as managed. */
   val ProbePlugin = "src/test/claude-plugins/managed-probe"
 

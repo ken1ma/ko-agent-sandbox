@@ -142,7 +142,7 @@ What to expect:
      launcher's cache directory, a cache a symlink redirects out of it, or
      `/private/tmp/ko-agent-<uid>`;
    - a directory with a symlink, a hard-linked file, a junction or a pipe under it;
-   - a directory whose name or manifest name is an image plugin's name (`ko-review`);
+   - a directory whose name or manifest name is an image plugin's name (`ko-check` or `ko-review`);
    - two plugins whose manifests have the same name;
    - on an SELinux-enforcing host, a directory the container cannot read.
 6. An organization's remote managed settings replace the image's managed files, the drop-in

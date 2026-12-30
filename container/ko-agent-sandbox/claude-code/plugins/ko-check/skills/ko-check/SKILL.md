@@ -3,7 +3,7 @@ name: ko-check
 description: >-
   Have a second reader, a subagent that did not write the changes, check them once against the
   project's instructions, such as AGENTS.md, then fix the problems you accept. Invoke it only when
-  the user asks for such a check, or when the ko-review skill says to run it.
+  the user requests this check or when a skill running a user-requested review tells you to.
 argument-hint: "[base-commit | files]"
 ---
 

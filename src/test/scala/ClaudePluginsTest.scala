@@ -5,6 +5,8 @@ package agentsandbox.launcher
 
 import java.nio.file.{Files, FileSystems, Path}
 import java.nio.file.attribute.PosixFilePermission
+import scala.jdk.CollectionConverters.*
+import scala.util.Using
 
 import ClaudePlugins.*
 import HostCommands.Os
@@ -281,8 +283,12 @@ class ClaudePluginsTest extends munit.FunSuite:
 
   test("the image plugin names are the plugins the launcher bundles, and their manifests' names"):
     // The build bundles ko-review's assembly as claude-code/plugins/ko-review (build.sbt), from a source tree
-    // whose manifest sits in claude-plugin/ until the assembly renames it.
-    val bundled = Vector("ko-review" -> Path.of("ko-review/plugin/claude-plugin/plugin.json"))
+    // whose manifest sits in claude-plugin/ until the assembly renames it. The build also bundles every plugin in
+    // the image's build context, under claude-code/plugins/.
+    val contextPlugins = Path.of("container/ko-agent-sandbox/claude-code/plugins")
+    val bundled = Using.resource(Files.list(contextPlugins))(_.iterator.asScala.filter(Files.isDirectory(_)).toVector)
+      .map(directory => directory.getFileName.toString -> directory.resolve(ManifestFile))
+      :+ ("ko-review" -> Path.of("ko-review/plugin/claude-plugin/plugin.json"))
     assertEquals(bundled.map(_._1).sorted, ImagePluginNames.sorted)
     // One list covers both names that Claude Code compares: the name part of the id and the manifest's
     // name.
