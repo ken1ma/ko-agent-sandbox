@@ -21,6 +21,7 @@ import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files, InvalidPathException, NoSuchFileException, NotDirectoryException, Path, Paths}
 import java.security.MessageDigest
 import java.util.{Locale, Properties}
+import scala.util.matching.Regex
 import agentsandbox.egress.RepositoryDocument
 
 import HostCommands.Os
@@ -1144,42 +1145,78 @@ object RunOnHostPrereqs:
     val wrapper = workspaceRoot.resolve("mvnw")
     if isExecutableFile(wrapper) then Right(wrapper) else Left(Refusal.PrereqMvnWrapperMissing)
 
-  /**
-   * Accepts only the `only-script` wrapper type, recognized by the `hash_string` function that computes the
-   * distribution directory in shell.
-   *
-   *   - Every other type runs `maven-wrapper.jar`, which computes the directory from more inputs: `distributionBase`,
-   *     `distributionPath`, a relative URL and the JVM's `user.home`.
-   *   - This launcher deliberately does not reproduce those inputs. A derivation that reproduced some of them would
-   *     grant a stale copy where the script selects another.
-   *   - The script that runs decides, not the `distributionType` that the wrapper plugin recorded beside it.
-   */
-  def validateMvnWrapperScript(scriptLines: Seq[String]): Either[Refusal, Unit] =
-    if scriptLines.exists(_.startsWith("hash_string()")) then Right(())
-    else Left(Refusal.PrereqMvnWrapperNotOnlyScript)
+  /** How the workspace's `mvnw` reads `maven-wrapper.properties` and applies `MVNW_REPOURL` (mvnDistributionUrl). */
+  enum MvnWrapperReading:
+    case Before34, From34
+
+  private val MvnWrapperVersionLine =
+    raw"# Apache Maven Wrapper startup batch script, version (\d{1,9})\.(\d{1,9})\b.*".r
 
   /**
-   * The distribution URL as the script takes it.
+   * Accepts only a script that computes the distribution directory in shell, recognized by its `hash_string` function,
+   * and says how that script reads its settings. run-on-host-internals.md, "Maven", says which wrappers have such a
+   * script and why the others are refused.
+   *
+   *   - The script that runs decides, not the `distributionType` and `wrapperVersion` that the wrapper plugin recorded
+   *     beside it.
+   *   - A version after 3.4.0, the latest release read, is taken to read its settings as 3.4.0 does. A script without
+   *     its version line is taken for one before 3.4.0.
+   */
+  def validateMvnWrapperScript(scriptLines: Seq[String]): Either[Refusal, MvnWrapperReading] =
+    if !scriptLines.exists(_.startsWith("hash_string()")) then Left(Refusal.PrereqMvnWrapperNotOnlyScript)
+    else
+      val version = scriptLines.collectFirst { case MvnWrapperVersionLine(major, minor) => (major.toInt, minor.toInt) }
+      Right(
+        if version.exists((major, minor) => major > 3 || major == 3 && minor >= 4) then MvnWrapperReading.From34
+        else MvnWrapperReading.Before34,
+      )
+
+  /**
+   * The distribution URL as the script takes it. The scripts read are those of Maven Wrapper 3.3.2 to 3.4.0. The
+   * scripts of 3.2.0 to 3.3.1 keep the whitespace in the value, which this function removes.
    *
    *   - The URL is `distributionUrl` from `.mvn/wrapper/maven-wrapper.properties`, read as
    *     `while IFS="=" read -r key value` reads it:
    *     - A line is what a newline terminates, so a last line without a newline ends the loop unread.
-   *     - The key is everything before the line's first `=`, matched exactly, and the value is everything after.
+   *     - The key is everything before the line's first `=`, and the value is everything after. A line without `=`
+   *       is a key with an empty value.
    *     - The last matching line wins.
    *     - `tr -d '[:space:]'` removes the six ASCII whitespace characters from the value, also inside it.
+   *     - From 3.4.0, `sed` then replaces each backslash and the character after it with that character, as in
+   *       `https\://`. The key loses its whitespace and backslashes the same way. An earlier script matches the key
+   *       exactly.
    *   - Then `MVNW_REPOURL`, when set, replaces everything up to and including the first `/org/apache/maven/`. That
    *     replacement is the documented mirror override, applied before hashing.
+   *     - An earlier script puts the mirror before a value without that path too. From 3.4.0, such a value stays as it
+   *       is, and so does a file path.
+   *   - From 3.4.0, a value that is neither a URL nor an absolute path names a file relative to `.mvn/wrapper/`. The
+   *     value is refused, because the script hashes the absolute path that `pwd` prints. That path keeps any symlink
+   *     through which the user entered the workspace, and the supervisor cannot know it.
+   *   - The script requires a name that ends in `-bin.zip`, and from 3.4.0 in `.zip`.
+   *   - A name that makes `..` the distribution's directory name is refused, because the directory would lie outside
+   *     `wrapper/dists/`.
    *   - A `maven-mvnd-*` distribution is refused, because mvnd is a daemon.
    *   - The value and the effective URL must be printable ASCII. The shell hashes bytes and Java hashes chars, and
    *     only ASCII keeps the two the same.
    *   - A non-ASCII value is refused before `tr`'s removal, whose character class the locale may widen.
    */
-  def mvnDistributionUrl(propertiesText: String, repoUrl: Option[String]): Either[Refusal, String] =
-    val found = propertiesText.split("\n", -1).dropRight(1).toSeq.collect:
-      case line if line.contains('=') && line.takeWhile(_ != '=') == "distributionUrl" =>
-        line.dropWhile(_ != '=').drop(1)
-    val pattern = "/org/apache/maven/"
+  def mvnDistributionUrl(
+    propertiesText: String,
+    repoUrl: Option[String],
+    reading: MvnWrapperReading,
+  ): Either[Refusal, String] =
+    val from34 = reading == MvnWrapperReading.From34
     val cSpace = Set(' ', '\t', '\n', '\u000b', '\f', '\r')
+    def trimmed(text: String) =
+      val spaceless = text.filterNot(cSpace)
+      if from34 then raw"\\(.)".r.replaceAllIn(spaceless, found => Regex.quoteReplacement(found.group(1)))
+      else spaceless
+    def keyOf(line: String) =
+      val key = line.takeWhile(_ != '=')
+      if from34 then trimmed(key) else key
+    val found = propertiesText.split("\n", -1).dropRight(1).toSeq.collect:
+      case line if keyOf(line) == "distributionUrl" => line.dropWhile(_ != '=').drop(1)
+    val pattern = "/org/apache/maven/"
     def noUrl = Left(Refusal.PrereqMvnWrapperUnreadable("no distributionUrl in .mvn/wrapper/maven-wrapper.properties"))
     // A refusal quotes a URL only once the URL is printable ASCII, so a refusal never quotes a control character.
     found.lastOption match
@@ -1187,36 +1224,53 @@ object RunOnHostPrereqs:
       case Some(raw) if !isPrintableAscii(raw.filterNot(cSpace)) =>
         Left(Refusal.PrereqMvnWrapperUnreadable("distributionUrl contains a character outside printable ASCII"))
       case Some(raw) =>
-        val url = raw.filterNot(cSpace)
-        val effective = repoUrl.filter(_.nonEmpty).fold(url): repo =>
+        val url = trimmed(raw)
+        val isUrl = url.contains("://") || url.startsWith("file:")
+        val mirrored = !from34 || isUrl && url.contains(pattern)
+        val effective = repoUrl.filter(repo => repo.nonEmpty && mirrored).fold(url): repo =>
           repo + pattern + (url.indexOf(pattern) match
             case -1    => url
             case index => url.drop(index + pattern.length))
+        val suffix = if from34 then ".zip" else "-bin.zip"
         if url.isEmpty then noUrl
         else if !isPrintableAscii(effective) then
           Left(Refusal.PrereqMvnWrapperUnreadable("MVNW_REPOURL contains a character outside printable ASCII"))
         else if url.drop(url.lastIndexOf('/') + 1).startsWith("maven-mvnd-") then
           Left(Refusal.PrereqMvnDistributionIsMvnd(url))
-        else if !effective.endsWith("-bin.zip") then
+        else if from34 && !isUrl && !url.startsWith("/") then
           Left(Refusal.PrereqMvnWrapperUnreadable(
-            s"distributionUrl '$effective' does not end in -bin.zip, which the script requires",
+            s"distributionUrl '$url' is a relative path; make it a URL or an absolute path",
+          ))
+        else if !effective.endsWith(suffix) then
+          Left(Refusal.PrereqMvnWrapperUnreadable(
+            s"distributionUrl '$effective' does not end in $suffix, which the script requires",
+          ))
+        else if mvnDistributionName(effective) == ".." then
+          Left(Refusal.PrereqMvnWrapperUnreadable(
+            s"distributionUrl '$effective' names a directory outside wrapper/dists/; point it at an " +
+              "apache-maven-<version>-bin.zip URL",
           ))
         else Right(effective)
 
-  /** The wrapper's base directory as the script takes it: `MAVEN_USER_HOME`, else `~/.m2`. */
+  /** The wrapper's base directory as the script takes it from Maven Wrapper 3.3.2: `MAVEN_USER_HOME`, else `~/.m2`.
+    * The scripts of 3.2.0 to 3.3.1 ignore `MAVEN_USER_HOME`. */
   def mvnUserHome(env: String => Option[String]): Option[Path] =
     def fromEnv(name: String) = env(name).filter(_.nonEmpty).flatMap(parsePath).map(_.normalize())
     fromEnv("MAVEN_USER_HOME").orElse(fromEnv("HOME").map(_.resolve(".m2")))
 
   /**
-   * The distribution's directory as the script computes it under `<user home>/wrapper/dists`: the URL's file name
-   * without its extension and without the trailing `-bin`, then the URL's `String.hashCode` in hex. The script's
-   * `hash_string` is that function over bytes. Maven's `bin/` is directly inside.
+   * The distribution's directory as the script computes it under `<user home>/wrapper/dists`: the distribution's
+   * name, then the URL's `String.hashCode` in hex. The script's `hash_string` is that function over bytes. Maven's
+   * `bin/` is directly inside.
    */
   def mvnDistributionDir(userHome: Path, distributionUrl: String): Path =
+    userHome.resolve("wrapper").resolve("dists").resolve(mvnDistributionName(distributionUrl))
+      .resolve(Integer.toHexString(distributionUrl.hashCode))
+
+  /** The URL's file name without its extension and without the trailing `-bin`. */
+  private def mvnDistributionName(distributionUrl: String): String =
     val fileName = distributionUrl.drop(distributionUrl.lastIndexOf('/') + 1)
-    val name = fileName.take(fileName.lastIndexOf('.')).stripSuffix("-bin")
-    userHome.resolve("wrapper").resolve("dists").resolve(name).resolve(Integer.toHexString(distributionUrl.hashCode))
+    fileName.take(fileName.lastIndexOf('.')).stripSuffix("-bin")
 
   /** That directory, provisioned with `bin/mvn` present and executable, or a refusal naming what `./mvnw` would
     * fix. */

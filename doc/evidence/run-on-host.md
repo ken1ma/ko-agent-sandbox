@@ -6,19 +6,21 @@ mechanism depends on beside that mechanism.
 
 ## The run-on-host checks
 
-The four checks under `src/test/run-on-host/` measure the exit criteria. On macOS 27.2.1 arm64 with
-Temurin 25.0.5.1, sbt 2.1.2, Mill 1.4.1 and 1.1.10, Gradle 9.9.4 and 8.14.9, Maven 3.10.3 and podman
-6.2.1 on libkrun, every row passes and none is skipped:
+The four checks under `src/test/run-on-host/` measure `--run-on-host` on a macOS host. On macOS
+27.2.1 arm64 with Temurin 25.0.5.1, sbt 2.1.4, 1.13.2 and 1.12.13 (started by the `sbt` script
+2.1.2), Mill 1.4.2 and 1.1.10, Gradle 9.9.4 and 8.14.9, Maven 3.10.3 and podman 6.2.1 on libkrun,
+every row passes and none is skipped:
 
 | Check | Rows | Time | Date |
 |---|---|---|---|
-| `SeatbeltCheck.scala` | 382 | 25s | 2026-12-11 |
-| `BuildsCheck.scala` | 41 | 59s | 2026-12-11 |
-| `CommandLifecycleCheck.scala` | 6 | 58s | 2026-12-11 |
-| `ChannelCheck.scala` | 45 | 6min 21s | 2026-12-11 |
+| `SeatbeltCheck.scala` | 442 | 34s | 2026-12-30 |
+| `BuildsCheck.scala` | 41 | 1min 38s | 2026-12-30 |
+| `CommandLifecycleCheck.scala` | 6 | 55s | 2026-12-30 |
+| `ChannelCheck.scala` | 45 | 7min 10s | 2026-12-30 |
 
-- Each time is measured from the host block to the totals. It includes the setup, which emits the
-  profiles, and excludes Scala CLI's compile of the driver.
+- Each time runs from the `== host` line of the check's `transcript.log` to its `passed=` line. It
+  includes the setup, which emits the profiles, and excludes the time in which Scala CLI compiles
+  the check.
 - In `ChannelCheck`, the mill 1.1.10 group takes the longest: one of its rows waits two minutes,
   the runner's limit for a busy daemon of yours (`RunOnHostMillDaemons.ForeignIdleDeadlineMillis`).
 

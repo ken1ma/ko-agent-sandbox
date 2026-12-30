@@ -179,9 +179,16 @@ A globally installed `mvn` is not used.
   downloads Maven into `~/.m2/wrapper/dists`. The start prompt offers that run.
 - If the wrapper has not downloaded that Maven yet, the command is refused, and the refusal says
   what to run.
-- Only the `only-script` wrapper type, the default that `mvn wrapper:wrapper` generates, is
-  supported. A workspace with any other wrapper type is refused, and the refusal names the command
-  that converts it.
+- A `mvnw` that Maven Wrapper 3.4.0 generated is supported, whatever its type.
+- A `mvnw` from an earlier Maven Wrapper is supported only when its type is `only-script`, the
+  default from 3.3.0.
+- With a `mvnw` from Maven Wrapper 3.3.1 or earlier, leave `MAVEN_USER_HOME` unset and write
+  `distributionUrl` without whitespace. Otherwise the command may run a different Maven distribution
+  from the one `mvnw` selects.
+- Any other `mvnw` is refused. To convert it, run `./mvnw wrapper:wrapper -Dtype=only-script` on the
+  host.
+- With Maven Wrapper 3.4.0, `distributionUrl` can also be the absolute path of a file. A relative
+  path is refused.
 - An mvnd distribution is refused, because mvnd is a daemon.
 - Your `~/.m2/settings.xml` and `toolchains.xml` are denied, and Maven treats them as absent. So a
   mirror or credential there never reaches a confined command.
@@ -250,7 +257,7 @@ result you run outside the sandbox.
     built in a new server.
   - Under sbt 1, `sbt --client` reaches the launch's server. A plain `sbt` does not: it runs a JVM
     of its own, and builds from your caches.
-  - `KoAgentSandboxHelperTest` checks the refusal under sbt 2.1.2 and 1.13.2, in a build of its
+  - `KoAgentSandboxHelperTest` checks the refusal under sbt 2.1.4 and 1.13.2, in a build of its
     own, with the refused task beside a slower one.
 - A task whose result you run outside the sandbox, such as a launcher jar, needs the refusal
   because the launch's server builds from the run-on-host caches, which the agent's commands write

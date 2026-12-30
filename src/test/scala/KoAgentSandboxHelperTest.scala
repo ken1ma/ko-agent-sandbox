@@ -37,7 +37,7 @@ class KoAgentSandboxHelperTest extends munit.FunSuite:
 
   // sbt 1's plain `sbt` runs a JVM of its own, so only its thin client meets a launch's server; sbt 2's `sbt` is a thin
   // client already. Both take --client.
-  for sbtVersion <- Seq("2.1.2", "1.13.2") do
+  for sbtVersion <- Seq("2.1.4", "1.13.2") do
     test(s"under sbt $sbtVersion, a refused task beside a slower one reaches the client before the server ends"):
       // The lookup above finds neither Windows' `Path` nor `sbt.bat`, and the refusal guards nothing there.
       assume(

@@ -26,7 +26,7 @@ part:
 | sbt's local-socket shutdown | `RunOnHostSbtServerShutdown.scala` |
 | a proxy's CA and leaf, and what a command trusts | `RunOnHostInspection.scala` |
 | the generated profile | `SeatbeltProfile.scala` |
-| the exit criteria, measured | the run-on-host checks, `src/test/run-on-host/*Check.scala` |
+| the macOS checks | `src/test/run-on-host/*Check.scala` |
 
 ## Why only macOS
 
@@ -670,7 +670,8 @@ The host run that provisions the launcher also provisions the JDK ([run-on-host.
 
 Measured under the command profile with no proxy running (`src/probe/MillJvmId.scala`,
 `temurin:21`; macOS 26.4.1 with Mill 1.1.10, 2026-10-02; macOS 27.2 with Mill 1.3.1, 2026-11-17,
-and with Mill 1.4.0, 2026-11-30; macOS 27.2.1 with Mill 1.4.1, 2026-12-14):
+and with Mill 1.4.0, 2026-11-30; macOS 27.2.1 with Mill 1.4.1, 2026-12-14, and with Mill 1.4.2,
+2026-12-30):
 
 - With the file present and its home granted, Mill runs that JDK, fetches nothing and leaves the
   file as it is.
@@ -708,9 +709,9 @@ records, under the same checks.
   resolves a named id (`MillProcessLauncher.javaHome`, `BuildInfo.defaultJvmVersion`).
   - The id is `zulu:21` in Mill 1.1.0, 1.1.5 and 1.1.10, read in their source and the 1.1.0
     changelog.
-  - The id is `zulu:25` in 1.3.0, 1.3.1, 1.4.0 and 1.4.1, read in
+  - The id is `zulu:25` in 1.3.0, 1.3.1, 1.4.0, 1.4.1 and 1.4.2, read in
     `mill/constants/BuildInfo.buildinfo.properties` of their `mill-core-constants` jars.
-  - `BuildsCheck` measures an unset version under the profile for Mill 1.4.1 and 1.1.10: with no
+  - `BuildsCheck` measures an unset version under the profile for Mill 1.4.2 and 1.1.10: with no
     `java-home` file the supervisor refuses, naming the host run, and with a file under the
     built-in id's key the command runs on the JDK the file records.
 - The supervisor does not read that id, so it accepts the `java-home` file under any key.
@@ -814,22 +815,35 @@ The executable is the Maven that the workspace root's `mvnw` downloaded
 
 - The command is granted that one Maven, read-only. The command is not granted the whole `dists`
   directory, which holds every Maven the user ever ran a wrapper for.
-- The supervisor recognizes the `only-script` wrapper type, the only one it supports, from the
-  script's `hash_string` function, reading the script and never running it.
-- The other types run a jar that computes the distribution directory from more inputs:
+- The supervisor supports only a `mvnw` that computes the distribution directory in shell. The
+  supervisor recognizes such a script by its `hash_string` function, and reads the script without
+  running it.
+  - In Maven Wrapper 3.4.0, the `bin` and `only-script` types share one `mvnw`, which computes the
+    directory in shell.
+  - Before 3.4.0, only the `only-script` type's `mvnw` computes the directory in shell.
+- The other scripts run a jar that computes the distribution directory from more inputs:
   `distributionBase`, `distributionPath`, a relative URL, and the JVM's `user.home`.
   - This launcher deliberately does not reproduce that computation. A derivation that reproduced
     some of those inputs would grant a stale copy where the script selects another.
 
 The command runs `bin/mvn --batch-mode` from that directory, not `mvnw`, which looks for Maven
-under a home directory it computes itself. The supervisor computes the directory exactly as the
-script does (`RunOnHostPrereqs.mvnDistributionDir`), from the script's inputs:
+under a home directory it computes itself. The supervisor computes the directory as the script of
+Maven Wrapper 3.3.2 or later does (`RunOnHostPrereqs.mvnDistributionDir`), from the script's inputs:
 
-1. `distributionUrl`, rewritten by `MVNW_REPOURL` when the launcher's environment sets that mirror
-   override;
+1. `distributionUrl`, after the script applies the mirror override `MVNW_REPOURL` of the launcher's
+   environment;
 1. hashed as a string, with `-bin` dropped from the directory name;
 1. under `$MAVEN_USER_HOME/wrapper/dists`, or `~/.m2/wrapper/dists` when `MAVEN_USER_HOME` is
    unset.
+
+The version in the script's header decides how the script reads `distributionUrl` and when it
+applies `MVNW_REPOURL` (`RunOnHostPrereqs.mvnDistributionUrl`):
+
+- In 3.4.0, the override applies to URLs containing `/org/apache/maven/`. It leaves file paths and
+  other URLs unchanged. Before 3.4.0, it applies to every value.
+- Maven Wrapper 3.2.0 to 3.3.1 ignores `MAVEN_USER_HOME` and keeps whitespace in `distributionUrl`.
+  The supervisor honors `MAVEN_USER_HOME` and removes the whitespace, so it can select another
+  Maven that the user's wrappers installed, or refuse the command.
 
 How Maven behaves under the profile:
 

@@ -1107,14 +1107,24 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
     assertEquals(validateMvnWrapper(workspace, _ == wrapper), Right(wrapper))
     assertEquals(validateMvnWrapper(workspace, _ => false), Left(Refusal.PrereqMvnWrapperMissing))
 
-  test("only the only-script wrapper, recognized by the script that runs; any other type is refused"):
-    assertEquals(validateMvnWrapperScript(Seq("#!/bin/sh", "hash_string() {", "}")), Right(()))
+  test("a wrapper script that computes the directory in shell is read by its version; any other is refused"):
+    def script(version: String) =
+      Seq("#!/bin/sh", s"# Apache Maven Wrapper startup batch script, version $version", "hash_string() {", "}")
+    for version <- Seq("3.3.4", "3.2.0", "2.9") do
+      assertEquals(validateMvnWrapperScript(script(version)), Right(MvnWrapperReading.Before34), version)
+    for version <- Seq("3.4.0", "3.4.0-SNAPSHOT", "3.10.1", "4.0.0") do
+      assertEquals(validateMvnWrapperScript(script(version)), Right(MvnWrapperReading.From34), version)
+    assertEquals(
+      validateMvnWrapperScript(Seq("#!/bin/sh", "hash_string() {", "}")), Right(MvnWrapperReading.Before34),
+    )
     assertEquals(
       validateMvnWrapperScript(Seq("#!/bin/sh", "exec java -classpath .mvn/wrapper/maven-wrapper.jar")),
       Left(Refusal.PrereqMvnWrapperNotOnlyScript),
     )
 
-  test("the distribution URL is read as the script reads it, MVNW_REPOURL applied"):
+  test("the distribution URL is read as the 3.3.2 to 3.3.4 scripts read it, MVNW_REPOURL applied"):
+    def mvnDistributionUrl(text: String, repoUrl: Option[String]) =
+      RunOnHostPrereqs.mvnDistributionUrl(text, repoUrl, MvnWrapperReading.Before34)
     def read(lines: String*) = mvnDistributionUrl(lines.mkString("", "\n", "\n"), None)
     assertEquals(read("wrapperVersion=3.3.4", s"distributionUrl= $mvnUrl "), Right(mvnUrl))
     // - The reader matches the key exactly.
@@ -1143,6 +1153,8 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
     )
     assertEquals(mvnDistributionUrl(s"distributionUrl=$mvnUrl\n", Some("")), Right(mvnUrl))
     assert(read("wrapperVersion=3.3.4").isLeft)
+    assert(read(s"distributionUrl=$mvnUrl", "distributionUrl").isLeft)
+    assert(read("distributionUrl=https://example.org/..-bin.zip").isLeft)
     assert(read("distributionUrl=https://example.org/apache-maven-3.9.16.zip").isLeft)
     assert(read("distributionUrl=https://example.org/mavén-bin.zip").isLeft)
     // tr's [:space:] covers six ASCII characters, so a control character stays. Java's wider notion of whitespace must
@@ -1163,6 +1175,82 @@ class RunOnHostPrereqsTest extends munit.FunSuite:
       assert(refused.left.exists(refusal => !wording(refusal).contains('\u001b')), refused.toString)
     val badMirror = mvnDistributionUrl(s"distributionUrl=$mvnUrl\n", Some("https://\u001b[31mm.example"))
     assert(badMirror.left.exists(refusal => !wording(refusal).contains('\u001b')), badMirror.toString)
+
+  private def from34(lines: Seq[String], repoUrl: Option[String] = None) =
+    mvnDistributionUrl(lines.mkString("", "\n", "\n"), repoUrl, MvnWrapperReading.From34)
+
+  /** Settings that the 3.4.0 script accepts, with the mirror override, and the distribution URL that it derives. */
+  private val mvnw34Settings =
+    val escaped = mvnUrl.replace(":", "\\:")
+    val elsewhere = "https://x.example/apache-maven-3.9.16-bin.zip"
+    val mirror = "https://mirror.example/repo"
+    Seq(
+      (Seq("wrapperVersion=3.4.0", s"distributionUrl=$mvnUrl"), None, mvnUrl),
+      (Seq(s"distributionUrl=$escaped"), None, mvnUrl),
+      (Seq(s" distributionUrl = $mvnUrl \r"), None, mvnUrl),
+      (Seq(s"distribution\\Url=$mvnUrl"), None, mvnUrl),
+      (Seq(s"distributionUrl=$elsewhere", s"distributionUrl =$escaped"), None, mvnUrl),
+      (Seq("distributionUrl=https://x.example/apache-maven-3.9.16.zip"), None,
+        "https://x.example/apache-maven-3.9.16.zip"),
+      (Seq("distributionUrl=/opt/dist/apache-maven-3.9.16-bin.zip"), Some(mirror),
+        "/opt/dist/apache-maven-3.9.16-bin.zip"),
+      (Seq(s"distributionUrl=$escaped"), Some(mirror),
+        s"$mirror/org/apache/maven/apache-maven/3.9.16/apache-maven-3.9.16-bin.zip"),
+      (Seq(s"distributionUrl=$elsewhere"), Some(mirror), elsewhere),
+      (Seq(s"distributionUrl=$mvnUrl"), Some(""), mvnUrl),
+    )
+
+  test("from 3.4.0, the distribution URL is read without its escapes, and a mirror replaces only a repository's URL"):
+    for (lines, repoUrl, expected) <- mvnw34Settings do
+      assertEquals(from34(lines, repoUrl), Right(expected), s"$lines $repoUrl")
+    val relative = from34(Seq("distributionUrl=dist/apache-maven-3.9.16-bin.zip"))
+    assert(clue(relative).left.exists(refusal => wording(refusal).contains("a relative path")))
+    assert(from34(Seq("distributionUrl=https://example.org/apache-maven-3.9.16.tar.gz")).isLeft)
+    assert(from34(Seq("distributionUrl=")).isLeft)
+    // A key without `=` clears the URL that an earlier line gave.
+    assert(from34(Seq(s"distributionUrl=$mvnUrl", " distributionUrl ")).isLeft)
+    // The directory name would be `..`.
+    for name <- Seq("...zip", "..-bin.zip") do
+      val outside = from34(Seq(s"distributionUrl=https://example.org/$name"))
+      assert(clue(outside).left.exists(refusal => wording(refusal).contains("outside wrapper/dists/")))
+    assert(from34(Seq("distributionUrl=https://example.org/mavén-bin.zip")).isLeft)
+    val mvnd = "https://example.org/maven/mvnd/1.0.2/maven-mvnd-1.0.2-bin.zip"
+    assertEquals(
+      from34(Seq(s"distributionUrl=${mvnd.replace(":", "\\:")}")), Left(Refusal.PrereqMvnDistributionIsMvnd(mvnd)),
+    )
+
+  test("the fixture's own mvnw runs the Maven in the directory that the supervisor derives"):
+    PosixPaths.assume()
+    val fixture = Paths.get("src/test/run-on-host/fixtures/mvn/mvnw").toAbsolutePath
+    assertEquals(
+      validateMvnWrapperScript(Files.readAllLines(fixture).toArray(Array.empty[String]).toSeq),
+      Right(MvnWrapperReading.From34),
+    )
+    for (lines, repoUrl, _) <- mvnw34Settings do
+      val root = Files.createTempDirectory("mvnw-directory")
+      try
+        val project = Files.createDirectories(root.resolve("project"))
+        Files.copy(fixture, project.resolve("mvnw"))
+        val wrapper = Files.createDirectories(project.resolve(".mvn/wrapper"))
+        Files.writeString(wrapper.resolve("maven-wrapper.properties"), lines.mkString("", "\n", "\n"))
+        val userHome = root.resolve("m2")
+        val derived = from34(lines, repoUrl).map(mvnDistributionDir(userHome, _))
+          .fold(refusal => fail(refusal.toString), identity)
+        val maven = Files.createDirectories(derived.resolve("bin")).resolve("mvn")
+        Files.writeString(maven, "#!/bin/sh\necho the derived Maven\n")
+        assert(maven.toFile.setExecutable(true))
+        // A script that looks in another directory would download. Without a JDK it fails first.
+        val builder = ProcessBuilder("/bin/sh", "./mvnw", "--version").directory(project.toFile)
+          .redirectErrorStream(true)
+        builder.environment().put("MAVEN_USER_HOME", userHome.toString)
+        builder.environment().put("JAVA_HOME", root.resolve("no-jdk").toString)
+        builder.environment().remove("MVNW_VERBOSE")
+        builder.environment().remove("MVNW_REPOURL")
+        repoUrl.foreach(builder.environment().put("MVNW_REPOURL", _))
+        val process = builder.start()
+        val output = String(process.getInputStream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
+        assertEquals((process.waitFor(), output.trim), (0, "the derived Maven"), s"$lines $repoUrl")
+      finally FileHelper.deleteRecursively(root)
 
   test("the distribution directory is the script's own derivation, hash function included"):
     val m2 = Paths.get("/Users/kenichi/.m2")

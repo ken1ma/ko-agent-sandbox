@@ -391,11 +391,11 @@ object RunOnHostSandbox:
   private def mvnDistribution(env: String => Option[String], workspaceRoot: Path): Either[StepRefusal, Path] =
     for
       wrapper <- context("mvn wrapper")(validateMvnWrapper(workspaceRoot, isExecutableFile))
-      _ <- context("mvn wrapper")(validateMvnWrapperScript(readLines(wrapper).getOrElse(Seq.empty)))
+      reading <- context("mvn wrapper")(validateMvnWrapperScript(readLines(wrapper).getOrElse(Seq.empty)))
       properties = workspaceRoot.resolve(".mvn").resolve("wrapper").resolve("maven-wrapper.properties")
       url <- context("mvn wrapper")(
         readText(properties).toRight(Refusal.PrereqMvnWrapperUnreadable(s"$properties is absent"))
-          .flatMap(mvnDistributionUrl(_, env("MVNW_REPOURL"))),
+          .flatMap(mvnDistributionUrl(_, env("MVNW_REPOURL"), reading)),
       )
       userHome <- context("mvn distribution")(mvnUserHome(env).toRight(unlocated("Maven user home", "MAVEN_USER_HOME")))
       home <- context("mvn distribution")(mvnDistributionHome(mvnDistributionDir(userHome, url), url, isExecutableFile))
