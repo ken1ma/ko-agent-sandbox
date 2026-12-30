@@ -1113,7 +1113,7 @@ launching in an unfamiliar workspace, as you would its build scripts.
   `container/ko-agent-sandbox/Containerfile` writes).
   - The window exists because an agent chooses which crates to add to a project.
   - `cargo install <crate>` ignores the window, for the crate and for its dependencies, and Cargo
-    1.100.1 has no setting that changes this. So an agent can still install a crate published an
+    1.101.0 has no setting that changes this. So an agent can still install a crate published an
     hour ago.
   - A version that `Cargo.lock` already names is used, young or not. So a lockfile written outside
     the sandbox brings in what it names, until `cargo update` in a session downgrades a version

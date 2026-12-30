@@ -106,7 +106,7 @@ RUN set -euxo pipefail; \
 
 FROM tools AS node
 
-ARG NODE_VERSION=26.15.0
+ARG NODE_VERSION=26.15.1
 
 RUN set -euxo pipefail; \
     case "$(uname -m)" in \
@@ -330,7 +330,7 @@ RUN set -euxo pipefail; \
 
 FROM tools AS uv
 
-ARG UV_VERSION=0.13.13
+ARG UV_VERSION=0.14.0
 
 RUN set -euxo pipefail; \
     UV_ASSET="uv-$(uname -m)-unknown-linux-gnu.tar.gz"; \
