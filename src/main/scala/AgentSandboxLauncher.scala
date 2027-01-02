@@ -3162,6 +3162,15 @@ object AgentSandboxLauncher:
         // - The launch starts the proxy once the lock is released.
         // - Of the persistent volume, the proxy mounts only `store`, whether or not it keeps a placeholder there, so no
         //   `podman volume rm` removes the volume while the launch waits at its start prompt.
+        // - The proxy joins the egress network before the internal one, so that `forwarding` stays 0 on the internal
+        //   network's bridge. netavark 2 sets the networks up in the order of the options.
+        //   - netavark keeps other networks out of an internal one by setting `forwarding` to 0 on its bridge. For a
+        //     network that is not internal, such as the egress network, netavark turns on the global setting. When the
+        //     global setting changes from 0 to 1, Linux sets `forwarding` to 1 on every bridge that exists
+        //     (https://github.com/containers/netavark/issues/1543).
+        //   - If the proxy joined the internal network first, a container on a network that is not internal could reach
+        //     the proxy of the first session in a fresh rootless network namespace (doc/evidence/run-on-host.md,
+        //     "Builds through a session's published proxy").
         awaitNetworks()
         awaitVolume()
         val proxyCreated = run(
@@ -3171,8 +3180,8 @@ object AgentSandboxLauncher:
             "--rm",
             "--pull=never",
             "--init",
-            s"--network=$sandboxNetwork",
             s"--network=$egressNetwork",
+            s"--network=$sandboxNetwork",
             "--cap-drop=ALL",
             "--security-opt=no-new-privileges",
             "--read-only",

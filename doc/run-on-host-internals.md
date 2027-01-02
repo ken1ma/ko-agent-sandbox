@@ -1250,9 +1250,10 @@ route from the host, and each route would have a cost:
     with empty caches ([evidence/run-on-host.md](evidence/run-on-host.md), "Builds through a
     session's published proxy"). `limitations.md`, "Pipes as small as 8 KiB", describes the hang
     that this can cause.
-- A published port can also be reached by another session's sandbox, in the case that the same
-  section of `evidence/run-on-host.md` records. So the proxy would have to check each client's
-  address.
+- Another session's sandbox can reach a published port if the proxies join their internal networks
+  before their egress networks (the same section of `evidence/run-on-host.md`). The launcher makes
+  each proxy join the egress network first, so the proxy would have to rely on that order or check
+  each client's address.
 - Relaying each connection through `podman exec` would add the round trip to the podman machine
   to exactly the path that the command was moved out of the podman machine to avoid.
 

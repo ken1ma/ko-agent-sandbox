@@ -911,23 +911,6 @@ none.
   - The change needs a larger state machine at the enforcement point, and a new argument against
     request smuggling in SECURITY.md, whose argument is the one-request rule.
 
-## An internal network that forwards in a new network namespace
-
-- [ ] Name the egress network before the sandbox's internal one when the launch creates the proxy's
-  container (`AgentSandboxLauncher`, "Proxy container").
-  - netavark keeps other networks out of an internal one by setting `forwarding` to 0 on its bridge.
-    Linux sets it back to 1 on every bridge when the global setting changes from 0 to 1, which
-    netavark does for the first ordinary network
-    (https://github.com/containers/netavark/issues/1543).
-  - Measured in a fresh rootless network namespace (netavark 2.1.0, 2026-12-31): with the internal
-    network named first, the internal bridge of the session that started first had 1, in two runs of
-    two. With the ordinary network named first, every internal bridge had 0, in two runs of two.
-  - With `forwarding` at 1, a container on an ordinary network reached a session's proxy at its
-    internal address. A sandbox has no route to another session's addresses, so it did not.
-  - netavark's firewall rules for internal networks, merged after 2.1.0, close this too
-    (https://github.com/containers/netavark/pull/1522). They do not cover a published port, and the
-    launcher publishes none.
-
 ## Remove the gvproxy workaround that makes the proxy close first
 
 - [ ] Send `Connection: close` with every request once `Podman.MinimumPodman`, below which the

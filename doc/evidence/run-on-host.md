@@ -118,15 +118,28 @@ times as long. In those rounds, two builds through the published proxy paused fo
 a reason not found.
 
 **Who reaches the published port** (2026-12-31), in eight cases, which differ in whether the
-rootless network namespace is fresh, which session starts first, and which network its proxy names
+rootless network namespace is fresh, which session starts first, and which network the proxies join
 first:
 
 - A client on the host reached the proxy in every case, and the proxy saw its own address as the
   client's. Its own sandbox's connections came from that sandbox's address.
 - A second session's sandbox reached the proxy through its own network's gateway in one case: a
-  fresh namespace, the second session started first, and the internal network named first. The proxy
-  saw that sandbox's address. `TODO.md`, "An internal network that forwards in a new network
-  namespace", has the cause.
+  fresh namespace, the second session started first, and the proxies joined the internal network
+  first. The proxy saw that sandbox's address.
+  - In the two cases with a fresh namespace where the proxies joined the internal network first,
+    `forwarding` was 1 on the internal bridge of the session that started first. In the other six
+    cases, it was 0 on every internal bridge. `AgentSandboxLauncher`, "Proxy container", has the
+    cause, and why the launcher makes the proxy join the egress network first.
+  - In the one case where `forwarding` was 1 on the published proxy's own internal bridge, a
+    container on a network that is not internal also reached that proxy at its internal address. The
+    second session's sandbox did not, since it has no route there.
+  - netavark's firewall rules for internal networks, merged after 2.1.0, also keep a container on
+    another network from the proxy's internal address. They do not keep it from a published port
+    (https://github.com/containers/netavark/pull/1522).
+- An unrelated container, on a network that is not internal, reached the proxy through the podman
+  machine's own address in every case. In the six cases where the proxy's record shows that
+  connection, it came from the same address as the host's client, so checking the address cannot
+  tell the two apart.
 - Neither of the host's two other addresses answered at the port.
 
 ## Mill without a daemon

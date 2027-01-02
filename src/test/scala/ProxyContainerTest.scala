@@ -84,6 +84,15 @@ class ProxyContainerTest extends munit.FunSuite:
         .linesIterator.map(_.trim).filter(_.nonEmpty).toVector.sorted
       assertEquals(attached, Vector(live.egressNetwork, live.sandboxNetwork).sorted)
 
+      // The listing above comes from a map, so the order is read from the create command. The launcher's comment at
+      // "Proxy container" says why the egress network comes first.
+      val networkOptions = inspect(proxy, "{{range .Config.CreateCommand}}{{println .}}{{end}}")
+        .linesIterator.map(_.trim).filter(_.startsWith("--network=")).toVector
+      assertEquals(
+        networkOptions,
+        Vector(s"--network=${live.egressNetwork}", s"--network=${live.sandboxNetwork}"),
+      )
+
       // The mounts are the leaf certificate with its own key, this run's audit log, and the persistent
       // volume's store, which the proxy writes (VolumeLayout.keepPlaceholders). The run's CA key is never
       // written: SECURITY.md's argument ("Who holds the CA key") rests on that. An earlier run's log
