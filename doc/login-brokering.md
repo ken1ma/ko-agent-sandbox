@@ -183,10 +183,12 @@ of each login:
     says that the login is unused, and a stored login has no line. A login's requests are any
     request at its API hosts and a `POST` at its token or revoke endpoints. Rules that allow only
     the documentation of `platform.claude.com` allow no request of the Claude login.
-  - The line shows the allowed accounts in the order that you gave them. Among several, it marks
-    each one that matches the store's login with "(logged in)": an `email=` and a `user=` line can
-    match the same login. Where the store has no login, the line says "not logged in". The heading
-    or the line shows the options file where the accounts come from it.
+  - The line shows the allowed accounts in the order that you gave them. It adds `(logged in)` to
+    each one that matches the store's login, or `(logged in as <email>)` to a `user=` account whose
+    email address the store has. An `email=` and a `user=` line can match the same login.
+  - An account without the mark was not logged in at the last report, or the launcher has no report
+    of the volume. The line of an unused login has no marks.
+  - The heading or the line shows the options file where the accounts come from it.
   - A refused login's line starts with "refused", and shows the store's account with its user ID,
     where the login accepts `user=`, and its organization and project.
   - A client's active account can differ from the store's, such as after a login in a launch without

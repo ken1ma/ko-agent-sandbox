@@ -1490,13 +1490,12 @@ manager, crun 1.31, through the launcher's jar from `sbt dist` and its `--build`
 | the linked worktree      | not measured: the share answers a socket bind `ENOTSUP`, so no socket |
 |                          | lies in the main worktree                                             |
 | the linked worktree's    | on 2026-12-19, from the `C:/...` pointer that `git worktree add`      |
-| git                      | wrote: under `live,bpf` and `live,fuse` the launch warned `git is     |
-|                          | read-only in this session`, `git status` worked, and `git add` failed |
-|                          | to create `index.lock` under `/mnt/c/.../.git/worktrees/<name>`, a    |
-|                          | read-only file system. `/proc/self/mountinfo` shows the run's         |
-|                          | `git-pointer` at `<worktree>/.git` as `ro,noatime`, so podman binds   |
-|                          | it inside the FUSE backend's mount too. The host's pointer was        |
-|                          | unchanged                                                             |
+| git                      | wrote: under `live,bpf` and `live,fuse` `git status` worked,          |
+|                          | and `git add` failed to create `index.lock` under                     |
+|                          | `/mnt/c/.../.git/worktrees/<name>`, a read-only file system.          |
+|                          | `/proc/self/mountinfo` shows the run's `git-pointer` at               |
+|                          | `<worktree>/.git` as `ro,noatime`, so podman binds it inside the FUSE |
+|                          | backend's mount too. The host's pointer was unchanged                 |
 | a FIFO the host made     | not measured: NTFS makes none                                         |
 | the refusals             | on 2026-12-19, every case but the host rename, 16 refusals, as on     |
 |                          | macOS; the host refuses to rename a directory a live session's share  |

@@ -717,10 +717,7 @@ class SandboxWorkspaceTest extends munit.FunSuite:
     assert(setsRelativeWorktrees(mainGitdir))
     Files.delete(mainGitdir.resolve("config"))
     assert(setsRelativeWorktrees(mainGitdir))
-    // The warning shows the directory as the launcher shows every host path. The agent's sentence names
-    // the path that git reads in the container and what fails there.
-    val warning = readOnlyGitWarning(bind, Os.Linux)
-    assert(warning.contains(mainGitdir.toString) && warning.contains("stay on the host"), warning)
+    // The agent's sentence names the path that git reads in the container and what fails there.
     val instruction = readOnlyGitInstruction(bind, Mount)
     assert(instruction.contains(s"`$Mount/.git`") && instruction.contains(s"`$mainGitdir`"), instruction)
     assert(instruction.contains("`commit`") && instruction.contains("`clean`"), instruction)

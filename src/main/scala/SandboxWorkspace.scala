@@ -879,12 +879,7 @@ object SandboxWorkspace:
     if step.isAbsolute then mountPathOf(os, from).contains(from.toString)
     else step.getRoot == null && step.normalize.iterator.asScala.takeWhile(_.toString == "..").size <= from.getNameCount
 
-  /** The launch's warning where the main worktree's gitdir is mounted read-only. */
-  def readOnlyGitWarning(bind: GitdirBind, os: Os = currentOs): String =
-    s"git is read-only in this session: the main worktree's gitdir ${pathInline(bind.source, os)} is " +
-      "mounted read-only. status, log and diff work; add, commit and switch stay on the host."
-
-  /** The same fact in the container's words, for the agent's instructions. */
+  /** What the agent's instructions say where the main worktree's gitdir is mounted read-only. */
   def readOnlyGitInstruction(bind: GitdirBind, mountPath: String): String =
     s"""Git is read-only in this session: `$mountPath/.git` names a gitdir under `${bind.target}`, the
        |main worktree's gitdir, which is mounted read-only. `status`, `log`, `diff` and `blame`

@@ -580,23 +580,26 @@ object AgentSandboxLauncher:
 
   /**
    * Whether a launch from a linked worktree shares its main worktree's agent-state volume.
-   * - The user answers as at confirmStart's prompt. The result is None where confirmStart would not ask either
-   *   (RunOnHostProvisioning follows the same rule).
+   * - The user answers as at confirmStart's prompt. Where confirmStart would not ask either, the worktree keeps its own
+   *   volume.
+   * - The launch prints no line about the result: the answer is on the screen, and SECURITY.md, "What the persistent
+   *   volume holds", says which volume a launch without the prompt mounts.
    * - The launch asks below the lines that show the two directories, before anything else is printed or created.
    * - The default is yes, unlike at the provisioning prompt, which asks about an unconfined host run. The launch is
    *   from the repository that the main worktree checks out, and the volume shares the same user's logins for that
    *   repository.
    */
-  def confirmSharedVolume(mode: String, reader: Option[Reader]): Option[Boolean] =
-    reader.filter(_ => mode == "pause").map: reader =>
-      reader.prompt(SharedVolumeExplained)
+  def confirmSharedVolume(mode: String, reader: Option[Reader]): Boolean =
+    startPrompt(mode, reader).exists: reader =>
+      reader.prompt(sharedVolumeExplained(reader.color))
       agreed(reader, "\nReuse persistent volume? [Y/n] ")
 
   /** The launch prints this text once before the question, not with each repeat of the question. The text is one line,
     * and the terminal wraps it. */
-  val SharedVolumeExplained: String =
-    "\nDetected a linked worktree. Reusing the main worktree's persistent volume shares agent " +
-      "credentials, history, configuration and MCP state.\n"
+  def sharedVolumeExplained(color: Boolean): String =
+    val consequence =
+      "Reusing the main worktree's persistent volume shares agent credentials, history, configuration and MCP state."
+    s"\nDetected a linked worktree. ${lookedUp(consequence, color)}\n"
 
   /** One yes-or-no question. y agrees, n declines, EOF declines and closes the line, and any other answer asks again.
     * `enter` is the answer that an empty line gives, yes by default, or None where it asks again too. */
@@ -616,8 +619,9 @@ object AgentSandboxLauncher:
           case Some(yes) => yes
           case None      => agreed(reader, prompt, enter)
 
-  /** What a question is printed to and its answer read from. readLine returns None at EOF. */
-  final case class Reader(prompt: String => Unit, readLine: () => Option[String])
+  /** What a question is printed to and its answer read from. readLine returns None at EOF. `color` is whether the
+    * stream that `prompt` writes to is tinted. */
+  final case class Reader(prompt: String => Unit, readLine: () => Option[String], color: Boolean = false)
 
   /**
    * The process's terminal, if stdin is one. Every prompt of the launcher asks through this reader.
@@ -625,10 +629,11 @@ object AgentSandboxLauncher:
    *   stream. Waiting for an answer from a pipe would hang a scripted launch instead of skipping the question.
    * - On Temurin 25.0.4.1's default provider, System.console() is null when stdin or stdout is redirected (measured
    *   2026-10-08), so the two checks agree there.
+   * - The console writes to stdout, so stdout decides the reader's `color`.
    */
   def terminalReader: Option[Reader] =
     Option(System.console()).filter(_.isTerminal).map: console =>
-      Reader(text => console.printf("%s", text), () => Option(console.readLine()))
+      Reader(text => console.printf("%s", text), () => Option(console.readLine()), colorStdout)
 
   /** The proxy streams bodies independently of their total size. Eight concurrent TLS downloads throttled to 1 MiB/s
     * peaked near 60 MB, while sequential multi-gigabyte transfers remained bounded. Even if the 64 MiB heap cap were
@@ -2447,9 +2452,6 @@ object AgentSandboxLauncher:
     // - A linked worktree may instead share its main worktree's volume. The user agrees to that right here, below the
     //   two lines that show both directories, and before the `using:` line, because the question is only about those
     //   two lines.
-    // - A launch without the hold keeps this worktree's own volume and says so. The line shows the option that shares
-    //   the volume without the prompt. After a launch that agreed, a scripted launch would otherwise seem to have lost
-    //   the main worktree's logins.
     val sharedVolume = parsed.persistentVolume.map: shared =>
       sharedVolumeNameRefusal(shared).foreach(reason => fail(s"error: $reason"))
       shared
@@ -2474,22 +2476,8 @@ object AgentSandboxLauncher:
     mainWorktree.foreach(main => System.err.println(pathLine("main git worktree", main, os)))
     sharedVolume.foreach: shared =>
       startupLines.println(sharedVolumeLine(shared, settings.options.from(PersistentVolumeOption, os)))
-    // The launch prints the answer, as the workspace root and egress lines print their modes, because an answer is a
-    // choice, and either answer continues the launch.
     val sharedWithMain: Option[Path] = mainWorktree.filter(_ => sharedVolume.isEmpty).filter: _ =>
-      confirmSharedVolume(sessionStartMode, terminalReader) match
-        case Some(true) =>
-          System.err.println(s"agent state: ${chosen("shared")} with the main git worktree")
-          true
-        case Some(false) =>
-          System.err.println(s"agent state: this worktree's ${chosen("own")}")
-          false
-        case None =>
-          System.err.println(
-            "agent state: this worktree's own; a launch without the prompt shares agent state " +
-              s"through $PersistentVolumeOption",
-          )
-          false
+      confirmSharedVolume(sessionStartMode, terminalReader)
 
     // The launch detects SELinux this early, because the read-only mode's refusal below must come before any resource
     // exists. Every fileBind reads the value again further down. The check asks for Enforcing specifically, because
@@ -3228,21 +3216,20 @@ object AgentSandboxLauncher:
     s"${CommandLine.GitWriteValue} has no effect on this directory's own repository, whose Git directory lies " +
       "outside the workspace. For git commands that write in a session, launch from the main worktree."
 
-  /** The launch's warnings about git in the session, each with whether its whole line is colored (HostCommands,
+  /** The launch's warning about git in the session, if any, with whether its whole line is colored (HostCommands,
     * "Emphasis").
-    * - The read-only git of a linked worktree is part of some users' daily work, and they commit on the host. So its
-    *   warning keeps the label only.
+    * - A linked worktree whose main gitdir is mounted gets no warning without `git-write`: git is then read-only in
+    *   every launch.
     * - With `git-write`, the user chose what a linked worktree does not give, and a launch elsewhere gives it.
     * - Where git does not work at all, noGitWarning covers `git-write` too, and names the directory to launch from, if
     *   there is one. gitWriteElsewhereWarning would name a wrong one for a submodule, whose git works from its
     *   superproject. */
-  def gitWarnings(
+  def gitWarning(
     mountedGitdir: Option[GitdirBind], noGit: Option[NoGit], gitWrite: Boolean, os: Os,
-  ): Vector[(String, Boolean)] =
+  ): Option[(String, Boolean)] =
     mountedGitdir match
-      case Some(bind) =>
-        (readOnlyGitWarning(bind, os) -> false) +: Option.when(gitWrite)(gitWriteElsewhereWarning -> true).toVector
-      case None => noGit.map(cause => noGitWarning(cause, os) -> cause.launchFrom.isDefined).toVector
+      case Some(_) => Option.when(gitWrite)(gitWriteElsewhereWarning -> true)
+      case None    => noGit.map(cause => noGitWarning(cause, os) -> cause.launchFrom.isDefined)
 
   private def printLaunchLines(
     parsed: ParsedCommandLine,
@@ -3272,9 +3259,9 @@ object AgentSandboxLauncher:
     //   instead (HostCommands.weakened).
     val options = settings.options
     // The git warning qualifies the workspace line's mode: the mount is sound, and git either is not there, or
-    // reads the main worktree's gitdir and writes nothing. The warning applies to every mode, since what git
-    // needs is absent from the container under each mode.
-    gitWarnings(mountedGitdir, noGit, parsed.workspaceSettings.gitWrite, os).foreach: (warning, toFix) =>
+    // cannot write the main worktree's gitdir although the mode says `git-write`. Where git is not there, the warning
+    // applies to every mode, since what git needs is absent from the container under each mode.
+    gitWarning(mountedGitdir, noGit, parsed.workspaceSettings.gitWrite, os).foreach: (warning, toFix) =>
       if toFix then warnToFix(warning) else warn(warning)
     gitdirBindRefusal.foreach: reason =>
       System.err.println(s"note: the main worktree's gitdir is not mounted; $reason")

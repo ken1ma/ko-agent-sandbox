@@ -140,12 +140,14 @@ object LoginReports:
    * - `reachable` are the logins that the session's rules let a stored login use (Login.reachableIn). Another login
    *   has a line only where the launch allows an account for it, since every launch shows what the options file
    *   supplies.
-   * - A line is short where all is as the user set it: the allowed account's address.
-   * - Several settings keep the order in which the user gave them, and each one that matches the store's login says so.
+   * - Several settings keep the order in which the user gave them. Each one that matches the store's login gets the
+   *   mark `(logged in)`, or `(logged in as <email>)` where the setting is a `user=` and the store has the address.
+   * - An allowed account without the mark was not logged in at the last report, or there is no `report`. The line of an
+   *   unused login has no marks.
    * - A refused login's line describes the stored account in full, since the user decides from it whether the account
    *   is theirs.
-   * - `report` is None where no proxy has reported the volume yet, and the lines then say nothing about the store. The
-   *   report can be older than a login in another workspace on the volume.
+   * - `report` is None where no proxy has reported the volume yet, or the launcher could not read a report. The report
+   *   can be older than a login in another workspace on the volume.
    * - `fromFile` are the logins whose setting the options file `file` gave. The heading says so once where that holds
    *   for every line.
    * - Under --accept-any-login the block leaves out the logins without an allowed account, one of which the session
@@ -172,10 +174,8 @@ object LoginReports:
         case Some(held) if allowed.nonEmpty =>
           def shownMatching(setting: AllowedAccount) =
             val address = held.email.filter(_ => setting.label == AccountLabel.User).map(HostCommands.shown(_))
-            shownAllowed(setting) + (
-              if allowed.size == 1 then address.fold("")(email => s", $email")
-              else address.fold(" (logged in)")(email => s" (logged in as $email)")
-            )
+            val mark = address.fold("(logged in)")(email => s"(logged in as $email)")
+            s"${shownAllowed(setting)} ${HostCommands.loggedIn(mark, color)}"
           val matching = allowed.filter(_.matches(held.email, held.id))
           Some(
             if matching.isEmpty then
@@ -185,7 +185,7 @@ object LoginReports:
                 .map(setting => if matching.contains(setting) then shownMatching(setting) else shownAllowed(setting))
                 .mkString(" or "),
           )
-        case None if allowed.nonEmpty => Some(anyAllowed + (if report.isDefined then ", not logged in" else ""))
+        case None if allowed.nonEmpty => Some(anyAllowed)
         case Some(held) if !selection.any =>
           Some(s"refused, no account allowed; the store has ${described(login, held)}")
         case _ => None

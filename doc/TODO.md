@@ -744,9 +744,8 @@ the policy refuses every mutation on the share's filesystem type outside a recor
 - [ ] Revise the guard's checks that rely on the sandbox writing nothing in a gitdir outside the
   workspace (`guard.rs`, `check_object_store`).
 - [ ] Drop the launch's warning that `git-write` has no effect here (`gitWriteElsewhereWarning`).
-- [ ] Derive the launcher's git warning, the agent instructions' git line and
-  `KO_AGENT_SANDBOX_GIT` from the bind's access, not from the bind's presence
-  (`SandboxWorkspace.readOnlyGitWarning`, `SandboxWorkspace.readOnlyGitInstruction`,
+- [ ] Derive the agent instructions' git line and `KO_AGENT_SANDBOX_GIT` from the bind's access, not
+  from the bind's presence (`SandboxWorkspace.readOnlyGitInstruction`,
   `AgentSandboxLauncher.sessionFactArguments`).
   - In a session with the writable bind, the variable is `read-write` (`design.md`,
     `KO_AGENT_SANDBOX_GIT`).
@@ -1164,7 +1163,6 @@ Recorded Windows results (Windows Server 2025, 10.0.26100.32522, podman 6.1.0; 2
 Recorded Windows results (WSL2 6.18.58.1, podman 6.2.0, BPF backend; 2026-11-23), from a linked
 worktree whose `.git` holds the hand-written pointer `gitdir: ../<main>/.git/worktrees/<name>`:
 
-- The launch prints `git is read-only in this session`.
 - `git status` in the session works, and `git add` fails: git cannot create `index.lock` in the
   main worktree's gitdir, a read-only file system there.
 

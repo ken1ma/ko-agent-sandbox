@@ -23,6 +23,7 @@ class LoginConfirmationTest extends munit.FunSuite:
     * answer. */
   private def settled(
     log: String, typed: String, outcome: String = s"${LoginBrokering.HeldStoredLine}\n", ended: Boolean = true,
+    color: Boolean = false,
   ): Settled =
     val file = Files.createTempFile("proxy", ".log")
     try
@@ -32,7 +33,7 @@ class LoginConfirmationTest extends munit.FunSuite:
       val keys = typed.linesIterator
       val shown = LoginConfirmation.settle(
         ended, file,
-        reader = AgentSandboxLauncher.Reader(asked :+= _, () => keys.nextOption()),
+        reader = AgentSandboxLauncher.Reader(asked :+= _, () => keys.nextOption(), color),
         answer = line =>
           answered :+= line
           Files.writeString(file, s"$log$outcome")
@@ -48,12 +49,12 @@ class LoginConfirmationTest extends munit.FunSuite:
 
   test("a yes sends the shown account to the proxy, and allows it once the store has the login"):
     val yes = settled(heldLine("claude" -> address), typed = "y")
-    // The address may be tinted, as the test's own terminal decides.
-    val asked = "(?s).*claude as \\S*a@example.com\\S* \\(organization Org\\\\x1b\\[31m\\).*"
-    assert(yes.asked.head.matches(asked), yes.asked.head)
-    val claude = agentsandbox.egress.LoginCatalog.Image.login("claude").get
-    val tinted = LoginReports.described(claude, address, HostCommands.weakened(_, color = true))
-    assert(tinted.startsWith(s"${HostCommands.weakened("a@example.com", color = true)} (organization"), tinted)
+    assert(yes.asked.head.contains(" claude as a@example.com (organization Org\\x1b[31m)."), yes.asked.head)
+    // Only the address is orange, where the reader's `color` says so.
+    val tinted = settled(heldLine("claude" -> address), typed = "y", color = true).asked.head
+    assert(
+      tinted.contains(" claude as \u001b[38;5;208ma@example.com\u001b[0m (organization Org\\x1b[31m)."), tinted,
+    )
     assertEquals(
       (yes.answered, yes.allowed, yes.shown),
       (Vector("claude:email=a@example.com"), Vector("claude claude:email=a@example.com"), Vector("allowed")),

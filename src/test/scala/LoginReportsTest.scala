@@ -71,10 +71,10 @@ class LoginReportsTest extends munit.FunSuite:
 
   private def banner(
     stored: Option[Map[String, ReportedLogin]], settings: String, reachable: Vector[agentsandbox.egress.Login] = Hosts,
-    fromFile: Set[String] = Set.empty,
+    fromFile: Set[String] = Set.empty, color: Boolean = false,
   ): Vector[String] =
     val report = stored.map(LoginReport(Instant.parse("2026-12-19T10:00:00Z"), _))
-    LoginReports.bannerLines(report, selected(settings), reachable, fromFile, "F", color = false)
+    LoginReports.bannerLines(report, selected(settings), reachable, fromFile, "F", color)
 
   private val Claude = ReportedLogin(Some("a@example.com"), Some("Org"), None, Some("user-1"))
   private val Codex = ReportedLogin(Some("c@example.com"), id = Some("user-2"))
@@ -91,7 +91,8 @@ class LoginReportsTest extends munit.FunSuite:
     val settings = "claude:email=a@example.com codex:user=user-2 opencode:email=c@example.com"
     val all = Set("claude", "codex", "opencode")
     val lines = Vector(
-      "  claude: a@example.com", "  codex: user ID user-2, c@example.com", "  opencode: c@example.com, not logged in",
+      "  claude: a@example.com (logged in)", "  codex: user ID user-2 (logged in as c@example.com)",
+      "  opencode: c@example.com",
     )
     val stored = Some(Map("claude" -> Claude, "codex" -> Codex))
     assertEquals(banner(stored, settings, fromFile = all), "logins (allowed in F):" +: lines)
@@ -112,7 +113,7 @@ class LoginReportsTest extends munit.FunSuite:
       ),
     )
     assertEquals(banner(stored, "", reachable = Vector.empty), Vector.empty)
-    // Without a report, the banner does not say whether the store has a login.
+    // Without a report, no account is marked.
     assertEquals(banner(None, "claude:email=a@example.com"), Vector("logins:", "  claude: a@example.com"))
     // A login that is not brokered has a line of its own (LaunchMessages.unbrokeredLoginLine).
     assertEquals(banner(Some(Map("claude" -> Claude)), "claude:no-broker"), Vector.empty)
@@ -146,7 +147,14 @@ class LoginReportsTest extends munit.FunSuite:
       banner(stored, "claude:email=a@example.com claude:user=user-1")(1),
       "  claude: a@example.com (logged in) or user ID user-1 (logged in as a@example.com)",
     )
-    assertEquals(banner(Some(Map.empty), settings)(1), s"  claude: $every, not logged in")
+    assertEquals(banner(Some(Map.empty), settings)(1), s"  claude: $every")
+    // The mark is green, and each account keeps the color of its source.
+    val (purple, green, off) = ("\u001b[38;5;207m", "\u001b[32m", "\u001b[0m")
+    assertEquals(
+      banner(stored, settings, color = true)(1),
+      s"  claude: ${purple}b@example.com$off or ${purple}a@example.com$off $green(logged in)$off or " +
+        s"${purple}user ID user-9$off",
+    )
     assertEquals(
       banner(stored, settings, reachable = Vector.empty)(1),
       s"  claude: $every, unused: this launch allows none of the login's requests",
@@ -159,7 +167,7 @@ class LoginReportsTest extends munit.FunSuite:
   test("under --accept-any-login the banner leaves out the logins that the session may replace"):
     val stored = Some(Map("claude" -> Claude, "codex" -> Codex))
     assertEquals(
-      banner(stored, "any codex:email=c@example.com"), Vector("logins:", "  codex: c@example.com"),
+      banner(stored, "any codex:email=c@example.com"), Vector("logins:", "  codex: c@example.com (logged in)"),
     )
 
   test("a report that cannot be read is none, and a note says so"):

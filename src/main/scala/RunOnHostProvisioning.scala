@@ -16,9 +16,7 @@ import scala.jdk.CollectionConverters.*
 
 import AgentSandboxLauncher.Reader
 import FileHelper.{directoryEntries, isExecutableFile}
-import HostCommands.{
-  colorStderr, consented, displayPath, hostProcess, pathInline, renderArgument, shown, warn, weakened,
-}
+import HostCommands.{consented, displayPath, hostProcess, pathInline, renderArgument, shown, warn, weakened}
 import RunOnHostPrereqs.{Program, Refusal}
 import RunOnHostSandbox.StepRefusal
 
@@ -136,7 +134,6 @@ object RunOnHostProvisioning:
     reader: Option[Reader],
     run: Finding.Provisionable => Either[String, Int],
     report: String => Unit = warn,
-    color: Boolean = colorStderr,
   ): Unit =
     def say(line: String): Unit = report(shown(line))
     builds.foreach: build =>
@@ -148,7 +145,7 @@ object RunOnHostProvisioning:
             reader.prompt(
               weakened(
                 shown(s"run `$command` in ${pathInline(provisionable.buildDirectory)} now, unconfined on the host?"),
-                color,
+                reader.color,
               ) + " [y/N] ",
             )
             if consented(reader.readLine()) then

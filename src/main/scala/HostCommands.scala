@@ -167,7 +167,7 @@ object HostCommands:
    * banner, `--egress-effective` and the rule file then read and grep alike, and the reader is not shouted at for
    * the mode they selected.
    *
-   * Color is the emphasis, and each hue has one meaning, except red, which has two:
+   * Color is the emphasis, and each hue has one meaning outside a headroom figure, except red, which has two:
    *
    *   - red: the launch stopped, on the first line of the refusal (stopped), or a session can make programs on the host
    *     run its commands, on `git-write` (dangerous).
@@ -192,6 +192,10 @@ object HostCommands:
    *     directory, and the options file's `(from …)` after a value that it supplied. Words that every launch repeats
    *     beside a figure are gray too, such as `podman machine` and `available`. The reader skips this text on every
    *     ordinary launch, and the tint teaches the reader to skip it without learning to skip the lines around it.
+   *     - The sentence that says what sharing the main worktree's volume shares is gray too, although the user agrees
+   *       to it: the sentence is the same at every launch from a linked worktree (sharedVolumeExplained).
+   *   - green: the mark `(logged in)` or `(logged in as <email>)`, after the allowed account that the volume's store is
+   *     logged in to (loggedIn). The account keeps the purple of its source.
    *   - green, orange and red on a headroom figure: a measurement's scale, outside this ranking (Headroom).
    *
    * A warning's label is tinted and not its message, as sbt and mill tint only `[warn]`. A grant is tinted in the same
@@ -277,12 +281,15 @@ object HostCommands:
     * background alike. The theme's bright black can be either. */
   def lookedUp(text: String, color: Boolean = colorStderr): String = tinted("38;5;245", text, color)
 
+  /** The mark on the allowed account that the store is logged in to. */
+  def loggedIn(text: String, color: Boolean = colorStderr): String = tinted(Green, text, color)
+
   /** The scale of a headroom figure: green where the available memory is enough for the action, orange where the
     * action gets a warning, and red where the memory is short. AgentSandboxLauncher.launchMemoryHeadroom and
     * buildMemoryHeadroom each define their own scale. Only the figure has the scale's color, so the words lose
     * nothing where the escape is not rendered. */
   enum Headroom(val code: String):
-    case Ample extends Headroom("32")
+    case Ample extends Headroom(Green)
     case Warned extends Headroom(Orange)
     case Short extends Headroom(Red)
 
@@ -320,6 +327,7 @@ object HostCommands:
   private val ErrorLabel = "error:"
   private val Esc = 27.toChar
   private final val Red = "31"
+  private final val Green = "32"
   private final val Orange = "38;5;208"
   private final val Purple = "38;5;207"
   private final val BluerPurple = "38;5;135"
@@ -337,8 +345,9 @@ object HostCommands:
    */
   lazy val colorStderr: Boolean = colorAllowed(env("NO_COLOR"), env("TERM")) && rendersEscapes(2)
 
-  /** For the `--stats` report and `--egress-effective`'s list, the stdout output that the launcher tints. A reader is
-    * as likely to pipe stdout as to watch it, so the launcher asks about stdout separately. */
+  /** For what the launcher tints on stdout: the `--stats` report, `--egress-effective`'s list and the questions of
+    * AgentSandboxLauncher.terminalReader. A reader is as likely to pipe stdout as to watch it, so the launcher asks
+    * about stdout separately. */
   lazy val colorStdout: Boolean = colorAllowed(env("NO_COLOR"), env("TERM")) && rendersEscapes(1)
 
   /** A program is expected to honour `NO_COLOR` and `TERM=dumb`. The launcher reads no color variable of

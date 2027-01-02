@@ -1079,7 +1079,7 @@ lifecycle, benchmark and launcher suites binds its figures to the digest of its 
     it. While a linked worktree's session still mounts the volume, podman refuses the removal, and
     the reset reports that failed step. Run the reset again after that session ends.
   - When the launch shows no prompt (`--session-start=immediate`, or no terminal), the launcher
-    mounts the worktree's own volume and says so.
+    mounts the worktree's own volume.
 - Removing a stored credential does not revoke copies already held elsewhere. Revocation remains the
   provider's operation.
 - Concurrent sessions of a workspace mount the volume read-write. Writes to the same state file can

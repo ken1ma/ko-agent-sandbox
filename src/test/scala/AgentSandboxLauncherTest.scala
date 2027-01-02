@@ -487,21 +487,18 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
 
   test("git-write is said to have no effect only in a linked worktree, and only what to fix is colored whole"):
     val bind = SandboxWorkspace.GitdirBind(Paths.get("/main/.git"), "/main/.git", None)
-    val readOnly = SandboxWorkspace.readOnlyGitWarning(bind, Os.Linux)
-    def warnings(mounted: Boolean, noGit: Option[SandboxWorkspace.NoGit], gitWrite: Boolean) =
-      gitWarnings(Option.when(mounted)(bind), noGit, gitWrite, Os.Linux)
-    assertEquals(warnings(mounted = true, None, gitWrite = false), Vector(readOnly -> false))
-    assertEquals(
-      warnings(mounted = true, None, gitWrite = true), Vector(readOnly -> false, gitWriteElsewhereWarning -> true),
-    )
+    def warning(mounted: Boolean, noGit: Option[SandboxWorkspace.NoGit], gitWrite: Boolean) =
+      gitWarning(Option.when(mounted)(bind), noGit, gitWrite, Os.Linux)
+    assertEquals(warning(mounted = true, None, gitWrite = false), None)
+    assertEquals(warning(mounted = true, None, gitWrite = true), Some(gitWriteElsewhereWarning -> true))
     val main = Paths.get("/main")
     for launchFrom <- Vector(Some(main), None); gitWrite <- Vector(true, false) do
       val below = SandboxWorkspace.NoGit.Above(main, launchFrom)
       assertEquals(
-        warnings(mounted = false, Some(below), gitWrite),
-        Vector(SandboxWorkspace.noGitWarning(below, Os.Linux) -> launchFrom.isDefined),
+        warning(mounted = false, Some(below), gitWrite),
+        Some(SandboxWorkspace.noGitWarning(below, Os.Linux) -> launchFrom.isDefined),
       )
-    assertEquals(warnings(mounted = false, None, gitWrite = true), Vector.empty)
+    assertEquals(warning(mounted = false, None, gitWrite = true), None)
 
   test("a host git older than 2.34 gets the bisect warning, and a later one gets none"):
     assertEquals(
@@ -819,21 +816,29 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
         assert(!InvisibleTypes.contains(Character.getType(rendered)), f"U+$cp%04X rendered as $out")
 
   test("a linked worktree's sharing is confirmed as the start is, and not asked about when the launch does not hold"):
-    def share(mode: String, answers: Option[String]*): (Option[Boolean], Vector[String]) =
+    def share(mode: String, answers: Option[String]*): (Boolean, Vector[String]) =
+      asked(mode, color = false, answers*)
+    def asked(mode: String, color: Boolean, answers: Option[String]*): (Boolean, Vector[String]) =
       val prompts = Vector.newBuilder[String]
       val remaining = answers.iterator
-      val reader = Reader(prompts += _, () => if remaining.hasNext then remaining.next() else None)
+      val reader = Reader(prompts += _, () => if remaining.hasNext then remaining.next() else None, color)
       (confirmSharedVolume(mode, Some(reader)), prompts.result())
     val prompt = "\nReuse persistent volume? [Y/n] "
-    assertEquals(share("pause", Some("")), (Some(true), Vector(SharedVolumeExplained, prompt)))
-    assertEquals(share("pause", Some("y"))._1, Some(true))
-    assertEquals(share("pause", Some("n"))._1, Some(false))
+    val explained = sharedVolumeExplained(color = false)
+    assertEquals(share("pause", Some("")), (true, Vector(explained, prompt)))
+    assertEquals(share("pause", Some("y"))._1, true)
+    assertEquals(share("pause", Some("n"))._1, false)
     // EOF declines, as at the hold: nothing was agreed to, so the worktree keeps its own volume.
-    assertEquals(share("pause")._1, Some(false))
-    assertEquals(share("pause", Some("?"), Some("y")), (Some(true), Vector(SharedVolumeExplained, prompt, prompt)))
-    // A launch that does not hold asks nothing, and the result is None rather than a decision.
-    assertEquals(share("immediate", Some("y")), (None, Vector()))
-    assertEquals(confirmSharedVolume("pause", None), None)
+    assertEquals(share("pause")._1, false)
+    assertEquals(share("pause", Some("?"), Some("y")), (true, Vector(explained, prompt, prompt)))
+    // A launch that does not hold asks nothing, and the worktree keeps its own volume.
+    assertEquals(share("immediate", Some("y")), (false, Vector()))
+    assertEquals(confirmSharedVolume("pause", None), false)
+    // Only the sentence that says what sharing shares is gray (HostCommands, "Emphasis").
+    // The reader's `color` decides whether it is.
+    val tinted = asked("pause", color = true, Some("y"))._2.head
+    assert(tinted.startsWith("\nDetected a linked worktree. \u001b[38;5;245mReusing "), tinted)
+    assert(tinted.endsWith("MCP state.\u001b[0m\n"), tinted)
     // The volume agreed to is the one that a launch from the main worktree mounts. A linked
     // worktree's reset names that volume with the directory whose reset removes it.
     val main = Paths.get("/src/app")

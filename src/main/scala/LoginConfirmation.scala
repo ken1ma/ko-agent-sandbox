@@ -31,8 +31,8 @@ object LoginConfirmation:
   private val Unchanged = "the persistent volume's logins stay as they are"
 
   /** The login that the session's log, given by its lines, reports as held. The launcher allows an account here only by
-    * its address, so it asks about no login without one. */
-  def heldIn(log: Iterator[String], catalog: LoginCatalog = LoginCatalog.Image): Held =
+    * its address, so it asks about no login without one. `color` is that of the reader that asks. */
+  def heldIn(log: Iterator[String], color: Boolean, catalog: LoginCatalog = LoginCatalog.Image): Held =
     LoginReport.lastHeldIn(log) match
       case None =>
         Held.Absent("no login to confirm: the session completed none to an account that it does not already allow")
@@ -63,7 +63,7 @@ object LoginConfirmation:
                     s"address: ${shown(problem)}; $Unchanged${byId.getOrElse("")}",
                 )
               case Right(spelled) =>
-                val described = catalog.login(name).fold("")(LoginReports.described(_, login, weakened(_)))
+                val described = catalog.login(name).fold("")(LoginReports.described(_, login, weakened(_, color)))
                 Held.Confirmable(name, described, spelled)
 
   /** What the proxy logged about the user's answer, or None before that. A last line without its end is left out. */
@@ -119,7 +119,7 @@ object LoginConfirmation:
     allow: (String, String) => Vector[String],
     bound: java.time.Duration = StoreBound,
   ): Vector[String] =
-    def held = Using.resource(Files.lines(log, UTF_8))(lines => heldIn(lines.iterator.asScala))
+    def held = Using.resource(Files.lines(log, UTF_8))(lines => heldIn(lines.iterator.asScala, reader.color))
     try
       if !sessionEnded then
         discard()

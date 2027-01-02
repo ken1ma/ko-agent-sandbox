@@ -307,7 +307,8 @@ class RunOnHostProvisioningTest extends UnixHostSuite:
     // color.
     val (tinted, tintedPrompts) = answering("n")
     provision(
-      builds.drop(1), _ => Some(provisionable), Some(tinted), run = _ => Right(0), report = _ => (), color = true,
+      builds.drop(1), _ => Some(provisionable), Some(tinted.copy(color = true)), run = _ => Right(0),
+      report = _ => (),
     )
     assertEquals(
       tintedPrompts(),
