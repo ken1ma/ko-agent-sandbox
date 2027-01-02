@@ -10,9 +10,10 @@ import java.nio.file.{
 }
 import java.nio.file.attribute.{PosixFilePermission, PosixFilePermissions}
 import java.time.Instant
-import java.time.temporal.ChronoUnit
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
+
+import agentsandbox.egress.LogHelper
 
 object FileHelper:
 
@@ -154,12 +155,12 @@ object FileHelper:
     Files.createDirectories(path)
     if posixPermissions(path) then Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rwx------"))
 
-  /** Appends a line to one of a run's logs, after the UTC time to the second, as the proxy stamps `proxy.log`
-    * (LogHelper.stampLines). A failed write loses only the line. */
+  /** Appends a line to one of a run's logs, prefixed with the current time in the format of `proxy.log`'s stamps
+    * (LogHelper.timestamp). A failed write loses only the line. */
   def appendTimestamped(log: Path, line: String): Unit =
     try
       Files.writeString(
-        log, s"${Instant.now().truncatedTo(ChronoUnit.SECONDS)} $line\n", StandardCharsets.UTF_8,
+        log, s"${LogHelper.timestamp(Instant.now())} $line\n", StandardCharsets.UTF_8,
         StandardOpenOption.CREATE, StandardOpenOption.APPEND,
       )
     catch case _: IOException => ()

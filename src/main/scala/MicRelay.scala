@@ -390,7 +390,17 @@ object MicRelay:
       |  done
       |}
       |
-      |mic_say() { printf '%s %s\\n' "$$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$$*" >> "$$mic_log"; }
+      |# Prints the time as LogHelper.timestamp does. The function cuts %N to three digits, because macOS's date
+      |# does not support GNU's %3N (macOS 27.2.1). Where date does not support %N, the function leaves the
+      |# fraction out.
+      |mic_say() {
+      |  mic_now=$$(date -u '+%Y-%m-%dT%H:%M:%S.%N')
+      |  case "$$mic_now" in
+      |    *.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) mic_now=$${mic_now%??????} ;;
+      |    *) mic_now=$${mic_now%%.*} ;;
+      |  esac
+      |  printf '%sZ %s\\n' "$$mic_now" "$$*" >> "$$mic_log"
+      |}
       |
       |# TERM, and the tree KILLed if it outlives a second. A pid that is gone is never signalled again.
       |mic_end() {

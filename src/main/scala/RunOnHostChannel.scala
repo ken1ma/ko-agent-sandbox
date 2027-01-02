@@ -656,15 +656,7 @@ object RunOnHostChannel:
         val forwardedNames = RunOnHostSandbox.forwardedNames(rest)
         val trailing = rest.filterNot(isOption)
         val logPath = Path.of(logFile)
-        def log(line: String): Unit =
-          try
-            java.nio.file.Files.writeString(
-              logPath,
-              s"${java.time.Instant.now()} $line\n",
-              java.nio.file.StandardOpenOption.CREATE,
-              java.nio.file.StandardOpenOption.APPEND,
-            )
-          catch case _: IOException => ()
+        def log(line: String): Unit = FileHelper.appendTimestamped(logPath, line)
         val workspaceRoot =
           try Path.of(workspaceArg).toRealPath()
           catch

@@ -357,6 +357,9 @@ directory:
 
 - With no arguments, `--egress-log` prints each run's proxy audit logs, oldest run first and
   `proxy.log` first within a run.
+- On macOS and Windows, the podman machine's clock stamps `proxy.log`, and the host's clock stamps
+  the other files. The two clocks can differ, so timestamps do not reliably order a line of
+  `proxy.log` against a line of another file.
 - A launch keeps the newest 20 run directories. A launch also keeps an older run directory while
   either container of that run exists, running or not, since the run's proxy, runner or relay may
   still append to its files.
@@ -376,7 +379,7 @@ directory:
 
 A refusal reads as
 
-    2026-08-26T11:59:38Z deny github.com POST /owner/repo.git/git-receive-pack POST not granted
+    2026-08-26T11:59:38.250Z deny github.com POST /owner/repo.git/git-receive-pack POST not granted
 
 SECURITY.md lists every field and reason (`../SECURITY.md`, "The audit line grammar").
 

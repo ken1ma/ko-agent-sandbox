@@ -1280,8 +1280,8 @@ the explanation that ends a `deny` or `error` line, which is meant for people an
     <instant> deny          <host> <method> [<target>] [id=<n>] <why>
     <instant> error         <host> <method> [<target>] [id=<n>] <why>
 
-Timestamps use UTC with second precision, for example `2026-08-26T11:59:38Z`. Every line carries a
-timestamp, including startup lines; the examples below omit it.
+Each line, startup lines included, starts with a UTC timestamp that always has three fraction
+digits, such as `2026-08-26T11:59:38.250Z`. The examples below omit it.
 
 - **`<host>`** is the `CONNECT` target. In a refusal before DNS, the field shows the target as the
   sandbox requested it, which the ruleset need not allow. Once the ruleset allows the host, the

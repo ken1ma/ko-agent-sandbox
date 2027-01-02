@@ -12,10 +12,11 @@ package agentsandbox.launcher
 
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files, Path, Paths}
+import java.time.Instant
 import java.util.regex.Pattern
 
 import scala.jdk.CollectionConverters.*
-import scala.util.Using
+import scala.util.{Try, Using}
 
 import agentsandbox.egress.LogHelper
 
@@ -152,12 +153,13 @@ object MeasurementReport:
   /** What the reader found. `findings` are the lines that no record accepts; the rest is for a person to read. */
   final case class Report(text: String, findings: Vector[String], probes: Vector[Probe])
 
-  /** The log's lines stamped at `from` or later, a time as the proxy stamps its lines (`2026-11-19T10:40:54Z`). The
-    * stamps have a fixed width, so their text order is their time order. */
+  /** The log's lines stamped at `from` or later. The driver prints `from` to the second, and the proxy stamps its lines
+    * to the millisecond, so the two compare as instants and not as text. */
   def since(log: Vector[String], from: String): Vector[String] =
-    log.filter(line => StampPrefix.matches(line.take(20)) && line.take(20) >= from)
+    val start = instantOf(from)
+    log.filter(line => instantOf(line.takeWhile(_ != ' ')).exists(at => start.exists(!at.isBefore(_))))
 
-  private val StampPrefix = raw"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z".r
+  private def instantOf(text: String): Option[Instant] = Try(Instant.parse(text)).toOption
 
   /** The lines to judge: all of them, or those from `from` on. A window with no audit line is refused, since it would
     * read as a clean run: the log is an older run's, or the time is not this run's. */
@@ -257,7 +259,7 @@ object MeasurementReport:
   def main(args: Array[String]): Unit =
     val (sinceArgs, paths) = args.toVector.partition(_.startsWith("--since="))
     val from = sinceArgs.lastOption.map(_.stripPrefix("--since="))
-    if from.exists(!StampPrefix.matches(_)) then
+    if from.exists(instantOf(_).isEmpty) then
       System.err.println(
         "measurement report: --since takes a UTC time such as 2026-11-19T10:40:54Z, as the driver prints it",
       )

@@ -15,6 +15,8 @@ package agentsandbox.launcher
 import java.nio.file.Path
 import java.time.Instant
 
+import agentsandbox.egress.LogHelper
+
 final class LaunchTimings:
   private val startNanos = System.nanoTime()
   private val lines = Vector.newBuilder[String]
@@ -32,11 +34,14 @@ final class LaunchTimings:
 
   /** The parts as they ended, then the whole launch, the start prompt's wait included, and the handover's time. */
   def text(handover: Instant): String =
-    logText(parts ++ Vector(whole("the launch until the handover"), s"handed over to podman start at $handover"))
+    logText(
+      parts :+ whole("the launch until the handover")
+        :+ s"handed over to podman start at ${LogHelper.timestamp(handover)}",
+    )
 
   /** The cleanup's beginning, its parts as they ended, then the whole cleanup. */
   def quitText(began: Instant): String =
-    logText((s"the cleanup began at $began" +: parts) :+ whole("the cleanup"))
+    logText((s"the cleanup began at ${LogHelper.timestamp(began)}" +: parts) :+ whole("the cleanup"))
 
   private def parts: Vector[String] = synchronized(lines.result())
   private def whole(what: String): String = s"$what: ${millis(startNanos, System.nanoTime())}ms"

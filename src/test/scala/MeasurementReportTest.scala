@@ -30,10 +30,10 @@ class MeasurementReportTest extends munit.FunSuite:
 
   test("since keeps the lines stamped at its time or later, and drops the unstamped ones"):
     val log = Vector(
-      "2026-11-14T08:59:59Z error repo.example GET /a.pom relay: client: Broken pipe",
+      "2026-11-14T08:59:59.999Z error repo.example GET /a.pom relay: client: Broken pipe",
       "egress profile: deny-unless-allowed",
-      "2026-11-14T09:00:00Z allow api.example GET /v1/models id=1 -> 1.2.3.4",
-      "2026-11-14T09:00:01Z deny other.example CONNECT host not allowed",
+      "2026-11-14T09:00:00.120Z allow api.example GET /v1/models id=1 -> 1.2.3.4",
+      "2026-11-14T09:00:01.000Z deny other.example CONNECT host not allowed",
     )
     assertEquals(since(log, "2026-11-14T09:00:00Z"), log.drop(2))
 

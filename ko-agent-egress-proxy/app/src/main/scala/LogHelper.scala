@@ -1,6 +1,7 @@
 // The audit log's form. This file holds:
 //
-// - the line grammar and the per-line UTC stamp;
+// - the line grammar;
+// - the per-line UTC stamp, which the launcher also puts on the lines of its own logs (FileHelper.appendTimestamped);
 // - the tee into the host file;
 // - the SHA-256 digest that names the enforced ruleset and the launcher's records.
 //
@@ -11,7 +12,7 @@ package agentsandbox.egress
 import java.io.{IOException, OutputStream}
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicReference
-import java.time.format.DateTimeFormatter
+import java.time.format.{DateTimeFormatter, DateTimeFormatterBuilder}
 
 object LogHelper:
   /**
@@ -54,7 +55,9 @@ object LogHelper:
         case Array(action, host, method)       => Some(AuditFields(action, host, method, ""))
         case _                                 => None
 
-  private val Stamped = """\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z (.*)""".r
+  // The fraction is optional, since the launcher also reads kept logs whose stamps have none
+  // (LoginReports.latestOfRuns).
+  private val Stamped = """\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z (.*)""".r
 
   /** A line that stampLines wrote, without its stamp. None for a line another writer put in the same file, such as
     * a run-on-host proxy's sandbox-exec. */
@@ -99,16 +102,22 @@ object LogHelper:
       i += 1
     result.result()
 
+  private val Timestamp: DateTimeFormatter = DateTimeFormatterBuilder().appendInstant(3).toFormatter
+
+  /** `at` in UTC to the millisecond, always with three fraction digits, as `2026-08-26T11:59:38.250Z`.
+    * `Instant.toString` prints zero, three, six or nine, depending on the value. */
+  def timestamp(at: Instant): String = Timestamp.format(at)
+
   /**
-   * Every line the proxy reports, prefixed with the instant it was written, as `2026-08-26T11:59:38Z `. The stamp
-   * is in UTC (SECURITY.md, "The audit line grammar").
+   * Every line the proxy reports, prefixed with the instant it was written, as `timestamp` prints it (SECURITY.md,
+   * "The audit line grammar").
    * The prefix goes in at the byte level, on the first byte after a newline, so a line printed in pieces is stamped
    * once.
    */
   def stampLines(out: OutputStream, now: () => Instant): OutputStream = new OutputStream:
     private var lineStart = true
     private def stamp(): Unit =
-      out.write(DateTimeFormatter.ISO_INSTANT.format(now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)).getBytes)
+      out.write(timestamp(now()).getBytes)
       out.write(' ')
       lineStart = false
     override def write(byte: Int): Unit =

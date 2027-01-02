@@ -962,9 +962,9 @@ class KoAgentBpfTest extends munit.FunSuite:
     assert(!Files.exists(file.getParent))
     logRemoved(file, ReconcileNotes(Vector(goneB, refusedC, removedA), None))
     FileHelper.appendTimestamped(file, "a later step")
-    val (stamps, lines) = Files.readAllLines(file).toArray(Array.empty[String]).toVector.map(_.splitAt(21)).unzip
+    val (stamps, lines) = Files.readAllLines(file).toArray(Array.empty[String]).toVector.map(_.splitAt(25)).unzip
     assertEquals(lines, Vector(goneB, removedA, "a later step"))
-    assert(stamps.forall(_.matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z ")), stamps.toString)
+    assert(stamps.forall(_.matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z ")), stamps.toString)
 
   test("a take and a save that overlap in one JVM wait for each other"):
     val root = Files.createTempDirectory("reconcile-notes-race")

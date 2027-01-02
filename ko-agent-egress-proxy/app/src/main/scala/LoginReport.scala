@@ -24,9 +24,9 @@ case class LoginReport(at: Instant, logins: Map[String, ReportedLogin]):
    *
    * - The ID and the names come from a body, which an attacker's login chooses. JSON's escapes keep every character
    *   outside printable ASCII out of the line, so a name adds no line and no control character to the log.
-   * - The stamp of the log's lines has whole seconds, and two proxies on a volume can report within one second. The
-   *   line's own instant orders the reports: every proxy on a volume runs on one kernel, and logs its report under
-   *   the store's lock.
+   * - The stamp of the log's lines is cut to the millisecond, and two proxies on a volume can report within one. The
+   *   line's own instant, which is as precise as the clock, orders the reports: every proxy on a volume runs on one
+   *   kernel, and logs its report under the store's lock.
    */
   def line: String = lineAfter(LoginReport.LineHead)
 

@@ -466,6 +466,26 @@ class MicRelayTest extends munit.FunSuite:
     assert(!Files.exists(marker), "a recorder started during the shutdown")
     Files.delete(marker.getParent)
 
+  test("a line of the POSIX relay has the time to the millisecond, or to the second where date has no %N"):
+    assume(!scala.util.Properties.isWin, "the relay runs under /bin/sh here")
+    def said(date: String): String =
+      val log = Files.createTempFile("mic-say", ".log")
+      try
+        val script = HostCommands.withScriptPath(
+          s"$date\n${MicRelay.hostShellFunctions()}\nmic_log=$$1\nmic_say recording with x\n",
+        )
+        val run = ProcessBuilder("/bin/sh", "-c", script, "sh", log.toString).inheritIO().start()
+        assertEquals(run.waitFor(), 0)
+        Files.readString(log)
+      finally Files.deleteIfExists(log)
+    // The date that the reaper's PATH finds on this host, which may have no %N.
+    val nanoseconds = HostCommands.run("/bin/sh", "-c", HostCommands.withScriptPath("date +%N")).text.trim
+    val fraction = if nanoseconds.matches("\\d{9}") then "\\.\\d{3}" else ""
+    val own = said("")
+    assert(own.matches(s"\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}${fraction}Z recording with x\n"), own)
+    assertEquals(said("date() { echo 2027-01-02T03:04:05.987654321; }"), "2027-01-02T03:04:05.987Z recording with x\n")
+    assertEquals(said("date() { echo 2027-01-02T03:04:05.N; }"), "2027-01-02T03:04:05Z recording with x\n")
+
   test("the launch probe's candidates on each OS, in order, a refusal naming the package, and a failure naming " +
     "each reason and its next step"):
     assume(!scala.util.Properties.isWin, "the stand-in recorders are POSIX executables")

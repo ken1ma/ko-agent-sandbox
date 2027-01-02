@@ -19,7 +19,7 @@ import java.nio.file.attribute.{BasicFileAttributeView, BasicFileAttributes}
 
 import scala.jdk.CollectionConverters.*
 
-import agentsandbox.egress.{BrokeredCredential, CredentialGrammar}
+import agentsandbox.egress.{BrokeredCredential, CredentialGrammar, LogHelper}
 
 import RunOnHostPrereqs.*
 import RunOnHostProxy.*
@@ -788,7 +788,7 @@ object RunOnHostSandbox:
     *   - `ended` is the block's first line, which names the session and how it ended. */
   def appendSessionLogs(channelLog: Path, condemned: Path, ended: String): Unit =
     val block = StringBuilder()
-    block.append(s"${java.time.Instant.now()} $ended; its logs follow\n")
+    block.append(s"${LogHelper.timestamp(java.time.Instant.now())} $ended; its logs follow\n")
     val proxyLogs =
       directoryEntriesIfAny(condemned)
         .filter(file => file.getFileName.toString.matches("(proxy|server|daemon).*\\.log")).sorted

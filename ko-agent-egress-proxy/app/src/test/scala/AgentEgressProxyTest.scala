@@ -3573,10 +3573,19 @@ class AgentEgressProxyTest extends munit.FunSuite:
     val separator = System.lineSeparator
     assertEquals(
       String(sink.toByteArray, StandardCharsets.US_ASCII),
-      s"2026-08-26T11:59:38Z allow github.com CONNECT -> 140.82.112.3$separator" +
-        s"2026-08-26T11:59:39Z deny x.example CONNECT host not allowed$separator" +
-        "2026-08-26T11:59:40Z a\n2026-08-26T11:59:41Z b\n2026-08-26T11:59:42Z tail without newline",
+      s"2026-08-26T11:59:38.250Z allow github.com CONNECT -> 140.82.112.3$separator" +
+        s"2026-08-26T11:59:39.250Z deny x.example CONNECT host not allowed$separator" +
+        "2026-08-26T11:59:40.250Z a\n2026-08-26T11:59:41.250Z b\n2026-08-26T11:59:42.250Z tail without newline",
     )
+    // The fraction has three digits where it is zero, and is cut, not rounded.
+    for (at, shown) <- Seq("38Z" -> "38.000Z", "38.5Z" -> "38.500Z", "38.999999Z" -> "38.999Z") do
+      assertEquals(timestamp(java.time.Instant.parse(s"2026-08-26T11:59:$at")), s"2026-08-26T11:59:$shown")
+
+  test("unstamped removes a stamp to the millisecond or to the second, and rejects a missing or malformed one"):
+    for stamp <- Seq("2026-08-26T11:59:38.250Z", "2026-08-26T11:59:38Z") do
+      assertEquals(unstamped(s"$stamp deny x.example CONNECT why"), Some("deny x.example CONNECT why"))
+    for line <- Seq("deny x.example CONNECT why", "2026-08-26T11:59:38.25Z deny", "2026-08-26T11:59:38.250 deny") do
+      assertEquals(unstamped(line), None, line)
 
   test("the audit tee writes and flushes every byte to both sinks"):
     val a = java.io.ByteArrayOutputStream()
@@ -3606,8 +3615,8 @@ class AgentEgressProxyTest extends munit.FunSuite:
       stream.println("deny x.example")
       assertEquals(
         String(written.toByteArray, StandardCharsets.US_ASCII),
-        s"2026-08-26T11:59:38Z allow github.com${System.lineSeparator}" +
-          s"2026-08-26T11:59:38Z deny x.example${System.lineSeparator}",
+        s"2026-08-26T11:59:38.000Z allow github.com${System.lineSeparator}" +
+          s"2026-08-26T11:59:38.000Z deny x.example${System.lineSeparator}",
       )
       assertEquals(first.get.getMessage, "No space left on device")
 
