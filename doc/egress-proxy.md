@@ -347,7 +347,9 @@ directory:
         proxy.log                  the container proxy's audit log
         run-on-host.log            the host command runner's log; only with --run-on-host
         mic.log                    the relay's log; only with --audio=mic
-        ko-agent-bpf.log           the BPF backend's launch steps and their times; only under bpf
+        ko-agent-bpf.log           the BPF backend's launch steps and their times, and each ended
+                                   session, of this or another workspace, that the launch cleaned
+                                   up after; only under bpf
         launch.log                 how long each part of the launch took, up to the handover
         quit.log                   how long each part of the cleanup took; only where the launcher
                                    itself cleans up, as on Windows

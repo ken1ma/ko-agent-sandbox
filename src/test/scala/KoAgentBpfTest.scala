@@ -812,13 +812,17 @@ class KoAgentBpfTest extends munit.FunSuite:
       val gone = record("ko-agent-sandbox-run-gone-0123456789ab-deadbeef", dir.resolve("cgroup-gone").toString)
       val live = record("ko-agent-sandbox-run-live-0123456789ab-feedface", liveCgroup.toString)
       val script = reconcileScript("cgroupfs").linesIterator.drop(1).mkString("\n")
-      val builder = ProcessBuilder("/bin/sh", "-c", script).redirectErrorStream(true)
+      val builder = ProcessBuilder("/bin/sh", "-c", s"printf 'from ssh'\n$script").redirectErrorStream(true)
       builder.environment().put("HOME", home.toString)
       builder.environment().put("PATH", s"$bin:${System.getenv("PATH")}")
       val process = builder.start()
       val output = String(process.getInputStream.readAllBytes())
       assertEquals(process.waitFor(), 0, output)
-      assert(output.contains(s"session=${gone.getFileName} action=removed reason=gone"), output)
+      assertEquals(
+        ReconcileNotes.of(reconciled(0, output)).removed,
+        Vector(s"reconcile session=${gone.getFileName} action=removed reason=gone"),
+        output,
+      )
       assert(!Files.exists(gone), "the gone session's record is removed")
       assert(Files.exists(live), "a session whose cgroup exists is the controller's to judge")
       val arguments = Files.readString(handed)
@@ -856,24 +860,26 @@ class KoAgentBpfTest extends munit.FunSuite:
   private val goneB = "reconcile session=run-b action=removed reason=gone"
   private val refusedC = "reconcile session=run-c action=refused reason=pin-attached path=links/x pin_cgroup_id=7"
 
-  test("a reconcile's notes count its removed and refused sessions' lines, the script's dropped records included"):
+  test("a reconcile's notes show the refused sessions below their heading, and no removed session"):
     val notes = ReconcileNotes.of(reconciled(
       0,
       Vector(goneB, removedA, "reconcile session=run-d action=kept reason=populated cgroup=/x", refusedC,
         "reconcile sessions=3 removed=1 kept=1 refused=1", "preloaded stale=1").mkString("\n"),
     ))
     assertEquals(notes, ReconcileNotes(Vector(goneB, removedA, refusedC), None))
-    assertEquals(notes.printed.take(3), Vector(goneB, removedA, refusedC).map(line => s"  $line"))
     assertEquals(
-      notes.printed.last,
-      "BPF backend: removed the leftovers of 2 ended session(s); could not safely remove the leftovers of 1 ended " +
-        "session(s), named above; this session does not use them, and a restart of the podman machine clears them",
+      notes.printed,
+      Vector(
+        "BPF backend: could not safely remove the leftovers of 1 ended session(s), named below; this session does " +
+          "not use them, and a restart of the podman machine clears them",
+        s"  $refusedC",
+      ),
     )
-    assert(ReconcileNotes.of(reconciled(0, "reconcile sessions=3 removed=0 kept=3 refused=0")).isEmpty)
-    assertEquals(
-      ReconcileNotes.of(reconciled(0, s"$removedA\nreconcile sessions=1 removed=1 kept=0 refused=0")).printed,
-      Vector(s"  $removedA", "BPF backend: removed the leftovers of 1 ended session(s)"),
-    )
+    assert(ReconcileNotes.of(reconciled(0, "reconcile sessions=3 removed=0 kept=3 refused=0")).nothingToPrint)
+    val onlyRemoved =
+      ReconcileNotes.of(reconciled(0, s"$goneB\n$removedA\nreconcile sessions=1 removed=1 kept=0 refused=0"))
+    assert(onlyRemoved.nothingToPrint)
+    assertEquals(onlyRemoved.printed, Vector.empty)
 
   test("a reconcile that did not finish says so first, with its error"):
     val failed = ReconcileNotes.of(reconciled(255, "", "ssh: connect refused\n"))
@@ -883,6 +889,11 @@ class KoAgentBpfTest extends munit.FunSuite:
         "launch's reconcile\nssh: connect refused"),
     )
     assert(!ReconcileNotes.of(reconciled(1, "")).printed.head.contains("\n"))
+    // A connection lost after the controller's summary: the summary is no error.
+    val lost = ReconcileNotes.of(reconciled(
+      255, s"$removedA\nreconcile sessions=1 removed=1 kept=0 refused=0\npreloaded stale=1", "ssh: connection lost",
+    ))
+    assertEquals((lost.removed, lost.failure), (Vector(removedA), Some("ssh: connection lost")))
 
   test("a reconcile without the controller's summary did not finish, though the script exits 0"):
     // The controller's own output for a failed listing (controller.c, `reconcile`), and a controller that sudo
@@ -898,25 +909,30 @@ class KoAgentBpfTest extends munit.FunSuite:
     // An unshown refusal therefore survives the failed listing.
     assertEquals(
       listingFailed.over(ReconcileNotes(Vector(refusedC), None)),
-      ReconcileNotes(Vector(goneB, refusedC), listingFailed.failure),
+      ReconcileNotes(Vector(refusedC), listingFailed.failure),
+    )
+    // A refusal whose session this reconcile removed does not survive.
+    val refusedB = "reconcile session=run-b action=refused reason=pin-attached path=links/x pin_cgroup_id=7"
+    assertEquals(
+      listingFailed.over(ReconcileNotes(Vector(refusedB), None)), ReconcileNotes(Vector.empty, listingFailed.failure),
     )
 
   test("saved notes read back unchanged from their text, an empty or multi-line error included"):
     Vector(
-      ReconcileNotes(Vector(removedA, refusedC), None),
-      ReconcileNotes(Vector(goneB), Some("first\nsecond")),
+      ReconcileNotes(Vector(refusedC), None),
+      ReconcileNotes(Vector(refusedC), Some("first\nsecond")),
       ReconcileNotes(Vector.empty, Some("")),
     ).foreach(notes => assertEquals(ReconcileNotes.parse(notes.saved), notes))
 
-  test("a reconcile's notes over unshown ones keep what no later reconcile reports again"):
-    val earlier = ReconcileNotes(Vector(removedA, refusedC, "reconcile session=run-e action=refused reason=name"),
+  test("a reconcile's notes over unshown ones keep the earlier refusals only where the reconcile did not finish"):
+    val earlier = ReconcileNotes(Vector(refusedC, "reconcile session=run-e action=refused reason=name"),
       Some("earlier failure"))
     // A reconcile that finished reports every remaining refusal, and its line replaces the earlier line for a session
     // in both.
     val refusedE = "reconcile session=run-e action=refused reason=cgroup-identity cgroup=/x recorded=1 found=2"
     assertEquals(
       ReconcileNotes(Vector(goneB, refusedE), None).over(earlier),
-      ReconcileNotes(Vector(goneB, refusedE, removedA), None),
+      ReconcileNotes(Vector(refusedE), None),
     )
     // A reconcile that did not finish keeps the earlier refusals, and replaces the earlier failure.
     assertEquals(
@@ -926,21 +942,34 @@ class KoAgentBpfTest extends munit.FunSuite:
 
   test("the saved notes are taken once, and a save merges into what another launch saved"):
     val root = Files.createTempDirectory("reconcile-notes")
-    assert(takeReconcileNotes(root).isEmpty)
+    assert(takeReconcileNotes(root).nothingToPrint)
     saveReconcileNotes(root, ReconcileNotes(Vector(removedA, refusedC), None))
-    saveReconcileNotes(root, ReconcileNotes(Vector(goneB), None))
-    assertEquals(takeReconcileNotes(root), ReconcileNotes(Vector(goneB, removedA), None))
-    assert(takeReconcileNotes(root).isEmpty)
+    saveReconcileNotes(root, ReconcileNotes(Vector(goneB), Some("unfinished")))
+    assertEquals(takeReconcileNotes(root), ReconcileNotes(Vector(refusedC), Some("unfinished")))
+    assert(takeReconcileNotes(root).nothingToPrint)
     assert(!Files.exists(reconcileNotesFile(root)))
     // A finished reconcile with nothing to report still clears a refusal saved before it.
     saveReconcileNotes(root, ReconcileNotes(Vector(refusedC), None))
     saveReconcileNotes(root, ReconcileNotes.empty)
     assert(!Files.exists(reconcileNotesFile(root)))
+    // Nor does a removal alone leave a file.
+    saveReconcileNotes(root, ReconcileNotes(Vector(removedA), None))
+    assert(!Files.exists(reconcileNotesFile(root)))
+
+  test("a run's log gets a line for each removed session, and no directory without one"):
+    val file = Files.createTempDirectory("reconcile-log").resolve("run").resolve("ko-agent-bpf.log")
+    logRemoved(file, ReconcileNotes(Vector(refusedC), Some("unfinished")))
+    assert(!Files.exists(file.getParent))
+    logRemoved(file, ReconcileNotes(Vector(goneB, refusedC, removedA), None))
+    FileHelper.appendTimestamped(file, "a later step")
+    val (stamps, lines) = Files.readAllLines(file).toArray(Array.empty[String]).toVector.map(_.splitAt(21)).unzip
+    assertEquals(lines, Vector(goneB, removedA, "a later step"))
+    assert(stamps.forall(_.matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z ")), stamps.toString)
 
   test("a take and a save that overlap in one JVM wait for each other"):
     val root = Files.createTempDirectory("reconcile-notes-race")
     val saving = Thread: () =>
-      (1 to 200).foreach(_ => saveReconcileNotes(root, ReconcileNotes(Vector(removedA), None)))
+      (1 to 200).foreach(_ => saveReconcileNotes(root, ReconcileNotes(Vector(refusedC), None)))
     var thrown: Option[Throwable] = None
     saving.setUncaughtExceptionHandler((_, ex) => thrown = Some(ex))
     saving.start()

@@ -5,8 +5,12 @@ package agentsandbox.launcher
 
 import java.io.{IOException, UncheckedIOException}
 import java.nio.charset.StandardCharsets
-import java.nio.file.{DirectoryNotEmptyException, Files, LinkOption, NoSuchFileException, Path, StandardCopyOption}
+import java.nio.file.{
+  DirectoryNotEmptyException, Files, LinkOption, NoSuchFileException, Path, StandardCopyOption, StandardOpenOption,
+}
 import java.nio.file.attribute.{PosixFilePermission, PosixFilePermissions}
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
 
@@ -149,6 +153,16 @@ object FileHelper:
   def createPrivateDirectories(path: Path): Unit =
     Files.createDirectories(path)
     if posixPermissions(path) then Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rwx------"))
+
+  /** Appends a line to one of a run's logs, after the UTC time to the second, as the proxy stamps `proxy.log`
+    * (LogHelper.stampLines). A failed write loses only the line. */
+  def appendTimestamped(log: Path, line: String): Unit =
+    try
+      Files.writeString(
+        log, s"${Instant.now().truncatedTo(ChronoUnit.SECONDS)} $line\n", StandardCharsets.UTF_8,
+        StandardOpenOption.CREATE, StandardOpenOption.APPEND,
+      )
+    catch case _: IOException => ()
 
   def writePrivate(path: Path, content: String): Unit =
     writeWithMode(path, content.getBytes(StandardCharsets.UTF_8), "rw-------")

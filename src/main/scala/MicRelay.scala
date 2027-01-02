@@ -12,8 +12,7 @@ package agentsandbox.launcher
 
 import java.io.{IOException, InputStream, OutputStream}
 import java.nio.charset.StandardCharsets.{UTF_16LE, UTF_8}
-import java.nio.file.{Files, Path, StandardOpenOption}
-import java.time.Instant
+import java.nio.file.{Files, Path}
 import java.util.concurrent.TimeUnit
 
 import CommandLine.MicOption
@@ -681,13 +680,7 @@ object MicRelay:
           line = reader.readLine()
       catch case _: IOException => ()
 
-  def say(log: Path, message: String): Unit =
-    try
-      Files.writeString(
-        log, s"${Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)} $message\n", UTF_8,
-        StandardOpenOption.CREATE, StandardOpenOption.APPEND,
-      )
-    catch case _: IOException => ()
+  def say(log: Path, message: String): Unit = FileHelper.appendTimestamped(log, message)
 
   /**
    * The recorders this launcher started. One shutdown hook ends them whichever way the launcher ends:

@@ -1866,8 +1866,8 @@ object AgentSandboxLauncher:
     val runLogs = logDir.resolve(runLogDir(logStamp(Instant.now()), runSuffix))
     // The launch prints the log directory's path before the directory exists. prepareRunFiles creates the directory
     // while the pruning runs, which skips this run's own directory, and a launch refused earlier has written nothing
-    // there. Creating the directory here would let each refused launch's empty directory count toward the RetainedRuns
-    // that pruning keeps.
+    // there, unless its BPF reconcile recorded a removal (KoAgentBpf.logRemoved). Creating the directory here would let
+    // each refused launch's empty directory count toward the RetainedRuns that pruning keeps.
     System.err.println(pathLine("log", runLogs, os, tint = shown => lookedUp(asDirectory(shown, os))))
 
     val images = timings.timed("checked the images")(launchImages(settings, workspace, awaitImage, awaitProxyImage, os))
@@ -1935,6 +1935,7 @@ object AgentSandboxLauncher:
         )
         None
     if bpfFacts.isEmpty then reconcileShell.foreach(_.close())
+    val backendLogFile = runLogs.resolve("ko-agent-bpf.log")
     // The backend's reconcile runs in every launch under `bpf` whose probe passes (ko-agent-fs/bpf/doc/architecture.md,
     // "Lifecycle", step 7), under the launch lock, so the reconcile does not mistake the pins of a launch in flight for
     // an orphan's.
@@ -1951,8 +1952,10 @@ object AgentSandboxLauncher:
           timings.since("waited for the launch lock before the reconcile", asked)
           val reconciled =
             timings.timed("ran the BPF backend's reconcile")(shell.run(KoAgentBpf.reconcileScript(facts.manager)))
+          val notes = KoAgentBpf.ReconcileNotes.of(reconciled)
+          KoAgentBpf.logRemoved(backendLogFile, notes)
           // A note that cannot be saved is lost, which costs less than refusing the launch over it.
-          try KoAgentBpf.saveReconcileNotes(stateRoot(os), KoAgentBpf.ReconcileNotes.of(reconciled))
+          try KoAgentBpf.saveReconcileNotes(stateRoot(os), notes)
           catch case _: IOException => ()
     // What this run is, for its labels and for the comparison with the live sessions. A read-only session that the
     // probe left without a policy is a FUSE backend session with no socket setting, whatever was asked. A live `bpf`
@@ -2088,7 +2091,6 @@ object AgentSandboxLauncher:
     val hostLogFile = runLogs.resolve("proxy.log")
     val channelLogFile = runLogs.resolve("run-on-host.log")
     val micLogFile = runLogs.resolve("mic.log")
-    val backendLogFile = runLogs.resolve("ko-agent-bpf.log")
     val launchLogFile = runLogs.resolve("launch.log")
 
     val git =
@@ -2980,10 +2982,12 @@ object AgentSandboxLauncher:
 
     withFileLock(tlsDir.resolve(".lock")):
       // Which of this workspace's runs still have a container, for every pruning decision that this launch makes.
-      // - The launch lists the containers under the lock and in every state. A run's directories, of logs and of mount
-      //   copies, are created under this lock, and the run's proxy is created before the lock is released. A run whose
-      //   files another launch can see therefore has a container in that launch's listing, or died before creating
-      //   one.
+      // - The launch lists the containers under the lock and in every state. A run's mount copies are created under
+      //   this lock, and the run's proxy is created before the lock is released. A run whose mount copies another
+      //   launch can see therefore has a container in that launch's listing, or died before creating one.
+      // - The run's log directory is created under this lock too, unless the BPF backend's reconcile made it earlier
+      //   (KoAgentBpf.logRemoved). Until that run's proxy exists, another launch keeps the directory only while it is
+      //   among the newest (EgressRules.runLogDirsToPrune).
       // - A launcher that died between its create and start left a created container, which keeps the files until a
       //   reset removes it.
       // - A failed listing prunes nothing. Unknown liveness must not read as "no live runs" and delete a running
@@ -3811,10 +3815,10 @@ object AgentSandboxLauncher:
           "volume is one cause; launch again, and report it if it recurs",
       )
     launched.foreach: done =>
-      KoAgentBpf.appendLog(backendLogFile, KoAgentBpf.stepsLogLine(done))
+      appendTimestamped(backendLogFile, KoAgentBpf.stepsLogLine(done))
       if done.preloaded then
-        KoAgentBpf.appendLog(backendLogFile, "a program set for the next launch is being verified in the background")
-      KoAgentBpf.appendLog(backendLogFile, KoAgentBpf.machineStepsLogLine(done))
+        appendTimestamped(backendLogFile, "a program set for the next launch is being verified in the background")
+      appendTimestamped(backendLogFile, KoAgentBpf.machineStepsLogLine(done))
 
     // The status file lies in this run's own directory, where the reaper's microphone job reports its probe.
     val micJob = mic.filter(_ => os != Os.Windows).map: recorders =>
@@ -3920,7 +3924,7 @@ object AgentSandboxLauncher:
       timings.since("waited for the placement report", waiting)
       placed match
         case Right(_) =>
-          KoAgentBpf.appendLog(
+          appendTimestamped(
             backendLogFile,
             s"the container lies below the attach cgroup, confirmed after " +
               s"${(System.nanoTime() - waiting) / 1_000_000}ms of waiting",

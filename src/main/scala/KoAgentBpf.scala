@@ -999,15 +999,6 @@ object KoAgentBpf:
     val steps = launched.stepMillis.map((step, millis) => s"$step ${millis}ms")
     s"the launch script's steps in the podman machine: ${steps.mkString(", ")}"
 
-  /** The run's log of the backend's steps, which the launch's `log` line names. A failed write loses only the line. */
-  def appendLog(file: Path, line: String): Unit =
-    try
-      Files.writeString(
-        file, s"$line\n", StandardCharsets.UTF_8,
-        java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND,
-      )
-    catch case _: java.io.IOException => ()
-
   // ---------------------------------------------------------------------------
   // Teardown and the reconcile
   // ---------------------------------------------------------------------------
@@ -1056,12 +1047,15 @@ object KoAgentBpf:
    * - A preparer's staging directory, `preloaded-<pid>`, is unpinned once that process is gone, as
    *   after a failed pin or a killed preparation.
    * - Every test of the pin root runs as root, because the controller makes the pin root 0700.
+   * - The output starts with a newline, since ssh can print before it without ending its line
+   *   (KoAgentFs.EarlyShellCommand), and ReconcileNotes.of reads whole lines.
    */
   def reconcileScript(manager: String): String =
     val release =
       if manager == "systemd" then "systemctl --user stop ko-agent-bpf-hold-$name >/dev/null 2>&1 || true" else ":"
     withScriptPath(
       s"""set -u
+         |echo
          |dir="$$HOME/$InstallDir"
          |[ -d "$$dir/sessions" ] || mkdir -p "$$dir/sessions"
          |listing_failed=no
@@ -1118,47 +1112,38 @@ object KoAgentBpf:
     )
 
   /**
-   * What a reconcile reports in the launch lines: a line for each session that it removed or refused, and why it did
-   * not finish.
-   * - The controller prints one line for each session that it removes or refuses, and the script one for each record
-   *   that it drops itself after a podman machine restart. The summary therefore counts lines; the controller's own
-   *   summary leaves the script's records out.
+   * What a reconcile did: a line for each session that it removed or refused, and why it did not finish.
+   * - The launch lines show the refused sessions and the failure. They leave out a removal, which succeeded and asks
+   *   nothing of the user. The run's log records each removal (logRemoved).
    * - A reconcile finished only when the controller printed its `reconcile sessions=` summary. A failed listing prints
    *   `reconcile listing=failed` and exits 0, and the script ignores the controller's exit status (reconcileScript).
    * - No reset removes a refused session's pins or cgroup. A machine restart clears both, and the next reconcile then
    *   drops the record (reconcileScript).
    */
   final case class ReconcileNotes(sessionLines: Vector[String], failure: Option[String]):
-    def isEmpty: Boolean = sessionLines.isEmpty && failure.isEmpty
+    def removed: Vector[String] = sessionLines.filter(_.contains(" action=removed"))
+    private def refused: Vector[String] = sessionLines.filter(_.contains(" action=refused"))
 
-    /** These notes over `earlier`, which a launch saved unshown.
-      * - A session that these notes name keeps only this reconcile's line.
-      * - An earlier removal stays, since no reconcile reports it again.
-      * - An earlier refusal stays only when this reconcile did not finish. A reconcile that finished names every
-      *   refusal that remains.
+    def nothingToPrint: Boolean = refused.isEmpty && failure.isEmpty
+
+    /** What to show of these notes and of `earlier`, which a launch saved unshown.
+      * - An earlier refusal stays only when this reconcile did not finish and does not name the session, as refused
+      *   again or as removed. A reconcile that finished names every refusal that remains.
       * - An earlier failure is dropped, since this reconcile finished or has its own failure. */
     def over(earlier: ReconcileNotes): ReconcileNotes =
       val named = sessionLines.flatMap(field("session", _)).toSet
-      val kept = earlier.sessionLines.filter: line =>
-        !field("session", line).exists(named) && (failure.nonEmpty || line.contains(" action=removed"))
-      ReconcileNotes(sessionLines ++ kept, failure)
+      val kept = earlier.refused.filter(line => failure.nonEmpty && !field("session", line).exists(named))
+      ReconcileNotes(refused ++ kept, failure)
 
     /** The lines that the launch prints. */
     def printed: Vector[String] =
-      val removed = sessionLines.count(_.contains(" action=removed"))
-      val refused = sessionLines.count(_.contains(" action=refused"))
-      val parts = Vector(
-        Option.when(removed > 0)(s"removed the leftovers of $removed ended session(s)"),
-        Option.when(refused > 0)(
-          s"could not safely remove the leftovers of $refused ended session(s), named above; this session does not " +
-            "use them, and a restart of the podman machine clears them",
-        ),
-      ).flatten
+      val refusedHeading = Option.when(refused.nonEmpty):
+        s"BPF backend: could not safely remove the leftovers of ${refused.size} ended session(s), named below; this " +
+          "session does not use them, and a restart of the podman machine clears them"
       val failureNote = failure.map: err =>
         "note: the BPF backend's reconcile did not finish; ended sessions' leftovers stay until a later launch's " +
           s"reconcile${if err.isBlank then "" else s"\n${err.stripTrailing}"}"
-      val summary = Option.when(parts.nonEmpty)(parts.mkString("BPF backend: ", "; ", ""))
-      failureNote.toVector ++ sessionLines.map(line => s"  $line") ++ summary.toVector
+      failureNote.toVector ++ refusedHeading ++ refused.map(line => s"  $line")
 
     /** The text that ReconcileNotes.parse reads back. */
     def saved: String =
@@ -1174,11 +1159,12 @@ object KoAgentBpf:
     def of(reconciled: Run): ReconcileNotes =
       val (sessionLines, otherLines) =
         reconciled.text.linesIterator.toVector.partition(_.startsWith("reconcile session="))
-      val finished = reconciled.ok && otherLines.exists(_.startsWith("reconcile sessions="))
+      val (summary, diagnostics) = otherLines.partition(_.startsWith("reconcile sessions="))
+      val finished = reconciled.ok && summary.nonEmpty
       ReconcileNotes(
         sessionLines.filter(line => line.contains(" action=removed") || line.contains(" action=refused")),
         Option.when(!finished):
-          (otherLines.filterNot(_.startsWith("preloaded ")) :+ reconciled.err).filter(_.nonEmpty).mkString("\n"),
+          (diagnostics.filterNot(_.startsWith("preloaded ")) :+ reconciled.err).filter(_.nonEmpty).mkString("\n"),
       )
 
     def parse(text: String): ReconcileNotes =
@@ -1188,6 +1174,17 @@ object KoAgentBpf:
         sessionLines.filter(_.startsWith("reconcile session=")),
         Option.when(failureLines.nonEmpty)(failureLines.drop(1).map(_.stripPrefix(s"$FailureLine ")).mkString("\n")),
       )
+
+  /** Appends the sessions that a reconcile removed to the run's log.
+    * - Which sessions those are: ko-agent-fs/bpf/doc/architecture.md, "Lifecycle", steps 6 and 7.
+    * - The reconcile can end before the launch makes the run's log directory, or in a launch that is then refused. So
+    *   the method makes the directory, but only for a line to write. */
+  def logRemoved(file: Path, notes: ReconcileNotes): Unit =
+    if notes.removed.nonEmpty then
+      try
+        FileHelper.createPrivateDirectories(file.getParent)
+        notes.removed.foreach(FileHelper.appendTimestamped(file, _))
+      catch case _: java.io.IOException => ()
 
   /** The notes of reconciles that ended after their launch's start prompt appeared, which the next launch prints
     * before its own prompt. The agent's TUI would clear a note printed after Enter. */
@@ -1212,7 +1209,7 @@ object KoAgentBpf:
     FileHelper.withFileLock(reconcileNotesLock(stateRoot)):
       val file = reconcileNotesFile(stateRoot)
       val merged = notes.over(FileHelper.readIfPresent(file).fold(ReconcileNotes.empty)(ReconcileNotes.parse))
-      if merged.isEmpty then Files.deleteIfExists(file) else FileHelper.writePrivate(file, merged.saved)
+      if merged.nothingToPrint then Files.deleteIfExists(file) else FileHelper.writePrivate(file, merged.saved)
 
   /** The identities of paths in the podman machine, where no launch script answered all of them, for the labels and for
     * the comparison with the live sessions (identScript's output parses as the launch script's IdentMarker lines). */
