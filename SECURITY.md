@@ -1592,9 +1592,13 @@ Consequences under the default grants follow. A workspace can explicitly grant t
 Each inspected connection carries one request and its response, then closes, unless the request is
 a granted WebSocket handshake (below). The proxy forwards the request with validated body framing:
 
-- The proxy sends `Connection: close` to the origin, and validates the response's framing to detect
-  truncation. This removes connection reuse as a request-smuggling path, without assuming that the
-  origin parses every byte identically.
+- The proxy adds `Connection: close` to a request that has a `Content-Length`, 0 included, or a
+  `Transfer-Encoding`, and closes the connection to the origin after every response. This removes
+  connection reuse as a request-smuggling path, without assuming that the origin parses every byte
+  identically.
+  - A request with neither goes without `Connection: close`. The proxy sends nothing after the
+    request's head, so the origin has no bytes to take for a second request.
+- The proxy validates the response's framing to detect truncation.
 - Ambiguous framings are refused rather than resolved: a `Content-Length` beside a
   `Transfer-Encoding`, conflicting `Content-Length` values, or a `Content-Length` that is neither
   one decimal count nor a list of them. A count repeated with one value is accepted, and the origin

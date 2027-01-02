@@ -82,6 +82,53 @@ does, with a handshake per request:
 | Gradle 9.7.1 | `src/test/run-on-host/fixtures/gradle`, `test`, the distribution present | 32 files, 6s  |
 | Maven 3.9.16 | `src/test/run-on-host/fixtures/mvn`, `test`, the distribution's download included | 418 files, 14 MB, 37s  |
 
+## Builds through a session's published proxy
+
+Measured on macOS 27.2.1 with podman 6.2.1, netavark 2.1.0 and podman's default port forwarder,
+rootlessport. The measured proxy and sandboxes were containers of their own, not a session's, with
+the launcher's networks and restrictions. The proxy's port was published on the host's `127.0.0.1`.
+
+**Pipes.** Builds of the run-on-host checks' fixtures, each with empty caches, ran through a proxy
+on the host and through the published one, three times each. The table gives what was left of the 64
+MiB that `limitations.md`, "Pipes as small as 8 KiB", describes, beside the launcher's sessions that
+were running meanwhile:
+
+| The launcher's sessions | Free before | Free after the last build | New pipes under 64 KiB |
+|---|---|---|---|
+| none (2026-12-31) | 63 MiB | 12 MiB | 0 of 853 |
+| eight (2027-01-02) | 24 MiB | 11 MiB | 51 of 1437, each 8 KiB |
+
+- A container made one new pipe each second and read its size. The small pipes came during one run
+  of sbt alone and three runs of two concurrent sbt builds, all through the published proxy.
+- With eight sessions, the free amount was back to 24 MiB four minutes after the last build. Without
+  sessions, it was 30 MiB after five minutes, and 31 MiB once the published proxy was gone.
+
+**Time.** In the last round with eight sessions, the published proxy made no clear difference:
+
+| Build | Host's proxy | Published proxy |
+|---|---|---|
+| sbt | 19.3s | 19.6s |
+| two sbt builds at once | 21.9s | 24.0s |
+| Mill | 20.0s | 16.8s |
+| Maven | 8.2s | 8.2s |
+| Gradle | 7.9s | 6.3s |
+
+The first two rounds do not show which proxy is faster: on both sides, one build took about seven
+times as long. In those rounds, two builds through the published proxy paused for 74s and 123s, for
+a reason not found.
+
+**Who reaches the published port** (2026-12-31), in eight cases, which differ in whether the
+rootless network namespace is fresh, which session starts first, and which network its proxy names
+first:
+
+- A client on the host reached the proxy in every case, and the proxy saw its own address as the
+  client's. Its own sandbox's connections came from that sandbox's address.
+- A second session's sandbox reached the proxy through its own network's gateway in one case: a
+  fresh namespace, the second session started first, and the internal network named first. The proxy
+  saw that sandbox's address. `TODO.md`, "An internal network that forwards in a new network
+  namespace", has the cause.
+- Neither of the host's two other addresses answered at the port.
+
 ## Mill without a daemon
 
 Measured on Mill 1.3.0 with the fixture through a launch's runner, under the client profile with

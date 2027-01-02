@@ -1240,11 +1240,19 @@ The proxy is a process from the same codebase as the container's proxy.
   ends it with the session, as every program's proxy is under the run-on-host checks' entry
   without a runner (`RunOnHost`).
 
-The sandbox session's proxy runs on a network created `--internal`, inside the podman machine.
-There is no host route to it, and a route would cost either of two things:
+Host commands do not use the sandbox session's proxy. It runs inside the podman machine, with no
+route from the host, and each route would have a cost:
 
-- Publishing the route would expose the sandbox session's full `--egress` ruleset, with
-  `api.anthropic.com` and forges included, to any host process.
+- Publishing its port takes memory from every sandbox's pipes. podman's rootlessport passes each
+  connection through up to two 1 MiB pipes, which count against one limit for all sandboxes on the
+  podman machine.
+  - With eight sessions running, new pipes in a sandbox shrank to 8 KiB during the first sbt build
+    with empty caches ([evidence/run-on-host.md](evidence/run-on-host.md), "Builds through a
+    session's published proxy"). `limitations.md`, "Pipes as small as 8 KiB", describes the hang
+    that this can cause.
+- A published port can also be reached by another session's sandbox, in the case that the same
+  section of `evidence/run-on-host.md` records. So the proxy would have to check each client's
+  address.
 - Relaying each connection through `podman exec` would add the round trip to the podman machine
   to exactly the path that the command was moved out of the podman machine to avoid.
 

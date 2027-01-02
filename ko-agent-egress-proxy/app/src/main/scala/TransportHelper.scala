@@ -359,7 +359,7 @@ object TransportHelper:
     *   waits for the transport's send buffer, which a peer that stopped reading leaves full (SSLSocketOutputRecord
     *   writes the alert synchronously).
     * - Past the deadline, the transport is closed under the layer, which ends the write. */
-  def closeTlsOutput(tls: SSLSocket, transport: Socket): Unit =
+  def closeTlsOutput(tls: Socket, transport: Socket): Unit =
     val sending = Thread.startVirtualThread: () =>
       try tls.shutdownOutput()
       catch case _: IOException => ()

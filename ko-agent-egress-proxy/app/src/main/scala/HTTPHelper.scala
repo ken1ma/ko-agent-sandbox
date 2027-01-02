@@ -199,14 +199,22 @@ object HTTPHelper:
       val drops = dropsHeader(headers, ConnectionProtectedHeaders)
       name => !drops(name)
 
-    /** HTTP/1.1, with this hop's headers removed and `Connection: close` added. This hop's headers are the fixed
-      * hop-by-hop set plus whatever the message's own Connection header names, except ConnectionProtectedHeaders.
-      * End-of-stream then frames the response. */
+    /** HTTP/1.1, with this hop's headers removed. This hop's headers are the fixed hop-by-hop set plus whatever the
+      * message's own Connection header names, except ConnectionProtectedHeaders.
+      *
+      * - A request with Content-Length, 0 included, or Transfer-Encoding gets `Connection: close`: an origin that ends
+      *   the body earlier than this proxy then takes no second request from the rest of the client's bytes.
+      * - A request with neither has no such bytes, and goes without the header, so that this proxy closes the
+      *   connection first (relayInspected). An origin that closes first leaves the connection in TIME_WAIT in
+      *   gvproxy, podman's network on macOS. For 60 seconds, gvproxy then drops a new connection from the same port to
+      *   the same address, and the connect runs into ConnectTimeoutMillis
+      *   (https://github.com/containers/gvisor-tap-vsock/issues/757). */
     def toOriginBytes: Array[Byte] =
-      serialized(s"$method $target HTTP/1.1", headers, ConnectionProtectedHeaders, "Connection: close\r\n")
+      val hop = if bodyFraming == BodyFraming.Empty then "" else "Connection: close\r\n"
+      serialized(s"$method $target HTTP/1.1", headers, ConnectionProtectedHeaders, hop)
 
-    /** A granted WebSocket handshake as toOriginBytes sends a request, with the upgrade's pair in place of
-      * `Connection: close`: the origin upgrades only on seeing them (RFC 6455 §4.1). */
+    /** A granted WebSocket handshake as toOriginBytes sends a request, with the upgrade's pair, and never
+      * `Connection: close`: the origin upgrades only on seeing the pair (RFC 6455 §4.1). */
     def toOriginUpgradeBytes(upgrade: String): Array[Byte] =
       serialized(s"$method $target HTTP/1.1", headers, ConnectionProtectedHeaders, upgradePair(upgrade))
 
@@ -351,7 +359,7 @@ object HTTPHelper:
     *   forward the request without the Host that the ruleset checked.
     * - Elsewhere this hop removes the listed header, as RFC 9110 §7.6.1 requires: a response's Host, and a framing
     *   header on a response without a body (HttpResponseHead.bodyFraming).
-    * - The Connection header itself goes no further: endToEnd drops it, and this hop sends its own. */
+    * - The Connection header itself goes no further: endToEnd drops it, and this hop decides whether to send one. */
   val ConnectionProtectedHeaders: Set[String] = Set("content-length", "transfer-encoding", "host")
 
   object HttpRequestHead:
@@ -464,8 +472,7 @@ object HTTPHelper:
     /** RFC 9112 §6.3 for the connections that this proxy closes after one request.
       *
       * - This method mirrors the request side's refusals of ambiguity, as IOExceptions.
-      * - The no-framing default differs by design: UntilClose, because this proxy sends `Connection: close` to the
-      *   origin.
+      * - The no-framing default differs by design: UntilClose, because only the origin's close can end such a body.
       * - This method stays separate from the request's: every refusal's wording differs, so one implementation
       *   would take four messages as parameters. */
     def bodyFraming(requestMethod: String): BodyFraming =

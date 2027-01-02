@@ -3,6 +3,11 @@
 This file lists the remaining work on `--run-on-host` (`run-on-host.md`), under the criteria that
 `TODO.md` states for its own items.
 
+## The session's egress rules for host commands
+
+- [ ] Carry out `plan-run-on-host-rules.md`, so that one rule file and `--egress` decide what both
+  the sandbox and host commands reach, except the grants of a preset, which only the sandbox gets.
+
 ## Host process observations without helper processes
 
 - [ ] Start no `ps`, `pgrep` or `lsof` under `--run-on-host`, where `RunOnHostSession.HostProcesses`

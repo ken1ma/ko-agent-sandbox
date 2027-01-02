@@ -116,6 +116,18 @@ class LoginBrokeringTest extends munit.FunSuite:
     StoredAccount(Some("user-1"), Some("workspace-1"), None, Vector("openid", "email"), Some("a@example.com")),
   )
 
+  store.test("the proxy closes the provider's connection first after a token request too"): directory =>
+    Vector(false, true).foreach: viaTlsUpstream =>
+      assertEquals(
+        originClose(
+          "platform.claude.com", Writes, post("platform.claude.com", "/v1/oauth/token", LogInBody),
+          ok(claudeAnswer("sk-ant-oat01-REALACCESS1", "sk-ant-ort01-REALREFRESH1")), viaTlsUpstream,
+          logins = Some(brokering(directory)),
+        ),
+        OriginClose(Vector.fill(if viaTlsUpstream then 2 else 1)(true), tcpEnded = true),
+        s"through an HTTPS upstream proxy: $viaTlsUpstream",
+      )
+
   store.test("a login reaches the provider whole and as sent, and its client gets placeholders that the store holds"):
     directory =>
       val logins = brokering(directory)

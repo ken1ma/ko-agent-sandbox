@@ -835,7 +835,8 @@ object AgentEgressProxy:
   /*
    * One request and its response, then the connection ends, and both peers are told.
    *
-   * - The request goes to the origin with `Connection: close`, so end-of-stream frames the response.
+   * - The response ends where its framing says, or at the origin's close when it has none. The proxy then closes the
+   *   origin's connection at once (relayInspected). toOriginBytes says which requests also ask the origin to close.
    * - The response reaches the client with this proxy's own `Connection: close`, whatever the origin's hop said
    *   (toClientBytes).
    * - Keeping the connection alive would mean agreeing with the origin about where each message ends: the exact
@@ -931,7 +932,7 @@ object AgentEgressProxy:
           // under the store's lock, and goes out under that decision's mark or not at all.
           if checked.isEmpty then allow(None)
           val switched = relayInspected(
-            clientTls, originTls, origin.transport, head,
+            clientTls, originTls, origin, head,
             relayed =>
               if head.bodyFraming == BodyFraming.Chunked then
                 allowId.foreach: id =>
@@ -1000,7 +1001,7 @@ object AgentEgressProxy:
    * Parses the final response's framing before forwarding its head, while an invalid head can still be reported as
    * a 502. Body relay failures require TruncatedResponse's abortive close.
    *
-   * `originTransport` is the TCP connection under every TLS layer of the origin leg (OriginSocket.transport).
+   * `origin.transport` is the TCP connection under every TLS layer of the origin leg (OriginSocket).
    * Closing the transport is what ends I/O blocked in a layer. The layer's own close cannot end that I/O
    * (closeTlsOutput), and over a socket that the layer does not own (TlsInspection), the layer's close does not
    * close the transport either.
@@ -1017,7 +1018,7 @@ object AgentEgressProxy:
   def relayInspected(
     clientTls: Socket,
     originTls: Socket,
-    originTransport: Socket,
+    origin: OriginSocket,
     head: HttpRequestHead,
     // Called once for a request with a body: from the upload's thread when the body ends, or from this method, once a
     // body that this hop read whole is written, or when the write of the head or of that body fails.
@@ -1025,6 +1026,7 @@ object AgentEgressProxy:
     checked: Option[CheckedRequest] = None,
     announce: Option[String] => Unit = _ => (),
   ): Boolean =
+    val originTransport = origin.transport
     val toOrigin = originTls.getOutputStream
     val fromOrigin = originTls.getInputStream
     val toClient = clientTls.getOutputStream
@@ -1063,6 +1065,13 @@ object AgentEgressProxy:
             upload = Some(Upload(clientTls.getInputStream, toOrigin, originTransport, framing, bodyRelayed))
 
     if checked.isEmpty then send(head, None)
+
+    /** Ends the origin's connection once its response is whole, before the wait for the client's end (drainClient),
+      * so that this proxy closes first (toOriginBytes says why). The upload has ended by then, so no write to the
+      * origin is cut off. */
+    def closeOrigin(): Unit =
+      closeTlsOutput(originTls, originTransport)
+      origin.close()
 
     /** A response head to the client, before any of the response body. */
     def headToClient(bytes: Array[Byte]): Unit =
@@ -1174,7 +1183,9 @@ object AgentEgressProxy:
             toClient.write(body)
             toClient.flush()
           catch case ex: IOException => throw TruncatedResponse(s"client: ${ex.getMessage}")
-          if upload.forall(_.ended(DrainTimeoutMillis)) then drainClient(clientTls)
+          if upload.forall(_.ended(DrainTimeoutMillis)) then
+            closeOrigin()
+            drainClient(clientTls)
           false
 
         case None =>
@@ -1196,7 +1207,9 @@ object AgentEgressProxy:
             // The client's input belongs to the upload until the upload ends. An upload still running means that
             // the client uploads past the final head or holds a body back after it, and the proxy closes that
             // client's connection without draining it.
-            if upload.forall(_.ended(DrainTimeoutMillis)) then drainClient(clientTls)
+            if upload.forall(_.ended(DrainTimeoutMillis)) then
+              closeOrigin()
+              drainClient(clientTls)
             false
     finally
       // Whatever ends this, an upload still blocked on writing to an origin that stopped reading would hold the TLS

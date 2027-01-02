@@ -1255,8 +1255,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       head("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n").bodyFraming("GET"),
       BodyFraming.Chunked,
     )
-    // No framing header: the body runs to the connection's end. This proxy sends `Connection: close` to the origin,
-    // so EOF is the terminator there, not a truncation.
+    // Without a framing header on the response, the origin's end of the connection ends the body, and is no truncation.
     assertEquals(head("HTTP/1.1 200 OK\r\n\r\n").bodyFraming("GET"), BodyFraming.UntilClose)
     assertEquals(head("HTTP/1.1 100 Continue\r\n\r\n").bodyFraming("GET"), BodyFraming.Empty)
     // The request side's ambiguity refusals, as origin faults.
@@ -1358,7 +1357,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     clientPeer.shutdownOutput()
 
     val head = HttpRequestHead.parse(ascii("GET /f HTTP/1.1\r\nHost: docs.python.org\r\n\r\n"))
-    relayInspected(client, origin, origin, head)
+    relayInspected(client, origin, plainOrigin(origin), head)
     client.close()
     served.join()
     assertEquals(
@@ -1490,7 +1489,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     clientPeer.shutdownOutput()
 
     val head = HttpRequestHead.parse(ascii("GET /f HTTP/1.1\r\nHost: docs.python.org\r\n\r\n"))
-    relayInspected(client, origin, origin, head)
+    relayInspected(client, origin, plainOrigin(origin), head)
     client.close()
     served.join()
 
@@ -1498,6 +1497,43 @@ class AgentEgressProxyTest extends munit.FunSuite:
     assert(received.contains("Connection: close\r\n"), received)
     assert(!received.toLowerCase.contains("keep-alive"), received)
     assert(received.endsWith("\r\n\r\nhello"), received)
+
+  test("only a request with a framing header asks the origin to close"):
+    def sent(request: String) =
+      String(HttpRequestHead.parse(ascii(request)).toOriginBytes, StandardCharsets.ISO_8859_1)
+    val host = "Host: docs.example\r\n"
+    Vector("GET", "HEAD", "DELETE").foreach: method =>
+      assertEquals(
+        sent(s"$method /f HTTP/1.1\r\n${host}Connection: close\r\n\r\n"),
+        s"$method /f HTTP/1.1\r\n$host\r\n",
+      )
+    Vector("Content-Length: 4\r\n", "Content-Length: 0\r\n", "Transfer-Encoding: chunked\r\n").foreach: framing =>
+      assertEquals(
+        sent(s"POST /f HTTP/1.1\r\n$host$framing\r\n"),
+        s"POST /f HTTP/1.1\r\n$host${framing}Connection: close\r\n\r\n",
+      )
+
+  test("the proxy closes the origin's connection first, once the response is whole"):
+    val exchanges = Vector(
+      ("GET", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"),
+      ("GET", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n"),
+      ("GET", "HTTP/1.1 304 Not Modified\r\n\r\n"),
+      ("HEAD", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n"),
+      ("POST", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"),
+    )
+    for
+      (method, answer) <- exchanges
+      viaTlsUpstream <- Vector(false, true)
+    do
+      val body = if method == "POST" then "Content-Length: 4\r\n\r\nping" else "\r\n"
+      assertEquals(
+        originClose(
+          "docs.example", Map("/" -> Set("read", "POST")),
+          s"$method /f HTTP/1.1\r\nHost: docs.example\r\n$body", answer, viaTlsUpstream,
+        ),
+        OriginClose(Vector.fill(if viaTlsUpstream then 2 else 1)(true), tcpEnded = true),
+        s"$method, ${answer.linesIterator.take(2).mkString(" ")}, through an HTTPS upstream proxy: $viaTlsUpstream",
+      )
 
   test("relayInspected turns an origin that quits mid-body into TruncatedResponse"):
     val (client, clientPeer) = socketPair()
@@ -1510,7 +1546,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
 
     val head = HttpRequestHead.parse(ascii("GET /f HTTP/1.1\r\nHost: docs.python.org\r\n\r\n"))
     intercept[TruncatedResponse]:
-      relayInspected(client, origin, origin, head)
+      relayInspected(client, origin, plainOrigin(origin), head)
     served.join()
 
   test("relayInspected reports origin resets in length-delimited and close-delimited bodies as TruncatedResponse"):
@@ -1549,7 +1585,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
         clientPeer.shutdownOutput()
         val head = HttpRequestHead.parse(ascii("GET /f HTTP/1.1\r\nHost: docs.python.org\r\n\r\n"))
         val failure = intercept[TruncatedResponse]:
-          relayInspected(client, origin, origin, head)
+          relayInspected(client, origin, plainOrigin(origin), head)
         assert(resetStarted.get, s"the relay failed before the origin's reset: ${failure.getMessage}")
         assert(!failure.getMessage.startsWith("client: "), failure.getMessage)
       finally
@@ -1580,7 +1616,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     clientPeer.shutdownOutput()
     val head = HttpRequestHead.parse(ascii("GET /f HTTP/1.1\r\nHost: docs.python.org\r\n\r\n"))
     val failure = intercept[TruncatedResponse]:
-      relayInspected(client, origin, origin, head)
+      relayInspected(client, origin, plainOrigin(origin), head)
     assert(failure.getMessage.startsWith("client: "), failure.getMessage)
     reader.join()
     closeQuietly(originPeer)
@@ -1661,7 +1697,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
         clientPeer.shutdownOutput()
       catch case _: Exception => ()
 
-    relayInspected(client, origin, origin, ExpectingPost)
+    relayInspected(client, origin, plainOrigin(origin), ExpectingPost)
     client.close()
     served.join()
     sending.join()
@@ -1690,7 +1726,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
         clientPeer.shutdownOutput()
       catch case _: Exception => ()
 
-    relayInspected(client, origin, origin, ExpectingPost)
+    relayInspected(client, origin, plainOrigin(origin), ExpectingPost)
     client.close()
     served.join()
     waiting.join()
@@ -1713,7 +1749,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
         clientPeer.shutdownOutput()
       catch case _: Exception => ()
 
-    relayInspected(client, origin, origin, ExpectingPost)
+    relayInspected(client, origin, plainOrigin(origin), ExpectingPost)
     client.close()
     served.join()
     sending.join()
@@ -1753,7 +1789,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     val head = HttpRequestHead.parse(
       ascii(s"POST /r.git/git-upload-pack HTTP/1.1\r\nHost: github.com\r\nContent-Length: $bodyLength\r\n\r\n"),
     )
-    relayInspected(client, origin, origin, head)
+    relayInspected(client, origin, plainOrigin(origin), head)
     client.close()
     origin.close()
     served.join()
@@ -1776,7 +1812,10 @@ class AgentEgressProxyTest extends munit.FunSuite:
     val head = HttpRequestHead.parse(
       ascii("POST /r.git/git-upload-pack HTTP/1.1\r\nHost: github.com\r\nTransfer-Encoding: chunked\r\n\r\n"),
     )
-    assertEquals(intercept[BadRequest](relayInspected(client, origin, origin, head)).getMessage, "invalid chunk size")
+    assertEquals(
+      intercept[BadRequest](relayInspected(client, origin, plainOrigin(origin), head)).getMessage,
+      "invalid chunk size",
+    )
     client.close()
     origin.close()
     served.join()
@@ -1802,7 +1841,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       catch case _: Exception => (),
     )
     val relayed = java.util.concurrent.LinkedBlockingQueue[BodyRelayed]()
-    try relayInspected(client, origin, origin, ChunkedPost, relayed.put)
+    try relayInspected(client, origin, plainOrigin(origin), ChunkedPost, relayed.put)
     catch case _: (IOException | BadRequest | ClientFailure) => ()
     client.close()
     origin.close()
@@ -1861,7 +1900,9 @@ class AgentEgressProxyTest extends munit.FunSuite:
     val relayed = java.util.concurrent.LinkedBlockingQueue[BodyRelayed]()
     val (client, clientPeer) = socketPair()
     val (origin, originPeer) = socketPair()
-    intercept[IOException](relayInspected(client, refusingAfter(origin, 0), origin, ChunkedPost, relayed.put))
+    intercept[IOException](
+      relayInspected(client, refusingAfter(origin, 0), plainOrigin(origin), ChunkedPost, relayed.put),
+    )
     assertEquals(relayed.poll(), BodyRelayed(0, complete = false))
     assert(relayed.isEmpty, "the body's end is reported once")
     Vector(client, clientPeer, origin, originPeer).foreach(_.close())
@@ -1881,7 +1922,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     uploaderPeer.shutdownOutput()
     val accepted = ChunkedPost.toOriginBytes.length + "3\r\none".length
     relayInspected(
-      uploader, refusingAfter(refuser, accepted), refuser, ChunkedPost,
+      uploader, refusingAfter(refuser, accepted), plainOrigin(refuser), ChunkedPost,
       body =>
         relayed.put(body)
         bodyEnded.countDown(),
@@ -1903,7 +1944,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     val served = playOrigin(originPeer, ascii(response))
     clientPeer.shutdownOutput()
     val outcome =
-      try Right(relayInspected(client, origin, origin, WebSocketGet))
+      try Right(relayInspected(client, origin, plainOrigin(origin), WebSocketGet))
       catch case ex: IOException => Left(ex.getMessage)
     client.close()
     served.join()
@@ -1959,7 +2000,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
 
     val head = HttpRequestHead.parse(ascii("GET /f HTTP/1.1\r\nHost: docs.python.org\r\n\r\n"))
     assertEquals(
-      intercept[IOException](relayInspected(client, origin, origin, head)).getMessage,
+      intercept[IOException](relayInspected(client, origin, plainOrigin(origin), head)).getMessage,
       "origin answered 101 Switching Protocols to a request sent without Upgrade",
     )
     client.close()
@@ -2137,7 +2178,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       ascii(s"POST /r.git/git-upload-pack HTTP/1.1\r\nHost: github.com\r\nContent-Length: $bodyLength\r\n\r\n"),
     )
     val started = System.nanoTime()
-    relayInspected(client, originTls, origin.transport, head)
+    relayInspected(client, originTls, origin, head)
     closeTlsOutput(originTls, origin.transport)
     origin.close()
     val elapsedMillis = (System.nanoTime() - started) / 1_000_000
@@ -2173,7 +2214,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     clientPeer.shutdownOutput()
 
     val head = HttpRequestHead.parse(ascii("GET /f HTTP/1.1\r\nHost: docs.python.org\r\n\r\n"))
-    relayInspected(client, originTls, origin.transport, head)
+    relayInspected(client, originTls, origin, head)
     val started = System.nanoTime()
     closeTlsOutput(originTls, origin.transport)
     origin.close()
@@ -2200,7 +2241,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       ascii("POST /r.git/git-upload-pack HTTP/1.1\r\nHost: github.com\r\nTransfer-Encoding: chunked\r\n\r\n"),
     )
     val started = System.nanoTime()
-    val refused = intercept[BadRequest](relayInspected(client, originTls, origin.transport, head))
+    val refused = intercept[BadRequest](relayInspected(client, originTls, origin, head))
     closeTlsOutput(originTls, origin.transport)
     origin.close()
     val elapsedMillis = (System.nanoTime() - started) / 1_000_000
@@ -2234,7 +2275,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
         released.await()
       catch case _: Exception => ()
 
-    relayInspected(clientTls.get, origin, origin, ExpectingPost)
+    relayInspected(clientTls.get, origin, plainOrigin(origin), ExpectingPost)
     val started = System.nanoTime()
     closeTlsOutput(clientTls.get, proxyTransport)
     val elapsedMillis = (System.nanoTime() - started) / 1_000_000
@@ -2322,7 +2363,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     clientPeer.shutdownOutput()
 
     val head = HttpRequestHead.parse(ascii("GET /f HTTP/1.1\r\nHost: docs.python.org\r\n\r\n"))
-    relayInspected(client, origin, origin, head)
+    relayInspected(client, origin, plainOrigin(origin), head)
     client.close()
     served.join()
 
@@ -2348,7 +2389,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     clientPeer.shutdownOutput()
 
     val head = HttpRequestHead.parse(ascii("GET /f HTTP/1.1\r\nHost: docs.python.org\r\n\r\n"))
-    val failure = intercept[IOException](relayInspected(client, origin, origin, head))
+    val failure = intercept[IOException](relayInspected(client, origin, plainOrigin(origin), head))
     assertEquals(failure.getMessage, s"origin sent more than $MaxInterimResponses interim responses")
     client.close()
     served.join()
@@ -2388,7 +2429,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       val (origin, originPeer) = socketPair()
       val (served, received) = recordingOrigin(originPeer)
       clientPeer.shutdownOutput()
-      relayInspected(client, origin, origin, head)
+      relayInspected(client, origin, plainOrigin(origin), head)
       client.close()
       served.join()
       assertEquals(received.get.linesIterator.next(), requestLine, request)
@@ -2404,7 +2445,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       val (origin, originPeer) = socketPair()
       val (served, received) = recordingOrigin(originPeer)
       clientPeer.shutdownOutput()
-      relayInspected(client, origin, origin, head)
+      relayInspected(client, origin, plainOrigin(origin), head)
       client.close()
       served.join()
       assert(received.get.linesIterator.contains(forwarded), s"$sent: ${received.get}")
@@ -3430,7 +3471,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
     Vector("no colon", " folded: v", "bad name: v", "X-Trailer: \u0007").foreach: trailer =>
       intercept[BadRequest](rechunked(s"0\r\n$trailer\r\n\r\n"))
 
-  test("the forwarded request is HTTP/1.1, closes, and drops hop-by-hop headers"):
+  test("the forwarded request is HTTP/1.1 and drops hop-by-hop headers"):
     val forwarded =
       String(
         head(
@@ -3449,8 +3490,7 @@ class AgentEgressProxyTest extends munit.FunSuite:
       forwarded,
       "GET /owner/repo HTTP/1.1\r\n" +
         "Host: github.com\r\n" +
-        "Accept: */*\r\n" +
-        "Connection: close\r\n\r\n",
+        "Accept: */*\r\n\r\n",
     )
 
   test("chunked lines are read up to CRLF and bounded"):
