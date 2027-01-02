@@ -569,13 +569,13 @@ final class RunnerRuntimes(
       case Some(kept) if kept.keeps =>
         Left(
           s"another launch's runner (${owner.getFileName}) owns the $what for $buildDirectory; this launch " +
-            s"cannot attach to it ($why), and its group is not ended: $kept; retry, or use a different build " +
-            "directory",
+            s"cannot attach to it ($why), and its group is not ended: ${kept.described}; retry, or use a " +
+            "different build directory",
         )
       case _ =>
         log(
           s"took over ${owner.getFileName}'s $what for $buildDirectory, which this launch cannot attach to " +
-            s"($why): ${outcome.map(_.toString).getOrElse("no record")}",
+            s"($why): ${outcome.map(_.described).getOrElse("no record")}",
         )
         Right(())
 
@@ -614,10 +614,10 @@ final class RunnerRuntimes(
     *     kept. */
   private def discardRuntime(program: Program, hash: String, proxyLog: Path): Either[String, String] =
     val attached = program match
-      case Program.Sbt  => Some(discard(program, hash, serverRecord(hash)).map(what => s"server $what"))
-      case Program.Mill => Some(discard(program, hash, daemonRecord(hash)).map(what => s"daemon $what"))
+      case Program.Sbt  => Some(discard(program, hash, serverRecord(hash)).map(what => s"server: $what"))
+      case Program.Mill => Some(discard(program, hash, daemonRecord(hash)).map(what => s"daemon: $what"))
       case _            => None
-    val proxy = discard(program, hash, proxyRecord(program, hash)).map(what => s"proxy $what")
+    val proxy = discard(program, hash, proxyRecord(program, hash)).map(what => s"proxy: $what")
     try
       Files.deleteIfExists(proxyLog)
       Files.deleteIfExists(proxyProfileFile(proxyLog))
@@ -630,7 +630,7 @@ final class RunnerRuntimes(
     catch case ex: IOException => log(s"discarding the runtime for hash $hash: ${ex.getMessage}")
     val outcomes = attached.toSeq :+ proxy
     outcomes.collectFirst { case Left(kept) => kept }
-      .toLeft(outcomes.collect { case Right(what) => what }.mkString(", "))
+      .toLeft(outcomes.collect { case Right(what) => what }.mkString("; "))
 
   /** Ends the group that one record of the runtime of `program` and `hash` names, under its retirement lock, and
     * deletes the record and its exit file.
@@ -648,5 +648,5 @@ final class RunnerRuntimes(
     val ended = if Files.exists(record) then RunOnHostSession.endRecordedGroup(root, record, processes) else None
     RunOnHostSession
       .forgetUnlessKept(record, ended, ex => log(s"discarding ${record.getFileName}: ${ex.getMessage}"))
-      .left.map(kept => s"${record.getFileName} kept for the next start to retry: $kept")
-      .map(_.map(_.toString).getOrElse("no record"))
+      .left.map(kept => s"${record.getFileName} kept for the next start to retry: ${kept.described}")
+      .map(_.map(_.described).getOrElse("no record"))

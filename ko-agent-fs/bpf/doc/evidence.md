@@ -1394,14 +1394,15 @@ Measured on 2026-11-09 with `../test/podman/launcher/Launcher.scala` on the podm
 | ------------------------ | --------------------------------------------------------------------- |
 | `io_uring_setup`         | answers `ENOSYS` to the session's first process and to a              |
 |                          | `podman exec` process                                                 |
-| the preloaded set        | the six launches whose steps the suite read each took one; the four   |
-|                          | whose steps it prints attached in 0.0 to 0.2ms, read back in 13.1 to  |
-|                          | 13.4ms and tested in 32.7 to 37.5ms. The read-back finds the taken    |
-|                          | set's records the launch's, 4 roots and 55 rules, and the four record |
-|                          | maps frozen, and the next set prepared, passing its check, unfrozen.  |
-|                          | A live session's records read back the same before and after another  |
-|                          | launch took a set, the two sessions' eight program ids disjoint; two  |
-|                          | launches racing both took one, their programs disjoint                |
+| the preloaded set        | all six launches whose steps the suite read took a preloaded set. The |
+|                          | four launches whose steps it prints took the set in 0.0 to 0.2ms,     |
+|                          | read it back in 13.1 to 13.4ms and tested it in 32.7 to 37.5ms. The   |
+|                          | read-back confirms that the set holds the launch's records, 4 roots   |
+|                          | and 55 rules, and finds the four record maps frozen, and the next set |
+|                          | prepared, passing its check, unfrozen. A live session's records read  |
+|                          | back the same before and after another launch took a set, the two     |
+|                          | sessions' eight program ids disjoint; two launches racing both took   |
+|                          | one, their programs disjoint                                          |
 | a launch finding none    | with the preloaded set removed, the launch took the one its own       |
 |                          | reconcile prepared at the launcher's start                            |
 | another build installed  | with the lifecycle suite's `other.bpf.o` in the installed object's    |
@@ -1468,9 +1469,9 @@ manager, crun 1.31, through the launcher's jar from `sbt dist` and its `--build`
 
 | row                      | measured                                                              |
 | ------------------------ | --------------------------------------------------------------------- |
-| the preloaded set        | the six launches whose steps the suite read each took one; the four   |
-|                          | whose steps it prints attached in 0.1ms, read back in 24.8 to 89.0ms  |
-|                          | and tested in 316 to 416ms on 9p                                      |
+| the preloaded set        | all six launches whose steps the suite read took a preloaded set. The |
+|                          | four launches whose steps it prints took the set in 0.1ms, read it    |
+|                          | back in 24.8 to 89.0ms and tested it in 316 to 416ms on 9p            |
 | a skipped proof          | outside the suite, on 2026-12-15, at two launches of this             |
 |                          | repository's workspace on one build: the proof step took 15ms in the  |
 |                          | podman machine where the proof was skipped, and 422ms where it ran    |
@@ -1503,7 +1504,7 @@ manager, crun 1.31, through the launcher's jar from `sbt dist` and its `--build`
 | in a session             | measured on 2026-10-27 in a `live,bpf,unix-socket` session, the rows  |
 |                          | of macOS's; the share's `ENOTSUP` answers every bind on it, so the    |
 |                          | share rows measure the share, not the policy. A launch took the       |
-|                          | preloaded set, attached in 0.1ms, read back in 20.3ms, proved in      |
+|                          | preloaded set in 0.1ms, read it back in 20.3ms and proved it in       |
 |                          | 269.2ms                                                               |
 | the kernel's memory      | 1,515 to 1,516 KiB a set (`memory.current` 217,088 bytes before,      |
 |                          | 12,632,064 at eight), and 225,280 after their removal                 |

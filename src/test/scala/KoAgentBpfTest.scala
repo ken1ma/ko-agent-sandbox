@@ -469,7 +469,11 @@ class KoAgentBpfTest extends munit.FunSuite:
     assert(launched.preloaded)
     assertEquals(
       stepsLogLine(launched),
-      "attached 8 hooks in 0.9ms from the program set verified ahead; read back in 14.2ms; tested in 40.3ms",
+      "took the program set verified ahead in 0.9ms; attached 8 hooks in 8.5ms; read back in 14.2ms; tested in 40.3ms",
+    )
+    assertEquals(
+      stepsLogLine(launched.copy(preloaded = false)),
+      "loaded and verified the programs in 0.9ms; attached 8 hooks in 8.5ms; read back in 14.2ms; tested in 40.3ms",
     )
     assert(
       stepsLogLine(launched.copy(proofLine = ProofSkippedLine))

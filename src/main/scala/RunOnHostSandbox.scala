@@ -890,8 +890,7 @@ object RunOnHostSandbox:
           if channelLog.isEmpty then
             RunOnHostSession
               .scavenge(root, RunOnHostSession.HostProcesses, RunOnHostSbtServerShutdown.shutdown(_))
-              .foreach: (entry, actions) =>
-                log(s"scavenged ${entry.getFileName}: ${actions.mkString(", ")}")
+              .foreach((entry, actions) => log(RunOnHostSession.scavengedLine(entry, actions)))
       yield assembled
 
     def refused(reason: String): Int =
@@ -918,7 +917,7 @@ object RunOnHostSandbox:
                         )
                     else _ => ())
                 .filter(_.keeps)
-                .foreach(kept => log(s"kept for the next start to retry: $kept"))
+                .foreach(kept => log(s"kept for the next start to retry: ${kept.described}"))
             val hook = Thread(() => teardown(bySignal = true))
             java.lang.Runtime.getRuntime.addShutdownHook(hook)
             val outcome =

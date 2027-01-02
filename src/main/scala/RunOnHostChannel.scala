@@ -672,7 +672,7 @@ object RunOnHostChannel:
           RunOnHostSession.ensureRoot(root, uid).flatMap { _ =>
             RunOnHostSession
               .scavenge(root, RunOnHostSession.HostProcesses, RunOnHostSbtServerShutdown.shutdown(_))
-              .foreach((entry, actions) => log(s"scavenged ${entry.getFileName}: ${actions.mkString(", ")}"))
+              .foreach((entry, actions) => log(RunOnHostSession.scavengedLine(entry, actions)))
             RunOnHostSession.publish(root, workspaceRoot, RunOnHostSession.Kind.Runner)
           }.flatMap: session =>
             RunOnHostPrereqs.sessionTmpFits(session.tmp).map(_ => session).left.map(RunOnHostPrereqs.wording(_))
@@ -703,7 +703,7 @@ object RunOnHostChannel:
               root, RunOnHostSession.HostProcesses, RunOnHostSbtServerShutdown.shutdown(_),
               ownSession = Some(session.directory),
             )
-            .foreach((entry, actions) => log(s"scavenged ${entry.getFileName}: ${actions.mkString(", ")}")))
+            .foreach((entry, actions) => log(RunOnHostSession.scavengedLine(entry, actions))))
         // The runtimes' groups end with the session, before the ends of their audit logs are appended to this log. The
         // teardown runs under the runtimes' monitor, so that it waits for a runtime still being prepared and ends that
         // one too.
@@ -718,7 +718,7 @@ object RunOnHostChannel:
                   RunOnHostSandbox.appendSessionLogs(
                     logPath, condemned, s"the runner's session ${condemned.getFileName} ended",
                   ))
-              .foreach(action => log(s"the runner's session ended: $action"))
+              .foreach(action => log(s"cleanup of the runner's session: ${action.described}"))
         Runtime.getRuntime.addShutdownHook(Thread(() =>
           endCurrentCommand()
           teardown(bySignal = true)))

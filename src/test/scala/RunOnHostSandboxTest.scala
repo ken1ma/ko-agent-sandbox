@@ -647,30 +647,7 @@ class RunOnHostSandboxTest extends UnixHostSuite:
     Files.createFile(lock)
     assertEquals(millOutLockHeld(build), Some(false))
     // Mill's own lock is an exclusive file lock that another process takes on the file.
-    val holder = Files.writeString(root.resolve("HoldLock.java"),
-      """import java.nio.channels.FileChannel;
-        |import java.nio.file.*;
-        |public class HoldLock {
-        |  public static void main(String[] args) throws Exception {
-        |    try (var channel = FileChannel.open(Path.of(args[0]), StandardOpenOption.WRITE);
-        |         var held = channel.lock()) {
-        |      System.out.println("locked");
-        |      System.out.flush();
-        |      System.in.read();
-        |    }
-        |  }
-        |}
-        |""".stripMargin)
-    val process = ProcessBuilder((JavaWithParsedStdout.command ++ Vector(holder.toString, lock.toString))*)
-      .redirectError(ProcessBuilder.Redirect.DISCARD).start()
-    try
-      val said = java.io.BufferedReader(java.io.InputStreamReader(process.getInputStream, UTF_8)).readLine()
-      assertEquals(said, "locked")
-      assertEquals(millOutLockHeld(build), Some(true))
-    finally
-      process.getOutputStream.close()
-      process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)
-      process.destroyForcibly()
+    FileLockHolder.whileHeld(lock)(_ => assertEquals(millOutLockHeld(build), Some(true)))
     assertEquals(millOutLockHeld(build), Some(false))
     Files.delete(lock)
     Files.createSymbolicLink(lock, Files.createFile(root.resolve("elsewhere")))

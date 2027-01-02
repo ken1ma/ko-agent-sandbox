@@ -92,8 +92,11 @@ object FileHelper:
    * check-then-act over shared files. Without the lock, two launches that both find state missing or
    * stale interleave their writes, and the surviving files need not belong together, such as one
    * launch's cached CA bundle beside the other launch's stamp.
+   *
+   * `onLongWait` runs its announcement once if another process still holds the lock after the configured delay. The
+   * lock does not say which process that is.
    */
-  def withFileLock[A](lockFile: Path)(body: => A): A =
+  def withFileLock[A](lockFile: Path, onLongWait: Option[LongWait] = None)(body: => A): A =
     Files.createDirectories(lockFile.toAbsolutePath.getParent)
     val channel = java.nio.channels.FileChannel.open(
       lockFile,
@@ -101,10 +104,29 @@ object FileHelper:
       java.nio.file.StandardOpenOption.WRITE,
     )
     try
-      val lock = channel.lock()
+      val lock = onLongWait.fold(channel.lock())(lockAnnouncing(channel, _))
       try body
       finally lock.release()
     finally channel.close()
+
+  final case class LongWait(after: java.time.Duration, announce: () => Unit)
+
+  /** The wait and the announcement stay on this thread, so that no announcement follows the lock. */
+  private def lockAnnouncing(channel: java.nio.channels.FileChannel, wait: LongWait): java.nio.channels.FileLock =
+    val started = System.nanoTime()
+    @scala.annotation.tailrec
+    def attempt(): java.nio.channels.FileLock =
+      Option(channel.tryLock()) match
+        case Some(lock) => lock
+        case None if System.nanoTime() - started >= wait.after.toNanos =>
+          wait.announce()
+          channel.lock()
+        case None =>
+          Thread.sleep(LockPollMillis)
+          attempt()
+    attempt()
+
+  private val LockPollMillis = 20L
 
   def firstLine(path: Path): String =
     readIfPresent(path).map(_.linesIterator.nextOption().getOrElse("")).getOrElse("")

@@ -551,12 +551,24 @@ object ImageBuilds:
    */
   def withImageBuildLock[A](os: Os)(body: Path => A): A =
     requireStateRootOutside(os, workingDirectory())
-    withFileLock(imageBuildLockFile(os)):
-      body(imageCleanupJournal(os))
+    holdingImageBuildLock(os)(body(imageCleanupJournal(os)))
+
+  /** Runs `body` under the image-build lock.
+    * - A build can hold the lock for minutes, so a wait of more than a second prints a line. Without it, the launcher
+    *   would look stuck, for example after the user presses Enter at the start prompt.
+    * - A launch holds the lock for its launch script. In five launches on macOS the script took under 0.4s, so a wait
+    *   for such a launch stays below the one-second threshold. */
+  def holdingImageBuildLock[A](os: Os)(body: => A): A =
+    withFileLock(imageBuildLockFile(os), Some(ImageBuildLockWait))(body)
+
+  private val ImageBuildLockWait = FileHelper.LongWait(
+    java.time.Duration.ofSeconds(1),
+    () => System.err.println("waiting for another ko-agent-sandbox process, such as --build, to finish"),
+  )
 
   /** The lock that every image-producing action holds, and that a FUSE backend mount holds too, since
     * the action replaces the daemon binary that the mount executes (KoAgentFs.mountKoAgentFs). */
-  def imageBuildLockFile(os: Os): Path = stateRoot(os).resolve("image-build").resolve("lock")
+  private def imageBuildLockFile(os: Os): Path = stateRoot(os).resolve("image-build").resolve("lock")
 
   def imageCleanupJournal(os: Os): Path = stateRoot(os).resolve("image-build").resolve("cleanup.ids")
 

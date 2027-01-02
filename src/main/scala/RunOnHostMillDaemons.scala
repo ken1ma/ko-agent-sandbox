@@ -452,5 +452,6 @@ object RunOnHostMillDaemons:
     *   - Left then refuses the leader that would rename over the record. */
   private def retire(root: Path, record: Path, processes: Processes): Either[String, Unit] =
     RunOnHostSession.forgetUnlessKept(record, RunOnHostSession.endRecordedGroup(root, record, processes), _ => ()).left
-      .map(kept => s"the mill starter's record ${record.getFileName} is kept for the next start to retry: $kept")
+      .map: kept =>
+        s"the mill starter's record ${record.getFileName} is kept for the next start to retry: ${kept.described}"
       .map(_ => ())

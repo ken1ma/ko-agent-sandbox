@@ -589,10 +589,11 @@ object AgentSandboxLauncher:
    *   from the repository that the main worktree checks out, and the volume shares the same user's logins for that
    *   repository.
    */
-  def confirmSharedVolume(mode: String, reader: Option[Reader]): Boolean =
+  def confirmSharedVolume(mode: String, reader: Option[Reader], timings: LaunchTimings): Boolean =
     startPrompt(mode, reader).exists: reader =>
-      reader.prompt(sharedVolumeExplained(reader.color))
-      agreed(reader, "\nReuse persistent volume? [Y/n] ")
+      timings.timed("waited for the answer about the main worktree's persistent volume"):
+        reader.prompt(sharedVolumeExplained(reader.color))
+        agreed(reader, "\nReuse persistent volume? [Y/n] ")
 
   /** The launch prints this text once before the question, not with each repeat of the question. The text is one line,
     * and the terminal wraps it. */
@@ -1807,7 +1808,8 @@ object AgentSandboxLauncher:
     // so each option is printed once.
     val startupLines = OptionsFile.StartupLines(options.file.map(OptionsFile.shown(_, os)))
     options.fileLines(ownLines(settings, parsed), os).foreach(startupLines.println)
-    val workspace = timings.timed("resolved the workspace")(launchWorkspace(parsed, settings, startupLines, os))
+    val workspace = timings.timed("resolved the workspace"):
+      launchWorkspace(parsed, settings, startupLines, timings, os)
     import parsed.command
     import settings.{workspaceRoot, runOnHost, sessionStartMode}
     import workspace.{mountPath, workspaceId}
@@ -2429,7 +2431,8 @@ object AgentSandboxLauncher:
     )
 
   private def launchWorkspace(
-    parsed: ParsedCommandLine, settings: LaunchSettings, startupLines: OptionsFile.StartupLines, os: Os,
+    parsed: ParsedCommandLine, settings: LaunchSettings, startupLines: OptionsFile.StartupLines,
+    timings: LaunchTimings, os: Os,
   ): LaunchWorkspace =
     import parsed.workspaceMode
     import settings.{workspaceRoot, sessionStartMode}
@@ -2479,7 +2482,7 @@ object AgentSandboxLauncher:
     sharedVolume.foreach: shared =>
       startupLines.println(sharedVolumeLine(shared, settings.options.from(PersistentVolumeOption, os)))
     val sharedWithMain: Option[Path] = mainWorktree.filter(_ => sharedVolume.isEmpty).filter: _ =>
-      confirmSharedVolume(sessionStartMode, terminalReader)
+      confirmSharedVolume(sessionStartMode, terminalReader, timings)
 
     // The launch detects SELinux this early, because the read-only mode's refusal below must come before any resource
     // exists. Every fileBind reads the value again further down. The check asks for Enforcing specifically, because
@@ -3765,7 +3768,7 @@ object AgentSandboxLauncher:
         gitdirSource, Vector.empty, bundledKoAgentFsSourceId(), KoAgentBpf.bundledSourceId(), os,
       )
       val asked = System.nanoTime()
-      val ran = withFileLock(ImageBuilds.imageBuildLockFile(os)):
+      val ran = ImageBuilds.holdingImageBuildLock(os):
         timings.since("waited for the image-build lock", asked)
         timings.timed("ran the launch script")(machineShell.run(script))
       if !ran.ok then fail(KoAgentBpf.launchFailure(workspaceSettings, os, ran.text, ran.err), ran.exit)

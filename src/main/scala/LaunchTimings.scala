@@ -1,6 +1,6 @@
 // How long each part of a launch took: the run's `launch.log`, written just before the handover to podman.
-// - The terminal shows nothing during a slow podman call or a lock wait, so the log is where a slow launch shows which
-//   part it was.
+// - The terminal shows nothing during a slow podman call or a short lock wait, so the log is where a slow launch shows
+//   which part it was.
 // - The log ends with the handover's wall-clock time. Inside the session, the start times of the container's first
 //   processes (/proc/1/stat and /proc/2/stat, in clock ticks since the kernel's boot) continue the timeline.
 // - A refused launch exits before the handover and writes no launch.log.

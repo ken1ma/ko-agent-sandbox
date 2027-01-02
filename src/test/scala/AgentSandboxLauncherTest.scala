@@ -816,13 +816,16 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
         assert(!InvisibleTypes.contains(Character.getType(rendered)), f"U+$cp%04X rendered as $out")
 
   test("a linked worktree's sharing is confirmed as the start is, and not asked about when the launch does not hold"):
+    val timings = LaunchTimings()
+    def timedAnswers: Int =
+      timings.text(java.time.Instant.EPOCH).linesIterator.count(_.startsWith("waited for the answer about the main"))
     def share(mode: String, answers: Option[String]*): (Boolean, Vector[String]) =
       asked(mode, color = false, answers*)
     def asked(mode: String, color: Boolean, answers: Option[String]*): (Boolean, Vector[String]) =
       val prompts = Vector.newBuilder[String]
       val remaining = answers.iterator
       val reader = Reader(prompts += _, () => if remaining.hasNext then remaining.next() else None, color)
-      (confirmSharedVolume(mode, Some(reader)), prompts.result())
+      (confirmSharedVolume(mode, Some(reader), timings), prompts.result())
     val prompt = "\nReuse persistent volume? [Y/n] "
     val explained = sharedVolumeExplained(color = false)
     assertEquals(share("pause", Some("")), (true, Vector(explained, prompt)))
@@ -831,9 +834,12 @@ class AgentSandboxLauncherTest extends munit.FunSuite:
     // EOF declines, as at the hold: nothing was agreed to, so the worktree keeps its own volume.
     assertEquals(share("pause")._1, false)
     assertEquals(share("pause", Some("?"), Some("y")), (true, Vector(explained, prompt, prompt)))
-    // A launch that does not hold asks nothing, and the worktree keeps its own volume.
+    // Each of the five questions above is timed. A launch that does not hold asks nothing, so it times nothing, and the
+    // worktree keeps its own volume.
+    assertEquals(timedAnswers, 5)
     assertEquals(share("immediate", Some("y")), (false, Vector()))
-    assertEquals(confirmSharedVolume("pause", None), false)
+    assertEquals(confirmSharedVolume("pause", None, timings), false)
+    assertEquals(timedAnswers, 5)
     // Only the sentence that says what sharing shares is gray (HostCommands, "Emphasis").
     // The reader's `color` decides whether it is.
     val tinted = asked("pause", color = true, Some("y"))._2.head

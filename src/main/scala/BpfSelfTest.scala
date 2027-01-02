@@ -212,7 +212,7 @@ object BpfSelfTest:
     else
       System.err.println("BPF corpus rows: the policy suite's corpus under the installed backend")
       withFileLock(KoAgentBpf.launchLockFile(stateRoot(os))):
-        withFileLock(ImageBuilds.imageBuildLockFile(os)):
+        ImageBuilds.holdingImageBuildLock(os):
           probe(podman, os) match
             case Left(failures) =>
               row("FAIL", "the installed BPF backend", "")

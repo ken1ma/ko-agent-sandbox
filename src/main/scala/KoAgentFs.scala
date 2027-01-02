@@ -18,7 +18,6 @@ import agentsandbox.egress.RepositoryDocument
 
 import HostCommands.*
 import Podman.*
-import FileHelper.*
 import LauncherImages.{bundledSourceId, contextSourceId}
 
 object KoAgentFs:
@@ -941,7 +940,7 @@ object KoAgentFs:
     fileRules: String,
   ): (Boolean, FileRules.Resolved) =
     val script = koAgentFsMountScript(backing, workspaceId, prepared.sourceId, sandboxContainer, fileRules)
-    val mount = withFileLock(ImageBuilds.imageBuildLockFile(os)):
+    val mount = ImageBuilds.holdingImageBuildLock(os):
       runInPodmanNamespaces(podman, os, script, exportBackingIdentity(backing))
     if !mount.ok then
       fail(
@@ -990,7 +989,7 @@ object KoAgentFs:
     fileRules: String,
   ): FileRules.Resolved =
     val script = koAgentFsResolveScript(backing, bundledKoAgentFsSourceId(), fileRules)
-    resolvedBy(os, withFileLock(ImageBuilds.imageBuildLockFile(os))(runScript(podman, os, script)))
+    resolvedBy(os, ImageBuilds.holdingImageBuildLock(os)(runScript(podman, os, script)))
 
   /** What a run of koAgentFsResolveScript resolved, or the refusal of its failure. */
   def resolvedBy(os: Os, resolved: Run): FileRules.Resolved =

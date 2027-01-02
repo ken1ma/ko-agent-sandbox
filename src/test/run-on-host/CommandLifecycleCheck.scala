@@ -162,7 +162,8 @@ class CommandLifecycleRows(run: CheckRun):
         started.process.waitFor()
         // The recovery run's own command is beside the point, and --version is the cheap one.
         val recovered = run.supervisor("recover-mid", Program.Sbt, root, Seq("--version"))
-        run.check(label, recovered.has("GroupEnded"), recovered.text.linesIterator.find(_.contains("scavenged"))
+        val scavenged = recovered.text.linesIterator.find(_.contains("scavenged"))
+        run.check(label, recovered.has("ended process group"), scavenged
           .getOrElse(recovered.text.linesIterator.toVector.lastOption.getOrElse("")).take(90))
 
   /**
@@ -210,7 +211,8 @@ class CommandLifecycleRows(run: CheckRun):
           val scavenged = recovered.text.linesIterator.find(_.contains("scavenged"))
           run.check(collected, scavenged.nonEmpty, scavenged.getOrElse(
             recovered.text.linesIterator.toVector.lastOption.getOrElse("")).take(90))
-          run.check(attributed, staged.nonEmpty && recovered.has("ServerShutDown") && run.sbtServers(root).isEmpty,
-            "ServerShutDown\\([^)]*\\)".r.findFirstIn(recovered.text)
+          run.check(attributed,
+            staged.nonEmpty && recovered.has("shut down the sbt server at") && run.sbtServers(root).isEmpty,
+            "shut down the sbt server at [^;\n]*".r.findFirstIn(recovered.text)
               .getOrElse(s"staged: ${if staged.isEmpty then "none" else staged.mkString(" ")}; ${scavenged
                 .getOrElse("")}").take(90))

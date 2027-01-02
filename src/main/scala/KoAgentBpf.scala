@@ -986,12 +986,14 @@ object KoAgentBpf:
   def stepsLogLine(launched: Launched): String =
     val hooksAttached = field("hooks", launched.attachLine).getOrElse("?")
     val load = field("load_ms", launched.attachLine).getOrElse("?")
+    val attach = field("attach_ms", launched.attachLine).getOrElse("?")
     val verify = field("ms", launched.verifyLine).getOrElse("?")
     val proof =
       if launched.proofLine == ProofSkippedLine then "proof skipped, passed earlier on this boot"
       else s"tested in ${field("ms", launched.proofLine).getOrElse("?")}ms"
-    val how = if launched.preloaded then "the program set verified ahead" else "programs verified now"
-    s"attached $hooksAttached hooks in ${load}ms from $how; read back in ${verify}ms; $proof"
+    val loaded =
+      if launched.preloaded then "took the program set verified ahead" else "loaded and verified the programs"
+    s"$loaded in ${load}ms; attached $hooksAttached hooks in ${attach}ms; read back in ${verify}ms; $proof"
 
   /** What each step of the launch script took in the podman machine. The run's `launch.log` (LaunchTimings)
     * has the script's round trip, which adds `podman machine ssh`. */

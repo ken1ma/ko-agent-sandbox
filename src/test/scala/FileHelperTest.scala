@@ -89,6 +89,31 @@ class FileHelperTest extends munit.FunSuite:
     // acquiring the lock again, which a leaked lock would prevent.
     assertEquals(withFileLock(lock)("again"), "again")
 
+  test("a wait for a lock that another process holds is announced once, and only when it is long"):
+    val lock = Files.createTempFile("announced-lock", ".lock")
+    val announced = java.util.concurrent.LinkedBlockingQueue[String]()
+    def locked(longWait: java.time.Duration): String =
+      withFileLock(lock, Some(LongWait(longWait, () => announced.add("waiting"): Unit)))("locked")
+    try
+      assertEquals(locked(java.time.Duration.ZERO), "locked")
+      assert(announced.isEmpty, "taking a free lock announces nothing")
+      FileLockHolder.whileHeld(lock): release =>
+        val waiter = java.util.concurrent.FutureTask(() => locked(java.time.Duration.ofMillis(20)))
+        Thread.startVirtualThread(waiter)
+        assertEquals(announced.poll(10, java.util.concurrent.TimeUnit.SECONDS), "waiting")
+        assert(!waiter.isDone, "the announcement comes before the lock")
+        release()
+        assertEquals(waiter.get(10, java.util.concurrent.TimeUnit.SECONDS), "locked")
+        assert(announced.isEmpty, "announced once")
+      FileLockHolder.whileHeld(lock): release =>
+        val waiter = java.util.concurrent.FutureTask(() => locked(java.time.Duration.ofMinutes(1)))
+        Thread.startVirtualThread(waiter)
+        Thread.sleep(100)
+        release()
+        assertEquals(waiter.get(10, java.util.concurrent.TimeUnit.SECONDS), "locked")
+        assert(announced.isEmpty, "a short wait is not announced")
+    finally Files.delete(lock)
+
   test("state-file writes set the required permissions and correct a planted mode"):
     assume(posixPermissions(Files.createTempDirectory("perm-probe")), "POSIX permissions only")
     val dir = Files.createTempDirectory("private-write").toRealPath()

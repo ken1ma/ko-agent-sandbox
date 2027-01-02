@@ -294,6 +294,24 @@ class RunOnHostSessionTest extends UnixHostSuite:
     assert(Files.isDirectory(runner.directory))
     remove(runner)
 
+  test("scavengedLine describes each outcome in words and separates the outcomes with semicolons"):
+    val socket = Path.of("/s/sock")
+    assertEquals(
+      scavengedLine(
+        Path.of("/root/r12"),
+        Vector(
+          Collected.GroupEnded(7L), Collected.GroupAlive(8L, "a member is listed after the KILL"),
+          Collected.GroupSkipped(9L, "leader gone: no member listed"), Collected.ServerShutDown(socket),
+          Collected.ServerSkipped("no portfile in /p"), Collected.ServerUnanswered(socket, "no answer"),
+          Collected.RetirementBusy("server-sbt-1", "the retirement lock was not free within 10s"),
+        ),
+      ),
+      "scavenged r12: ended process group 7; process group 8 may still run: a member is listed after the KILL; " +
+        "left process group 9 alone: leader gone: no member listed; shut down the sbt server at /s/sock; " +
+        "skipped the sbt server shutdown: no portfile in /p; the sbt server at /s/sock did not confirm its shutdown: " +
+        "no answer; left record server-sbt-1 unread: the retirement lock was not free within 10s",
+    )
+
   test("a dead session's matching group is ended and the directory removed"):
     val root = freshRoot()
     val session = publish(root, Path.of("/p")).toOption.get

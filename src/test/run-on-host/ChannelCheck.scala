@@ -1209,7 +1209,8 @@ class GroupRows(run: CheckRun, emitted: Map[String, Emitted], ch: Channel):
         val orphanServer = run.sbtServers(root)
         val recovered = run.supervisor("recover-runner", Program.Sbt, root, Seq("--version"))
         orphan.nonEmpty && orphanServer.nonEmpty &&
-          recovered.text.matches("(?s).*scavenged r[0-9].*GroupEnded.*GroupEnded.*") && run.strayProxies.isEmpty
+          recovered.text.matches("(?s).*scavenged r[0-9].*ended process group.*ended process group.*") &&
+          run.strayProxies.isEmpty
       else run.strayProxies.isEmpty
     run.check(label,
       run.commandsNow == 0 && run.sbtServers(root).isEmpty && millWorkspaces.forall(run.millDaemons(_).isEmpty) &&

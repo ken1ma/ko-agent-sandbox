@@ -424,7 +424,7 @@ object LauncherState:
       .fold(refusal => fail(cacheRootRefusalLine(refusal, os)), identity)
     val cleanupJournal = imageCleanupJournal(os)
     if Files.exists(cleanupJournal) then
-      withFileLock(imageBuildLockFile(os)):
+      holdingImageBuildLock(os):
         repairImageCleanupJournal(cleanupJournal)
     var failures = 0
 

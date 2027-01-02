@@ -131,6 +131,20 @@ object RunOnHostSession:
       case GroupAlive(_, _) | ServerUnanswered(_, _) | RetirementBusy(_, _) => true
       case _                                                                => false
 
+    /** What a log line or a refusal says of this outcome. */
+    def described: String = this match
+      case GroupEnded(pgid)                 => s"ended process group $pgid"
+      case GroupAlive(pgid, reason)         => s"process group $pgid may still run: $reason"
+      case GroupSkipped(pgid, reason)       => s"left process group $pgid alone: $reason"
+      case ServerShutDown(socket)           => s"shut down the sbt server at $socket"
+      case ServerSkipped(reason)            => s"skipped the sbt server shutdown: $reason"
+      case ServerUnanswered(socket, reason) => s"the sbt server at $socket did not confirm its shutdown: $reason"
+      case RetirementBusy(record, reason)   => s"left record $record unread: $reason"
+
+  /** The log line for a dead session's directory that a scavenge collected. */
+  def scavengedLine(entry: Path, actions: Vector[Collected]): String =
+    s"scavenged ${entry.getFileName}: ${actions.map(_.described).mkString("; ")}"
+
   /** What a shutdown sent to a socket established. RunOnHostSbtServerShutdown is the real sender. */
   enum ServerAnswer:
     case ShutDown
