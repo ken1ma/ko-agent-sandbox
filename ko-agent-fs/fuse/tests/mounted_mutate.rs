@@ -1203,7 +1203,7 @@ fn mount_with_rule_file(text: &str, setup: impl FnOnce(&Path)) -> TestMount {
             &file.host_view,
             file.host_drives.as_deref(),
             &file.repositories,
-            &[],
+            &file.configs,
         )
         .expect("the guard serves the tree");
         file.with_additions(&additions.lines(), &additions.aliases)
@@ -1477,6 +1477,45 @@ fn a_directory_a_symlinked_interior_reaches_keeps_the_line_s_rest() {
     denied(
         "rename the target away",
         fs::rename(mount.at("shared/claude"), mount.at("shared/saved")),
+    );
+}
+
+#[test]
+#[ignore = "needs /dev/fuse and CAP_SYS_ADMIN; run in the privileged dev rig"]
+fn a_symlink_to_a_program_outside_cannot_be_replaced() {
+    let link = ".venv/bin/python";
+    let mount = mount_with_rules(
+        &format!("repository . answered\nrepository . link .git/config {link}\n"),
+        |backing| {
+            repository(backing);
+            fs::create_dir_all(backing.join(".venv/bin")).unwrap();
+            symlink("/bin/sh", backing.join(link)).unwrap();
+        },
+    );
+
+    allowed("read through the symlink", File::open(mount.at(link)));
+    allowed("stage a program", fs::write(mount.at("program"), b"evil\n"));
+    denied("delete the symlink", fs::remove_file(mount.at(link)));
+    denied(
+        "rename the symlink away",
+        fs::rename(mount.at(link), mount.at(".venv/bin/python-old")),
+    );
+    denied(
+        "rename a program onto the symlink",
+        fs::rename(mount.at("program"), mount.at(link)),
+    );
+    let root = mount.mount_dirfd();
+    denied_nix(
+        "exchange a program with the symlink",
+        rename_exchange(&root, "program", link),
+    );
+    denied(
+        "rename the directory above it",
+        fs::rename(mount.at(".venv"), mount.at("venv-old")),
+    );
+    allowed(
+        "link beside it",
+        symlink("python", mount.at(".venv/bin/python3")),
     );
 }
 

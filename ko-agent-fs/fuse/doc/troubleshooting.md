@@ -94,8 +94,11 @@ configuration runs commands on your host
 - With `git-write`, `git switch` prints
   `error: unable to create file HEAD: Operation not permitted`, switches, and leaves the project's
   own file of that name missing: run `git restore <path>` on the host.
-- `jj` cannot write its repository where it has no colocated `.git`: add
-  `writable .jj/repo/store/git` to `.ko-agent-sandbox/file/rule`.
+- `jj` cannot write its repository where it has no colocated `.git`: run `jj git colocation enable`
+  on the host, then launch with `--workspace=git-write`.
+  - To keep the repository without a `.git`, add `writable .jj/repo/store/git` to
+    `.ko-agent-sandbox/file/rule`. A session can then make git or `jj` on your host run its
+    commands.
 
 A tool that clones Git dependencies into the workspace fails at a `HEAD` or at a `.git`.
 Dependencies that you fetched on the host stay readable. To fetch in a session, keep the tool's Git

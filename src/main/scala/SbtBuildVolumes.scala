@@ -11,6 +11,7 @@ import java.nio.file.{FileAlreadyExistsException, FileVisitResult, Files, LinkOp
 import scala.jdk.CollectionConverters.*
 import agentsandbox.egress.RepositoryDocument
 
+import FileHelper.plainDirectory
 import HostCommands.Os
 
 object SbtBuildVolumes:
@@ -179,9 +180,3 @@ object SbtBuildVolumes:
     regularFile(dir.resolve("build.sbt")) || regularFile(dir.resolve("project").resolve("build.properties"))
 
   private def regularFile(path: Path): Boolean = Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
-
-  private def plainDirectory(path: Path): Boolean =
-    try
-      val attrs = Files.readAttributes(path, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
-      attrs.isDirectory && !attrs.isOther
-    catch case _: IOException => false

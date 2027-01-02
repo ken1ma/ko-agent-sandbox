@@ -63,6 +63,39 @@ class BpfSelfTestTest extends munit.FunSuite:
     assert(!outside.exists(_.startsWith("--cgroup-parent")), outside.mkString(" "))
     assertEquals(scratchDir(Path.of("/state")), Path.of("/state/bpf/self-test"))
 
+  test("the scratch is emptied for a run, its trees by the container, and stays the same directory"):
+    val top = Files.createTempDirectory("bpf-self-test").toRealPath()
+    try
+      val scratch = scratchDir(top)
+      var commands = Vector.empty[Vector[String]]
+      clearScratch(scratch, "/machine", command => commands :+= command)
+      assertEquals(commands, Vector.empty)
+      // A file key that holds the inode, or null on Windows.
+      def key() = Files.readAttributes(scratch, classOf[java.nio.file.attribute.BasicFileAttributes]).fileKey
+      val before = key()
+      Files.createDirectories(scratch.resolve("tree/a"))
+      Files.writeString(scratch.resolve("rules"), "")
+      clearScratch(scratch, "/machine", command => commands :+= command)
+      assertEquals(commands, Vector(Vector("rm", "-rf", "--", "/machine/tree", "/machine/tree-ptr", "/machine/rules")))
+      assertEquals(scratch.toFile.list.toVector, Vector.empty)
+      assertEquals(key(), before)
+    finally FileHelper.deleteRecursively(top)
+
+  test("a symlink or a junction at the scratch is replaced by a directory, and what it leads to stays"):
+    val top = Files.createTempDirectory("bpf-self-test").toRealPath()
+    try
+      val kept = Files.writeString(Files.createDirectories(top.resolve("elsewhere")).resolve("kept"), "")
+      val scratch = scratchDir(top)
+      Files.createDirectories(scratch.getParent)
+      if scala.util.Properties.isWin then
+        val junction = Seq("cmd", "/c", "mklink", "/J", scratch.toString, kept.getParent.toString)
+        assertEquals(ProcessBuilder(junction*).inheritIO().start().waitFor(), 0)
+      else Files.createSymbolicLink(scratch, kept.getParent)
+      clearScratch(scratch, "/machine", command => fail(command.toString))
+      assert(Files.exists(kept))
+      assert(FileHelper.plainDirectory(scratch))
+    finally FileHelper.deleteRecursively(top)
+
   test("the first attach writes the records and makes the cgroup; a later one replaces the links on that cgroup"):
     val facts = KoAgentBpf.parseFacts("manager=systemd\nuid=501")
     val unixSet = policySets(Os.Windows)(1)

@@ -59,7 +59,7 @@ each answer with the expected one (`../../src/main/scala/BpfSelfTest.scala`):
   and on. Under each policy it runs the groups whose answers the policy suite measured under that
   policy (`../bpf/doc/evidence.md`, "Suites").
 - The corpus runs in containers of the self-test image, under the attach cgroup, on a scratch
-  directory under the launcher's state root. A failed run keeps the directory until the next run.
+  directory under the launcher's state root. A failed run keeps its files there until the next run.
 - Without an installed backend from this launcher's build, the self-test fails before it builds
   its image. On a podman machine whose kernel lacks what the backend needs, `--self-test --no-bpf`
   skips the corpus and shows the skipped row.

@@ -25,6 +25,17 @@ arguments.
 - A `--settings` file or JSON on the launch's `claude` command, which the block does not parse, or
   on a `claude` started later from a shell.
 
+## Hook directories that the host's git names
+
+The launcher asks the host's git where each repository keeps its hooks
+(`../src/main/scala/HostGitConfig.scala`). `HostGitConfigTest` has run on no Windows host.
+
+- [ ] On a Windows host, run `HostGitConfigTest` with Git for Windows, and fix what fails. The
+  tests that need a symlink or a shell script are skipped there.
+- [ ] Set `core.hooksPath` to the absolute path of a directory in the workspace, in the user's own
+  `.gitconfig`, and launch. The launch lists the directory as read-only, and the session cannot
+  write a file in it.
+
 ## Deferred — WSL containers (`wslc.exe`) in podman's place
 
 The user intends to move from podman's WSL provider to WSL containers, generally available since

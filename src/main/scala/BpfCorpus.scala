@@ -14,20 +14,23 @@ object BpfCorpus:
 
   /**
    * The rule files, from the launcher's default lines, each spelled `word name`. A holds, in order:
+   * - anchored lines of the guard: a relocated hook directory, a symlink to a program outside the workspace
+   *   and the directory above that symlink. They come ahead of every floating line, so that an alias context
+   *   computed with the wrong indices names the wrong lines, which the alias cases catch;
    * - the defaults;
    * - a workspace line freeing one file;
    * - filler lines up to the map's capacity;
-   * - the guard's anchored lines: first a relocated hook directory, ahead of every floating line, so that
-   *   an alias context computed with the wrong indices names the wrong lines, which the alias cases
-   *   catch; last, the traversed component and the end of the `.claude` symlink, with its alias context.
+   * - the guard's anchored lines for the `.claude` symlink: the traversed component, and the symlink's end
+   *   with its alias context.
    *
    * B, which the suite's second session uses, has a workspace line in place of the last filler, as a
    * later rule file would, and also has 128 lines.
    */
   def ruleFiles(defaults: Seq[String]): (Seq[String], Seq[String]) =
     val freed = defaults :+ "writable .vscode/settings.json"
-    val filled = freed ++ (freed.length until 124).map(i => s"read-only zz-filler-$i")
-    val first = Seq("read-only githooks anchored")
+    val filled = freed ++ (freed.length until 122).map(i => s"read-only zz-filler-$i")
+    val first =
+      Seq("read-only githooks anchored", "read-only venv/python anchored", "immovable-path venv anchored")
     val anchored = Seq("immovable-path shared anchored", "immovable-path shared/claude anchored alias=.claude")
     (
       first ++ filled ++ Seq("read-only zz-filler-last") ++ anchored,

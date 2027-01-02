@@ -28,6 +28,9 @@ class HostGitConfigTest extends munit.FunSuite:
     Vector("HEAD" -> "ref: refs/heads/main\n", "objects/x" -> "", "refs/x" -> "", "config" -> config)
       .map((name, text) => s"$at/$name" -> text)
 
+  /** `path` as a configuration file can hold it: git reads a backslash there as the start of an escape. */
+  private def inConfig(path: Path): String = path.toString.replace('\\', '/')
+
   /** Git's variables for a user whose configuration is in `home` only. */
   private def userAt(home: Path)(variables: java.util.Map[String, String]): Unit =
     variables.keySet.removeIf(_.startsWith("GIT_"))
@@ -89,7 +92,7 @@ class HostGitConfigTest extends munit.FunSuite:
       assert(named.subsetOf(read.configs.toSet), read.toString)
       assert(!read.configs.contains(".git/../shared" -> ".git/../shared"), read.toString)
       assertEquals(read.absent, Vector(".git/../missing/inc"))
-      Files.writeString(top.resolve("ws/.git/config"), s"[include]\n path = ${top.resolve("user/inc")}\n")
+      Files.writeString(top.resolve("ws/.git/config"), s"[include]\n path = ${inConfig(top.resolve("user/inc"))}\n")
       assert(!answers(top)(".").configs.exists(_(0).contains("user")), "a file outside the workspace")
 
   test("the answer is an ordinary command's, whatever repository the launcher's environment names"):
@@ -278,7 +281,7 @@ class HostGitConfigTest extends munit.FunSuite:
       repository("ws/.git", "[core]\n hooksPath = own\n[filter \"f\"]\n clean = ./clean.sh\n[include]\n path = inc\n")
         ++ repository("ws/.git/worktrees/w", "") ++ Vector("home/x" -> "")*,
     ): top =>
-      val absolute = top.resolve("ws/shared").toString
+      val absolute = inConfig(top.resolve("ws/shared"))
       Files.writeString(top.resolve("ws/.git/worktrees/w/config.worktree"),
         s"[core]\n hooksPath = $absolute\n hooksPath = .\n")
       def found() =
@@ -289,9 +292,9 @@ class HostGitConfigTest extends munit.FunSuite:
       // A session can remove an empty `refs/`, and make it again after the launch.
       FileHelper.deleteRecursively(top.resolve("ws/.git/refs"))
       assertEquals(found(), expected)
-      // Without a `HEAD`, no repository can be there.
+      // With `git-write` under the FUSE backend, it can do the same with the `HEAD`.
       Files.delete(top.resolve("ws/.git/HEAD"))
-      assertEquals(found()(1), Vector.empty)
+      assertEquals(found(), expected)
 
   test("a store of references or objects that a setting puts into the workspace is named"):
     withTree(repository("ws/.git", "[extensions]\n refStorage = files\n") ++ repository("ws/lib/.git", "")*): top =>
@@ -369,12 +372,14 @@ class HostGitConfigTest extends munit.FunSuite:
     withTree("ws/x" -> "", "home/.gitconfig" -> "[init]\n templateDir = ~/tpl\n", "other/x" -> ""): top =>
       def answer(set: (String, String)*) = rootAnswer(top, set*)
       Vector("home/tpl", "other").foreach: template =>
-        val text = s"[core]\n hooksPath = $top/ws/$template\n hooksPath = .\n[include]\n path = $top/ws/inc\n"
+        val ws = inConfig(top.resolve("ws"))
+        val text = s"[core]\n hooksPath = $ws/$template\n hooksPath = .\n[include]\n path = $ws/inc\n"
         Files.writeString(Files.createDirectories(top.resolve(template)).resolve("config"), text)
       val read = answer("GIT_TEMPLATE_DIR" -> top.resolve("other").toString)
       assertEquals(
         read.hooksPaths.toSet,
-        Set("home/tpl", "other").map(template => s"$top/$template/config" -> s"$top/ws/$template"),
+        Set("home/tpl", "other").map: template =>
+          top.resolve(template).resolve("config").toString -> s"${inConfig(top)}/ws/$template",
       )
       assertEquals(read.configs.map(_(0)).distinct, Vector("inc"))
 
@@ -407,8 +412,8 @@ class HostGitConfigTest extends munit.FunSuite:
       val read = answers(top, asked*)
       assertEquals(read.keySet.intersect(asked.toSet ++ Set(".", "..")), Set(".", "linked", "half"))
       assert(read("linked").hooksPaths.contains("real/config" -> "own"), read.toString)
-      // Git does not accept this gitdir, and the guard scans each file that the answer does not name as read.
-      assert(!read("half").read.contains("part/config"), read.toString)
+      // Git does not accept this gitdir, so its answer lacks the `config`, which the launcher reads by its path.
+      assert(read("half").hooksPaths.contains("part/config" -> "own"), read.toString)
 
   test("a git that does not run is none, and Apple's is not started without the developer tools"):
     val apple = Path.of("/usr/bin/git")
@@ -432,6 +437,7 @@ class HostGitConfigTest extends munit.FunSuite:
       repository("ws/.git", "")
         ++ Vector("out/pre-commit" -> "", "linked/x" -> "", "ws/tools/pre-commit" -> "", "through/x" -> "")*,
     ): top =>
+      assume(!scala.util.Properties.isWin, "a symlink needs a privilege on Windows")
       Files.createSymbolicLink(top.resolve("linked/pre-commit"), Path.of("../ws/tools/pre-commit"))
       Files.createSymbolicLink(top.resolve("ws/leads-out"), top.resolve("out"))
       Files.createSymbolicLink(top.resolve("through/hooks"), top.resolve("ws/leads-out"))

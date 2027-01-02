@@ -8,7 +8,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{
   DirectoryNotEmptyException, Files, LinkOption, NoSuchFileException, Path, StandardCopyOption, StandardOpenOption,
 }
-import java.nio.file.attribute.{PosixFilePermission, PosixFilePermissions}
+import java.nio.file.attribute.{BasicFileAttributes, PosixFilePermission, PosixFilePermissions}
 import java.time.Instant
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
@@ -346,6 +346,13 @@ object FileHelper:
     ex match
       case _: java.nio.file.AccessDeniedException => "Make the directories above it searchable by your user"
       case _                                      => "Fix what the exception reports"
+
+  /** Whether `path` itself is a directory: no symlink, and no junction, which Java reports as `isOther`. */
+  def plainDirectory(path: Path): Boolean =
+    try
+      val attrs = Files.readAttributes(path, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
+      attrs.isDirectory && !attrs.isOther
+    catch case _: IOException => false
 
   def directoryEntries(path: Path): Vector[Path] =
     Using.resource(Files.list(path)): entries =>

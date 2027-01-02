@@ -104,7 +104,8 @@ A `writable` line in the workspace's rule file makes everything that it names wr
 included. `writable vendor/fixtures` allows each `HEAD` in that directory, and `writable src/head`
 the one in `src/`. **A session can then make a Git repository there that git on your host uses, with
 commands of the session's choice.** Such a line also leaves the bare repositories that it covers
-writable. Jujutsu without a colocated `.git` needs one: `writable .jj/repo/store/git`.
+writable. Jujutsu without a colocated `.git` needs one: `writable .jj/repo/store/git`. The section
+of troubleshooting.md that is linked above says how to make a colocated `.git` instead.
 
 `writable head` lifts the rule in the whole workspace. It also makes everything below each directory
 named `head` writable, listed files such as `.vscode/tasks.json` included, and a session cannot

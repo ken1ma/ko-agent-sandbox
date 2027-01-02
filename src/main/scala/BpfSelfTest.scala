@@ -38,8 +38,29 @@ object BpfSelfTest:
   /** Where the self-test image has the exerciser (ko-agent-self-test/Containerfile). */
   val Exercise = "/opt/ko-agent-fs-suite/exercise"
 
-  /** The scratch: the corpus's trees and rule file. A failed run's scratch stays until the next run. */
+  /** The scratch: the corpus's trees and rule file. A failed run's files stay until the next run. */
   def scratchDir(stateRoot: Path): Path = stateRoot.resolve("bpf").resolve("self-test")
+
+  private val RulesFile = "rules"
+
+  /**
+   * Makes the scratch an empty directory.
+   * - The corpus makes names that the host may not spell, such as a newline or bytes that are not UTF-8, so
+   *   `inContainer` removes the trees, in the podman machine's view of the share. It removes the rule file too, so that
+   *   the host removes nothing that the podman machine has read.
+   * - The directory itself stays. When the host removed it and made it again at once, podman failed to bind it: "no
+   *   such file or directory" (a libkrun podman machine on macOS, 2027-01-02).
+   * - A symlink or a junction in its place is removed, and what it leads to stays.
+   */
+  private[launcher] def clearScratch(
+    scratch: Path, machineScratch: String, inContainer: Vector[String] => Unit,
+  ): Unit =
+    if !plainDirectory(scratch) then Files.deleteIfExists(scratch)
+    Files.createDirectories(scratch)
+    if directoryEntries(scratch).nonEmpty then
+      val made = Vector(BpfCorpus.Tree, BpfCorpus.PointerTree, RulesFile).map(name => s"$machineScratch/$name")
+      inContainer(Vector("rm", "-rf", "--") ++ made)
+      directoryEntries(scratch).foreach(deleteRecursively(_))
 
   /** What `exercise corpus TREE` runs without a GROUP operand: every group but `short`, `unix` and `git-read-only`. */
   val DefaultGroups = "default"
@@ -108,7 +129,7 @@ object BpfSelfTest:
       if !first then ""
       else
         s"""echo "${StepMarker}records"
-           |"$$dir/fixture" records "$$scratch/rules" "$$sess/records.bin" $roots
+           |"$$dir/fixture" records "$$scratch/$RulesFile" "$$sess/records.bin" $roots
            |echo "${StepMarker}cgroup"
            |${KoAgentBpf.attachCgroupStep(facts, Session)}
            |""".stripMargin
@@ -228,20 +249,13 @@ object BpfSelfTest:
     val teardown = koAgentFsScriptCommand(podman, os, KoAgentBpf.teardownScript(Session, facts.manager))
     def exercise(parent: Option[String], arguments: String*): Run =
       run(exerciseCommand(podman, scratch, machineScratch, parent, arguments)*)
-    // The corpus makes names that the host may not spell, such as a newline or bytes that are not UTF-8, so the
-    // trees go through the container, in the podman machine's view of the share.
-    def removeScratch(): Unit =
-      if Files.exists(scratch) then
-        val trees = Seq(BpfCorpus.Tree, BpfCorpus.PointerTree).map(name => s"$machineScratch/$name")
-        exercise(None, (Vector("rm", "-rf", "--") ++ trees)*)
-        deleteRecursively(scratch)
+    def clear(): Unit = clearScratch(scratch, machineScratch, command => exercise(None, command*))
 
     System.err.println(
       s"BPF corpus: kernel ${facts("kernel")}, share ${facts.shareType}, cgroup manager ${facts.manager}",
     )
     run(teardown*)
-    removeScratch()
-    Files.createDirectories(scratch)
+    clear()
     var failed = false
     def check(ok: Boolean, label: String, detail: String, explanation: => Iterable[String]): Boolean =
       row(if ok then "PASS" else "FAIL", label, detail)
@@ -285,7 +299,7 @@ object BpfSelfTest:
         val (relaid, relaidFailures, _) = layOut()
         refusedFifoNote(relaid.text).foreach(note => System.err.println(s"  note: $note"))
         val (rules, _) = BpfCorpus.ruleFiles(FileRules.Defaults.map(_.text))
-        Files.write(scratch.resolve("rules"), rules.mkString("", "\n", "\n").getBytes(UTF_8))
+        Files.write(scratch.resolve(RulesFile), rules.mkString("", "\n", "\n").getBytes(UTF_8))
         if check(relaidFailures.isEmpty, "the corpus's trees laid out again", "", relaidFailures) then
           policySets(os).zipWithIndex.foreach: (set, index) =>
             if !failed then
@@ -315,6 +329,6 @@ object BpfSelfTest:
                   )
     finally
       run(teardown*)
-      if !failed then removeScratch()
-      else System.err.println(s"  the corpus's scratch stays for inspection until the next run: $scratch")
+      if !failed then clear()
+      else System.err.println(s"  the corpus's files stay for inspection until the next run: $scratch")
     if failed then 1 else 0

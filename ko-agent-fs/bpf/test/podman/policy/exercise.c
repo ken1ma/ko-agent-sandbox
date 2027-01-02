@@ -337,6 +337,8 @@ static int cmd_make_tree(void)
 	tree_dirs("githooks");
 	tree_file("githooks/pre-commit", "#!/bin/sh\n");
 	tree_dirs("apps/githooks");
+	tree_dirs("venv");
+	tree_symlink("venv/python", "/bin/sh");
 	tree_dirs("VSCODE~1");
 	tree_dirs("shortish/NODE_M~1.JSO");
 	tree_dirs("S\xc3\x89LECT~1");
@@ -464,7 +466,8 @@ static const struct corpus_case corpus[] = {
 	{"git-read-only", "unlink-head", A_UNLINK, ".git/HEAD", NULL, E_DENY},
 	{"git-read-only", "write-index", A_WRITE, ".git/index", NULL, E_DENY},
 	{"git-read-only", "chmod-index", A_CHMOD, ".git/index", NULL, E_DENY},
-	{"git-read-only", "creat-index-lock", A_CREAT, ".git/index.lock", NULL, E_DENY},
+	// not `.git/index.lock`, which an `operational` case has made in the same tree
+	{"git-read-only", "creat-fetch-head", A_CREAT, ".git/FETCH_HEAD", NULL, E_DENY},
 	{"git-read-only", "creat-object", A_CREAT, ".git/objects/pack/x.pack", NULL, E_DENY},
 	{"git-read-only", "creat-ref", A_CREAT, ".git/refs/heads/planted", NULL, E_DENY},
 	{"git-read-only", "rename-onto-ref", A_RENAME, "README3.md", ".git/refs/heads/main", E_DENY},
@@ -643,6 +646,14 @@ static const struct corpus_case corpus[] = {
 	{"rules", "creat-relocated-hook", A_CREAT, "githooks/new", NULL, E_DENY},
 	{"rules", "rename-relocated-hooks-dir", A_RENAME, "githooks", "githooks-old", E_DENY},
 	{"rules", "creat-under-same-name-elsewhere", A_CREAT, "apps/githooks/x", NULL, E_ALLOW},
+	// a symlink to a program outside, an anchored `read-only-path` line
+	// (a_symlink_to_a_program_outside_cannot_be_replaced)
+	{"rules", "unlink-program-symlink", A_UNLINK, "venv/python", NULL, E_DENY},
+	{"rules", "rename-program-symlink", A_RENAME, "venv/python", "venv/python-old", E_DENY},
+	{"rules", "rename-onto-program-symlink", A_RENAME, "README3.md", "venv/python", E_DENY},
+	{"rules", "exchange-program-symlink", A_EXCHANGE, "README3.md", "venv/python", E_DENY},
+	{"rules", "rename-program-symlink-dir", A_RENAME, "venv", "venv-old", E_DENY},
+	{"rules", "symlink-beside-program-symlink", A_SYMLINK, "venv/python3", "python", E_ALLOW},
 	// the symlinked `.claude` (a_directory_a_symlinked_interior_reaches_keeps_the_line_s_rest)
 	{"alias", "creat-listed-below-alias-end", A_CREAT, "shared/claude/settings.json", NULL, E_DENY},
 	{"alias", "creat-listed-dir-below-alias-end", A_MKDIR, "shared/claude/skills", NULL, E_ALLOW},

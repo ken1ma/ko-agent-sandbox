@@ -577,10 +577,15 @@ The launcher asks the host's git for each repository's `core.hooksPath`, `init.t
 The guard scans each of the repository's own files that the launcher did not read. On a host without
 git, those are all of them.
 
-Git answers for a gitdir that it does not accept without the gitdir's own files. Under the BPF
-backend, a session can remove an empty `refs/` before a launch, and make it again after. So the
-launcher reads `config` and `config.worktree` by their paths where git did not name them, if the
-gitdir has a `HEAD` (`HostGitConfig.scala`, `ownFiles`).
+Git answers for a gitdir that it does not accept without the gitdir's own files. A session can make
+git pass over a gitdir before a launch, and accept it again after:
+
+- Under the BPF backend, it removes an empty `refs/`, and makes it again.
+- With `git-write`, it writes text to `HEAD` that git does not accept, and restores it. Under the
+  FUSE backend, it can also delete `HEAD` and make it again.
+
+So the launcher reads `config` and `config.worktree` by their paths where git did not name them
+(`HostGitConfig.scala`, `ownFiles`).
 
 The scanner skips section headers without reading their names. So it cannot tell `core.hooksPath`
 from a `hooksPath` under a section git never consults for hooks.
@@ -714,9 +719,9 @@ shell prompt that runs `git status` is enough. The search and the guard protect 
     would lift `refs/heads/node_modules/x` in a repository below `.repo/`.
   - A repository inside a bare one gets its own check too: its configuration can name hooks
     elsewhere in the workspace.
-  - `git-write` does not change this. A tool that must write its bare repository, such as Jujutsu
-    without a colocated `.git`, needs a `writable` line (`../../../doc/file-rules.md`, "A file named
-    `HEAD`").
+  - `git-write` does not change this ("Why `git-write` keeps a bare repository read-only", below). A
+    tool that must write its bare repository needs a `writable` line (`../../../doc/file-rules.md`,
+    "A file named `HEAD`").
   - The FUSE backend and the profile for host commands know it by its path, so the directories above
     it are immovable. The BPF backend knows both by their identity (`bpf_records.rs`,
     `ROOT_READ_ONLY`), since its rule lines are 128, of at most seven components.
@@ -735,6 +740,31 @@ shell prompt that runs `git status` is enough. The search and the guard protect 
 
 What `SECURITY.md` ("Not defended") leaves open: a repository that the host makes or
 changes after the launch.
+
+### Why `git-write` keeps a bare repository read-only
+
+Without a colocated `.git`, Jujutsu keeps its Git data in a bare repository, `.jj/repo/store/git/`.
+`git-write` could make the objects, refs and `HEAD` there writable, and keep `config` and `hooks/`
+read-only, as in a `.git/`. It does not, for two reasons:
+
+- **The protection would depend on a file that the session can write.** A `.git/` is protected by
+  its name. The guard takes a directory without a valid `HEAD` for no repository (`guard.rs`,
+  `has_headref`). So two sessions at once could get past the protection of a bare one:
+  1. A session with `git-write` writes text to `HEAD` that git does not accept.
+  2. A second session starts under the BPF backend. Its launch does not take the directory for a
+     bare repository, so the session can write a hook in `hooks/`.
+  3. The first session restores `HEAD`, and git on the host runs the hook. `jj git fetch` runs git,
+     which runs `reference-transaction`.
+
+  To recognize the repository by its path instead, the guard and both backends would each need a
+  rule for that path.
+- **Jujutsu works without it.** `jj` makes a colocated `.git` by default since 0.34, and
+  `jj git colocation enable` moves the data of an older repository into one. With `config` and
+  `hooks/` of that `.git` unwritable, `jj` 0.48 could commit, fetch, rebase, undo and create a
+  bookmark (2027-01-02, with file permissions in place of a session).
+
+That `git-write` lets a session plant an object is not a reason: it does so in a `.git/` too (attack
+1, below).
 
 
 ## What a session could make host git run

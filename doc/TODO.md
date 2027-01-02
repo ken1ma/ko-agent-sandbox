@@ -770,29 +770,14 @@ A script that a command in a Git setting runs is read-only in two forms of the c
     `uv run x.py`;
   - a path that leaves the workspace by `..` through ordinary directories, which a session can move.
 
-## A bare repository that `git-write` makes writable, for Jujutsu
+## A Mac without Apple's developer tools
 
-Without a colocated `.git`, Jujutsu keeps its Git data in a bare repository, `.jj/repo/store/git/`.
-The guard makes each bare repository read-only as a whole, also with `git-write`
-(`../ko-agent-fs/policy/doc/git-metadata.md`, "Nested and bare repositories"). So `jj` needs the
-line `writable .jj/repo/store/git` in the workspace's rule file, which makes `config` and `hooks/`
-writable too: a session can then make `jj` or git on the host run its commands.
+On such a Mac, `/usr/bin/git` only opens a dialog that offers to install the tools. The launcher
+asks `xcode-select` first, and takes the Mac for a host without git
+(`../src/main/scala/HostGitConfig.scala`, `runningGit`). The test uses stand-ins for both programs.
 
-- [ ] With `git-write`, judge a bare repository that the guard found as a `.git/`: its objects, refs
-  and `HEAD` are writable, and `config`, `hooks/` and the other protected entries are not. Without
-  `git-write`, keep all of it read-only.
-  - Everyday `jj` 0.48 commands work with `config` and `hooks/` unwritable.
-  - BPF backend: record the repository as a gitdir (`ROOT_GITDIR`) instead of as `ROOT_READ_ONLY`.
-    The directories above it stay immovable.
-  - FUSE backend: it finds a gitdir by the name `.git`. It needs a line from the guard that names
-    the repository's path.
-  - Run-on-host profile: keep all of it read-only, as a `.git/` is.
-  - The FUSE backend refuses a symlink from the workspace into a `.git/`, since it would show what a
-    session wrote there under an ordinary name. The BPF backend judges a symlink's target only by
-    its text, so it needs another way to recognize a bare repository there.
-- [ ] Test with `jj` in a workspace without a colocated `.git`, under both backends, with and
-  without `git-write`. Then remove the `writable` line from `file-rules.md`, `git-metadata.md` and
-  `../ko-agent-fs/fuse/doc/troubleshooting.md`.
+- [ ] On a Mac without the tools and without another git, launch in a repository. No dialog opens,
+  and the launch prints `found no git that runs on PATH outside the workspace`.
 
 ## Workspaces that Google's `repo` manages
 
@@ -808,7 +793,18 @@ What is left:
 
 - [ ] With `git-write`, let a session commit to a project and keep its `config` and `hooks/`
   protected, as in a `.git`. A `writable` line for the data under `.repo/` lifts that protection
-  too. The entry above has the mechanism.
+  too.
+  - Recognize a project's Git data by the project's `.git`, and not by the `HEAD` in the data, which
+    the session could break (`../ko-agent-fs/policy/doc/git-metadata.md`, "Why `git-write` keeps a
+    bare repository read-only").
+  - BPF backend: record the data as a gitdir (`ROOT_GITDIR`). The directories above it stay
+    immovable.
+  - FUSE backend: it finds a gitdir by the name `.git`. It needs a line from the guard that names
+    the data's path.
+  - Run-on-host profile: keep all of it read-only, as a `.git/` is.
+  - The FUSE backend refuses a symlink from the workspace into a `.git/`, since it would show what a
+    session wrote there under an ordinary name. The BPF backend judges a symlink's target only by
+    its text, so it needs another way to recognize the data there.
 - [ ] Accept a launch in one project, or have the refusal say to launch at the top. Accepting it
   needs the Git data under `.repo/`, which is outside that workspace.
 - [ ] Test with a checkout that `repo init` and `repo sync` make, also with `repo init --worktree`,

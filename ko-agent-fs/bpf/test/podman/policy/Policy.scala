@@ -36,8 +36,8 @@
 // - the environment and the kernel's preemption mode;
 // - the verifier's answer to the policy program's nine hooks, with the full log of the two largest;
 // - the corpus (exercise.c) on a fixture laid out as a workspace, with the defaults' rules, a freed
-//   file, a relocated hook directory and a symlinked `.claude` (the alias); and on a workspace whose
-//   `.git` is a pointer file with host-made hard links;
+//   file, a relocated hook directory, a symlink to a program outside the workspace and a symlinked
+//   `.claude` (the alias); and on a workspace whose `.git` is a pointer file with host-made hard links;
 // - ordinary git in a clone of this repository;
 // - host git in a `.git` the session made, without HEAD;
 // - the torn-name race and the concurrency storm;

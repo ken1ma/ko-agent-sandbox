@@ -350,19 +350,21 @@ object HostGitConfig:
       yield Configuration(read, required ++ others, worktrees, stores.flatMap(_.split("://", 2).lift(1)), commands)
     @scala.annotation.tailrec
     def included(
-      pending: Vector[(Path, Int)], asked: Set[Path], sofar: Configuration,
+      gitdir: String, pending: Vector[(Path, Int)], asked: Set[Path], sofar: Configuration,
     ): Either[String, Configuration] =
       pending.headOption match
         case None => Right(sofar)
         case Some((file, depth)) if asked(file) || depth > IncludeDepth =>
-          included(pending.tail, asked, sofar)
+          included(gitdir, pending.tail, asked, sofar)
         case Some((file, _)) if !Files.exists(file) =>
-          included(pending.tail, asked + file, sofar.copy(absent = sofar.absent :+ file))
+          included(gitdir, pending.tail, asked + file, sofar.copy(absent = sofar.absent :+ file))
         case Some((file, depth)) =>
-          of(Vector("config", "--file", file.toString)) match
+          // Without `--git-dir`, even `git config --file` fails where a `.git` file names a gitdir that git does not
+          // accept.
+          of(Vector(s"--git-dir=$gitdir", "config", "--file", file.toString)) match
             case Left(reason) => Left(reason)
             case Right(more) =>
-              included(pending.tail ++ unread(more).map(_ -> (depth + 1)), asked + file, sofar ++ more)
+              included(gitdir, pending.tail ++ unread(more).map(_ -> (depth + 1)), asked + file, sofar ++ more)
     def unread(configuration: Configuration, named: Vector[Path] = Vector.empty): Vector[Path] =
       val read = configuration.read.flatMap(originFile(directory, _)).toSet
       val includes = configuration.paths.filter(path => isInclude(path.key)).flatMap(includedFile(directory, _))
@@ -372,11 +374,11 @@ object HostGitConfig:
         configuration <- sofar
         own <- of(Vector(s"--git-dir=$gitdir", "config"))
         gitdirPath = if gitdir == "." then directory else directory.resolve(gitdir)
-        all <- included(unread(own, userFiles ++ ownFiles(gitdirPath)).map(_ -> 1), Set.empty, own)
+        all <- included(gitdir, unread(own, userFiles ++ ownFiles(gitdirPath)).map(_ -> 1), Set.empty, own)
         templates = all.paths.filter(_.key == TemplateDir).map(_.value) ++ templateVariable
         // What these files name counts for another repository or worktree than this one.
         elsewhere = templates.flatMap(templateConfig(directory, _)) ++ worktreeFiles(gitdirPath)
-        others <- included(elsewhere.map(_ -> 1), Set.empty, Configuration())
+        others <- included(gitdir, elsewhere.map(_ -> 1), Set.empty, Configuration())
       yield configuration ++ all ++ others.copy(
         paths = others.paths.filter(path => isInclude(path.key) || path.key == HooksPath && isAbsolute(path.value)),
         worktrees = Vector.empty,
@@ -385,14 +387,12 @@ object HostGitConfig:
       )
 
   /** The configuration files of the repository at `gitdir`. Git leaves them out for a gitdir that it does not accept,
-    * and a session can make git accept one later, or stop accepting one before the launch, by an empty `refs/`. Without
-    * a `HEAD`, which a session cannot make, there is no repository. */
+    * and a session can change that after the launch: it makes an empty `refs/` again, or with `git-write` the `HEAD`
+    * (git-metadata.md, "The guard's scan of a configuration file"). */
   private def ownFiles(gitdir: Path): Vector[Path] =
-    if !Files.exists(gitdir.resolve("HEAD"), LinkOption.NOFOLLOW_LINKS) then Vector.empty
-    else
-      val named = SandboxWorkspace.commondirTarget(gitdir).flatMap(within(gitdir, _)).flatMap(realPath)
-      val common = named.getOrElse(gitdir)
-      Vector(common.resolve("config"), gitdir.resolve("config.worktree")).filter(Files.isRegularFile(_))
+    val named = SandboxWorkspace.commondirTarget(gitdir).flatMap(within(gitdir, _)).flatMap(realPath)
+    val common = named.getOrElse(gitdir)
+    Vector(common.resolve("config"), gitdir.resolve("config.worktree")).filter(Files.isRegularFile(_))
 
   /** The configuration files of the linked worktrees of the repository at `gitdir`, which can be outside the
     * workspace. */
